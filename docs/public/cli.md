@@ -530,7 +530,7 @@ keeps its sentinel unless the two secrets' sentinels have different shapes.
 Without it, a variable another secret holds there is refused, naming the
 binding. What the rebind does is said first; --dry-run says it and stops.
 
-A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]],
+A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]][ git=fetch,push],
 one per --route:
 
   METHODS   upper-case methods joined by commas (GET,HEAD); left out, any
@@ -573,6 +573,14 @@ one per --route:
             its hosts, then optionally :PORTS, the ports joined by commas
             (ssh=auth:22,443). Left out, port 22 alone. It takes hosts and
             nothing else
+  git=      fetch, push, or fetch,push: the route matches only Git's
+            smart-HTTP requests for a repository that PATHS names, without
+            .git. github.com/acme/web git=fetch matches a clone or fetch of
+            https://github.com/acme/web and of .../web.git, and nothing else
+            on github.com, its API and web pages included. Left without
+            PATHS, any repository on HOSTS. A route with git= names no
+            METHODS. A pool fetches a discobox's source with the one binding
+            whose routes allow that fetch through a git=fetch route
 
   '*'
   api.github.com
@@ -584,6 +592,7 @@ one per --route:
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
   'github.com ssh=auth'
   'ssh.github.com ssh=auth:443'
+  'github.com/acme/web git=fetch'
 
 Every credential placement and reading of the request must match a route in
 each required list. A method-scoped route requires readable method overrides.
@@ -609,7 +618,7 @@ discobox admin binding create --secret SECRET --target-kind KIND [--target ID] [
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --raw | delivery |  | Hand over the value itself: env, or file for a file whose path is in the variable; left out, a sentinel |
 | --replaces | string |  | Rebind the variable from the discobox's own binding of another secret that delivers it now, by ID: its use goes, a delegation it also holds stays |
-| --route | stringArray | [] | A route narrowing the secret's, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]]; one per flag, repeat for more |
+| --route | stringArray | [] | A route narrowing the secret's, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]][ git=fetch,push]; one per flag, repeat for more |
 | --secret | string |  | The secret, by name or ID |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --target | string |  | The harness config or discobox, by name or ID; omitted for the project |
@@ -725,7 +734,7 @@ Aliases: delete, remove.
 Change a secret binding by ID. --route replaces its routes, and --clear-route
 removes them, so it goes where its secret's go.
 
-A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]],
+A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]][ git=fetch,push],
 one per --route:
 
   METHODS   upper-case methods joined by commas (GET,HEAD); left out, any
@@ -768,6 +777,14 @@ one per --route:
             its hosts, then optionally :PORTS, the ports joined by commas
             (ssh=auth:22,443). Left out, port 22 alone. It takes hosts and
             nothing else
+  git=      fetch, push, or fetch,push: the route matches only Git's
+            smart-HTTP requests for a repository that PATHS names, without
+            .git. github.com/acme/web git=fetch matches a clone or fetch of
+            https://github.com/acme/web and of .../web.git, and nothing else
+            on github.com, its API and web pages included. Left without
+            PATHS, any repository on HOSTS. A route with git= names no
+            METHODS. A pool fetches a discobox's source with the one binding
+            whose routes allow that fetch through a git=fetch route
 
   '*'
   api.github.com
@@ -779,6 +796,7 @@ one per --route:
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
   'github.com ssh=auth'
   'ssh.github.com ssh=auth:443'
+  'github.com/acme/web git=fetch'
 
 Every credential placement and reading of the request must match a route in
 each required list. A method-scoped route requires readable method overrides.
@@ -803,7 +821,7 @@ discobox admin binding update BINDING_ID [--route ROUTE]... [--clear-route] [--f
 | --policy-arg | NAME=VALUE |  | An argument NAME=VALUE for the preceding --policy; repeat for more |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --raw | delivery |  | Hand over the value itself (env, or file), or a sentinel again (none) |
-| --route | stringArray | [] | Replace its routes with these, each [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]]; one per flag, repeat for more |
+| --route | stringArray | [] | Replace its routes with these, each [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]][ git=fetch,push]; one per flag, repeat for more |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 | --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
@@ -6887,7 +6905,7 @@ over its harness config's, and that over the project's. A harness login made
 with 'discobox admin harness login' is the exception: at its variable it wins
 over all of them.
 
-A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]],
+A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]][ git=fetch,push],
 one per --route:
 
   METHODS   upper-case methods joined by commas (GET,HEAD); left out, any
@@ -6930,6 +6948,14 @@ one per --route:
             its hosts, then optionally :PORTS, the ports joined by commas
             (ssh=auth:22,443). Left out, port 22 alone. It takes hosts and
             nothing else
+  git=      fetch, push, or fetch,push: the route matches only Git's
+            smart-HTTP requests for a repository that PATHS names, without
+            .git. github.com/acme/web git=fetch matches a clone or fetch of
+            https://github.com/acme/web and of .../web.git, and nothing else
+            on github.com, its API and web pages included. Left without
+            PATHS, any repository on HOSTS. A route with git= names no
+            METHODS. A pool fetches a discobox's source with the one binding
+            whose routes allow that fetch through a git=fetch route
 
   '*'
   api.github.com
@@ -6941,6 +6967,7 @@ one per --route:
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
   'github.com ssh=auth'
   'ssh.github.com ssh=auth:443'
+  'github.com/acme/web git=fetch'
 
 Every credential placement and reading of the request must match a route in
 each required list. A method-scoped route requires readable method overrides.
@@ -6976,7 +7003,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --project-wide | bool | false | The project to bind it to: every discobox of it Value when passed without an argument: true. |
 | --raw | delivery |  | Hand over the value itself: env (in the variable) or file (a file whose path is in it); left out, a sentinel |
-| --route | stringArray | [] | Where it may be sent for this binding, narrowing the secret's routes, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]]; one per flag, repeat for more |
+| --route | stringArray | [] | Where it may be sent for this binding, narrowing the secret's routes, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]][ git=fetch,push]; one per flag, repeat for more |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 | --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
@@ -7028,7 +7055,7 @@ A sentinel stands in for the secret inside a discobox, shaped like the value so
 a client that checks a key's prefix accepts it. --format sets that shape when
 reading it from the value gets it wrong, and is kept when the value changes.
 
-A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]],
+A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]][ git=fetch,push],
 one per --route:
 
   METHODS   upper-case methods joined by commas (GET,HEAD); left out, any
@@ -7071,6 +7098,14 @@ one per --route:
             its hosts, then optionally :PORTS, the ports joined by commas
             (ssh=auth:22,443). Left out, port 22 alone. It takes hosts and
             nothing else
+  git=      fetch, push, or fetch,push: the route matches only Git's
+            smart-HTTP requests for a repository that PATHS names, without
+            .git. github.com/acme/web git=fetch matches a clone or fetch of
+            https://github.com/acme/web and of .../web.git, and nothing else
+            on github.com, its API and web pages included. Left without
+            PATHS, any repository on HOSTS. A route with git= names no
+            METHODS. A pool fetches a discobox's source with the one binding
+            whose routes allow that fetch through a git=fetch route
 
   '*'
   api.github.com
@@ -7082,6 +7117,7 @@ one per --route:
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
   'github.com ssh=auth'
   'ssh.github.com ssh=auth:443'
+  'github.com/acme/web git=fetch'
 
 Every credential placement and reading of the request must match a route in
 each required list. A method-scoped route requires readable method overrides.
@@ -7106,7 +7142,7 @@ discobox secret create --name NAME --type TYPE [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --refresh-command | string |  | Command that prints a new value on this machine, such as 'gh auth token'; run without a shell, and offered to whoever renews the token ("" removes it) |
 | --refresh-token | string |  | OAuth refresh token, spent server-side to renew the access token |
-| --route | stringArray | [] | Where the secret may be sent, whoever holds it, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]], or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request carrying it must match a route. An ssh-key is used only on SSH routes, which end in ssh=auth (repeatable) |
+| --route | stringArray | [] | Where the secret may be sent, whoever holds it, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]][ git=fetch,push], or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request carrying it must match a route. An ssh-key is used only on SSH routes, which end in ssh=auth (repeatable) |
 | --scope | stringArray | [] | What the grant may do, as the authorization server returned it (repeatable) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --subscription-type | string |  | The plan or account kind the grant belongs to |
@@ -7268,7 +7304,7 @@ variable held by another secret is refused, naming the binding. A binding
 handed on under a delegation, or one handing over the value itself, is
 rebound with admin binding create --replaces instead.
 
-A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]],
+A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]][ git=fetch,push],
 one per --route:
 
   METHODS   upper-case methods joined by commas (GET,HEAD); left out, any
@@ -7311,6 +7347,14 @@ one per --route:
             its hosts, then optionally :PORTS, the ports joined by commas
             (ssh=auth:22,443). Left out, port 22 alone. It takes hosts and
             nothing else
+  git=      fetch, push, or fetch,push: the route matches only Git's
+            smart-HTTP requests for a repository that PATHS names, without
+            .git. github.com/acme/web git=fetch matches a clone or fetch of
+            https://github.com/acme/web and of .../web.git, and nothing else
+            on github.com, its API and web pages included. Left without
+            PATHS, any repository on HOSTS. A route with git= names no
+            METHODS. A pool fetches a discobox's source with the one binding
+            whose routes allow that fetch through a git=fetch route
 
   '*'
   api.github.com
@@ -7322,6 +7366,7 @@ one per --route:
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
   'github.com ssh=auth'
   'ssh.github.com ssh=auth:443'
+  'github.com/acme/web git=fetch'
 
 Every credential placement and reading of the request must match a route in
 each required list. A method-scoped route requires readable method overrides.
@@ -7344,7 +7389,7 @@ discobox secret request approve REQUEST_ID [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --raw | delivery |  | Use part only: grant the value itself, env (in the variable) or file (a file whose path is in it); left out, a sentinel |
 | --replaces | string |  | Rebind the variable from the discobox's own binding of another secret that delivers it now, by ID: its use goes, a delegation it also holds stays |
-| --route | stringArray | [] | Where the use part may send it, narrowing the secret's routes, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]]; one per flag, repeat for more (default the routes the part named) |
+| --route | stringArray | [] | Where the use part may send it, narrowing the secret's routes, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]][ git=fetch,push]; one per flag, repeat for more (default the routes the part named) |
 | --secret | string |  | The secret that answers the request, by name or ID |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -7515,7 +7560,7 @@ Update a secret: its name, value, renewal, sentinel format, binding limit
 or routes. --route replaces every route the secret has; --clear-route leaves
 it none, so it is sent nowhere.
 
-A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]],
+A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]][ git=fetch,push],
 one per --route:
 
   METHODS   upper-case methods joined by commas (GET,HEAD); left out, any
@@ -7558,6 +7603,14 @@ one per --route:
             its hosts, then optionally :PORTS, the ports joined by commas
             (ssh=auth:22,443). Left out, port 22 alone. It takes hosts and
             nothing else
+  git=      fetch, push, or fetch,push: the route matches only Git's
+            smart-HTTP requests for a repository that PATHS names, without
+            .git. github.com/acme/web git=fetch matches a clone or fetch of
+            https://github.com/acme/web and of .../web.git, and nothing else
+            on github.com, its API and web pages included. Left without
+            PATHS, any repository on HOSTS. A route with git= names no
+            METHODS. A pool fetches a discobox's source with the one binding
+            whose routes allow that fetch through a git=fetch route
 
   '*'
   api.github.com
@@ -7569,6 +7622,7 @@ one per --route:
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
   'github.com ssh=auth'
   'ssh.github.com ssh=auth:443'
+  'github.com/acme/web git=fetch'
 
 Every credential placement and reading of the request must match a route in
 each required list. A method-scoped route requires readable method overrides.
@@ -7594,7 +7648,7 @@ discobox secret update SECRET [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --refresh-command | string |  | Command that prints a new value on this machine, such as 'gh auth token'; run without a shell, and offered to whoever renews the token ("" removes it) |
 | --refresh-token | string |  | OAuth refresh token, spent server-side to renew the access token |
-| --route | stringArray | [] | Where the secret may be sent, whoever holds it, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]], or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request carrying it must match a route. An ssh-key is used only on SSH routes, which end in ssh=auth (repeatable); replaces the secret's routes |
+| --route | stringArray | [] | Where the secret may be sent, whoever holds it, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]][ git=fetch,push], or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request carrying it must match a route. An ssh-key is used only on SSH routes, which end in ssh=auth (repeatable); replaces the secret's routes |
 | --scope | stringArray | [] | What the grant may do, as the authorization server returned it (repeatable) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --subscription-type | string |  | The plan or account kind the grant belongs to |

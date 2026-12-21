@@ -1293,3 +1293,54 @@ func TestSandboxSSHIdentitiesGiveARawKeysRoutesOnPassthroughHostsAlone(t *testin
 		t.Fatalf("raw key's route hosts = %v, want the passthrough host alone", got)
 	}
 }
+
+// SecretsFile keeps Git routes in a key of their own, so an agent from
+// before Git blocks, which refuses a route field it does not know, still
+// reads the file, and holds each list without its Git routes. Read back, each
+// is in its grant and list again.
+func TestSecretsFileKeepsGitRoutesFromAnOlderReader(t *testing.T) {
+	root := withTestRoot(t)
+	grants := map[string][]secretroute.Grant{"SENT": {
+		{Lists: [][]secretroute.Route{parsedRoutes(t, "api.github.com", "github.com/acme/web git=fetch")}},
+	}}
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT"}, nil, grants, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	path := root.ProxySecretsFile(testProjectID, testPoolID)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An agent from before Git blocks: every route it reads must be one it
+	// knows every field of.
+	type olderRoute struct {
+		Hosts []string `json:"hosts"`
+		Paths []string `json:"paths,omitempty"`
+	}
+	var older struct {
+		Routes map[string]map[string][]struct {
+			Lists [][]json.RawMessage `json:"lists"`
+		} `json:"routes"`
+	}
+	if err := json.Unmarshal(data, &older); err != nil {
+		t.Fatal(err)
+	}
+	held := older.Routes["sb-1"]["SENT"]
+	if len(held) != 1 || len(held[0].Lists[0]) != 1 {
+		t.Fatalf("an older reader holds %+v, want the header route alone", held)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(held[0].Lists[0][0]))
+	decoder.DisallowUnknownFields()
+	var route olderRoute
+	if err := decoder.Decode(&route); err != nil || route.Hosts[0] != "api.github.com" {
+		t.Fatalf("an older reader reads %s as %+v: %v", held[0].Lists[0][0], route, err)
+	}
+	doc, _, err := readSecretsDoc(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := doc.Routes["sb-1"]["SENT"]
+	if len(got) != 1 || len(got[0].Lists[0]) != 2 || got[0].Lists[0][1].Git == nil || got[0].Lists[0][1].Paths[0] != "/acme/web" {
+		t.Fatalf("read back %+v, want the Git route in its grant and list", got)
+	}
+}

@@ -1696,12 +1696,12 @@ func (d *apiDataSource) create(ctx context.Context, req tui.RunRequest, report, 
 	defer local.Close()
 	projectID := sandbox.ProjectId
 	if err != nil {
-		return made, fmt.Errorf("discobox %s is awaiting source%s; retry with %s: %w", sandbox.ID, local.RetainedSources(), d.app.sourceRetryCommand(projectID, sandbox.ID), err)
+		return made, fmt.Errorf("discobox %s is awaiting source%s; retry with %s: %w", sandbox.ID, local.RetainedSources(), d.app.sourceRetryCommand(projectID, sandbox.ID, err), err)
 	}
 	// A server that cannot reach this directory waits for us to push it.
 	gitServerURL, releaseGitServerURL, err := d.app.gitServerURL(ctx)
 	if err != nil {
-		return made, fmt.Errorf("discobox %s is awaiting source%s; retry with %s: %w", sandbox.ID, local.RetainedSources(), d.app.sourceRetryCommand(projectID, sandbox.ID), err)
+		return made, fmt.Errorf("discobox %s is awaiting source%s; retry with %s: %w", sandbox.ID, local.RetainedSources(), d.app.sourceRetryCommand(projectID, sandbox.ID, err), err)
 	}
 	token, err := readBearerToken(d.app.token, d.app.tokenFile)
 	if err == nil {
@@ -1710,7 +1710,7 @@ func (d *apiDataSource) create(ctx context.Context, req tui.RunRequest, report, 
 	releaseGitServerURL()
 	local.Close()
 	if err != nil {
-		return made, fmt.Errorf("discobox %s is awaiting source%s; retry with %s: %w", sandbox.ID, local.RetainedSources(), d.app.sourceRetryCommand(projectID, sandbox.ID), err)
+		return made, fmt.Errorf("discobox %s is awaiting source%s; retry with %s: %w", sandbox.ID, local.RetainedSources(), d.app.sourceRetryCommand(projectID, sandbox.ID, err), err)
 	}
 	if report != nil {
 		report("syncing SSH config")

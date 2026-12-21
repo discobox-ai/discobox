@@ -27226,6 +27226,39 @@ func (s *OptSecretRouteBody) UnmarshalJSON(data []byte) error {
 	return s.Decode(d)
 }
 
+// Encode encodes SecretRouteGit as json.
+func (o OptSecretRouteGit) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	o.Value.Encode(e)
+}
+
+// Decode decodes SecretRouteGit from json.
+func (o *OptSecretRouteGit) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptSecretRouteGit to nil")
+	}
+	o.Set = true
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptSecretRouteGit) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptSecretRouteGit) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
 // Encode encodes SecretRouteGraphQL as json.
 func (o OptSecretRouteGraphQL) Encode(e *jx.Encoder) {
 	if !o.Set {
@@ -67978,6 +68011,12 @@ func (s *SecretRoute) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.Git.Set {
+			e.FieldStart("git")
+			s.Git.Encode(e)
+		}
+	}
+	{
 		if s.Websocket.Set {
 			e.FieldStart("websocket")
 			s.Websocket.Encode(e)
@@ -67985,7 +68024,7 @@ func (s *SecretRoute) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSecretRoute = [8]string{
+var jsonFieldsNameOfSecretRoute = [9]string{
 	0: "body",
 	1: "graphql",
 	2: "hosts",
@@ -67993,7 +68032,8 @@ var jsonFieldsNameOfSecretRoute = [8]string{
 	4: "methods",
 	5: "paths",
 	6: "ssh",
-	7: "websocket",
+	7: "git",
+	8: "websocket",
 }
 
 // Decode decodes SecretRoute from json.
@@ -68001,7 +68041,7 @@ func (s *SecretRoute) Decode(d *jx.Decoder) error {
 	if s == nil {
 		return errors.New("invalid: unable to decode SecretRoute to nil")
 	}
-	var requiredBitSet [1]uint8
+	var requiredBitSet [2]uint8
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
@@ -68103,6 +68143,16 @@ func (s *SecretRoute) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"ssh\"")
 			}
+		case "git":
+			if err := func() error {
+				s.Git.Reset()
+				if err := s.Git.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"git\"")
+			}
 		case "websocket":
 			if err := func() error {
 				s.Websocket.Reset()
@@ -68122,8 +68172,9 @@ func (s *SecretRoute) Decode(d *jx.Decoder) error {
 	}
 	// Validate required fields.
 	var failures []validate.FieldError
-	for i, mask := range [1]uint8{
+	for i, mask := range [2]uint8{
 		0b00000100,
+		0b00000000,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -68273,6 +68324,152 @@ func (s *SecretRouteBody) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *SecretRouteBody) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s *SecretRouteGit) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields encodes fields.
+func (s *SecretRouteGit) encodeFields(e *jx.Encoder) {
+	{
+		e.FieldStart("operations")
+		e.ArrStart()
+		for _, elem := range s.Operations {
+			elem.Encode(e)
+		}
+		e.ArrEnd()
+	}
+}
+
+var jsonFieldsNameOfSecretRouteGit = [1]string{
+	0: "operations",
+}
+
+// Decode decodes SecretRouteGit from json.
+func (s *SecretRouteGit) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode SecretRouteGit to nil")
+	}
+	var requiredBitSet [1]uint8
+
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		switch string(k) {
+		case "operations":
+			requiredBitSet[0] |= 1 << 0
+			if err := func() error {
+				s.Operations = make([]SecretRouteGitOperationsItem, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem SecretRouteGitOperationsItem
+					if err := elem.Decode(d); err != nil {
+						return err
+					}
+					s.Operations = append(s.Operations, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"operations\"")
+			}
+		default:
+			return errors.Errorf("unexpected field %q", k)
+		}
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode SecretRouteGit")
+	}
+	// Validate required fields.
+	var failures []validate.FieldError
+	for i, mask := range [1]uint8{
+		0b00000001,
+	} {
+		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
+			// Mask only required fields and check equality to mask using XOR.
+			//
+			// If XOR result is not zero, result is not equal to expected, so some fields are missed.
+			// Bits of fields which would be set are actually bits of missed fields.
+			missed := bits.OnesCount8(result)
+			for bitN := 0; bitN < missed; bitN++ {
+				bitIdx := bits.TrailingZeros8(result)
+				fieldIdx := i*8 + bitIdx
+				var name string
+				if fieldIdx < len(jsonFieldsNameOfSecretRouteGit) {
+					name = jsonFieldsNameOfSecretRouteGit[fieldIdx]
+				} else {
+					name = strconv.Itoa(fieldIdx)
+				}
+				failures = append(failures, validate.FieldError{
+					Name:  name,
+					Error: validate.ErrFieldRequired,
+				})
+				// Reset bit.
+				result &^= 1 << bitIdx
+			}
+		}
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *SecretRouteGit) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *SecretRouteGit) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes SecretRouteGitOperationsItem as json.
+func (s SecretRouteGitOperationsItem) Encode(e *jx.Encoder) {
+	e.Str(string(s))
+}
+
+// Decode decodes SecretRouteGitOperationsItem from json.
+func (s *SecretRouteGitOperationsItem) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode SecretRouteGitOperationsItem to nil")
+	}
+	v, err := d.StrBytes()
+	if err != nil {
+		return err
+	}
+	// Try to use constant string.
+	switch SecretRouteGitOperationsItem(v) {
+	case SecretRouteGitOperationsItemFetch:
+		*s = SecretRouteGitOperationsItemFetch
+	case SecretRouteGitOperationsItemPush:
+		*s = SecretRouteGitOperationsItemPush
+	default:
+		*s = SecretRouteGitOperationsItem(v)
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s SecretRouteGitOperationsItem) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *SecretRouteGitOperationsItem) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }
@@ -68485,6 +68682,12 @@ func (s *SecretRouteInput) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.Git.Set {
+			e.FieldStart("git")
+			s.Git.Encode(e)
+		}
+	}
+	{
 		if s.Websocket.Set {
 			e.FieldStart("websocket")
 			s.Websocket.Encode(e)
@@ -68492,7 +68695,7 @@ func (s *SecretRouteInput) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSecretRouteInput = [8]string{
+var jsonFieldsNameOfSecretRouteInput = [9]string{
 	0: "body",
 	1: "graphql",
 	2: "hosts",
@@ -68500,7 +68703,8 @@ var jsonFieldsNameOfSecretRouteInput = [8]string{
 	4: "methods",
 	5: "paths",
 	6: "ssh",
-	7: "websocket",
+	7: "git",
+	8: "websocket",
 }
 
 // Decode decodes SecretRouteInput from json.
@@ -68508,7 +68712,7 @@ func (s *SecretRouteInput) Decode(d *jx.Decoder) error {
 	if s == nil {
 		return errors.New("invalid: unable to decode SecretRouteInput to nil")
 	}
-	var requiredBitSet [1]uint8
+	var requiredBitSet [2]uint8
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
@@ -68610,6 +68814,16 @@ func (s *SecretRouteInput) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"ssh\"")
 			}
+		case "git":
+			if err := func() error {
+				s.Git.Reset()
+				if err := s.Git.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"git\"")
+			}
 		case "websocket":
 			if err := func() error {
 				s.Websocket.Reset()
@@ -68629,8 +68843,9 @@ func (s *SecretRouteInput) Decode(d *jx.Decoder) error {
 	}
 	// Validate required fields.
 	var failures []validate.FieldError
-	for i, mask := range [1]uint8{
+	for i, mask := range [2]uint8{
 		0b00000100,
+		0b00000000,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -69715,6 +69930,132 @@ func (s *SetProjectMemberBodyRole) UnmarshalJSON(data []byte) error {
 }
 
 // Encode implements json.Marshaler.
+func (s *SourceBinding) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields encodes fields.
+func (s *SourceBinding) encodeFields(e *jx.Encoder) {
+	{
+		e.FieldStart("id")
+		e.Str(s.ID)
+	}
+	{
+		if s.Env != nil {
+			e.FieldStart("env")
+			e.ArrStart()
+			for _, elem := range s.Env {
+				e.Str(elem)
+			}
+			e.ArrEnd()
+		}
+	}
+}
+
+var jsonFieldsNameOfSourceBinding = [2]string{
+	0: "id",
+	1: "env",
+}
+
+// Decode decodes SourceBinding from json.
+func (s *SourceBinding) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode SourceBinding to nil")
+	}
+	var requiredBitSet [1]uint8
+
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		switch string(k) {
+		case "id":
+			requiredBitSet[0] |= 1 << 0
+			if err := func() error {
+				v, err := d.Str()
+				s.ID = string(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"id\"")
+			}
+		case "env":
+			if err := func() error {
+				s.Env = make([]string, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem string
+					v, err := d.Str()
+					elem = string(v)
+					if err != nil {
+						return err
+					}
+					s.Env = append(s.Env, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"env\"")
+			}
+		default:
+			return errors.Errorf("unexpected field %q", k)
+		}
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode SourceBinding")
+	}
+	// Validate required fields.
+	var failures []validate.FieldError
+	for i, mask := range [1]uint8{
+		0b00000001,
+	} {
+		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
+			// Mask only required fields and check equality to mask using XOR.
+			//
+			// If XOR result is not zero, result is not equal to expected, so some fields are missed.
+			// Bits of fields which would be set are actually bits of missed fields.
+			missed := bits.OnesCount8(result)
+			for bitN := 0; bitN < missed; bitN++ {
+				bitIdx := bits.TrailingZeros8(result)
+				fieldIdx := i*8 + bitIdx
+				var name string
+				if fieldIdx < len(jsonFieldsNameOfSourceBinding) {
+					name = jsonFieldsNameOfSourceBinding[fieldIdx]
+				} else {
+					name = strconv.Itoa(fieldIdx)
+				}
+				failures = append(failures, validate.FieldError{
+					Name:  name,
+					Error: validate.ErrFieldRequired,
+				})
+				// Reset bit.
+				result &^= 1 << bitIdx
+			}
+		}
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *SourceBinding) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *SourceBinding) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
 func (s *SourceDelivery) Encode(e *jx.Encoder) {
 	e.ObjStart()
 	s.encodeFields(e)
@@ -69745,13 +70086,24 @@ func (s *SourceDelivery) encodeFields(e *jx.Encoder) {
 			s.Path.Encode(e)
 		}
 	}
+	{
+		if s.Bindings != nil {
+			e.FieldStart("bindings")
+			e.ArrStart()
+			for _, elem := range s.Bindings {
+				elem.Encode(e)
+			}
+			e.ArrEnd()
+		}
+	}
 }
 
-var jsonFieldsNameOfSourceDelivery = [4]string{
+var jsonFieldsNameOfSourceDelivery = [5]string{
 	0: "status",
 	1: "protocol",
 	2: "host",
 	3: "path",
+	4: "bindings",
 }
 
 // Decode decodes SourceDelivery from json.
@@ -69804,6 +70156,23 @@ func (s *SourceDelivery) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"path\"")
+			}
+		case "bindings":
+			if err := func() error {
+				s.Bindings = make([]SourceBinding, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem SourceBinding
+					if err := elem.Decode(d); err != nil {
+						return err
+					}
+					s.Bindings = append(s.Bindings, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"bindings\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)
@@ -70023,6 +70392,16 @@ func (s *SourceRefresh) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.Bindings != nil {
+			e.FieldStart("bindings")
+			e.ArrStart()
+			for _, elem := range s.Bindings {
+				elem.Encode(e)
+			}
+			e.ArrEnd()
+		}
+	}
+	{
 		if s.Updates != nil {
 			e.FieldStart("updates")
 			e.ArrStart()
@@ -70034,12 +70413,13 @@ func (s *SourceRefresh) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSourceRefresh = [5]string{
+var jsonFieldsNameOfSourceRefresh = [6]string{
 	0: "status",
 	1: "protocol",
 	2: "host",
 	3: "path",
-	4: "updates",
+	4: "bindings",
+	5: "updates",
 }
 
 // Decode decodes SourceRefresh from json.
@@ -70090,6 +70470,23 @@ func (s *SourceRefresh) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"path\"")
+			}
+		case "bindings":
+			if err := func() error {
+				s.Bindings = make([]SourceBinding, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem SourceBinding
+					if err := elem.Decode(d); err != nil {
+						return err
+					}
+					s.Bindings = append(s.Bindings, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"bindings\"")
 			}
 		case "updates":
 			if err := func() error {
@@ -70188,6 +70585,8 @@ func (s *SourceRefreshStatus) Decode(d *jx.Decoder) error {
 		*s = SourceRefreshStatusUnreachable
 	case SourceRefreshStatusMissingBranch:
 		*s = SourceRefreshStatusMissingBranch
+	case SourceRefreshStatusBindingConflict:
+		*s = SourceRefreshStatusBindingConflict
 	default:
 		*s = SourceRefreshStatus(v)
 	}
@@ -71743,6 +72142,12 @@ func (s *UpdatePoolStatusBody) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.SentinelGit.Set {
+			e.FieldStart("sentinelGit")
+			s.SentinelGit.Encode(e)
+		}
+	}
+	{
 		if s.SentinelFormPlaces.Set {
 			e.FieldStart("sentinelFormPlaces")
 			s.SentinelFormPlaces.Encode(e)
@@ -71822,7 +72227,7 @@ func (s *UpdatePoolStatusBody) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfUpdatePoolStatusBody = [28]string{
+var jsonFieldsNameOfUpdatePoolStatusBody = [29]string{
 	0:  "$schema",
 	1:  "availableCpuVcpus",
 	2:  "availableMemoryBytes",
@@ -71838,19 +72243,20 @@ var jsonFieldsNameOfUpdatePoolStatusBody = [28]string{
 	12: "sentinelBodyPlaces",
 	13: "sentinelWebSocket",
 	14: "sentinelStrictMethods",
-	15: "sentinelFormPlaces",
-	16: "secretMetadata",
-	17: "signIns",
-	18: "wakeStarts",
-	19: "sentinelGenerations",
-	20: "sentinelGrantMarks",
-	21: "sentinelGrants",
-	22: "sourceSSH",
-	23: "sentinelSSH",
-	24: "sourceDefaultBranch",
-	25: "poolSyncListAge",
-	26: "usageRoutes",
-	27: "destinationRules",
+	15: "sentinelGit",
+	16: "sentinelFormPlaces",
+	17: "secretMetadata",
+	18: "signIns",
+	19: "wakeStarts",
+	20: "sentinelGenerations",
+	21: "sentinelGrantMarks",
+	22: "sentinelGrants",
+	23: "sourceSSH",
+	24: "sentinelSSH",
+	25: "sourceDefaultBranch",
+	26: "poolSyncListAge",
+	27: "usageRoutes",
+	28: "destinationRules",
 }
 
 // Decode decodes UpdatePoolStatusBody from json.
@@ -72031,6 +72437,16 @@ func (s *UpdatePoolStatusBody) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"sentinelStrictMethods\"")
+			}
+		case "sentinelGit":
+			if err := func() error {
+				s.SentinelGit.Reset()
+				if err := s.SentinelGit.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"sentinelGit\"")
 			}
 		case "sentinelFormPlaces":
 			if err := func() error {

@@ -30,7 +30,26 @@
   reads (`bodyRoutes`), so it holds the lists without them, never wider.
   Each new kind of such route gets a key of its own (`websocketRoutes`): one
   moved into a key an older agent already reads is read there without the
-  field, as wide as if it had stayed in the lists.
+  field, as wide as if it had stayed in the lists. A route with a Git block
+  has its own key too (`gitRoutes`).
+- A bound source pull's loopback proxy (`GitProxy`) carries a CONNECT to the
+  remote's host and port only, and only from a caller holding its token. Any
+  wider forward would let anything on the pool host reach any host as the
+  box. Keep its token out of process arguments.
+- A bound pull waits for the proxy unit to take up the box's policy
+  (`AwaitSecretsApplied`), or the pull fails for a reason the binding does
+  not have. Every write of `SecretsFile` goes through `updateSecretsDoc`,
+  which advances `serial`, and every policy the proxy takes up goes through
+  `markSecretsApplied`, which marks every document from the proxy's first
+  load, serial 0 and a missing file included. A mark written only for a
+  document with a serial left a new or just-upgraded pool with none, so its
+  first bound pull went out unwaited. The wait gives up after 30 seconds,
+  and skips a proxy that never wrote a mark, because an older proxy unit
+  runs beside a newer agent until the unit restarts. Going ahead without the
+  mark is safe only while two things hold: the proxy refuses a request
+  carrying a sentinel it knows that no grant allows, and a sentinel it does
+  not know is worth nothing without the box's client certificate. Keep both
+  so.
 - Keep `pkg/requestprogress`'s heartbeat well inside `gateHTTPTimeout`. A
   call the control plane answers only once its work lands (repair, purge, a
   start's wait) is kept open through the gate by nothing but those repeated

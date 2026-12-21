@@ -208,3 +208,24 @@ func TestADiscoboxRefreshesAPrivateRemoteItself(t *testing.T) {
 		t.Fatalf("refresh in a discobox = %+v, %v", result, err)
 	}
 }
+
+// A refresh the pool made with a git route binding that failed is reported
+// as failed, naming the binding: no credential is lent, and nothing is
+// fetched here, whatever the policy says (ADR 26-12-21-520 §5).
+func TestABoundRefreshThatFailsIsNotRetriedHere(t *testing.T) {
+	pool, _, source := refreshFixture(t)
+	for _, status := range []apiclientgen.SourceRefreshStatus{apiclientgen.SourceRefreshStatusNeedsCredential, apiclientgen.SourceRefreshStatusUnreachable, apiclientgen.SourceRefreshStatusBindingConflict} {
+		answer := refreshAnswer(status)
+		answer.Host, answer.Path = apiclientgen.NewOptString("example.com"), apiclientgen.NewOptString("acme/widget.git")
+		answer.Bindings = []apiclientgen.SourceBinding{{ID: "sbd_1", Env: []string{"GH_TOKEN"}}}
+		pool.answers = append(pool.answers, answer)
+		pushes := pool.pushes.Load()
+		_, err := RefreshSource(t.Context(), pool, pool.server.URL, "token", "p", "sbx-one", source, RefreshOptions{Delivery: DeliveryOptions{Credentials: GitCredentialsLend}})
+		if err == nil || !strings.Contains(err.Error(), "sbd_1 (GH_TOKEN)") {
+			t.Fatalf("%s: refresh = %v, want an error naming the binding", status, err)
+		}
+		if len(pool.answers) != 0 || pool.pushes.Load() != pushes {
+			t.Fatalf("%s: a failed bound refresh was retried with a credential or made here", status)
+		}
+	}
+}

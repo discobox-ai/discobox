@@ -1157,6 +1157,13 @@ type Pool struct {
 	// has not declared it is sent grants without them: its decoder refuses a
 	// field it does not know.
 	SentinelGrantMarks bool `gorm:"column:sentinel_grant_marks;not null;default:false" json:"-"`
+	// SentinelGit is whether the pool's agent takes a sentinel route's Git
+	// block and its proxy matches it against Git's smart-HTTP requests (ADR
+	// 26-12-21-520 §1), declared on every status report. A pool whose agent
+	// has not declared it is sent no route with one: its decoder refuses a
+	// field it does not know, and leaving such a route out only narrows what
+	// its lists allow.
+	SentinelGit bool `gorm:"column:sentinel_git;not null;default:false" json:"-"`
 	// SentinelStrictMethods reports support for readable POST overrides.
 	SentinelStrictMethods bool `gorm:"column:sentinel_strict_methods;not null;default:false" json:"-"`
 	// WakeStarts is whether the pool's agent takes a scheduled wake's start

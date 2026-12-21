@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +31,10 @@ func (s *sandboxService) pullSources(ctx context.Context, req *workerapimodel.Po
 			sources = append(sources, source)
 		}
 	}
+	// Only a create whose bindings carry a Git route can have a bound pull,
+	// and only its pulls wait for the create to stage the box's policy: the
+	// rest run beside the image pull, as they did before.
+	bind := createHasGitRoute(req)
 	results := map[string]sourcecache.Delivery{}
 	var firstErr error
 	var mu sync.Mutex
@@ -57,7 +62,7 @@ func (s *sandboxService) pullSources(ctx context.Context, req *workerapimodel.Po
 				branch = "main"
 			}
 			workspace, _ := source.Workspace.Get()
-			result, err := s.runtime.GitCache().Pull(ctx, sourcecache.PullRequest{Key: key, Remote: remote, SandboxID: req.SandboxId, Slug: source.Slug.Or(""), Commit: checkout.Commit.Or(""), Branch: branch, Snapshot: workspace.SnapshotRef.Or("") != "", WorkingPath: pullWorkingPath(source)}, s.pullProgress(ctx, req.SandboxId, remote))
+			result, err := s.pull(ctx, sourcecache.PullRequest{Key: key, Remote: remote, SandboxID: req.SandboxId, Slug: source.Slug.Or(""), Commit: checkout.Commit.Or(""), Branch: branch, Snapshot: workspace.SnapshotRef.Or("") != "", WorkingPath: pullWorkingPath(source)}, bind)
 			mu.Lock()
 			if err != nil && firstErr == nil {
 				firstErr = err
@@ -78,11 +83,89 @@ func (s *sandboxService) PoolPullSandboxSource(ctx context.Context, body *worker
 	if c, ok := body.Credential.Get(); ok {
 		request.Credential = &sourcecache.Credential{Username: c.Username, Password: c.Password}
 	}
-	result, err := s.runtime.GitCache().Pull(ctx, request, s.pullProgress(ctx, params.SandboxId, request.Remote))
+	result, err := s.pull(ctx, request, true)
 	if err != nil {
 		return nil, mapRuntimeError(err)
 	}
-	return &workerapimodel.SourceDelivery{Status: result.Status, Protocol: workerapi.NewOptString(result.Protocol), Host: workerapi.NewOptString(result.Host), Path: workerapi.NewOptString(result.Path)}, nil
+	out := sourceDeliveryOutput(result)
+	return &out, nil
+}
+
+// pull runs one pull of a source the way the sandbox's bindings decide
+// (Runtime.BindSourcePull, ADR 26-12-21-520 §§2–4): through the pool's proxy
+// with its one git route binding, or not at all when it has more than one,
+// and otherwise anonymously or with the credential a client lent. A bound
+// pull never uses a lent credential: the identity that reads the source is
+// the one a person bound to the box. bind false is a create's pull whose
+// bindings carry no Git route, which no binding can cover.
+func (s *sandboxService) pull(ctx context.Context, request sourcecache.PullRequest, bind bool) (sourcecache.Delivery, error) {
+	progress := s.pullProgress(ctx, request.SandboxID, request.Remote)
+	u, ok := gitcache.PullURL(request.Key, request.Remote)
+	if !ok || !bind {
+		return s.runtime.GitCache().Pull(ctx, request, nil, progress)
+	}
+	binding, err := s.runtime.BindSourcePull(ctx, request.SandboxID, u)
+	if err != nil {
+		return sourcecache.Delivery{}, err
+	}
+	defer binding.Close()
+	if binding.Conflict() {
+		return boundConflict(u, binding.Bindings), nil
+	}
+	if len(binding.Bindings) > 0 {
+		request.Credential = binding.Credential
+	}
+	result, err := s.runtime.GitCache().Pull(ctx, request, binding.Via, progress)
+	result.Bindings = binding.Bindings
+	return result, err
+}
+
+// createHasGitRoute reports whether any route a create's sentinels are held
+// to has a Git block.
+func createHasGitRoute(req *workerapimodel.PoolSandboxCreateRequest) bool {
+	hasGit := func(lists [][]workerapimodel.SentinelRoute) bool {
+		for _, list := range lists {
+			for _, route := range list {
+				if route.Git.IsSet() {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, grants := range req.SentinelGrants.Or(nil) {
+		for _, grant := range grants {
+			if hasGit(grant.Lists) {
+				return true
+			}
+		}
+	}
+	for _, lists := range req.SentinelRoutes.Or(nil) {
+		if hasGit(lists) {
+			return true
+		}
+	}
+	return false
+}
+
+// boundConflict is the outcome of a pull or refresh not run because more than
+// one git route binding covers the remote (ADR 26-12-21-520 §3).
+func boundConflict(u *url.URL, bindings []sourcecache.Binding) sourcecache.Delivery {
+	return sourcecache.Delivery{Status: sourcecache.BindingConflict, Protocol: "https", Host: u.Host, Path: strings.TrimPrefix(u.Path, "/"), Bindings: bindings}
+}
+
+// sourceDeliveryOutput is a pull's outcome as the pool's API answers it.
+func sourceDeliveryOutput(d sourcecache.Delivery) workerapimodel.SourceDelivery {
+	return workerapimodel.SourceDelivery{Status: d.Status, Protocol: workerapi.NewOptString(d.Protocol), Host: workerapi.NewOptString(d.Host), Path: workerapi.NewOptString(d.Path), Bindings: sourceBindingsOutput(d.Bindings)}
+}
+
+// sourceBindingsOutput is a source's bindings as the pool's API names them.
+func sourceBindingsOutput(bindings []sourcecache.Binding) []workerapimodel.SourceBinding {
+	var out []workerapimodel.SourceBinding
+	for _, binding := range bindings {
+		out = append(out, workerapimodel.SourceBinding{ID: binding.ID, Env: binding.Env})
+	}
+	return out
 }
 
 // PoolRefreshSandboxSource refreshes a delivered source's namespace from its
@@ -96,7 +179,7 @@ func (s *sandboxService) PoolRefreshSandboxSource(ctx context.Context, body *wor
 	if c, ok := body.Credential.Get(); ok {
 		request.Credential = &sourcecache.Credential{Username: c.Username, Password: c.Password}
 	}
-	result, err := s.runtime.GitCache().Refresh(ctx, request, nil)
+	result, err := s.refresh(ctx, request)
 	switch {
 	case errors.Is(err, gitcache.ErrInvalid):
 		return nil, newStatusError(http.StatusBadRequest, err.Error())
@@ -105,11 +188,34 @@ func (s *sandboxService) PoolRefreshSandboxSource(ctx context.Context, body *wor
 	case err != nil:
 		return nil, mapRuntimeError(err)
 	}
-	out := &workerapimodel.SourceRefresh{Status: result.Status, Protocol: workerapi.NewOptString(result.Protocol), Host: workerapi.NewOptString(result.Host), Path: workerapi.NewOptString(result.Path)}
+	out := &workerapimodel.SourceRefresh{Status: result.Status, Protocol: workerapi.NewOptString(result.Protocol), Host: workerapi.NewOptString(result.Host), Path: workerapi.NewOptString(result.Path), Bindings: sourceBindingsOutput(result.Bindings)}
 	for _, update := range result.Updates {
 		out.Updates = append(out.Updates, workerapimodel.SourceRefUpdate{Ref: update.Ref, Old: optString(update.Old), New: optString(update.New)})
 	}
 	return out, nil
+}
+
+// refresh runs one refresh of a delivered source, decided as a pull is
+// (ADR 26-12-21-520 §5).
+func (s *sandboxService) refresh(ctx context.Context, request sourcecache.RefreshRequest) (sourcecache.Refresh, error) {
+	u, ok := gitcache.PullURL(request.Key, request.Remote)
+	if !ok {
+		return s.runtime.GitCache().Refresh(ctx, request, nil, nil)
+	}
+	binding, err := s.runtime.BindSourcePull(ctx, request.SandboxID, u)
+	if err != nil {
+		return sourcecache.Refresh{}, err
+	}
+	defer binding.Close()
+	if binding.Conflict() {
+		return sourcecache.Refresh{Delivery: boundConflict(u, binding.Bindings)}, nil
+	}
+	if len(binding.Bindings) > 0 {
+		request.Credential = binding.Credential
+	}
+	result, err := s.runtime.GitCache().Refresh(ctx, request, binding.Via, nil)
+	result.Bindings = binding.Bindings
+	return result, err
 }
 
 // optString is s, or nothing when it is empty.

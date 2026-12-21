@@ -11998,6 +11998,24 @@ func (s *SecretRoute) Validate() error {
 		})
 	}
 	if err := func() error {
+		if value, ok := s.Git.Get(); ok {
+			if err := func() error {
+				if err := value.Validate(); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		failures = append(failures, validate.FieldError{
+			Name:  "git",
+			Error: err,
+		})
+	}
+	if err := func() error {
 		if value, ok := s.Websocket.Get(); ok {
 			if err := func() error {
 				if err := value.Validate(); err != nil {
@@ -12050,6 +12068,65 @@ func (s *SecretRouteBody) Validate() error {
 		return &validate.Error{Fields: failures}
 	}
 	return nil
+}
+
+func (s *SecretRouteGit) Validate() error {
+	if s == nil {
+		return validate.ErrNilPointer
+	}
+
+	var failures []validate.FieldError
+	if err := func() error {
+		if s.Operations == nil {
+			return errors.New("nil is invalid value")
+		}
+		if err := (validate.Array{
+			MinLength:    1,
+			MinLengthSet: true,
+			MaxLength:    0,
+			MaxLengthSet: false,
+		}).ValidateLength(len(s.Operations)); err != nil {
+			return errors.Wrap(err, "array")
+		}
+		var failures []validate.FieldError
+		for i, elem := range s.Operations {
+			if err := func() error {
+				if err := elem.Validate(); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				failures = append(failures, validate.FieldError{
+					Name:  fmt.Sprintf("[%d]", i),
+					Error: err,
+				})
+			}
+		}
+		if len(failures) > 0 {
+			return &validate.Error{Fields: failures}
+		}
+		return nil
+	}(); err != nil {
+		failures = append(failures, validate.FieldError{
+			Name:  "operations",
+			Error: err,
+		})
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+	return nil
+}
+
+func (s SecretRouteGitOperationsItem) Validate() error {
+	switch s {
+	case "fetch":
+		return nil
+	case "push":
+		return nil
+	default:
+		return errors.Errorf("invalid value: %v", s)
+	}
 }
 
 func (s *SecretRouteGraphQL) Validate() error {
@@ -12170,6 +12247,24 @@ func (s *SecretRouteInput) Validate() error {
 	}(); err != nil {
 		failures = append(failures, validate.FieldError{
 			Name:  "ssh",
+			Error: err,
+		})
+	}
+	if err := func() error {
+		if value, ok := s.Git.Get(); ok {
+			if err := func() error {
+				if err := value.Validate(); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		failures = append(failures, validate.FieldError{
+			Name:  "git",
 			Error: err,
 		})
 	}
@@ -12436,6 +12531,8 @@ func (s SourceRefreshStatus) Validate() error {
 	case "unreachable":
 		return nil
 	case "missing_branch":
+		return nil
+	case "binding_conflict":
 		return nil
 	default:
 		return errors.Errorf("invalid value: %v", s)

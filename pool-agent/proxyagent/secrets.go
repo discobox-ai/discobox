@@ -45,7 +45,12 @@ const (
 // unrestricted; one present reaches only its entries.
 type secretsDoc struct {
 	// Version is the document's shape; see secretsDocVersion.
-	Version int                 `json:"version,omitempty"`
+	Version int `json:"version,omitempty"`
+	// Serial counts the writes of the document: each one advances it. The
+	// proxy unit records the serial it last took up (markSecretsApplied), so
+	// the pool agent can wait for a write to reach it (AwaitSecretsApplied).
+	// None from a pool agent that predates it.
+	Serial  uint64              `json:"serial,omitempty"`
 	Clients map[string][]string `json:"clients"`
 	// Routes are, per sandbox, the grants each injected sentinel is held to
 	// (ADR 26-11-03-329 §3): one for the binding its row was made for, then
@@ -457,6 +462,7 @@ func updateSecretsDoc(root layout.Root, projectID, poolID string, update func(*s
 		return nil
 	}
 	doc.Version = secretsDocVersion
+	doc.Serial++
 	return writeJSONAtomic(path, secretsFileOf(doc))
 }
 
@@ -474,6 +480,12 @@ func updateSecretsDoc(root layout.Root, projectID, poolID string, update func(*s
 // same way, into a key of its own, WebSocketRoutes: an agent from after body
 // places but before message places reads BodyRoutes, and would read a
 // WebSocket route there as an open route for the headers.
+//
+// Every route with a Git block (ADR 26-12-21-520 §1) goes into GitRoutes for
+// the same reason. An agent from before Git blocks never reads that key, so
+// it holds the list without the route, which only narrows it. Left in
+// Routes, the route would fail that agent's read of the whole file, since it
+// refuses a route field it does not know.
 type secretsFile struct {
 	secretsDoc
 	// BodyRoutes are, per sandbox and sentinel, the body routes of Routes,
@@ -481,6 +493,8 @@ type secretsFile struct {
 	BodyRoutes map[string]map[string][]placedRoute `json:"bodyRoutes,omitempty"`
 	// WebSocketRoutes are the WebSocket routes of Routes, the same way.
 	WebSocketRoutes map[string]map[string][]placedRoute `json:"websocketRoutes,omitempty"`
+	// GitRoutes are the Git routes of Routes, the same way.
+	GitRoutes map[string]map[string][]placedRoute `json:"gitRoutes,omitempty"`
 	// StrictMethodRoutes are kept away from older readers, which accept
 	// unreadable or multipart POST bodies on method-scoped routes.
 	StrictMethodRoutes map[string]map[string][]placedRoute `json:"strictMethodRoutes,omitempty"`
@@ -523,6 +537,8 @@ func secretsFileOf(doc secretsDoc) secretsFile {
 							aside = &file.StrictMethodRoutes
 						case route.WebSocket != nil:
 							aside = &file.WebSocketRoutes
+						case route.Git != nil:
+							aside = &file.GitRoutes
 						case route.Body == nil:
 							routes = append(routes, route)
 							continue
@@ -564,6 +580,7 @@ type secretsDocOnDisk struct {
 	Routes             map[string]map[string]json.RawMessage        `json:"routes,omitempty"`
 	BodyRoutes         map[string]map[string][]persistedPlacedRoute `json:"bodyRoutes,omitempty"`
 	WebSocketRoutes    map[string]map[string][]persistedPlacedRoute `json:"websocketRoutes,omitempty"`
+	GitRoutes          map[string]map[string][]persistedPlacedRoute `json:"gitRoutes,omitempty"`
 	StrictMethodRoutes map[string]map[string][]persistedPlacedRoute `json:"strictMethodRoutes,omitempty"`
 	SSHRoutes          map[string]map[string][]persistedPlacedRoute `json:"sshRoutes,omitempty"`
 }
@@ -804,10 +821,10 @@ func readSecretsDoc(path string) (secretsDoc, []secretsDocNote, error) {
 			set(sandboxID, sentinel, grants)
 		}
 	}
-	// Body and WebSocket routes go back where secretsFileOf took them from.
+	// Body, WebSocket and Git routes go back where secretsFileOf took them from.
 	// One that names a grant or list its sentinel no longer has belongs to
 	// nothing it can widen, and is left out.
-	for _, aside := range []map[string]map[string][]persistedPlacedRoute{onDisk.BodyRoutes, onDisk.WebSocketRoutes, onDisk.StrictMethodRoutes, onDisk.SSHRoutes} {
+	for _, aside := range []map[string]map[string][]persistedPlacedRoute{onDisk.BodyRoutes, onDisk.WebSocketRoutes, onDisk.GitRoutes, onDisk.StrictMethodRoutes, onDisk.SSHRoutes} {
 		for sandboxID, sentinels := range aside {
 			for sentinel, placed := range sentinels {
 				grants := doc.Routes[sandboxID][sentinel]
@@ -1409,6 +1426,7 @@ func (p *policyPublisher) loadFile(path string, resolver *secretResolver) error 
 	if resolver != nil {
 		resolver.setSentinelRoutes(doc.Routes)
 	}
+	markSecretsApplied(path, doc)
 	return nil
 }
 
@@ -1545,6 +1563,9 @@ func watchSecretsFile(ctx context.Context, publisher *policyPublisher, resolver 
 		publisher.setFile(doc)
 		resolver.setSentinelRoutes(doc.Routes)
 		lastMod = info.ModTime()
+		if publisher.appliedDoc().Serial == doc.Serial {
+			markSecretsApplied(path, doc)
+		}
 	}
 	apply()
 

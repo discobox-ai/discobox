@@ -1462,8 +1462,9 @@ Git, and nothing chooses between deliveries
 primary `Source` and every `SourceCodeReferences` entry alike — as
 `GitSource.Delivery = cache` and a `GitSource.CacheKey`. Both are the server's
 record: a create that names a delivery is refused, and a cache key a client
-sent is replaced. The server never runs Git. The pool pulls remote sources anonymously over
-HTTPS alongside create (ADR 26-10-23-948); `SourceDeliveries`, outside the manifest,
+sent is replaced. The server never runs Git. The pool pulls remote sources over HTTPS
+alongside create (ADR 26-10-23-948): anonymously, or through its proxy with
+the box's one git route binding for the remote (ADR 26-12-21-520 §2); `SourceDeliveries`, outside the manifest,
 records pending pulls and their results by source slug. Only new creates opt
 into these pulls; older rows keep their previous client delivery behavior.
 
@@ -1553,7 +1554,9 @@ parked. The additive nullable JSON column needs no backfill: old sandboxes
 continue to use their existing `SourceDeliveredAt`.
 
 `POST …/sources/{slug}/pull` has the pool pull a remote source, anonymously
-or with a user's credential lent for that one request. The service reads the
+or with a user's credential lent for that one request. When one of the box's
+git route bindings covers the remote, the pool pulls with that binding
+instead, and drops a lent credential. The service reads the
 source from the sandbox and forwards it with the credential in memory; neither
 is accepted as source metadata from the caller. Sandbox callers may push and
 may pull anonymously, but cannot lend credentials. What the pull is depends on
@@ -1563,10 +1566,23 @@ the source
 
 - **Owed** (after an anonymous pull reported `needs_credential`): the
   delivery, answered `202` with the sandbox; a refused credential is `401`.
+- **Owed and bound**: a source the pool pulled with one of the box's git
+  route bindings, or did not pull because two qualified, has `bindings` in
+  its delivery record
+  ([ADR 26-12-21-520](../../../../docs/adr/26-12-21-520-a-boxs-first-source-pull-is-authenticated-by-a-git-route-binding-through-the-pool-proxy.md)
+  §4). It may be asked for again whatever its status, and the pool decides
+  again from the bindings it holds now. A pull that is bound again and fails
+  is `424`, with a message naming the binding and the remote's answer
+  (`sourcecache.Delivery.BoundFailure`). The status is its own so a client
+  can tell it from a `409`, which sends a client to fetch on its machine. The server does not refuse a lent
+  credential here: the pool drops it while a binding covers the remote, and
+  uses it once none does.
 - **Delivered**: a **refresh** (`Provider.RefreshSource`), answered `200`
   with the pool's result — `refreshed` and the refs it moved,
-  `needs_credential`, `unreachable` or `missing_branch` — every one an
-  answer, not an error. `branch` narrows it to one of the remote's branches.
+  `needs_credential`, `unreachable`, `missing_branch` or `binding_conflict` —
+  every one an answer, not an error. A refresh the pool made with a git
+  route binding names it in `bindings`, and a client neither lends for nor
+  fetches a bound refresh that failed (ADR 26-12-21-520 §5). `branch` narrows it to one of the remote's branches.
   It writes only the namespace's `refs/remotes/origin/*` and tags, never its
   branches or the delivery state. A source from a client's directory, one
   delivered before pools cached Git, and an archived box are refused.

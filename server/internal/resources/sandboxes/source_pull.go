@@ -17,7 +17,10 @@ import (
 
 // PullSandboxSource has the pool pull a remote source over HTTPS: anonymously,
 // or with a credential lent only for this synchronous request, which never
-// passes through intent or a resource that might persist it.
+// passes through intent or a resource that might persist it. The pool pulls a
+// source that one of the box's git route bindings covers through its proxy
+// with that binding instead, and never with a lent credential (ADR
+// 26-12-21-520 §2).
 //
 // For a source still owed its delivery the pull is that delivery (ADR
 // 26-10-23-948), and the answer is the sandbox. For a delivered source it is
@@ -70,7 +73,12 @@ func (s *Service) pullOwedSource(ctx context.Context, sb *model.Sandbox, source 
 	if source.Checkout == nil || source.Checkout.Commit == nil {
 		return nil, apperrors.NewStatusError(http.StatusNotFound, "source has no remote to pull")
 	}
-	if sb.SourceDeliveries[slug].Status != sourcecache.NeedsCredential {
+	// A bound source (ADR 26-12-21-520 §4) that did not deliver is asked for
+	// again, whatever its status: the pool decides again from the box's
+	// bindings as they are now. A credential sent with it is the pool's to
+	// ignore while a binding still covers the remote; one that no longer
+	// does leaves the source an unbound one, which a client may lend for.
+	if recorded := sb.SourceDeliveries[slug]; recorded.Status != sourcecache.NeedsCredential && !recorded.Bound() {
 		return nil, apperrors.NewStatusError(http.StatusConflict, "source is not awaiting a Git credential")
 	}
 	branch := "main"
@@ -93,6 +101,12 @@ func (s *Service) pullOwedSource(ctx context.Context, sb *model.Sandbox, source 
 	result, err := provider.PullSource(ctx, sandboxRefFromSandbox(sb), request)
 	if err != nil {
 		return nil, err
+	}
+	// A bound pull that failed is its own answer, 424, so a client tells it
+	// from a refusal that sends it to fetch on its own machine (409) and
+	// reports it instead.
+	if result.Status != sourcecache.Delivered && result.Bound() {
+		return nil, apperrors.NewStatusError(http.StatusFailedDependency, result.BoundFailure())
 	}
 	if result.Status == sourcecache.NeedsCredential {
 		return nil, apperrors.NewStatusError(http.StatusUnauthorized, "Git credential refused")

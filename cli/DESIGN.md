@@ -3167,6 +3167,23 @@ cancel aborts, and console hover previews without confirming. Sandbox clients
 fetch and push for ask/local and reject lend. The server still refuses lending
 from a sandbox principal.
 
+A source with `bindings` in its delivery record is bound: the pool pulled
+it with one of the box's git route bindings, or did not because two
+qualified (ADR 26-12-21-520 §4). A bound source that did not deliver gets no
+lend and no local fetch, whatever the policy. The client reports it with the
+binding and the remote's answer (`sourcecache.Delivery.BoundFailure`), as a
+`sandboxcreate.BoundSourceError`. The retry command the client prints after
+that error is a plain `attach`, with no `--git-credentials`, since this
+machine's credential is never used for the source. A
+client already holding the commit still pushes it. A delivery after the
+create (attach, start, push) sets `DeliveryOptions.AskAgain`. For a bound
+source, and for one that needed a credential, it asks the `pull` route once
+more with no credential before it lends or fetches, since a person may have
+fixed or given a binding. The server answers a bound pull that failed with
+`424`, which the client reports. It never falls back to a local fetch for
+that answer, including when it answers a lend. A `401` sends the source to
+the policy, and a `409` to a fetch here, as for any unbound source.
+
 Noninteractive invocations carry a shared execution policy through ref resolution,
 credential fill and local transfers. `sandboxgit.Command` suppresses terminal,
 askpass and GCM questions and runs SSH in batch mode with strict host-key checking;
@@ -3287,7 +3304,9 @@ and calls the route again with it, `local` fetches into this client's cache of
 the remote (negotiating against the pool's copy first) and pushes what was
 added or moved, `ask` asks, or with nobody to ask
 reports the source skipped (failed when `--source` names it); `unreachable`
-falls back to `local`. Inside a discobox it is always `local`. `--branch B`
+falls back to `local`. A refresh the pool made with a git route binding that
+failed is an error naming the binding, with no lend and no local fetch (ADR
+26-12-21-520 §5). Inside a discobox it is always `local`. `--branch B`
 refreshes the remote's `B` and the tags; without it every branch is. Only the
 pool's own refresh drops the branches the remote dropped: a refresh made here
 is a push, and a pool takes no delete in a push (`receive.denyDeletes`), so it

@@ -4528,6 +4528,52 @@ func (o OptSentinelRouteBody) Or(d SentinelRouteBody) SentinelRouteBody {
 	return d
 }
 
+// NewOptSentinelRouteGit returns new OptSentinelRouteGit with value set to v.
+func NewOptSentinelRouteGit(v SentinelRouteGit) OptSentinelRouteGit {
+	return OptSentinelRouteGit{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSentinelRouteGit is optional SentinelRouteGit.
+type OptSentinelRouteGit struct {
+	Value SentinelRouteGit
+	Set   bool
+}
+
+// IsSet returns true if OptSentinelRouteGit was set.
+func (o OptSentinelRouteGit) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSentinelRouteGit) Reset() {
+	var v SentinelRouteGit
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSentinelRouteGit) SetTo(v SentinelRouteGit) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSentinelRouteGit) Get() (v SentinelRouteGit, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSentinelRouteGit) Or(d SentinelRouteGit) SentinelRouteGit {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptSentinelRouteGraphQL returns new OptSentinelRouteGraphQL with value set to v.
 func NewOptSentinelRouteGraphQL(v SentinelRouteGraphQL) OptSentinelRouteGraphQL {
 	return OptSentinelRouteGraphQL{
@@ -8875,6 +8921,7 @@ type SentinelRoute struct {
 	// refused. Empty is any path.
 	Paths     []string                  `json:"paths"`
 	SSH       OptSentinelRouteSSH       `json:"ssh"`
+	Git       OptSentinelRouteGit       `json:"git"`
 	Websocket OptSentinelRouteWebSocket `json:"websocket"`
 }
 
@@ -8911,6 +8958,11 @@ func (s *SentinelRoute) GetPaths() []string {
 // GetSSH returns the value of SSH.
 func (s *SentinelRoute) GetSSH() OptSentinelRouteSSH {
 	return s.SSH
+}
+
+// GetGit returns the value of Git.
+func (s *SentinelRoute) GetGit() OptSentinelRouteGit {
+	return s.Git
 }
 
 // GetWebsocket returns the value of Websocket.
@@ -8953,6 +9005,11 @@ func (s *SentinelRoute) SetSSH(val OptSentinelRouteSSH) {
 	s.SSH = val
 }
 
+// SetGit sets the value of Git.
+func (s *SentinelRoute) SetGit(val OptSentinelRouteGit) {
+	s.Git = val
+}
+
 // SetWebsocket sets the value of Websocket.
 func (s *SentinelRoute) SetWebsocket(val OptSentinelRouteWebSocket) {
 	s.Websocket = val
@@ -8987,6 +9044,72 @@ func (s *SentinelRouteBody) GetPlaces() []string {
 // SetPlaces sets the value of Places.
 func (s *SentinelRouteBody) SetPlaces(val []string) {
 	s.Places = val
+}
+
+// Narrows a route to Git's smart-HTTP requests for a repository. A fetch is a GET of
+// <repo>/info/refs?service=git-upload-pack and a POST of <repo>/git-upload-pack. A push is a GET of
+// <repo>/info/refs?service=git-receive-pack and a POST of <repo>/git-receive-pack. The route's paths
+// name repositories without .git, and match the request's path with that suffix and one trailing .
+// git removed, so github.com/acme/web matches fetches of both https://github.com/acme/web and
+// https://github.com/acme/web.git. A route with no paths matches a fetch or push of any repository
+// on its hosts. A route with a Git block matches no other request, names no methods, and has no
+// GraphQL, MCP, body or WebSocket block. Its credential goes in the headers or query, as Git sends a
+// password.
+// Ref: #/components/schemas/SentinelRouteGit
+type SentinelRouteGit struct {
+	// Fetch, push, or both. At least one.
+	Operations []SentinelRouteGitOperationsItem `json:"operations"`
+}
+
+// GetOperations returns the value of Operations.
+func (s *SentinelRouteGit) GetOperations() []SentinelRouteGitOperationsItem {
+	return s.Operations
+}
+
+// SetOperations sets the value of Operations.
+func (s *SentinelRouteGit) SetOperations(val []SentinelRouteGitOperationsItem) {
+	s.Operations = val
+}
+
+type SentinelRouteGitOperationsItem string
+
+const (
+	SentinelRouteGitOperationsItemFetch SentinelRouteGitOperationsItem = "fetch"
+	SentinelRouteGitOperationsItemPush  SentinelRouteGitOperationsItem = "push"
+)
+
+// AllValues returns all SentinelRouteGitOperationsItem values.
+func (SentinelRouteGitOperationsItem) AllValues() []SentinelRouteGitOperationsItem {
+	return []SentinelRouteGitOperationsItem{
+		SentinelRouteGitOperationsItemFetch,
+		SentinelRouteGitOperationsItemPush,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s SentinelRouteGitOperationsItem) MarshalText() ([]byte, error) {
+	switch s {
+	case SentinelRouteGitOperationsItemFetch:
+		return []byte(s), nil
+	case SentinelRouteGitOperationsItemPush:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *SentinelRouteGitOperationsItem) UnmarshalText(data []byte) error {
+	switch SentinelRouteGitOperationsItem(data) {
+	case SentinelRouteGitOperationsItemFetch:
+		*s = SentinelRouteGitOperationsItemFetch
+		return nil
+	case SentinelRouteGitOperationsItemPush:
+		*s = SentinelRouteGitOperationsItemPush
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
 }
 
 // Narrows a route to GraphQL requests by their parsed documents (ADR 26-10-27-880 §4): the body's,
@@ -9185,13 +9308,47 @@ func (s *SentinelRouteWebSocket) SetPlaces(val []SentinelRouteMessagePlace) {
 	s.Places = val
 }
 
+// One of the box's secret bindings, named for a source pulled with it.
+// Ref: #/components/schemas/SourceBinding
+type SourceBinding struct {
+	// The binding's ID. Empty when the control plane that delivered the binding did not name it.
+	ID string `json:"id"`
+	// The variables the binding's credential is delivered in.
+	Env []string `json:"env"`
+}
+
+// GetID returns the value of ID.
+func (s *SourceBinding) GetID() string {
+	return s.ID
+}
+
+// GetEnv returns the value of Env.
+func (s *SourceBinding) GetEnv() []string {
+	return s.Env
+}
+
+// SetID sets the value of ID.
+func (s *SourceBinding) SetID(val string) {
+	s.ID = val
+}
+
+// SetEnv sets the value of Env.
+func (s *SourceBinding) SetEnv(val []string) {
+	s.Env = val
+}
+
 // Ref: #/components/schemas/SourceDelivery
 type SourceDelivery struct {
-	// Delivered, needs_credential, missing_commit, or unreachable.
+	// Delivered, needs_credential, missing_commit, unreachable, or binding_conflict.
 	Status   string    `json:"status"`
 	Protocol OptString `json:"protocol"`
 	Host     OptString `json:"host"`
 	Path     OptString `json:"path"`
+	// Set for a source the pool pulled through its proxy with the box's git route binding, a binding
+	// with a git=fetch route for the remote: that binding. With status binding_conflict, every binding
+	// that was one. A source with bindings that did not deliver gets no client's credential: fix the
+	// binding, then ask for the source again.
+	Bindings []SourceBinding `json:"bindings"`
 }
 
 // GetStatus returns the value of Status.
@@ -9214,6 +9371,11 @@ func (s *SourceDelivery) GetPath() OptString {
 	return s.Path
 }
 
+// GetBindings returns the value of Bindings.
+func (s *SourceDelivery) GetBindings() []SourceBinding {
+	return s.Bindings
+}
+
 // SetStatus sets the value of Status.
 func (s *SourceDelivery) SetStatus(val string) {
 	s.Status = val
@@ -9232,6 +9394,11 @@ func (s *SourceDelivery) SetHost(val OptString) {
 // SetPath sets the value of Path.
 func (s *SourceDelivery) SetPath(val OptString) {
 	s.Path = val
+}
+
+// SetBindings sets the value of Bindings.
+func (s *SourceDelivery) SetBindings(val []SourceBinding) {
+	s.Bindings = val
 }
 
 // Ref: #/components/schemas/SourceRefUpdate
@@ -9276,11 +9443,16 @@ func (s *SourceRefUpdate) SetNew(val OptString) {
 
 // Ref: #/components/schemas/SourceRefresh
 type SourceRefresh struct {
-	// Refreshed, needs_credential, unreachable, or missing_branch.
+	// Refreshed, needs_credential, unreachable, missing_branch, or binding_conflict.
 	Status   string    `json:"status"`
 	Protocol OptString `json:"protocol"`
 	Host     OptString `json:"host"`
 	Path     OptString `json:"path"`
+	// Set for a source the pool pulled through its proxy with the box's git route binding, a binding
+	// with a git=fetch route for the remote: that binding. With status binding_conflict, every binding
+	// that was one. A source with bindings that did not deliver gets no client's credential: fix the
+	// binding, then ask for the source again.
+	Bindings []SourceBinding `json:"bindings"`
 	// The refs a refresh moved in the source's namespace.
 	Updates []SourceRefUpdate `json:"updates"`
 }
@@ -9303,6 +9475,11 @@ func (s *SourceRefresh) GetHost() OptString {
 // GetPath returns the value of Path.
 func (s *SourceRefresh) GetPath() OptString {
 	return s.Path
+}
+
+// GetBindings returns the value of Bindings.
+func (s *SourceRefresh) GetBindings() []SourceBinding {
+	return s.Bindings
 }
 
 // GetUpdates returns the value of Updates.
@@ -9328,6 +9505,11 @@ func (s *SourceRefresh) SetHost(val OptString) {
 // SetPath sets the value of Path.
 func (s *SourceRefresh) SetPath(val OptString) {
 	s.Path = val
+}
+
+// SetBindings sets the value of Bindings.
+func (s *SourceRefresh) SetBindings(val []SourceBinding) {
+	s.Bindings = val
 }
 
 // SetUpdates sets the value of Updates.

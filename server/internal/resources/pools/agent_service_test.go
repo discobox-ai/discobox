@@ -1336,3 +1336,31 @@ func TestAReportOfANewSandboxEdgeRefusalReconcilesThePool(t *testing.T) {
 		}
 	}
 }
+
+// An agent that takes routes with a Git block is recorded as doing so, and
+// sent its sandboxes' sentinels again with the routes it was held back from.
+func TestAReportOfGitRoutesResendsItsSentinels(t *testing.T) {
+	svc, _ := newAgentServiceTestFixture(t)
+	recorded := svc.sandboxes.(*recordedDelivery)
+	ctx := auth.WithPrincipal(context.Background(), auth.Principal{Type: auth.PrincipalTypePool, PoolID: "pool-a"})
+	report := func(git bool) {
+		t.Helper()
+		if _, err := svc.UpdatePoolStatus(ctx, "pool-a", services.UpdatePoolStatusBody{
+			Ready: true, Schedulable: true, SentinelGrants: serverapi.NewOptBool(true), SentinelGenerations: serverapi.NewOptBool(true),
+			SentinelBodyPlaces: serverapi.NewOptBool(true), SentinelWebSocket: serverapi.NewOptBool(true), SentinelFormPlaces: serverapi.NewOptBool(true),
+			SentinelGrantMarks: serverapi.NewOptBool(true), SentinelStrictMethods: serverapi.NewOptBool(true), SentinelGit: serverapi.NewOptBool(git),
+		}); err != nil {
+			t.Fatalf("report: %v", err)
+		}
+		if pool, err := svc.store.GetPoolByID(context.Background(), "pool-a"); err != nil || pool.SentinelGit != git {
+			t.Fatalf("pool = %+v, %v; want SentinelGit %v", pool, err, git)
+		}
+	}
+	report(false)
+	marked := len(recorded.sentinels)
+	report(true)
+	report(true)
+	if len(recorded.sentinels) != marked+1 {
+		t.Fatalf("marked %v, want pool-a's sentinels once more, when its agent first declared Git routes", recorded.sentinels)
+	}
+}

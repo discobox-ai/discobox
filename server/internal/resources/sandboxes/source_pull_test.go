@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -138,4 +139,63 @@ func statusOf(err error) int {
 		return status.StatusCode()
 	}
 	return 0
+}
+
+// pullingProvider records the pulls it is asked for and answers each with
+// answer.
+type pullingProvider struct {
+	recordingProvider
+	answer sourcecache.Delivery
+	pulls  []sourcecache.PullRequest
+}
+
+func (p *pullingProvider) PullSource(_ context.Context, _ sandbox.SandboxRef, request sourcecache.PullRequest) (sourcecache.Delivery, error) {
+	p.pulls = append(p.pulls, request)
+	return p.answer, nil
+}
+
+// A bound source that did not deliver may be asked for again, whatever its
+// status, and a bound pull that fails again is refused with the binding
+// named (ADR 26-12-21-520 §4). An unbound source asks again only for want of
+// a credential, as before.
+func TestABoundSourceIsAskedForAgain(t *testing.T) {
+	bound := []sourcecache.Binding{{ID: "sbd_1", Env: []string{"GH_TOKEN"}}}
+	for name, test := range map[string]struct {
+		recorded sourcecache.Delivery
+		status   int
+	}{
+		"bound and unreachable":   {sourcecache.Delivery{Status: sourcecache.Unreachable, Bindings: bound}, http.StatusFailedDependency},
+		"bound in conflict":       {sourcecache.Delivery{Status: sourcecache.BindingConflict, Bindings: append(bound, sourcecache.Binding{ID: "sbd_2"})}, http.StatusFailedDependency},
+		"unbound and unreachable": {sourcecache.Delivery{Status: sourcecache.Unreachable}, http.StatusConflict},
+	} {
+		t.Run(name, func(t *testing.T) {
+			service, _ := refreshFixture(t, func(sb *model.Sandbox) {
+				sb.SourceDeliveredAt = nil
+				sb.State = model.SandboxStateAwaitingSource
+				sb.SourceDeliveries = map[string]sourcecache.Delivery{"primary": test.recorded}
+			})
+			provider := &pullingProvider{answer: sourcecache.Delivery{Status: sourcecache.NeedsCredential, Protocol: "https", Host: "github.com", Path: "acme/widget.git", Bindings: bound}}
+			manager := sandbox.NewProviderManager(service.store)
+			manager.RegisterProvider("test", provider)
+			manager.SetDefault("test")
+			service.sandboxProviders = manager
+			_, _, err := service.PullSandboxSource(metaCaller(), "project-1", "sb-refresh", "primary", services.PullSandboxSourceBody{})
+			if statusOf(err) != test.status {
+				t.Fatalf("error = %v, want status %d", err, test.status)
+			}
+			if !test.recorded.Bound() {
+				if len(provider.pulls) != 0 {
+					t.Fatal("the pool was asked to pull an unbound source that needs no credential")
+				}
+				return
+			}
+			if len(provider.pulls) != 1 || provider.pulls[0].Credential != nil {
+				t.Fatalf("pulls = %+v, want one with no credential", provider.pulls)
+			}
+			var status apperrors.StatusError
+			if !errors.As(err, &status) || !strings.Contains(status.Message, "sbd_1 (GH_TOKEN)") || !strings.Contains(status.Message, "did not accept its credential") {
+				t.Fatalf("error = %v, want one naming the binding and the remote's answer", err)
+			}
+		})
+	}
 }

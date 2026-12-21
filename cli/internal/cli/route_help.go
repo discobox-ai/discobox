@@ -48,6 +48,14 @@ one per --route:
             its hosts, then optionally :PORTS, the ports joined by commas
             (ssh=auth:22,443). Left out, port 22 alone. It takes hosts and
             nothing else
+  git=      fetch, push, or fetch,push: the route matches only Git's
+            smart-HTTP requests for a repository that PATHS names, without
+            .git. github.com/acme/web git=fetch matches a clone or fetch of
+            https://github.com/acme/web and of .../web.git, and nothing else
+            on github.com, its API and web pages included. Left without
+            PATHS, any repository on HOSTS. A route with git= names no
+            METHODS. A pool fetches a discobox's source with the one binding
+            whose routes allow that fetch through a git=fetch route
 
   '*'
   api.github.com
@@ -59,6 +67,7 @@ one per --route:
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
   'github.com ssh=auth'
   'ssh.github.com ssh=auth:443'
+  'github.com/acme/web git=fetch'
 
 Every credential placement and reading of the request must match a route in
 each required list. A method-scoped route requires readable method overrides.`

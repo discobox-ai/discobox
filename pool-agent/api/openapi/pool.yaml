@@ -327,6 +327,8 @@ components:
                     type: array
                 ssh:
                     $ref: '#/components/schemas/SentinelRouteSSH'
+                git:
+                    $ref: '#/components/schemas/SentinelRouteGit'
                 websocket:
                     $ref: '#/components/schemas/SentinelRouteWebSocket'
             required:
@@ -343,6 +345,22 @@ components:
                         minimum: 1
                         type: integer
                     type: array
+            type: object
+        SentinelRouteGit:
+            additionalProperties: false
+            description: "Narrows a route to Git's smart-HTTP requests for a repository. A fetch is a GET of <repo>/info/refs?service=git-upload-pack and a POST of <repo>/git-upload-pack. A push is a GET of <repo>/info/refs?service=git-receive-pack and a POST of <repo>/git-receive-pack. The route's paths name repositories without .git, and match the request's path with that suffix and one trailing .git removed, so github.com/acme/web matches fetches of both https://github.com/acme/web and https://github.com/acme/web.git. A route with no paths matches a fetch or push of any repository on its hosts. A route with a Git block matches no other request, names no methods, and has no GraphQL, MCP, body or WebSocket block. Its credential goes in the headers or query, as Git sends a password."
+            properties:
+                operations:
+                    description: fetch, push, or both. At least one.
+                    items:
+                        enum:
+                            - fetch
+                            - push
+                        type: string
+                    minItems: 1
+                    type: array
+            required:
+                - operations
             type: object
         SentinelRouteWebSocket:
             additionalProperties: false
@@ -836,18 +854,37 @@ components:
             properties:
                 status:
                     type: string
-                    description: refreshed, needs_credential, unreachable, or missing_branch.
+                    description: refreshed, needs_credential, unreachable, missing_branch, or binding_conflict.
                 protocol:
                     type: string
                 host:
                     type: string
                 path:
                     type: string
+                bindings:
+                    type: array
+                    description: "Set for a source the pool pulled through its proxy with the box's git route binding, a binding with a git=fetch route for the remote: that binding. With status binding_conflict, every binding that was one. A source with bindings that did not deliver gets no client's credential: fix the binding, then ask for the source again."
+                    items:
+                        $ref: '#/components/schemas/SourceBinding'
                 updates:
                     type: array
                     description: The refs a refresh moved in the source's namespace.
                     items:
                         $ref: '#/components/schemas/SourceRefUpdate'
+        SourceBinding:
+            additionalProperties: false
+            type: object
+            description: One of the box's secret bindings, named for a source pulled with it.
+            required: [id]
+            properties:
+                id:
+                    type: string
+                    description: The binding's ID. Empty when the control plane that delivered the binding did not name it.
+                env:
+                    type: array
+                    description: The variables the binding's credential is delivered in.
+                    items:
+                        type: string
         SourceRefUpdate:
             additionalProperties: false
             type: object
@@ -1002,13 +1039,18 @@ components:
             properties:
                 status:
                     type: string
-                    description: delivered, needs_credential, missing_commit, or unreachable.
+                    description: delivered, needs_credential, missing_commit, unreachable, or binding_conflict.
                 protocol:
                     type: string
                 host:
                     type: string
                 path:
                     type: string
+                bindings:
+                    type: array
+                    description: "Set for a source the pool pulled through its proxy with the box's git route binding, a binding with a git=fetch route for the remote: that binding. With status binding_conflict, every binding that was one. A source with bindings that did not deliver gets no client's credential: fix the binding, then ask for the source again."
+                    items:
+                        $ref: '#/components/schemas/SourceBinding'
         PoolSandboxInstance:
             additionalProperties: false
             properties:

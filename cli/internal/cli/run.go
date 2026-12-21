@@ -690,7 +690,7 @@ func (a *App) sourceNotDelivered(projectID, sandboxID string, local *sandboxcrea
 	return &createdSandboxError{
 		sandboxID:   sandboxID,
 		undelivered: true,
-		message:     fmt.Sprintf("discobox %s is awaiting source%s; retry with %s: %v", sandboxID, local.RetainedSources(), a.sourceRetryCommand(projectID, sandboxID), err),
+		message:     fmt.Sprintf("discobox %s is awaiting source%s; retry with %s: %v", sandboxID, local.RetainedSources(), a.sourceRetryCommand(projectID, sandboxID, err), err),
 		err:         err,
 	}
 }

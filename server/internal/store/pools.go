@@ -403,6 +403,7 @@ func (s *Store) UpdatePoolStatus(ctx context.Context, poolID string, hosts platf
 		stored.SentinelGenerations = takes.Generations
 		stored.SentinelBodyPlaces = takes.BodyPlaces
 		stored.SentinelWebSocket = takes.WebSocket
+		stored.SentinelGit = takes.Git
 		stored.SentinelFormPlaces = takes.FormPlaces
 		stored.SentinelGrantMarks = takes.GrantMarks
 		stored.SentinelStrictMethods = takes.StrictMethods
@@ -445,7 +446,7 @@ func (s *Store) UpdatePoolStatus(ctx context.Context, poolID string, hosts platf
 // that it takes of what an older agent's decoder would refuse. An agent from
 // before a field declares it false, and is sent nothing it names.
 type AgentDeclarations struct {
-	// Grants, Generations, BodyPlaces, WebSocket, FormPlaces and GrantMarks
+	// Grants, Generations, BodyPlaces, WebSocket, Git, FormPlaces and GrantMarks
 	// are how it takes its sandboxes' sentinels (sentinelShapeChanged).
 	//
 	// Grants: it holds a sentinel to grants (ADR 26-11-03-329 §3).
@@ -458,6 +459,9 @@ type AgentDeclarations struct {
 	// WebSocket: it takes a route's WebSocket block, and its proxy swaps a
 	// sentinel at the message places it names (ADR 26-11-06-442).
 	WebSocket bool
+	// Git: it takes a route's Git block, and its proxy matches it against
+	// Git's smart-HTTP requests (ADR 26-12-21-520 §1).
+	Git bool
 	// FormPlaces: it takes a body block's form places, and its proxy swaps
 	// a sentinel at the form fields they name (#1577).
 	FormPlaces bool
@@ -505,6 +509,7 @@ type AgentDeclarations struct {
 func (d AgentDeclarations) sentinelShapeChanged(stored *model.Pool) bool {
 	return stored.SentinelGrants != d.Grants || stored.SentinelGenerations != d.Generations ||
 		stored.SentinelBodyPlaces != d.BodyPlaces || stored.SentinelWebSocket != d.WebSocket ||
+		stored.SentinelGit != d.Git ||
 		stored.SentinelFormPlaces != d.FormPlaces || stored.SentinelGrantMarks != d.GrantMarks ||
 		stored.SentinelStrictMethods != d.StrictMethods ||
 		stored.SecretMetadata != d.SecretMetadata || stored.SignIns != d.SignIns ||
