@@ -1743,15 +1743,25 @@ flowchart LR
     next start, resume, freeze, or removal waits for the abandoned stop. Another
     stop waits too, unless the machine already reads stopped.
   - A start whose guest cannot be told where its service listens kills the
-    machine inside `engine.Start`, which is never abandoned (deferred by
-    ADR 26-12-02-430). On archil such a start may hold the sandbox's power lock
-    for 21 minutes: 10 for the start (`machineStartTimeout`) and 11 for the
-    kill.
-  - A snapshot build's stop calls `engine.Stop` directly, and holds the build
-    lock for up to 12 minutes on archil. A cache clear waits for that lock.
-    `driveDown` would not free the lock sooner, because the build then removes
-    the machine under the same lock, and that removal waits for an abandoned
-    stop to return.
+    machine inside `engine.Start`, which is never abandoned (deferred by ADR
+    26-12-02-430). On archil one `engine.Start` call may take 21 minutes: 10 for
+    the start (`machineStartTimeout`) and 11 for the kill. The 21 minutes are
+    per call, and one operation may make several of these calls while it holds
+    the sandbox's power lock. For example, when the first call was resuming a
+    paused machine and its kill leaves the machine stopped, `startLocked` boots
+    the machine fresh with a second call. Those two calls may hold the power
+    lock for about 42 minutes. `startLocked` makes one more call when it has to
+    restart the machine onto what it placed, which adds to the hold.
+  - A snapshot build stops its machine with a direct `engine.Stop` call, which
+    may take 12 minutes on archil: 1 for the orderly stop
+    (`snapshotStopTimeout`) and 11 for the kill. When that stop fails, the
+    build's cleanup removes the machine under the same build lock. If archil
+    still reports the machine running, `engine.Remove` stops it again, with 30
+    seconds for the orderly stop and 11 minutes for the kill. The two stops may
+    hold the build lock for about 23 minutes, plus the time archil takes to
+    delete the machine. The build has already held the lock since it began. A
+    cache clear waits for that lock. `driveDown` would not free the lock sooner,
+    because the removal waits for an abandoned stop to return.
 - **A sleep and a suspend freeze the machine where its driver can**
   ([ADR 26-11-21-395](../docs/adr/26-11-21-395-a-machine-pool-freezes-a-sleeping-sandbox-where-its-driver-can-and-stops-it-where-it-cannot.md)),
   as a container is paused: on a driver that reports `Capabilities.Pause`
