@@ -1,6 +1,9 @@
 package sandboxruntime
 
 import (
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -91,5 +94,47 @@ func TestARawKeysRoutesFollowThePassthroughHosts(t *testing.T) {
 	}
 	if !routed(after) || after.Revision != before.Revision+1 {
 		t.Fatalf("after the host became passthrough: revision %d (was %d), identities %+v", after.Revision, before.Revision, after.SSHIdentities)
+	}
+}
+
+// The record leaves the SOCKS credential out, so a credential that changed
+// with nothing else (the pool's credential key replaced) would never reach a
+// running box, and every SOCKS connect of its would be refused. The record's
+// digest of it makes the change a new revision, which the next poll delivers.
+func TestAReplacedSOCKSCredentialKeyIsANewRevision(t *testing.T) {
+	r := runtimeConfigTestRuntime(t)
+	r.sshIdentitiesTaken.Store("sbx_1", true)
+	before, err := r.decideRuntimeConfig("sbx_1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := r.decideRuntimeConfig("sbx_1", nil); err != nil || again.Revision != before.Revision {
+		t.Fatalf("deciding again with nothing changed: revision %d (was %d), %v", again.Revision, before.Revision, err)
+	}
+	var keys []string
+	if err := filepath.WalkDir(r.root.Dir(), func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.Name() == "socks-credential.key" {
+			keys = append(keys, path)
+		}
+		return err
+	}); err != nil || len(keys) != 1 {
+		t.Fatalf("the pool's SOCKS credential key: %v, %v", keys, err)
+	}
+	if err := os.Remove(keys[0]); err != nil {
+		t.Fatal(err)
+	}
+	after, err := r.decideRuntimeConfig("sbx_1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Proxy.SOCKSCredential == before.Proxy.SOCKSCredential || after.Revision != before.Revision+1 {
+		t.Fatalf("after the key was replaced: revision %d (was %d), credential changed %v", after.Revision, before.Revision, after.Proxy.SOCKSCredential != before.Proxy.SOCKSCredential)
+	}
+	record, err := os.ReadFile(r.runtimeConfigRecordPath("sbx_1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(record), after.Proxy.SOCKSCredential) {
+		t.Fatal("the pool's record holds the SOCKS credential itself")
 	}
 }

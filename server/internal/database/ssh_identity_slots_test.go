@@ -122,14 +122,66 @@ func keysSSHIdentitiesByTheirSecret(t *testing.T, db *database.DB) {
 	}
 
 	// A server of the release before, started now in a rollback: its
-	// AutoMigrate finds both names, and so makes neither old index again
-	// over the two SSH identities above.
+	// AutoMigrate, of its own models, finds both names, and so makes neither
+	// old index again over the two SSH identities above, which would fail on
+	// them.
 	keptNames(t, db)
+	if err := db.Write.AutoMigrate(&previousSecretBinding{}, &previousSandboxSecret{}); err != nil {
+		t.Fatalf("the release before's AutoMigrate with two SSH identities on one discobox: %v", err)
+	}
+	keptNames(t, db)
+	for _, made := range []struct {
+		model any
+		name  string
+	}{
+		{&model.SecretBinding{}, "idx_secret_binding_variable"},
+		{&model.SecretBinding{}, "idx_secret_binding_ssh_identity"},
+		{&model.SandboxSecret{}, "idx_sandbox_secret_variable"},
+		{&model.SandboxSecret{}, "idx_sandbox_secret_ssh_identity"},
+	} {
+		if !migrator.HasIndex(made.model, made.name) {
+			t.Fatalf("no %s after the release before's AutoMigrate", made.name)
+		}
+	}
+	var identities int64
+	if err := db.Write.Model(&model.SecretBinding{}).Where("target_id = ? AND ssh_identity", "sb-1").Count(&identities).Error; err != nil || identities != 2 {
+		t.Fatalf("SSH identities on one discobox after the release before's AutoMigrate = %d, %v; want 2", identities, err)
+	}
+	if err := db.Write.Model(&model.SandboxSecret{}).Where("sandbox_id = ? AND ssh_identity", "sb-1").Count(&identities).Error; err != nil || identities != 2 {
+		t.Fatalf("SSH identities' rows on one discobox after the release before's AutoMigrate = %d, %v; want 2", identities, err)
+	}
+	// This release's own migration, run again after it, keeps them too.
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatalf("migrate with two SSH identities on one discobox: %v", err)
 	}
 	keptNames(t, db)
 }
+
+// previousSecretBinding and previousSandboxSecret are the indexed columns of
+// SecretBinding and SandboxSecret as the release before this one declares
+// them: what its AutoMigrate makes when an index of theirs is missing by name.
+type previousSecretBinding struct {
+	ID         string `gorm:"primaryKey;type:text"`
+	ProjectID  string `gorm:"column:project_id;not null;type:text;index"`
+	SecretID   string `gorm:"column:secret_id;not null;type:text;index;uniqueIndex:idx_secret_binding_delegate,priority:3,where:delegate"`
+	TargetKind string `gorm:"column:target_kind;not null;type:text;index:idx_secret_binding_target,priority:1;uniqueIndex:idx_secret_binding_plain_use,priority:1,where:use AND NOT adds;uniqueIndex:idx_secret_binding_delegate,priority:1,where:delegate"`
+	TargetID   string `gorm:"column:target_id;not null;type:text;index:idx_secret_binding_target,priority:2;uniqueIndex:idx_secret_binding_plain_use,priority:2,where:use AND NOT adds;uniqueIndex:idx_secret_binding_delegate,priority:2,where:delegate"`
+	EnvName    string `gorm:"column:env_name;not null;type:text;default:'';uniqueIndex:idx_secret_binding_plain_use,priority:3,where:use AND NOT adds"`
+}
+
+func (previousSecretBinding) TableName() string { return "secret_bindings" }
+
+type previousSandboxSecret struct {
+	ID        string `gorm:"primaryKey;type:text"`
+	ProjectID string `gorm:"column:project_id;not null;type:text;index"`
+	SandboxID string `gorm:"column:sandbox_id;not null;type:text;uniqueIndex:idx_sandbox_secret_env,priority:1"`
+	BindingID string `gorm:"column:binding_id;not null;type:text;default:'';index"`
+	SecretID  string `gorm:"column:secret_id;not null;type:text;index"`
+	EnvName   string `gorm:"column:env_name;not null;type:text;uniqueIndex:idx_sandbox_secret_env,priority:2"`
+	Sentinel  string `gorm:"column:sentinel;not null;type:text;uniqueIndex"`
+}
+
+func (previousSandboxSecret) TableName() string { return "sandbox_secrets" }
 
 // keptNames fails unless both retired by-variable index names are there,
 // each over its successor's condition, which leaves SSH identities out.

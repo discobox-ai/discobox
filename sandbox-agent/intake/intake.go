@@ -134,9 +134,9 @@ type Config struct {
 	// keys the client knows for them are written with the SSH files (ADR
 	// 26-12-12-398 §3). The bootstrap is static, so they are given once.
 	Sources []sandboxconfig.Source
-	// User is the box's user, who alone reads the key of the sandbox's SSH
-	// certificate (ADR 26-12-12-398 §5). Nil leaves it the agent's, as an
-	// agent that runs as the box's user does.
+	// User is the box's user, who alone reads the sandbox's SOCKS credential
+	// (ADR 26-12-12-398 §5). Nil leaves it the agent's, as an agent that runs
+	// as the box's user does.
 	User *FileOwner
 }
 

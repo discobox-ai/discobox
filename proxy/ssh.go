@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/proxy/internal/audit"
 	"golang.org/x/crypto/ssh"
 )
@@ -373,7 +374,7 @@ func (t *sshTerminator) dialUpstream(s *sshSession, remote net.Conn, user string
 	case !hostKeyChecked || !resolved:
 		return nil, fmt.Errorf("could not open an SSH session with %s: %w", address, err)
 	case len(identities) == 0 && len(refusals) == 0:
-		return nil, fmt.Errorf("this discobox holds no SSH key for %s. Ask for one with: discobox-access request --ssh --name %s --hosts %s", s.host, s.host, s.host)
+		return nil, fmt.Errorf("this discobox holds no SSH key for %s. Ask for one with: %s", s.host, secretroute.SSHKeyRequest(s.host, s.port))
 	case len(identities) == 0:
 		return nil, fmt.Errorf("no SSH key this discobox holds may be used for %s: %s", s.host, refusals[0].reason)
 	default:

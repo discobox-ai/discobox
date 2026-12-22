@@ -196,13 +196,8 @@ func sshIdentityHint(pool []secretroute.Grant, raw [][]secretroute.Grant, host s
 		}
 	}
 	ask := "discobox-access request"
-	switch {
-	case !sandboxconfig.SSHHostToken(host):
-	case port != secretroute.SSHPort:
-		// --hosts asks for port 22 alone: another port is a route of its own.
-		ask = fmt.Sprintf("discobox-access request --ssh --name %s --route '%s ssh=auth:%d'", host, host, port)
-	default:
-		ask = fmt.Sprintf("discobox-access request --ssh --name %s --hosts %s", host, host)
+	if sandboxconfig.SSHHostToken(host) {
+		ask = secretroute.SSHKeyRequest(host, port)
 	}
 	hint := fmt.Sprintf("This discobox holds no SSH key for %s. Ask with %s.", net.JoinHostPort(host, strconv.Itoa(port)), ask)
 	if len(raw) > 0 {
