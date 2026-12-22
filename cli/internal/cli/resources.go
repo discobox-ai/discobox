@@ -54,6 +54,11 @@ discobox runs from. "Not attributed" is what the filesystem holds beyond all of
 that; on a Docker host shared with other pools or other uses it is the
 filesystem's rather than the pool's, and the images are not subtracted from it.
 
+AUDIT is what a discobox's request records hold of the proxy's audit database,
+and how much of the limit on them that is. It is not part of DISK. A discobox
+at its limit has its requests and DNS lookups refused until its older records
+expire.
+
 Without POOL the project's default pool is used.`,
 		Example: `  discobox admin pool resources
   discobox admin pool resources pool_01hq
@@ -252,15 +257,16 @@ func (a *App) writePoolResources(cmd *cobra.Command, pool *apimodel.Pool, sandbo
 
 	rows := rankSandboxRows(sandboxes)
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, "DISCOBOX\tNAME\tCPU\tCHARGED\tRESIDENT\tDISK\tPROC\tOBSERVED")
+	fmt.Fprintln(table, "DISCOBOX\tNAME\tCPU\tCHARGED\tRESIDENT\tDISK\tAUDIT\tPROC\tOBSERVED")
 	for _, row := range rows {
-		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			row.sandbox.ID,
 			truncateTableValue(terminalSafe(sandboxName(row.sandbox)), 30),
 			formatVCPUs(row.vcpus),
 			formatOptBytes(row.chargedBytes),
 			formatOptBytes(row.residentBytes),
 			formatOptBytes(row.diskBytes),
+			formatAuditShare(row.audit),
 			formatOptCount(row.processCount),
 			row.observed,
 		)
@@ -276,7 +282,7 @@ func (a *App) writePoolResources(cmd *cobra.Command, pool *apimodel.Pool, sandbo
 	total := sumSandboxRows(rows)
 	services := poolServicesRow(report)
 	images := poolImagesRow(report)
-	fmt.Fprintf(table, "discoboxes (%d)\t\t%s\t%s\t%s\t%s\t%s\t\n",
+	fmt.Fprintf(table, "discoboxes (%d)\t\t%s\t%s\t%s\t%s\t\t%s\t\n",
 		len(rows),
 		formatVCPUs(total.vcpus),
 		formatOptBytes(total.chargedBytes),
@@ -284,7 +290,7 @@ func (a *App) writePoolResources(cmd *cobra.Command, pool *apimodel.Pool, sandbo
 		formatOptBytes(total.diskBytes),
 		formatOptCount(total.processCount),
 	)
-	fmt.Fprintf(table, "pool services\t\t%s\t%s\t\t%s\t\t\n",
+	fmt.Fprintf(table, "pool services\t\t%s\t%s\t\t%s\t\t\t\n",
 		formatVCPUs(services.vcpus),
 		formatOptBytes(services.chargedBytes),
 		formatOptBytes(services.diskBytes),
@@ -292,15 +298,25 @@ func (a *App) writePoolResources(cmd *cobra.Command, pool *apimodel.Pool, sandbo
 	// Images and the layers that are no discobox's are neither a service
 	// the pool runs nor a discobox, so they are a line of their own.
 	if images.diskBytes.set {
-		fmt.Fprintf(table, "images and layers\t\t\t\t\t%s\t\t\n", formatOptBytes(images.diskBytes))
+		fmt.Fprintf(table, "images and layers\t\t\t\t\t%s\t\t\t\n", formatOptBytes(images.diskBytes))
 	}
-	fmt.Fprintf(table, "total\t\t%s\t%s\t\t%s\t\t\n",
+	fmt.Fprintf(table, "total\t\t%s\t%s\t\t%s\t\t\t\n",
 		formatVCPUs(total.vcpus.add(services.vcpus)),
 		formatOptBytes(total.chargedBytes.add(services.chargedBytes)),
 		formatOptBytes(total.diskBytes.add(services.diskBytes).add(images.diskBytes)),
 	)
 	if err := table.Flush(); err != nil {
 		return err
+	}
+	refused := false
+	for _, row := range rows {
+		if line := formatAuditRefusals(row.audit); line != "" {
+			if !refused {
+				fmt.Fprintln(out)
+				refused = true
+			}
+			fmt.Fprintf(out, "%s %s\n", row.sandbox.ID, line)
+		}
 	}
 
 	if showProcesses {
@@ -343,6 +359,9 @@ func (a *App) writeSandboxResources(cmd *cobra.Command, sandbox *apimodel.Sandbo
 	fmt.Fprintf(tw, "CPU\t%s\n", formatSandboxCPULine(consumption))
 	fmt.Fprintf(tw, "MEMORY\t%s\n", formatSandboxMemoryLine(consumption))
 	fmt.Fprintf(tw, "DISK\t%s\n", formatSandboxDiskLine(consumption))
+	if storage, ok := consumption.Storage.Get(); ok && storage.AuditRecords.Set {
+		fmt.Fprintf(tw, "AUDIT\t%s\n", formatSandboxAuditLine(storage.AuditRecords))
+	}
 	if count, ok := consumption.ProcessCount.Get(); ok {
 		fmt.Fprintf(tw, "PROCESSES\t%d\n", count)
 	}
@@ -397,6 +416,7 @@ type sandboxResourceRow struct {
 	chargedBytes  optInt64
 	residentBytes optInt64
 	diskBytes     optInt64
+	audit         apiclientgen.OptSandboxAuditRecords
 	processCount  optInt64
 	observed      string
 }
@@ -467,6 +487,7 @@ func newSandboxResourceRow(sandbox apimodel.Sandbox) sandboxResourceRow {
 	}
 	if storage, ok := consumption.Storage.Get(); ok {
 		row.diskBytes = optInt64{value: storage.TotalBytes, set: true}
+		row.audit = storage.AuditRecords
 	}
 	if count, ok := consumption.ProcessCount.Get(); ok {
 		row.processCount = optInt64{value: count, set: true}
@@ -730,6 +751,47 @@ func formatSandboxDiskLine(consumption apimodel.SandboxResourceConsumption) stri
 	}
 	if recordings, ok := storage.RecordingBytes.Get(); ok {
 		line += fmt.Sprintf(", proxy recordings %s", formatBytes(recordings))
+	}
+	return line
+}
+
+// formatAuditShare is a discobox's audit records' bytes, and the share of their
+// limit those are.
+func formatAuditShare(audit apiclientgen.OptSandboxAuditRecords) string {
+	records, ok := audit.Get()
+	if !ok {
+		return "-"
+	}
+	if records.MaxBytes <= 0 {
+		return formatBytes(records.Bytes)
+	}
+	return fmt.Sprintf("%s (%.0f%%)", formatBytes(records.Bytes), 100*float64(records.Bytes)/float64(records.MaxBytes))
+}
+
+// formatAuditRefusals says what the limit on a discobox's audit records refused.
+// Empty when it refused nothing.
+func formatAuditRefusals(audit apiclientgen.OptSandboxAuditRecords) string {
+	records, ok := audit.Get()
+	if !ok || (records.RefusedRequests == 0 && records.RefusedLookups == 0) {
+		return ""
+	}
+	return fmt.Sprintf("reached the %s limit on its audit records: %d requests and %d DNS lookups refused since the pool's proxy started",
+		formatBytes(records.MaxBytes), records.RefusedRequests, records.RefusedLookups)
+}
+
+func formatSandboxAuditLine(audit apiclientgen.OptSandboxAuditRecords) string {
+	records := audit.Value
+	line := formatBytes(records.Bytes)
+	if records.MaxBytes > 0 {
+		line = fmt.Sprintf("%s of a %s limit", line, formatBytes(records.MaxBytes))
+	} else {
+		line += " (no limit)"
+	}
+	line += fmt.Sprintf("   requests %s, refused requests %s, DNS lookups %s, WebSocket model responses %s",
+		formatBytes(records.RequestBytes), formatBytes(records.RefusedRequestBytes),
+		formatBytes(records.DnsBytes), formatBytes(records.WebSocketResponseBytes))
+	if refusals := formatAuditRefusals(audit); refusals != "" {
+		line += "\n\t" + refusals
 	}
 	return line
 }

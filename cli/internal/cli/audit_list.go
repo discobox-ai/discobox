@@ -334,7 +334,9 @@ func auditRecords[T any](source auditSource[T], name string, label func(T) audit
 }
 
 func httpAuditRecord(e apimodel.HTTPAuditExchange) auditRecord {
-	summary := fmt.Sprintf("%s %s %s", terminalSafe(e.Method), httpAuditStatus(e), terminalSafe(e.URL))
+	// A record that the audit limit was reached is no request, and has no
+	// method and no URL.
+	summary := strings.TrimSpace(fmt.Sprintf("%s %s %s", terminalSafe(e.Method), httpAuditStatus(e), terminalSafe(e.URL)))
 	// The secrets a request carried, whatever stood in for them
 	// (ADR 26-10-01-240).
 	if len(e.SwappedSecretIds) > 0 {
@@ -347,8 +349,11 @@ func httpAuditRecord(e apimodel.HTTPAuditExchange) auditRecord {
 	}
 	origin := terminalSafe(httpAuditOrigin(e))
 	group := fmt.Sprintf("%s %s %s", terminalSafe(e.Method), httpAuditStatus(e), origin)
-	return auditRecord{ID: e.ID, Attestor: auditAttestorPool, DiscoboxID: e.SandboxId, Record: &e, summary: summary,
-		group: group, groupSummary: group + "/..."}
+	record := auditRecord{ID: e.ID, Attestor: auditAttestorPool, DiscoboxID: e.SandboxId, Record: &e, summary: summary}
+	if e.Method != "" {
+		record.group, record.groupSummary = group, group+"/..."
+	}
+	return record
 }
 
 // httpAuditOrigin is where an exchange went — scheme and host, without the

@@ -3154,6 +3154,11 @@ discobox runs from. "Not attributed" is what the filesystem holds beyond all of
 that; on a Docker host shared with other pools or other uses it is the
 filesystem's rather than the pool's, and the images are not subtracted from it.
 
+AUDIT is what a discobox's request records hold of the proxy's audit database,
+and how much of the limit on them that is. It is not part of DISK. A discobox
+at its limit has its requests and DNS lookups refused until its older records
+expire.
+
 Without POOL the project's default pool is used.
 ~~~~
 
