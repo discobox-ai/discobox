@@ -402,6 +402,56 @@ func TestAStartAfterAStopBeforeTheFirstCreateRunsTheBox(t *testing.T) {
 	})
 }
 
+// A delivery alone does not run a box that was stopped while it waited for its
+// source, whether or not its runtime had run by then. `discobox start` on the
+// origin host is that delivery (ADR 26-11-03-618 §2). The box is ready and
+// stopped, and the next start runs it.
+func TestADeliveryLeavesAStoppedBoxForTheNextStart(t *testing.T) {
+	ctx := context.Background()
+	for name, ranFirst := range map[string]bool{"its runtime had run": true, "its runtime had never run": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newPowerFixture(t)
+			provider := &runtimeProvider{}
+			manager := sandbox.NewProviderManager(f.svc.store)
+			manager.RegisterProvider("test", provider)
+			manager.SetDefault("test")
+			f.svc.sandboxProviders = manager
+			r := NewSandboxReconciler(f.st, WithSandboxProviderManager(manager))
+			reconcile := func() {
+				t.Helper()
+				if _, err := r.ReconcileSandbox(ctx, f.load(t)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			owe(t, f)
+			if ranFirst {
+				reconcile()
+			}
+			if _, err := f.svc.StopSandbox(ctx, "project-1", f.sandboxID, services.StopSandboxBody{}); err != nil {
+				t.Fatal(err)
+			}
+			if !ranFirst {
+				reconcile()
+			}
+			if provider.hasRun != ranFirst {
+				t.Fatalf("runtime has run = %v, want %v", provider.hasRun, ranFirst)
+			}
+
+			deliverOwed(t, f.svc, f.sandboxID)
+			reconcile()
+			if sb := f.load(t); sb.State != model.SandboxStateReady || provider.running {
+				t.Fatalf("after the delivery: state %q, running %v; want ready and stopped", sb.State, provider.running)
+			}
+			if _, err := f.svc.StartSandbox(ctx, "project-1", f.sandboxID, services.StartSandboxBody{}); err != nil {
+				t.Fatal(err)
+			}
+			if !provider.running {
+				t.Fatal("the start after the delivery did not run the box")
+			}
+		})
+	}
+}
+
 // A start or a restart that takes back a stop counts on the first create to run
 // the box, so it makes that create due, though the create is backing off. An
 // instruction that takes nothing back leaves the backoff alone.

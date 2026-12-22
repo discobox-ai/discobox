@@ -1075,9 +1075,9 @@ succeeds then too.
   could wait up to five minutes for the retry.
 - **A sandbox still owed its source.** The pool is not asked to run it, so a
   start is refused. The refused start is admitted all the same, so it clears
-  the column. On the origin host, `discobox start` delivers the source. It
-  then sends a start only if the sandbox was stopped or paused while it
-  waited.
+  the column. On the origin host, `discobox start` delivers the source in place
+  of the start. The delivery does not clear the column, so a stopped sandbox
+  stays stopped. A start sent after the delivery runs it.
 - **A runtime that has already run.** The container of a sandbox waiting for its
   source is usually running, and a stop leaves it stopped. A create does not
   start a runtime that has run, whatever the column says
