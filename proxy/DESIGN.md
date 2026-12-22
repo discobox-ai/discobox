@@ -1001,9 +1001,11 @@ Key properties:
   The upstream proxy's own hop is exempt: in a pool
   nested in a sandbox it is that sandbox's forwarder on loopback, and what
   goes through it is resolved there. A client naming the hop's address is
-  refused it (`refuseHop`), and SOCKS, which never dials through it, dials
-  with no exemption at all (`DialDestination`), so an upstream set by a name
-  that resolves to loopback is refused on the address connected to. The pool hosts and the gate dial their
+  refused it (`refuseHop`). SOCKS goes through the upstream only by
+  `connectUpstream`, which alone dials the hop; a SOCKS connect that goes
+  direct dials with no exemption at all (`DialDestination`), so an upstream
+  set by a name that resolves to loopback is refused on the address
+  connected to. The pool hosts and the gate dial their
   own upstreams on transports of their own. `Config.AllowLoopbackDestinations`
   turns off the loopback block for tests whose upstreams are on loopback, and
   a pool never sets it. The link-local and metadata block stays on when
@@ -1613,8 +1615,9 @@ The control plane decides them; the filter holds them beside the allow list
   passthrough host is spliced unread whatever it carries: its SSH is not
   terminated ([SSH Termination](#ssh-termination)).
 - **The splice** (`passthrough.go`) takes the connection through goproxy's
-  `ConnectHijack`. It dials as any tunnel is dialed — `ConnectDial` behind an
-  upstream proxy, honoring its exemptions, otherwise the destination dialer
+  `ConnectHijack`. It dials as any tunnel is dialed (`dialTunnel`) — through
+  an upstream proxy when one is configured, honoring its exemptions,
+  otherwise the destination dialer
   that blocks the pool's own loopback, link-local addresses, and cloud
   metadata addresses — answers `200` (or `502` when the dial
   fails), and copies bytes each way, half-closing where the connection can.
@@ -1949,7 +1952,7 @@ sequenceDiagram
   toward the host and port the connect named; until then it waits, and
   when the remote refuses, it fails with a `BannerError` whose banner says
   why and how to ask for a key.
-- **To the remote** (`dialUpstream`), the proxy is the client, as the user
+- **To the remote** (`sshTerminator.dialUpstream`), the proxy is the client, as the user
   the sandbox named. The host key is checked against the pool's record
   (`sshKnownHosts`, `Config.SSHKnownHostsPath`): recorded on first use per
   `host:port`, refused when it differs after, and the remote asked only for
@@ -2114,10 +2117,12 @@ the empty string counts as set), and ALL_PROXY, used only when it is an
 `http://` URL, as HTTP's last fallback. A recognized enclosing forwarder is translated
 back to its host-reachable endpoint because this consumer runs on the host.
 Both `Transport.Proxy` and the scheme-aware `ConnectDial` route through the
-selected upstream or the destination dialer. SOCKS5 connects use the same
-route as passthrough CONNECT, retaining the requested name for the upstream
-and recording dial refusals in the SOCKS audit, so a terminated SSH session
-leaves through the upstream too.
+selected upstream or the destination dialer. Behind an upstream, SOCKS5
+connects (`dialSOCKS`) take the same route as passthrough CONNECT
+(`httpProxy.dialUpstream`, after `refuseNamed`), retaining the requested
+name for the upstream and recording dial refusals in the SOCKS audit, so a
+terminated SSH session leaves through the upstream too. Going direct, a
+tunnel dials after `refuseHop` and SOCKS through `DialDestination`.
 Upstream credentials stay private; diagnostics and tunnel metadata omit all
 URL userinfo.
 

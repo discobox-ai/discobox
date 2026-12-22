@@ -87,9 +87,12 @@ func (p *sshPeekedConn) Read(b []byte) (int, error) {
 	return p.Conn.Read(b)
 }
 
+// CloseWrite half-closes the connection where it can, and closes it where it
+// cannot, as closeWrite does: a nil from a connection that cannot would tell
+// splice the far end saw EOF when it never did.
 func (p *sshPeekedConn) CloseWrite() error {
 	if cw, ok := p.Conn.(interface{ CloseWrite() error }); ok {
 		return cw.CloseWrite()
 	}
-	return nil
+	return p.Close()
 }
