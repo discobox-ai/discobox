@@ -1107,6 +1107,13 @@ a server from before that release refuses the whole batch that carries the
 list, and that pool's reports stop until its agent is replaced. So a rolling
 upgrade, or a rollback, across the release that first sends it passes
 through the release that first takes it, never past it in one step.
+SSH identities (ADR 26-12-12-398, Consequences) hold for a server of the
+release before as far as starting: the migration keeps the retired
+by-variable index names over their successors' condition
+(`database/ssh_identity_slots.go`), so its AutoMigrate leaves them. It does
+not read an `ssh` route, though, so an `ssh-key` secret is made only once
+every server runs the release that brought them, and deleted before a
+rollback past it.
 
 ## Why the Server Stopped
 

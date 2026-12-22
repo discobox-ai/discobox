@@ -190,7 +190,8 @@ Nothing schedules on either limit. It declares too what it takes that an
 older agent's decoder would refuse — the sentinel shapes
 ([Agent Credentials](#agent-credentials)) and a git source's `defaultBranch`
 (`sourceDefaultBranch`, #245), which it forwards into `sandbox.json` for the
-sandbox's `origin/HEAD`, and a pool-sync's list age (`poolSyncListAge`,
+sandbox's `origin/HEAD`, a git source's `ssh` block (`sourceSSH`, ADR
+26-12-12-398 §3), and a pool-sync's list age (`poolSyncListAge`,
 `pool-sync` in [Sandbox State Channel](#sandbox-state-channel)) — so a control plane sends each only to an
 agent that declared it. The same platform is the runtime's
 (`DockerSandboxRuntimeConfig.Platform`), and every path the runtime names inside
@@ -3635,6 +3636,33 @@ flowchart LR
   (`form:NAME`, #1577) go the same way once more: the agent declares
   `sentinelFormPlaces`, and a control plane sends an agent that did not each
   body route without them.
+- SSH identities travel with the sentinel policy as public keys and binding
+  handles (`secretsDoc.SSH`), sent only to an agent that declares
+  `sentinelSSH`, as is a route's `ssh` block. The proxy gets each sandbox's handles
+  (`SecretClient.SSHHandles`) and authenticates to SSH remotes with them
+  itself when it terminates the sandbox's SSH (ADR 26-12-12-398 §5). Private
+  keys resolve into the proxy's cache through the existing scoped
+  control-plane resolver. The pool sends a capable sandbox only the public
+  identities and their SSH route grants, for its hints and raw key files; a
+  raw key's routes only on the sandbox's passthrough hosts, the one place the
+  box's own key reaches a remote, since the proxy terminates SSH to any other
+  and never spends a raw key (ADR 26-12-12-398 §§7, 8). `secretroute.HostsWithin`
+  writes that overlap as route hosts, keeping a wider route host where an
+  egress entry (`git.*`, a CIDR) can't be one, so a hint errs silent. The box
+  reads the same hosts for both uses, its hint and the `Match host` block it
+  names the raw key in: every one is a host of the key's own routes, so a
+  widened one names the key only where its binding already reaches, and
+  where that is `*`, for every host; and
+  its runtime config the proxy's SSH CA (`RuntimeProxy.SSHCA`) and the
+  sandbox's SOCKS credential (`RuntimeProxy.SOCKSCredential`,
+  `proxy.SOCKSCredential` in `EnsureSandboxMaterial`, derived for the sandbox
+  under the bundle's key): the proxy spends a key of the sandbox's only on a
+  SOCKS connect that presented it. An SSH key is resolved for the host and port the sandbox
+  dialed (`resolveRequestBody.Port`), which its routes must open. The policy
+  file keeps SSH routes under `sshRoutes`, apart from the HTTP routes, so
+  older proxies do not read them as HTTP grants. The proxy records SSH
+  remotes' host keys in the pool's `ssh_known_hosts`
+  (`layout.Root.ProxySSHKnownHosts`).
 - **Routes are written normalized** (`UpsertSandboxSentinels`).
   An invalid route makes its required list refuse every request.
 - **SecretsFile is versioned.** Before version 4, a sentinel's route lists

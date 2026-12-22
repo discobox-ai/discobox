@@ -101,7 +101,7 @@ func (s *Store) UpdateSecretBinding(ctx context.Context, binding *model.SecretBi
 		binding.UpdatedAt = time.Now().UTC()
 		result := tx.Model(&model.SecretBinding{}).
 			Where("project_id = ? AND id = ?", binding.ProjectID, binding.ID).
-			Select("routes", "expires_at", "env_name", "use", "delegate", "raw", "delegate_raw", "receipt", "updated_at").
+			Select("routes", "expires_at", "env_name", "ssh_identity", "use", "delegate", "raw", "delegate_raw", "receipt", "updated_at").
 			Updates(binding)
 		if result.Error != nil {
 			return result.Error
@@ -611,14 +611,15 @@ func (s *Store) ListSandboxIDsCoveredBy(ctx context.Context, projectID, kind, ta
 	return out, err
 }
 
-// ListTargetUseBindings lists the use bindings on one target, by variable.
+// ListTargetUseBindings lists the use bindings of a variable on one target,
+// by variable: an SSH identity, which delivers none, is not among them.
 func (s *Store) ListTargetUseBindings(ctx context.Context, projectID, kind, targetID string) ([]model.SecretBinding, error) {
 	read, err := s.getRead(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var out []model.SecretBinding
-	err = read.Where("project_id = ? AND target_kind = ? AND target_id = ? AND use", projectID, kind, targetID).
+	err = read.Where("project_id = ? AND target_kind = ? AND target_id = ? AND use AND NOT ssh_identity", projectID, kind, targetID).
 		Order("env_name ASC").Find(&out).Error
 	return out, err
 }
@@ -633,7 +634,7 @@ func (s *Store) PutTargetUseBinding(ctx context.Context, binding *model.SecretBi
 	var removed []model.SecretBinding
 	err := s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
 		var standing []model.SecretBinding
-		if err := tx.Where("project_id = ? AND target_kind = ? AND target_id = ? AND use AND env_name = ?",
+		if err := tx.Where("project_id = ? AND target_kind = ? AND target_id = ? AND use AND NOT ssh_identity AND env_name = ?",
 			binding.ProjectID, binding.TargetKind, binding.TargetID, binding.EnvName).Find(&standing).Error; err != nil {
 			return err
 		}
@@ -669,7 +670,7 @@ func (s *Store) DeleteTargetUseBinding(ctx context.Context, projectID, kind, tar
 	var removed []model.SecretBinding
 	err := s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
 		var standing []model.SecretBinding
-		if err := tx.Where("project_id = ? AND target_kind = ? AND target_id = ? AND use AND env_name = ?",
+		if err := tx.Where("project_id = ? AND target_kind = ? AND target_id = ? AND use AND NOT ssh_identity AND env_name = ?",
 			projectID, kind, targetID, envName).Find(&standing).Error; err != nil {
 			return err
 		}

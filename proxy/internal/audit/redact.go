@@ -90,6 +90,20 @@ func redactHeaderNames(headers http.Header, extra []string) http.Header {
 	return out
 }
 
+// redactSOCKS is event with the client's redactor applied to every text the
+// row keeps. A SOCKS row holds the client's own text since the pool
+// terminates SSH: the user it logs in as, the command it runs, and the reasons
+// that repeat them.
+func redactSOCKS(event SOCKSEvent, redactor Redactor) SOCKSEvent {
+	if redactor == nil {
+		return event
+	}
+	event.Destination = redactor.Redact(event.Destination)
+	event.BlockedReason = redactor.Redact(event.BlockedReason)
+	event.Detail = redactor.Redact(event.Detail)
+	return event
+}
+
 func redactHeaders(headers http.Header, redactor Redactor) http.Header {
 	if headers == nil {
 		return nil

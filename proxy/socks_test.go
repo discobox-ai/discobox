@@ -24,7 +24,7 @@ func TestSOCKSRuleRefusesAHostNotWrittenInASCII(t *testing.T) {
 		t.Fatal(err)
 	}
 	flt := filter.New(filter.Config{Clients: map[string][]string{"sandbox-1": {"example.com", "*"}}})
-	rule := &socksRule{proxy: newSOCKSProxy(flt, recorder, nil), client: clientIdentity{ID: "sandbox-1"}}
+	rule := &socksRule{proxy: newSOCKSProxy(flt, recorder, nil, nil, nil), client: clientIdentity{ID: "sandbox-1"}}
 
 	connect := func(host string) bool {
 		t.Helper()
@@ -71,7 +71,7 @@ func TestSOCKSRuleRefusesBindAndUDPAssociate(t *testing.T) {
 		t.Fatal(err)
 	}
 	flt := filter.New(filter.Config{Clients: map[string][]string{"restricted": {"*"}}})
-	proxy := newSOCKSProxy(flt, recorder, nil)
+	proxy := newSOCKSProxy(flt, recorder, nil, nil, nil)
 	clients := []string{"unrestricted", "restricted"}
 	commands := map[string]byte{"bind": statute.CommandBind, "associate": statute.CommandAssociate}
 	for _, client := range clients {

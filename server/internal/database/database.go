@@ -227,6 +227,11 @@ func (db *DB) Migrate(ctx context.Context) error {
 	if err := dropRetiredPlainUseIndex(write); err != nil {
 		return err
 	}
+	// Before AutoMigrate for the same reason: the by-variable indexes leave
+	// SSH identities out now, which key a slot by their secret.
+	if err := dropRetiredVariableIndexes(write); err != nil {
+		return err
+	}
 	// Before AutoMigrate, which would leave the column behind a model that no
 	// longer names it.
 	if err := moveSandboxSkillsToTable(write); err != nil {
@@ -346,6 +351,11 @@ func (db *DB) Migrate(ctx context.Context) error {
 		return err
 	}
 	if err := retireCredentialJudge(write); err != nil {
+		return err
+	}
+	// After retireCredentialJudge, whose retireAgentBindings makes the
+	// by-variable successors on a database from the judge's time.
+	if err := keepRetiredVariableIndexNames(write); err != nil {
 		return err
 	}
 	if err := retireSecretGrants(write); err != nil {
@@ -761,7 +771,7 @@ const (
 	vzProviderType               = "vz"
 
 	//nolint:gosec // An index name, not a credential.
-	sandboxSecretEnvIndex = "idx_sandbox_secret_env"
+	sandboxSecretVariableIndex = "idx_sandbox_secret_variable"
 	//nolint:gosec // An index name, not a credential.
 	secretUniquenessIndex = "idx_secret_project_type_host"
 )

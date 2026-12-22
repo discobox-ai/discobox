@@ -1641,6 +1641,13 @@ the reclaim's, so a slow reclaim list cannot starve it (#1699).
   beside the create (the handler's source pulls, `WithSourcePull`) starts only
   once the create is accepted, after its early wait question. A new write at the top of `CreateSandbox` goes after the wait decision
   or is undone by it.
+- Derive what a box's runtime document takes from the proxy's policy (a raw
+  SSH key's routes on its passthrough hosts, say) inside `decideRuntimeConfig`,
+  which every status poll reruns through `ConvergeRuntimeConfig`, so a changed
+  egress or secret policy is a new revision the next poll delivers. Never
+  compute it only in a one-off delivery: a policy update doesn't redeliver the
+  document itself, and the box keeps acting on the old policy (#2158).
+
 - **A deadline shared by a loop over sorted sandboxes rotates where it
   starts.** The resource report's model usage reads share one deadline
   (`attachModelUsage`), and each tick starts after the read the last one

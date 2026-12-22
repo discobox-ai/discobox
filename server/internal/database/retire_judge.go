@@ -482,8 +482,9 @@ func reaskForGrant(db *gorm.DB, grant map[string]any, envName string) (string, e
 
 // retireAgentBindings deletes the agent bindings no grant took with it — ones
 // whose grant had already gone — and then the column that marked them, with
-// the uniqueness index it was part of, which AutoMigrate recreated over the
-// sandbox and variable alone when it is missing. An agent binding's sentinel
+// the uniqueness index it was part of (renamed to the variable index's name
+// by dropRetiredVariableIndexes), which it makes again over the sandbox and
+// variable alone, as the model declares it. An agent binding's sentinel
 // never reached its sandbox, so nothing in one is left holding it.
 func retireAgentBindings(db *gorm.DB) error {
 	migrator := db.Migrator()
@@ -493,18 +494,18 @@ func retireAgentBindings(db *gorm.DB) error {
 	if err := db.Exec("DELETE FROM sandbox_secrets WHERE agent_requested = ?", true).Error; err != nil {
 		return err
 	}
-	if migrator.HasIndex(&model.SandboxSecret{}, sandboxSecretEnvIndex) {
-		if err := migrator.DropIndex(&model.SandboxSecret{}, sandboxSecretEnvIndex); err != nil {
+	if migrator.HasIndex(&model.SandboxSecret{}, sandboxSecretVariableIndex) {
+		if err := migrator.DropIndex(&model.SandboxSecret{}, sandboxSecretVariableIndex); err != nil {
 			return err
 		}
 	}
 	if err := dropRetiredColumn(db, &model.SandboxSecret{}, "sandbox_secrets", "agent_requested"); err != nil {
 		return err
 	}
-	if migrator.HasIndex(&model.SandboxSecret{}, sandboxSecretEnvIndex) {
+	if migrator.HasIndex(&model.SandboxSecret{}, sandboxSecretVariableIndex) {
 		return nil
 	}
-	return migrator.CreateIndex(&model.SandboxSecret{}, sandboxSecretEnvIndex)
+	return migrator.CreateIndex(&model.SandboxSecret{}, sandboxSecretVariableIndex)
 }
 
 // dropJudgeSchema drops what only the judge read: the queued work of the

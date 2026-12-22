@@ -21,7 +21,7 @@ type EffectiveBinding struct {
 	// zero is the narrowest.
 	Level int
 	// Additions are, on a use binding, the sandbox's live additions of the
-	// same secret in its variable, which stack on it (ADR 26-11-03-329 §2),
+	// same secret in its slot, which stack on it (ADR 26-11-03-329 §2),
 	// oldest first. With no plain binding in the variable, Binding is the
 	// addition that lapses last and Additions are the others.
 	Additions []EffectiveBinding
@@ -31,13 +31,14 @@ type EffectiveBinding struct {
 }
 
 // EffectiveBindings are what applies at a target (ADR 26-10-27-880 §2): per
-// variable, the sign-in that applies there (ADR 26-12-15-359 §3), else the
-// plain use binding on the narrowest level that has one, with the additions
-// that stack on it (ADR 26-11-03-329 §2), and every delegate
+// slot (model.UseSlot: a variable, or an SSH identity's key), the sign-in
+// that applies at a variable (ADR 26-12-15-359 §3), else the plain use
+// binding on the narrowest level that has one, with the additions that stack
+// on it (ADR 26-11-03-329 §2), and every delegate
 // binding on any level. A binding that has lapsed, or whose parent has gone
 // or lapsed, is not there.
 type EffectiveBindings struct {
-	// Use is one per variable, by variable.
+	// Use is one per slot, ordered by slot.
 	Use []EffectiveBinding
 	// Delegate is narrowest first.
 	Delegate []EffectiveBinding
@@ -95,10 +96,10 @@ func (e EffectiveBindings) Displaced(envName string) bool {
 	return slices.ContainsFunc(e.SignIns, func(a AppliedSignIn) bool { return a.Displaces(envName) })
 }
 
-// UseFor is the use binding delivering envName, if one applies.
-func (e EffectiveBindings) UseFor(envName string) (EffectiveBinding, bool) {
+// UseFor is the use binding filling slot, if one applies.
+func (e EffectiveBindings) UseFor(slot model.UseSlot) (EffectiveBinding, bool) {
 	for _, binding := range e.Use {
-		if binding.Binding.EnvName == envName {
+		if binding.Binding.UseSlot() == slot {
 			return binding, true
 		}
 	}
@@ -237,8 +238,8 @@ func resolveBindings(bindings []model.SecretBinding, parents map[string]model.Se
 		return -1, false
 	}
 	out := EffectiveBindings{SignIns: signIns}
-	use := map[string]EffectiveBinding{}
-	additions := map[string][]EffectiveBinding{}
+	use := map[model.UseSlot]EffectiveBinding{}
+	additions := map[model.UseSlot][]EffectiveBinding{}
 	for _, binding := range bindings {
 		at, useOnly := level(binding)
 		if at < 0 || !binding.Live(now) {
@@ -283,25 +284,25 @@ func resolveBindings(bindings []model.SecretBinding, parents map[string]model.Se
 		if binding.Adds {
 			// Only a sandbox holds an addition, and only for use; the writes
 			// refuse any other, so one that is not is read as nothing.
-			if binding.Use && binding.TargetKind == model.SecretBindingTargetSandbox && strings.TrimSpace(binding.EnvName) != "" {
-				additions[binding.EnvName] = append(additions[binding.EnvName], effective)
+			if binding.Use && binding.TargetKind == model.SecretBindingTargetSandbox && fillsSlot(binding) {
+				additions[binding.UseSlot()] = append(additions[binding.UseSlot()], effective)
 			}
 			continue
 		}
-		if binding.Use && strings.TrimSpace(binding.EnvName) != "" {
-			if current, ok := use[binding.EnvName]; !ok || at < current.Level {
-				use[binding.EnvName] = effective
+		if binding.Use && fillsSlot(binding) {
+			if current, ok := use[binding.UseSlot()]; !ok || at < current.Level {
+				use[binding.UseSlot()] = effective
 			}
 		}
 		if binding.Delegate && !useOnly {
 			out.Delegate = append(out.Delegate, effective)
 		}
 	}
-	for env, added := range additions {
+	for slot, added := range additions {
 		sortAdditions(added)
-		plain, ok := use[env]
+		plain, ok := use[slot]
 		if !ok {
-			// The variable has additions alone: the one that lapses last
+			// The slot has additions alone: the one that lapses last
 			// delivers it, and the others of its secret stack on it.
 			last := latestLapsing(added)
 			plain = added[last]
@@ -310,22 +311,22 @@ func resolveBindings(bindings []model.SecretBinding, parents map[string]model.Se
 		for _, addition := range added {
 			switch {
 			case addition.Binding.SecretID != plain.Binding.SecretID:
-				addition.NotApplied = env + " is delivered by a binding of another secret"
+				addition.NotApplied = slot.EnvName + " is delivered by a binding of another secret"
 				out.Unapplied = append(out.Unapplied, addition)
 			case plain.Binding.Raw != "":
-				addition.NotApplied = env + " is delivered by a binding that hands over the value itself, which nothing stacks on"
+				addition.NotApplied = slot.EnvName + " is delivered by a binding that hands over the value itself, which nothing stacks on"
 				out.Unapplied = append(out.Unapplied, addition)
 			default:
 				plain.Additions = append(plain.Additions, addition)
 			}
 		}
-		use[env] = plain
+		use[slot] = plain
 	}
 	for _, binding := range use {
 		out.Use = append(out.Use, binding)
 	}
 	sort.Slice(out.Unapplied, func(i, j int) bool { return out.Unapplied[i].Binding.ID < out.Unapplied[j].Binding.ID })
-	sort.Slice(out.Use, func(i, j int) bool { return out.Use[i].Binding.EnvName < out.Use[j].Binding.EnvName })
+	sort.Slice(out.Use, func(i, j int) bool { return out.Use[i].Binding.UseSlot().Compare(out.Use[j].Binding.UseSlot()) < 0 })
 	sort.SliceStable(out.Delegate, func(i, j int) bool { return out.Delegate[i].Level < out.Delegate[j].Level })
 	return out
 }
@@ -343,6 +344,13 @@ func beatenBySignIn(signIns []AppliedSignIn, binding model.SecretBinding) (Appli
 		}
 	}
 	return AppliedSignIn{}, false
+}
+
+// fillsSlot reports whether a use binding names the slot it fills: an SSH
+// identity, by its key, or a variable. One naming neither is read as
+// nothing.
+func fillsSlot(binding model.SecretBinding) bool {
+	return binding.SSHIdentity || strings.TrimSpace(binding.EnvName) != ""
 }
 
 // sortAdditions orders additions oldest first, ties by ID.

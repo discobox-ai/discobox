@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"slices"
 	"strings"
@@ -59,6 +60,10 @@ type Config struct {
 	// Trusts are the host pins in force, each one client's (ADR 0149). They
 	// are runtime policy: ApplyConfig replaces them whole.
 	Trusts []HostTrust
+	// SSHKnownHostsPath is the file the proxy records SSH remotes' host keys
+	// in, on first use, for the sessions it terminates (ADR 26-12-12-398 §5).
+	// Empty keeps the record in memory, for the life of the proxy.
+	SSHKnownHostsPath string
 
 	// UpstreamProxy forwards this proxy's own egress through another proxy.
 	// Empty means direct, and falls back to the standard proxy environment
@@ -123,7 +128,11 @@ const DefaultSecretPositiveTTLSeconds = 300
 type SecretClient struct {
 	ClientID  string
 	Sentinels []string
-	Raw       []string
+	// SSHHandles are the handles of the client's SSH identities, each to the
+	// binding it is recorded under, which is what an audit row names: the
+	// handle never leaves the pool (ADR 26-12-12-398 §4).
+	SSHHandles map[string]string
+	Raw        []string
 	// Generations is the current value generation of each sentinel, as the
 	// control plane delivered it: a value the proxy holds of another one was
 	// replaced, and is dropped rather than sent (secrets.Config.Generations).
@@ -403,10 +412,10 @@ func validateSecretClient(client SecretClient) error {
 	if strings.TrimSpace(client.ClientID) == "" {
 		return errors.New("secret client ID is required")
 	}
-	if len(client.Sentinels) == 0 && len(client.Raw) == 0 {
+	if len(client.Sentinels)+len(client.Raw)+len(client.SSHHandles) == 0 {
 		return fmt.Errorf("secret client %q must include at least one sentinel", client.ClientID)
 	}
-	for _, sentinel := range append(slices.Clone(client.Sentinels), client.Raw...) {
+	for _, sentinel := range slices.Concat(client.Sentinels, client.Raw, slices.Collect(maps.Keys(client.SSHHandles))) {
 		if strings.TrimSpace(sentinel) == "" {
 			return fmt.Errorf("secret client %q has empty sentinel", client.ClientID)
 		}

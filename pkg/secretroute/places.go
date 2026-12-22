@@ -25,6 +25,11 @@ func PlacesAllowed(grant, list []Route) error {
 		return nil
 	}
 	for _, g := range grant {
+		if g.SSH != nil && !slices.ContainsFunc(list, func(r Route) bool {
+			return r.SSH != nil && requestsOverlap(g, r) && slices.ContainsFunc(g.SSH.PortList(), func(port int) bool { return slices.Contains(r.SSH.PortList(), port) })
+		}) {
+			return fmt.Errorf("route %s has no corresponding SSH authentication route", Safe(Format(g)))
+		}
 		if g.Body != nil {
 			for _, place := range g.Body.Places {
 				if !slices.ContainsFunc(list, func(r Route) bool { return placeOverlaps(g, r, place) }) {

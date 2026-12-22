@@ -355,6 +355,16 @@ sandbox create requests.
   a real URL. Credentials written into it are dropped, and a remote the
   sandbox cannot reach (another local branch, a path on this machine) sends
   nothing rather than a broken remote.
+- SSH sources carry public SSH metadata beside the remote URL. The CLI asks
+  OpenSSH for the resolved hostname, user and port with `ssh -G` and reads
+  matching public keys from its known-hosts files with `ssh-keygen -F`.
+  OpenSSH evaluates any `Match exec` in the client's own configuration. The
+  CLI validates URL host and user tokens before invoking it. The sandbox
+  keeps the original remote and applies the endpoint to its SSH alias. The
+  pool terminates the sandbox's SSH, so the carried host keys are checked
+  only on a session it doesn't (a passthrough host): strictly, with
+  `accept-new` when there are none.
+  Missing OpenSSH or unavailable metadata leaves the remote usable as written.
 - A source records its remote's default branch (`defaultBranch`), which the
   sandbox's `origin/HEAD` names: a local checkout's own `<remote>/HEAD`
   (`localUpstream`), and for a remote source the HEAD symref of the same
