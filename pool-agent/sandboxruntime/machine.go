@@ -585,14 +585,14 @@ type unreadSandbox struct {
 // shorten them.
 var (
 	// machineListTimeout bounds the driver's own list of the pool's machines,
-	// which comes before the state reads. It is half of resourceReportTimeout.
-	// The other half is for the state reads, the report's model usage reads
-	// (modelUsageReadTimeout, at most 10 seconds), and the send. A report
-	// where all of them are slow at once can still run out of time. A shorter
-	// limit would fail every list of a large Archil pool: that driver makes
-	// one request per machine, one after another. If each request takes 300
-	// milliseconds, 15 seconds covers 50 machines.
-	machineListTimeout = 15 * time.Second
+	// which comes before the state reads. It is long because the Archil driver
+	// makes one request per machine, one after another, so a shorter limit
+	// would fail every list of a large pool, and the pool would report
+	// nothing. If each request takes 300 milliseconds, a minute covers 200
+	// machines. A caller with a deadline gets a shorter limit (listLimit).
+	// Once the driver lists without a request per machine
+	// (discobox-ai/vm#402), one short limit can serve every caller.
+	machineListTimeout = time.Minute
 	// machineListReadTimeout bounds each machine's state read. A read that
 	// times out is the state unknown, as any failed read is (status). It is
 	// shorter than machineStateReadTimeout because the resource report lists
@@ -612,7 +612,7 @@ var (
 // With failUnread it also fails on the first sandbox it cannot read, and
 // ends the other reads, for a caller that fails on one anyway.
 //
-// The driver has machineListTimeout to list the pool. A list that times out is
+// The driver has listLimit to list the pool. A list that times out is
 // an error, never an empty list, which would report every machine gone. The
 // machines' states are then read in parallel, each
 // for machineListReadTimeout at most, so one whose state read gets no answer
@@ -622,12 +622,13 @@ func (r *MachineSandboxRuntime) readSandboxes(ctx context.Context, failUnread bo
 	if err != nil {
 		return nil, nil, err
 	}
-	listCtx, cancel := context.WithTimeout(ctx, machineListTimeout)
+	limit := listLimit(ctx)
+	listCtx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	instances, err := r.engine.List(listCtx)
 	if err != nil {
 		if listCtx.Err() != nil && ctx.Err() == nil {
-			return nil, nil, fmt.Errorf("the %s driver did not list the pool's machines within %s: %w", r.engine.Driver.Name(), machineListTimeout, err)
+			return nil, nil, fmt.Errorf("the %s driver did not list the pool's machines within %s: %w", r.engine.Driver.Name(), limit.Round(100*time.Millisecond), err)
 		}
 		return nil, nil, err
 	}
@@ -679,6 +680,18 @@ func (r *MachineSandboxRuntime) readSandboxes(ctx context.Context, failUnread bo
 		}
 	}
 	return out, unread, nil
+}
+
+// listLimit is how long the driver may take to list the pool for ctx's caller:
+// machineListTimeout, or half of the time the caller has left if that is
+// shorter. The other half is for the state reads and for what the caller does
+// with the result. The resource report has 30 seconds (resourceReportTimeout),
+// so its list gets 15. The state poll and the status poll have no deadline.
+func listLimit(ctx context.Context) time.Duration {
+	if deadline, ok := ctx.Deadline(); ok {
+		return min(machineListTimeout, time.Until(deadline)/2)
+	}
+	return machineListTimeout
 }
 
 // readSandbox is one sandbox of readSandboxes: nil when the pool has no
