@@ -98,10 +98,13 @@ set -euo pipefail
 # environment has a string over 128 KiB. The script's variables are lower case,
 # so every inherited lower-case variable stops being exported, except the proxy
 # settings its commands read. awk lists them because the bash in nix develop
-# has no compgen.
-while IFS= read -r var; do export -n "${var?}"; done < <(
-	LC_ALL=C awk 'BEGIN { for (v in ENVIRON) if (v ~ /^[a-z][A-Za-z0-9_]*$/ && v !~ /_proxy$/) print v }'
-)
+# has no compgen. The list is assigned before the loop reads it: set -e stops
+# the script when the assignment's command fails, and ignores a failure inside
+# a < <(...) substitution.
+inherited=$(LC_ALL=C awk 'BEGIN { for (v in ENVIRON) if (v ~ /^[a-z][A-Za-z0-9_]*$/ && v !~ /_proxy$/) print v }')
+while IFS= read -r var; do
+	[ -z "$var" ] || export -n "${var?}"
+done <<<"$inherited"
 
 driver=
 region=

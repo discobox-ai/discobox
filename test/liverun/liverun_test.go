@@ -373,6 +373,25 @@ func TestLiveRunCleansUpAfterALongJournalInANixShell(t *testing.T) {
 	}
 }
 
+// A failure to list the inherited variables stops the script before it calls
+// anything, rather than leaving them exported for the run's commands.
+func TestLiveRunStopsWhenItCannotListItsEnvironment(t *testing.T) {
+	r := liveRun(t, func(stub string) {
+		// The test's PATH starts with this directory, so the stand-in drops
+		// it to reach the real awk for every other program.
+		write(t, filepath.Join(stub, "bin", "awk"), `#!/usr/bin/env bash
+case "$*" in *ENVIRON*) exit 2 ;; esac
+PATH=${PATH#*:} exec awk "$@"
+`, 0o755)
+	})
+	if r.exit == 0 {
+		t.Fatalf("the script went on after the listing failed:\n%s", r.out)
+	}
+	if calls := strings.Join(r.calls, "\n"); calls != "" {
+		t.Errorf("the script called out after the listing failed:\n%s", calls)
+	}
+}
+
 // The on-demand step asks for its discobox on a pool it has just made, before
 // the pool is up, and follows it through every stage, timing each from the
 // request; the warm pool's discobox comes after.
