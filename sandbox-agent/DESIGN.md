@@ -1375,14 +1375,33 @@ flowchart LR
   delivered credential).
 - **A harness file that is not a credential document is written when it
   changes.** The install writes such a file when it is missing, or when its
-  delivered content differs from what the agent last wrote at its path. The
-  agent keeps the digest of what it last wrote at each path in
+  delivered content differs from what the agent last delivered at its path.
+  The agent keeps the digest of what it last delivered at each path in
   `harness-files.json` beside its database (`terminal/installedfiles.go`,
-  `InstalledFiles`), which the run user cannot write. An edit made in the
-  box, such as to `.claude/settings.json`, so lasts through every terminal
-  and every restart of the agent, until the harness config changes the file.
-  A path with no digest, such as every path at the first install after an
-  upgrade, is written once.
+  `InstalledFiles`). The run user cannot write that file, and it is on the
+  box's data volume, so a repair keeps it. An edit made in the box, such as
+  to `.claude/settings.json`, lasts through every terminal and every restart
+  of the agent, until the harness config changes the file.
+- **A box an earlier agent ran keeps the harness files it already has.**
+  Such a box was built before the agent kept `harness-files.json`. The
+  agent of that release wrote its harness files, and the person may have
+  edited them since. The agent writes the record at its first start, before
+  it opens its database, and marks it to keep existing files when the
+  database was already there, which means an earlier agent ran in the box.
+  A start that can't write the record fails, so the next start doesn't
+  decide again on a database this one made. With the mark, a path with no
+  digest whose file exists is kept, and the digest of what it was delivered
+  is recorded, so the file is written again only when the harness config
+  changes it. The record names each harness whose first install has run,
+  and the mark applies only to a harness it doesn't name yet. So every
+  harness keeps the files already at its paths at its own first install
+  after the upgrade. That includes a harness no terminal ran before the
+  upgrade, whose files the earlier agent never wrote: the agent can't tell
+  which harnesses ran before, because the exec records name a config, not a
+  harness. A file the box makes later, at a path that harness's config then
+  adds, gets the config's content. Without the mark, as in a fresh box whose home already
+  has the file, the install writes it. A record that does not read keeps
+  nothing, so each file is written once more.
 - **A box owns an untyped document once the document exists.** An untyped
   document is a credential document whose `credentialSettings` types no
   field, like Copilot's `config.json`. The install writes an untyped document

@@ -86,9 +86,10 @@ type ServiceConfig struct {
 	// SentinelHistoryPath is where the agent keeps the sentinels the box was
 	// delivered (SentinelHistory); empty keeps them in memory only.
 	SentinelHistoryPath string
-	// InstalledFilesPath is where the agent keeps the digest of each harness
-	// file it last wrote (InstalledFiles); empty keeps them in memory only.
-	InstalledFilesPath    string
+	// InstalledFiles is the digest of each harness file the agent last
+	// delivered, loaded before the agent's database was opened. Nil keeps
+	// none, so every such file is written at each launch.
+	InstalledFiles        *InstalledFiles
 	ManagedSkillsStateDir string
 	ManagedSkillsOwner    string
 	// SecretEnv returns the sandbox's current secret-bound
@@ -238,7 +239,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 				Secrets:       cfg.SecretEnv,
 				Metadata:      cfg.SecretMetadata,
 				History:       LoadSentinelHistory(cfg.SentinelHistoryPath),
-				Installed:     LoadInstalledFiles(cfg.InstalledFilesPath),
+				Installed:     cfg.InstalledFiles,
 			},
 		}}
 	}
@@ -1125,8 +1126,8 @@ type FileInstaller struct {
 	// only the current sentinels count as delivered.
 	History *SentinelHistory
 	// Installed is the digest of each harness file, not a credential
-	// document, that the installer last wrote. Nil keeps none, so every such
-	// file is written at each launch.
+	// document, that the installer last delivered. Nil keeps none, so every
+	// such file is written at each launch.
 	Installed *InstalledFiles
 }
 
@@ -1190,10 +1191,17 @@ func (i FileInstaller) EnsureInstalled(_ context.Context, harness config.Harness
 			continue
 		}
 		// Any other file is written when it is missing, or when what is
-		// delivered differs from what was last written there, so an edit
+		// delivered differs from what was last delivered there, so an edit
 		// made in the box lasts until the harness config changes the file.
-		if i.Installed.Current(file.Path, content) {
+		// In a box an earlier agent ran, a file there with no digest recorded
+		// is kept at the harness's first install (InstalledFiles).
+		if current, keep := i.Installed.Delivered(harness.ID, file.Path, content); current || keep {
 			if _, err := os.Lstat(path); err == nil {
+				if keep {
+					if err := i.Installed.Record(file.Path, content); err != nil {
+						return fmt.Errorf("record harness file %q: %w", file.Path, err)
+					}
+				}
 				continue
 			} else if !errors.Is(err, fs.ErrNotExist) {
 				return fmt.Errorf("harness %q file %q: %w", harness.ID, file.Path, err)
@@ -1204,6 +1212,14 @@ func (i FileInstaller) EnsureInstalled(_ context.Context, harness config.Harness
 		}
 		if err := i.Installed.Record(file.Path, content); err != nil {
 			return fmt.Errorf("record harness file %q: %w", file.Path, err)
+		}
+	}
+	// This harness's first install after the upgrade has kept what the
+	// earlier agent left. A file of it with no digest from here on is one
+	// the box made itself, which the config's content then replaces.
+	if len(harness.Files) > 0 {
+		if err := i.Installed.Settle(harness.ID); err != nil {
+			return fmt.Errorf("record harness files: %w", err)
 		}
 	}
 	return nil
