@@ -14,7 +14,7 @@
   §1, whose rule that nothing reads a harness's files out of a box §5 keeps;
   and
   [26-12-01-953](26-12-01-953-a-model-responses-tokens-are-recorded-on-its-proxy-audit-row-and-a-boxs-totals-are-summed-from-them.md),
-  whose per-box token totals §5 reads.
+  whose per-box token reports §5 reads.
 
 ## Context
 
@@ -60,7 +60,9 @@ the offer is the default answer on Enter, and the design needs an ADR.
 
 `harness` in `image.json` gains `signInOptional`, a boolean. `opencode` and
 `shell` set it to `true`. No other built-in sets it. The server snapshots it
-onto the harness config with the bundle's other fields.
+onto the harness config with the bundle's other fields, and a config that
+extends another takes its parent's value. The field is not added to the
+`HarnessConfig` response, for the reason in Context.
 
 A harness that doesn't set it needs a sign-in as follows:
 
@@ -73,11 +75,14 @@ A harness that doesn't set it needs a sign-in as follows:
 
 ### 2. The server decides whether the need is met
 
-A need is met when a credential is delivered at one of its variables, or at a
-numbered form of one, such as `NAME_2`. The credential can come from:
+A need is met when a credential is delivered at one of its variables. A
+numbered variable, such as `NAME_2`, counts only for a provider that declares
+`multipleAccounts`, because no other harness reads one. The credential can come
+from:
 
-- a live binding on the harness config, the project, or the box, a client
-  sign-in included, as `ResolveBindings` resolves them; or
+- a live binding that applies to the box, as `ResolveBindings` resolves them.
+  The binding can be on the box, its harness config, a harness config attached
+  to it, or the project, and it can be a client sign-in; or
 - a value the box's own environment sets at that variable.
 
 One server function makes this decision for every use below. No client
@@ -91,7 +96,10 @@ accepts it. A login that a provider refuses keeps the notice it has today.
 `GET /api/projects/{projectId}/harness-sign-in-states` returns, for each
 harness config:
 
-- its state: `signedIn`, `signedOut`, or `notNeeded`; and
+- its state: `signedIn`, `signedOut`, or `notNeeded`;
+- whether a client sign-in can meet an unmet need, which takes a provider that
+  has a fixed destination and delivers one of the needed variables;
+- the variables that would meet each unmet need; and
 - whether the caller may sign it in, by the same check the sign-in route
   makes.
 
@@ -100,9 +108,10 @@ variables the request itself will set, from `--bind`, `--secret`, and `--env`.
 It sends names and never values. The server counts those variables as
 delivered.
 
-Anyone who can view the project may read the route. A box may not. The
-harness listings read it too: `discobox admin harness ls`, the console's
-harnesses screen, the create card, and the harness picker in `discobox run`.
+Whoever may list the project's harness configs may read the route, a workload
+identity included. A box may not. The harness listings read it too: `discobox
+admin harness ls`, the console's harnesses screen, the create card, and the
+harness picker in `discobox run`.
 
 A client that gets no answer, because the server is older, the caller is a
 box, or the request fails, makes no offer and creates the box as it does
@@ -110,19 +119,27 @@ today.
 
 ### 4. The offer comes before the create, and never blocks it
 
-When the state is `signedOut` and a person can answer, the client asks before
-it creates anything:
+`discobox run` and the console's create card make the offer. When the state is
+`signedOut` and a person can answer, the client asks before it creates
+anything:
 
 - **Sign in** is selected, so Enter takes it. It runs the same flow as
   `discobox admin harness login`, with the provider picker when there are
-  several, and then continues with the same launch. A sign-in that fails or is
-  abandoned returns to this question.
+  several, and then reads the state again. The launch continues once every need
+  is met. A sign-in that fails, is abandoned, or leaves another need unmet
+  returns to this question.
 - **Launch anyway** creates the box signed out. The answer is not remembered,
   so the next launch asks again.
 - **Cancel** creates nothing.
 
 A person who may not sign the config in is not offered the sign-in. The
 question says to ask a project admin, and **Launch anyway** is selected.
+
+Some harnesses need a credential that no client sign-in can provide. An example
+is a third-party bundle that declares `required` secrets and no `providers`.
+The question then names the variables and the command that binds a secret to
+them, `discobox secret bind`. It has no **Sign in** choice, and **Launch
+anyway** is selected.
 
 The console asks in a dialog. `discobox run` asks wherever it asks its other
 questions: in the console window when it opens one, and on the terminal when
@@ -140,31 +157,72 @@ and the `--machine` protocol has no step for one. The program gets the same
 warning. A program that wants to make the offer, such as Disco Desktop, reads
 the route in §3 and runs its own sign-in before it starts the run.
 
-### 5. A box that has no login says so until it is shown to work
+Every other way to put a box on a harness warns and doesn't ask:
+
+- `discobox admin box create` creates a box without attaching to it, and asks
+  no other question about the harness. `discobox create` is another name for
+  `discobox run`, so it makes the offer.
+- A harness change, from `discobox admin box update --harness` or the console's
+  settings, applies to a stopped box and leaves it stopped. The harness row in
+  the console's settings marks a harness that is signed out.
+- `discobox admin box import` and `discobox admin box transfer` create a box
+  from an existing one.
+
+The answer to each of these requests carries the warning in §5, judged for the
+harness the box will run.
+
+### 5. A box whose harness has no login carries a warning
 
 The server adds a warning to a box when all of these are true:
 
-- its harness needs a sign-in, and §2 finds the need unmet;
-- the box is running, or this is the answer to its create; and
-- the box has no model tokens recorded.
+- its harness needs a sign-in, and §2 finds a need unmet;
+- the box is running, or this is the answer to the request that created or
+  imported it or changed its harness; and
+- the server has not seen the harness work, as described below.
 
-The warning is worked out on each read and never stored. It uses the existing
-`warnings` field, so no response schema changes. It says that the harness
-started without a login, and that a project admin can sign in for every box on
-it by running `discobox admin harness login HARNESS` outside any box. The same
-words serve every reader, admin or not.
+The warning is worked out on each read. It uses the existing `warnings` field,
+so no response schema changes. It describes the present and makes no claim
+about how the harness started. It says three things:
 
-The warning goes away when a credential is bound, or when the pool's proxy
-records tokens for the box. Recorded tokens mean that a provider answered a
-model request, so the person has most likely signed in inside the box. The
-server already keeps those totals on the box's row (`Sandbox.ModelUsage`), so
-this needs nothing new from the box.
+1. Discobox delivers no login to this harness, and a login made inside the box
+   stays in the box.
+2. A project admin can sign in for every box on the harness by running
+   `discobox admin harness login HARNESS` outside any box. For a harness that
+   no client sign-in can serve, the warning names `discobox secret bind`
+   and the variables instead.
+3. A box that is already running uses the login after its harness is launched
+   again.
 
-Tokens are not counted for every provider. `copilot` declares no usage route,
-and `omp` and `pi` declare them for some providers only. A box signed in from
-the inside to an uncounted provider keeps the warning while it runs. The
-warning is still true there: the harness did start without a login, and the
-login made inside reaches no other box.
+The same words serve every reader, admin or not.
+
+**When a credential is bound, the warning goes away at once.** The running
+harness stays signed out until its next launch. The warning tells the person so
+beforehand, and `discobox admin harness login` says so again when it finishes.
+
+**When the harness is seen to work, the warning goes away.** The pool's proxy
+reports the tokens of each box's model responses. A response with tokens means
+that a provider accepted a request, so the person has most likely signed in
+inside the box. The server keeps a mark on the box's row for it:
+
+- The mark is set when a report shows tokens from a response received while the
+  box is on its current harness.
+- The mark is cleared when the box's harness changes. It is also cleared when
+  the box loses its harness's credential because someone signed out or removed
+  the binding.
+
+The box's stored total (`Sandbox.ModelUsage`) can't replace the mark. It covers
+the box's whole life and doesn't say which harness spent the tokens.
+
+Two gaps are accepted:
+
+- **A binding that expires does not clear the mark.** A box that worked until
+  then gets no warning. Its harness reports the failure itself, as today.
+- **Tokens are not counted for every provider.** `copilot` declares no usage
+  route, `omp` and `pi` declare them for some providers only, and Claude Code
+  is counted only at Anthropic's own API. A box that uses an uncounted provider
+  through a login made inside it, or through a cloud provider's variables,
+  keeps the warning for as long as it runs. The warning's first statement is
+  true in that box, but its advice may not be useful there.
 
 ## Alternatives rejected
 
@@ -188,20 +246,34 @@ login made inside reaches no other box.
 - **Have the agent report a login made inside the box.** It would clear the
   warning for every harness. It needs detection code for each CLI, and it
   reads the login files that ADR 26-12-18-506 §1 stopped reading.
-- **Let a person dismiss the warning.** It needs stored state and a route, for
-  a warning that signing in already clears in most boxes.
+- **Let a person dismiss the warning in each box.** Someone on an uncounted
+  provider would dismiss it again in every new box. The setting in Deferred
+  would remove it for all of them at once.
+- **Show no lasting warning for a harness whose tokens are not counted.** It
+  would spare a person who signed in inside a Copilot box. It would also hide
+  the state from everyone who opens a signed-out Copilot box that a script or
+  another box created, since only the creator saw the answer to the create.
+- **Keep the warning until the harness launches again after a sign-in.** It
+  would match what the running harness shows. The server would have to compare
+  each harness launch with each binding change, for a step the warning already
+  names.
 
 ## Deferred
 
-- **Turning the offer off for one harness config.** A person can give a
-  harness a credential that its bundle doesn't declare, such as Claude Code
-  through a cloud provider's own variables. The server can't see that as a
-  sign-in, so every launch asks. Revisit when someone reports it. The likely
+- **Turning the offer and the warning off for one harness config.** A person
+  can give a harness a credential that its bundle doesn't declare, such as
+  Claude Code through a cloud provider's own variables. The server can't see
+  that as a sign-in, so every launch asks and every running box keeps the
+  warning. The warning also stays in a box signed in from the inside to an
+  uncounted provider. Revisit when someone reports either one. The likely
   answer is a setting on the harness config, not a remembered answer.
 
 ## Open for implementation
 
 - The exact wording of the question and the warning.
+- How the server tells a response received before a harness change from one
+  received after it. A pool can drop old counts, or count older traffic again,
+  when the harness's usage routes change, so a rise in the total is not enough.
 - How a listing of many boxes resolves their bindings without a query for
   each box.
 - How the console learns that a warning cleared when a binding changes and the
@@ -212,7 +284,9 @@ login made inside reaches no other box.
 - A new user is asked to sign in at the first launch, and every later box on
   that harness starts signed in.
 - A person who signs in inside each box on purpose answers one more question
-  at every launch.
+  at every launch. On Copilot and other uncounted providers, each of those
+  boxes also shows the warning for as long as it runs.
+- The box's row gains a column for the mark in §5.
 - Every launch by a person makes one more request before the create.
 - A bundle that works without a login, and declares providers or required
   secrets, has to set `signInOptional`. Until it does, its launches show the
