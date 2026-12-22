@@ -1,0 +1,49 @@
+# Re-runs CI's failed jobs once when Depot's runner failed them before their
+# first step, which no step of the job can retry (#2792). What qualifies is
+# scripts/ci-rerun.sh's to decide; this says only when to ask.
+name: CI re-run
+
+on:
+  # A workflow_run workflow runs from the default branch's copy of this file,
+  # and checks out that branch.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  rerun:
+    # `branches` matches the head branch's name, which a fork's pull request
+    # can also call main, so the event is checked too. The re-run completes
+    # CI again as attempt 2, which this condition skips.
+    #
+    # When attempt 2 passes, its completion starts main-build.yml. GitHub's
+    # documentation says events caused by GITHUB_TOKEN start no workflow, and
+    # does not mention re-runs. The completion of a re-run does start one:
+    # canonical/snapd re-runs its CI with this token, and each of attempts 2 to
+    # 5 of its run 50297374949 ended 2 or 3 seconds before a new workflow_run
+    # run (50332904858, 50337162109, 50338809314 and 50340607169).
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.run_attempt == 1
+    runs-on: depot-ubuntu-24.04-4
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Read the run's jobs, and re-run them.
+      actions: write
+      # Read the failed jobs' annotations.
+      checks: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/task
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          target: ci:rerun RUN=${{ github.event.workflow_run.id }}
