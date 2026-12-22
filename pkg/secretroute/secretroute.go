@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -27,6 +28,7 @@ type Route struct {
 	MCP       *MCP       `json:"mcp,omitempty"`
 	Body      *Body      `json:"body,omitempty"`
 	WebSocket *WebSocket `json:"websocket,omitempty"`
+	SSH       *SSH       `json:"ssh,omitempty"`
 }
 
 // UnmarshalJSON rejects retired policy fields and unknown route attributes.
@@ -38,7 +40,7 @@ func (r *Route) UnmarshalJSON(data []byte) error {
 	}
 	for name := range fields {
 		switch name {
-		case "hosts", "methods", "paths", "graphql", "mcp", "body", "websocket":
+		case "hosts", "methods", "paths", "graphql", "mcp", "body", "websocket", "ssh":
 		default:
 			return fmt.Errorf("unexpected route field %q", name)
 		}
@@ -96,20 +98,58 @@ type MCP struct {
 	Tools []string `json:"tools,omitempty"` // tools/call params.name, trailing * allowed; none = any tool
 }
 
+// SSH grants SSH user authentication on the route's hosts, at the ports it
+// names. A known_hosts record is kept by host and port, so a route open on
+// every port of a host would let a box spend the key on whatever server
+// answers there first (ADR 26-12-12-398 §5): a route names its ports, and
+// none means SSHPort alone.
+type SSH struct {
+	Ports []int `json:"ports,omitempty"`
+}
+
+// SSHPort is the one port an SSH route that names none opens.
+const SSHPort = 22
+
+// PortList is the ports s opens: SSHPort when it names none.
+func (s SSH) PortList() []int {
+	if len(s.Ports) == 0 {
+		return []int{SSHPort}
+	}
+	return s.Ports
+}
+
+// normalizeSSH sorts and de-duplicates an SSH route's ports, refuses one out
+// of range, and writes SSHPort alone as no ports, so `ssh=auth` and
+// `ssh=auth:22` are one route.
+func normalizeSSH(s SSH) (SSH, error) {
+	ports := slices.Clone(s.Ports)
+	for _, port := range ports {
+		if port < 1 || port > 65535 {
+			return SSH{}, fmt.Errorf("an SSH route's port %d is not 1 to 65535", port)
+		}
+	}
+	slices.Sort(ports)
+	ports = slices.Compact(ports)
+	if len(ports) == 1 && ports[0] == SSHPort {
+		ports = nil
+	}
+	return SSH{Ports: ports}, nil
+}
+
 // HostWide reports whether a route says nothing of a request but its host:
 // no methods, no paths and no protocol block. Anything a route narrows a
 // request by is a part a person approving it must see, so every view that
 // shows such a route by its hosts alone asks this, and a new block is added
 // here once.
 func (r Route) HostWide() bool {
-	return len(r.Methods) == 0 && len(r.Paths) == 0 && r.GraphQL == nil && r.MCP == nil && r.Body == nil && r.WebSocket == nil
+	return len(r.Methods) == 0 && len(r.Paths) == 0 && r.GraphQL == nil && r.MCP == nil && r.Body == nil && r.WebSocket == nil && r.SSH == nil
 }
 
 // AnyHost is the route host that covers every host (ADR 26-10-27-939).
 const AnyHost = "*"
 
 // Syntax is the typed form of a credential route.
-const Syntax = "[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]"
+const Syntax = "[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]]"
 
 var graphqlOperations = []string{"query", "mutation", "subscription"}
 
@@ -149,6 +189,16 @@ func Normalize(r Route) (Route, error) {
 			return Route{}, err
 		}
 		out.Paths = append(out.Paths, normalized)
+	}
+	if r.SSH != nil {
+		if len(r.Methods) != 0 || len(r.Paths) != 0 || r.GraphQL != nil || r.MCP != nil || r.Body != nil || r.WebSocket != nil {
+			return Route{}, fmt.Errorf("an SSH route accepts hosts only")
+		}
+		ssh, err := normalizeSSH(*r.SSH)
+		if err != nil {
+			return Route{}, err
+		}
+		out.SSH = &ssh
 	}
 	if r.GraphQL != nil && r.MCP != nil {
 		return Route{}, fmt.Errorf("a route matches GraphQL or MCP, not both: no request body is both")
@@ -381,7 +431,7 @@ func sortedSet(list []string) []string {
 
 // Parse reads a route as a person types it (Syntax):
 //
-//	[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]
+//	[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]]
 //
 // METHODS is an optional first word of upper-case methods joined by commas.
 // HOSTS is a comma list up to the first "/", and PATHS from it, several
@@ -392,7 +442,8 @@ func sortedSet(list []string) []string {
 // with "/", and form fields of a URL-encoded form body, each form:NAME. A
 // comma followed by anything else is part of the pointer before it. The ws= PLACES
 // are one JSON array of message places, {"at": POINTER, "when": {NAME:
-// SCALAR}}, read as one JSON value. The explicit empty route is [].
+// SCALAR}}, read as one JSON value. PORTS is a comma list of the ports an SSH
+// route opens, 22 when it names none. The explicit empty route is [].
 func Parse(text string) (Route, error) {
 	text = strings.TrimSpace(text)
 	if meant, ok := urlTyped(text); ok {
@@ -473,6 +524,21 @@ func parseWords(text string) (Route, error) {
 	for _, word := range words[1:] {
 		key, value, _ := strings.Cut(word, "=")
 		switch key {
+		case "ssh":
+			mode, ports, hasPorts := strings.Cut(value, ":")
+			if mode != "auth" || route.SSH != nil {
+				return Route{}, fmt.Errorf("an SSH route takes one ssh=auth")
+			}
+			route.SSH = &SSH{}
+			if hasPorts {
+				for _, text := range strings.Split(ports, ",") {
+					port, err := strconv.Atoi(text)
+					if err != nil || text != strconv.Itoa(port) {
+						return Route{}, fmt.Errorf("an SSH route's ports are numbers joined by commas, not %q", ports)
+					}
+					route.SSH.Ports = append(route.SSH.Ports, port)
+				}
+			}
 		case "graphql":
 			if route.GraphQL != nil {
 				return Route{}, fmt.Errorf("a route has one graphql=")
@@ -651,6 +717,17 @@ func Format(r Route) string {
 	if r.WebSocket != nil {
 		b.WriteString(" ws=")
 		b.Write(marshalPlaces(r.WebSocket.Places))
+	}
+	if r.SSH != nil {
+		b.WriteString(" ssh=auth")
+		for i, port := range r.SSH.Ports {
+			if i == 0 {
+				b.WriteString(":")
+			} else {
+				b.WriteString(",")
+			}
+			b.WriteString(strconv.Itoa(port))
+		}
 	}
 	return b.String()
 }

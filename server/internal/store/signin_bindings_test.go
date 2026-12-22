@@ -61,7 +61,7 @@ func TestASignInBeatsEveryBindingOutsideTheConfigs(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			applied, ok := effective.UseFor("OAUTH_TOKEN")
+			applied, ok := effective.UseFor(model.UseSlot{EnvName: "OAUTH_TOKEN"})
 			if !ok || applied.Binding.ID != signIn.ID || len(applied.Additions) != 0 {
 				t.Fatalf("OAUTH_TOKEN = %+v, want the sign-in alone", applied)
 			}
@@ -75,7 +75,7 @@ func TestASignInBeatsEveryBindingOutsideTheConfigs(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if applied, ok := beneath.UseFor("OAUTH_TOKEN"); !ok || applied.Binding.ID != other.ID {
+			if applied, ok := beneath.UseFor(model.UseSlot{EnvName: "OAUTH_TOKEN"}); !ok || applied.Binding.ID != other.ID {
 				t.Fatalf("beneath the sign-in = %+v, want the other binding", applied)
 			}
 			if err := s.DeleteSecret(ctx, "project-1", signIn.SecretID); err != nil {
@@ -85,7 +85,7 @@ func TestASignInBeatsEveryBindingOutsideTheConfigs(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if applied, ok := effective.UseFor("OAUTH_TOKEN"); !ok || applied.Binding.ID != other.ID || len(effective.Unapplied) != 0 {
+			if applied, ok := effective.UseFor(model.UseSlot{EnvName: "OAUTH_TOKEN"}); !ok || applied.Binding.ID != other.ID || len(effective.Unapplied) != 0 {
 				t.Fatalf("after sign-out = %+v, want the other binding applying again", effective)
 			}
 		})

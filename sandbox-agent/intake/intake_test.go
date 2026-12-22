@@ -3,6 +3,7 @@ package intake
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/proxy/bridge"
+	"golang.org/x/crypto/ssh"
 )
 
 var testOwner = Owner{ProjectID: "prj_1", SandboxID: "sbx_1", PoolID: "pool_1"}
@@ -106,6 +108,21 @@ func newTestPKI(t *testing.T) testPKI {
 		cert: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: clientDER})),
 		key:  string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})),
 	}
+}
+
+// newTestSSHCA is an SSH CA's public key, as a runtime config's proxy
+// carries it.
+func newTestSSHCA(t *testing.T) string {
+	t.Helper()
+	public, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ssh.NewPublicKey(public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(ssh.MarshalAuthorizedKey(key))
 }
 
 func testDocument(t *testing.T, revision int64) sandboxconfig.RuntimeConfig {
@@ -498,6 +515,9 @@ func TestOpenReappliesTheKeptDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := testDocument(t, 3)
+	// The SOCKS credential, too, is kept in one copy, beside client.key,
+	// and read back from there.
+	doc.Proxy.SSHCA, doc.Proxy.SOCKSCredential = newTestSSHCA(t), "socks-credential-of-sb-1"
 	if _, err := first.Apply(context.Background(), doc); err != nil {
 		t.Fatal(err)
 	}

@@ -288,6 +288,20 @@ file template this server does not recognize fails the start
    whose partial condition cannot change in place, so `AutoMigrate` makes
    `idx_secret_binding_plain_use` over the use bindings that are not
    additions; no row is rewritten, since every binding from before is plain.
+   `dropRetiredVariableIndexes` then drops that index and
+   `idx_sandbox_secret_env`, so `AutoMigrate` makes their successors
+   `idx_secret_binding_variable` and `idx_sandbox_secret_variable`, which
+   leave SSH identities out, beside `idx_secret_binding_ssh_identity` and
+   `idx_sandbox_secret_ssh_identity`, which key one by its secret (ADR
+   26-12-12-398 §4); no row is rewritten, since every row from before is a
+   variable's. A database still flagging the judge's agent bindings has its
+   index renamed to the successor's instead, which `retireAgentBindings`
+   makes again once the flagged rows are gone. After that,
+   `keepRetiredVariableIndexNames` makes both old names again over their
+   successors' columns and condition, so a server of the release before
+   (a rollback, or a rolling upgrade) finds them and leaves them, rather
+   than making the old indexes again over two SSH identities; the drop
+   leaves an index of the old name that already names `ssh_identity`.
    Each step is logged per row and finds nothing once done,
    dropping retired tables and columns (including the pool prepull condition and
    its `poolImages` dirty rows, and the pool bootstrap token table,

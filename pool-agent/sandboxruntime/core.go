@@ -82,7 +82,8 @@ type sandboxCore struct {
 	// what that metadata says of a sign-in (ADR 26-12-15-359 §5): in its
 	// status, or in its health as a document was about to be delivered. One
 	// with no entry is taken for older.
-	signInsTaken sync.Map
+	signInsTaken       sync.Map
+	sshIdentitiesTaken sync.Map
 	// booting holds the boot under way of each sandbox whose box is started
 	// and whose sandbox agent has not answered yet (see beginBoot); bootMu
 	// orders its changes with the boot marks they hand over.

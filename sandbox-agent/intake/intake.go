@@ -52,6 +52,7 @@ type Layout struct {
 	// SecretMetadataPath is the per-variable secret metadata file beside it
 	// (sandboxconfig.SecretMetadataFile), which secretswatch reads with it.
 	SecretMetadataPath string
+	SSHDir             string
 	// StatePath is where the last applied document is kept. It holds the
 	// sandbox's client key, so it is the agent's alone (0600).
 	StatePath string
@@ -71,6 +72,7 @@ func DefaultLayout() Layout {
 		AgentTLSDir:        filepath.Join(sandboxconfig.SandboxConfigDir, sandboxconfig.AgentTLSDirName),
 		SecretsPath:        "/run/discobox/secrets/secrets.json",
 		SecretMetadataPath: sandboxconfig.SecretMetadataFile,
+		SSHDir:             sandboxconfig.SSHDir,
 		StatePath:          "/var/lib/discobox/runtime-config.json",
 		// The agent runs inside the sandbox, so its own platform is the
 		// sandbox's.
@@ -128,6 +130,19 @@ type Config struct {
 	Pool *sandboxconfig.PoolEndpoints
 	// Activate is called with the files a delivery changed; nil starts nothing.
 	Activate Activator
+	// Sources are the bootstrap's sources, whose SSH aliases and the host
+	// keys the client knows for them are written with the SSH files (ADR
+	// 26-12-12-398 §3). The bootstrap is static, so they are given once.
+	Sources []sandboxconfig.Source
+	// User is the box's user, who alone reads the key of the sandbox's SSH
+	// certificate (ADR 26-12-12-398 §5). Nil leaves it the agent's, as an
+	// agent that runs as the box's user does.
+	User *FileOwner
+}
+
+// FileOwner is a file's owning user and group.
+type FileOwner struct {
+	UID, GID int
 }
 
 // Intake applies runtime-config documents and remembers the last one.
@@ -136,6 +151,8 @@ type Intake struct {
 	owner    Owner
 	pool     *sandboxconfig.PoolEndpoints
 	activate Activator
+	sources  []sandboxconfig.Source
+	user     *FileOwner
 
 	// mu serializes deliveries, which hold it while they write files and start
 	// units. Readers do not take it: applied is read on every status poll, which
@@ -158,7 +175,7 @@ type Intake struct {
 // delivery repairs it. A document kept for another sandbox or pool is not
 // restored and orders nothing; the first delivery replaces it.
 func Open(ctx context.Context, cfg Config) (*Intake, error) {
-	in := &Intake{layout: cfg.Layout, owner: cfg.Owner, pool: cfg.Pool, activate: cfg.Activate, first: make(chan struct{})}
+	in := &Intake{layout: cfg.Layout, owner: cfg.Owner, pool: cfg.Pool, activate: cfg.Activate, sources: cfg.Sources, user: cfg.User, first: make(chan struct{})}
 	layout, owner := cfg.Layout, cfg.Owner
 	data, err := os.ReadFile(layout.StatePath)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -183,6 +200,13 @@ func Open(ctx context.Context, cfg Config) (*Intake, error) {
 			return in, fmt.Errorf("read the client key the kept runtime config names: %w", err)
 		}
 		kept.Proxy.ClientKey = string(key)
+	}
+	if kept.Proxy != nil && kept.Proxy.SSHCA != "" && kept.Proxy.SOCKSCredential == "" {
+		credential, err := os.ReadFile(filepath.Join(layout.ProxyDir, sandboxconfig.SOCKSCredentialName))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return in, fmt.Errorf("read the SOCKS credential the kept runtime config names: %w", err)
+		}
+		kept.Proxy.SOCKSCredential = string(credential)
 	}
 	if kept.Agent.TLS != nil && kept.Agent.TLS.Key == "" {
 		key, err := os.ReadFile(filepath.Join(layout.AgentTLSDir, sandboxconfig.AgentTLSKeyName))
@@ -326,7 +350,7 @@ func (in *Intake) plan(doc sandboxconfig.RuntimeConfig, keep bool) ([]op, []op, 
 	ready := filepath.Join(in.layout.ConfigDir, sandboxconfig.SourcesReadyFileName)
 	var ops []op
 	ops = append(ops, op{path: ready, remove: true})
-	proxyOps, err := proxyFiles(in.layout.ProxyDir, in.pool, doc.Proxy)
+	proxyOps, err := proxyFiles(in.layout.ProxyDir, in.pool, doc.Proxy, in.user)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -343,12 +367,19 @@ func (in *Intake) plan(doc sandboxconfig.RuntimeConfig, keep bool) ([]op, []op, 
 	// The metadata before secrets.json, whose change is what secretswatch
 	// wakes on, so a reader woken by a new sentinel finds its metadata in place.
 	ops = append(ops, metadata, secrets)
+	if in.layout.SSHDir != "" {
+		ssh, err := sshFiles(in.layout.SSHDir, doc, in.sources)
+		if err != nil {
+			return nil, nil, err
+		}
+		ops = append(ops, ssh...)
+	}
 	var tail []op
 	if keep {
 		// /var/lib/discobox is a data volume, which an export carries, so the
-		// kept document leaves the private keys out: client.key in the proxy
-		// directory and the agent's TLS key stay the one copy each, and a
-		// restore reads them from there.
+		// kept document leaves the private keys out: client.key and
+		// socks-credential in the proxy directory and the agent's TLS key stay
+		// the one copy each, and a restore reads them from there.
 		state, err := json.MarshalIndent(keptDocument{Owner: in.owner, Document: doc.WithoutPrivateKeys()}, "", "  ")
 		if err != nil {
 			return nil, nil, err
@@ -446,7 +477,7 @@ const (
 // proxyFileNames is every file the proxy directory may hold, so that what a
 // document leaves out is removed rather than left over from an older one.
 var proxyFileNames = []string{
-	mtlsCAFile, mitmCAFile, clientCertFile, clientKeyFile, bridge.EdgeFile,
+	mtlsCAFile, mitmCAFile, clientCertFile, clientKeyFile, sandboxconfig.SOCKSCredentialName, bridge.EdgeFile,
 	egressBridgeFile, nestedDockerBridgeFile, buildKitBridgeFile, registryNamespaceFile,
 }
 
@@ -456,7 +487,7 @@ var proxyFileNames = []string{
 // the document delivers, named by where this sandbox keeps it. A bridge exists
 // only where all three do; the nested-Docker one names no listener, which the
 // sandbox discovers when its dockerd makes one (ADR 26-10-08-127 §4).
-func proxyFiles(dir string, pool *sandboxconfig.PoolEndpoints, proxy *sandboxconfig.RuntimeProxy) ([]op, error) {
+func proxyFiles(dir string, pool *sandboxconfig.PoolEndpoints, proxy *sandboxconfig.RuntimeProxy, user *FileOwner) ([]op, error) {
 	files := map[string]op{}
 	if proxy != nil {
 		//nolint:gosec // CA certificates and the client certificate are public.
@@ -466,6 +497,15 @@ func proxyFiles(dir string, pool *sandboxconfig.PoolEndpoints, proxy *sandboxcon
 		//nolint:gosec // as above.
 		files[clientCertFile] = op{data: []byte(proxy.ClientCert), mode: 0o644}
 		files[clientKeyFile] = op{data: []byte(proxy.ClientKey), mode: 0o600}
+		// The SOCKS credential is the box's user's alone, for its
+		// discobox-ssh-proxy to present (ADR 26-12-12-398 §5): a build step
+		// or a nested container, which reach the pool as the box does, hold
+		// nothing to prove themselves with. Kept here rather than in /run, a
+		// tmpfs, so it has, like client.key, one copy on disk that a restart
+		// keeps.
+		if proxy.SOCKSCredential != "" {
+			files[sandboxconfig.SOCKSCredentialName] = op{data: []byte(proxy.SOCKSCredential), mode: 0o600, owner: user}
+		}
 		// Through an edge, every bridge's tunnel reads the edge file at each
 		// tunnel it opens: the address it dials and the credential it sends
 		// (ADR 26-11-16-619 §§2–3). An edge's renewal restarts nothing.
@@ -483,6 +523,12 @@ func proxyFiles(dir string, pool *sandboxconfig.PoolEndpoints, proxy *sandboxcon
 				ListenAddress:  sandboxconfig.SandboxEgressListenAddress,
 				UpstreamURL:    pool.Proxy,
 				CredentialsURL: pool.Credentials,
+			}
+			// discobox-ssh-proxy presents the SOCKS credential only on this
+			// socket, which the box's user alone reaches (ADR 26-12-12-398
+			// §5); a box with no such user has no personality to serve.
+			if user != nil {
+				egress.SSHSocket = &bridge.Socket{Path: sandboxconfig.SSHEgressSocket, UID: user.UID, GID: user.GID}
 			}
 			if pool.DNS != "" {
 				egress.DNSServer = pool.DNS

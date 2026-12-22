@@ -173,14 +173,38 @@ func (h *httpProxy) internalHost(authority string) bool {
 }
 
 // dialPassthrough dials a tunnel's origin the way an accepted CONNECT is
-// dialed: through the upstream proxy's ConnectDial when one is configured
-// (which honors its exemptions), otherwise by the destination dialer, which
-// refuses the pool's own loopback.
+// dialed (dialTunnel).
 func (h *httpProxy) dialPassthrough(ctx context.Context, addr string) (net.Conn, error) {
-	if h.proxy.ConnectDial != nil {
-		return h.proxy.ConnectDial("tcp", addr)
+	return h.dialTunnel(ctx, "tcp", addr)
+}
+
+// dialTunnel dials a CONNECT's origin: through the upstream proxy when one is
+// configured for addr (dialUpstream, which honors its exemptions), otherwise
+// by the destination dialer, which refuses the pool's own loopback and the
+// upstream's own address (refuseHop).
+func (h *httpProxy) dialTunnel(ctx context.Context, network, addr string) (net.Conn, error) {
+	if h.dialUpstream != nil {
+		if conn, via, err := h.dialUpstream(ctx, addr); via {
+			return conn, err
+		}
 	}
-	return h.destinations.DialContext(ctx, "tcp", addr)
+	if err := h.destinations.refuseHop(addr); err != nil {
+		return nil, err
+	}
+	return h.destinations.DialContext(ctx, network, addr)
+}
+
+// dialSOCKS dials a SOCKS connect's destination: through the upstream proxy
+// when one is configured for addr, as a passthrough tunnel is, and otherwise
+// by DialDestination. SOCKS dials a name as the client wrote it, so it never
+// gets the exemption of this proxy's own hop (#2568).
+func (h *httpProxy) dialSOCKS(ctx context.Context, addr string) (net.Conn, error) {
+	if h.dialUpstream != nil {
+		if conn, via, err := h.dialUpstream(ctx, addr); via {
+			return conn, err
+		}
+	}
+	return h.destinations.DialDestination(ctx, "tcp", addr)
 }
 
 // upstreamProxyFor is the upstream proxy a tunnel to addr goes through,

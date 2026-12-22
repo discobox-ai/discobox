@@ -611,3 +611,11 @@
   (`Pool.removalFailed`). The Pools page once showed `failed` through the
   whole removal of a pool that had failed to create, and offered to retry a
   removal that had not failed.
+- **A command the console offers to paste takes only validated words from a
+  request.** A request's hosts, names and variables are the asking box's
+  words, and a route host may hold quotes and shell punctuation (`';|$()`),
+  so one goes into such a command only once checked as what it claims to be
+  (`sshKeyHowTo` takes a host only when `sandboxconfig.SSHHostToken` passes
+  it), and a placeholder stands in otherwise. Shown as text on a card it is
+  only read; in a line to paste it runs on the person's machine (#2158, a
+  second time after an import warning did the same with an archive's words).

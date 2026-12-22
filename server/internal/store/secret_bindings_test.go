@@ -184,14 +184,14 @@ func TestAdditionsStackOnTheBindingOfTheirVariable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gh, ok := effective.UseFor("GH_TOKEN")
+	gh, ok := effective.UseFor(model.UseSlot{EnvName: "GH_TOKEN"})
 	if !ok || gh.Binding.ID != base.ID || len(gh.Additions) != 1 || gh.Additions[0].Binding.ID != added.ID {
 		t.Fatalf("GH_TOKEN = %+v, want the harness config's binding with the live addition of its secret on it", gh)
 	}
 	if len(effective.Unapplied) != 1 || effective.Unapplied[0].Binding.ID != unapplied.ID {
 		t.Fatalf("unapplied = %+v, want the addition of another secret", effective.Unapplied)
 	}
-	github, ok := effective.UseFor("GITHUB_TOKEN")
+	github, ok := effective.UseFor(model.UseSlot{EnvName: "GITHUB_TOKEN"})
 	if !ok || github.Binding.ID != last.ID || len(github.Additions) != 1 || github.Additions[0].Binding.ID != alone.ID {
 		t.Fatalf("GITHUB_TOKEN = %+v, want the addition that lapses last delivering it, the other stacked on it", github)
 	}
@@ -257,7 +257,7 @@ func TestABindingInAVariableTheDiscoboxRunsOnIsNotApplied(t *testing.T) {
 }
 
 // One plain use binding per target and variable, and any number of
-// additions beside it (idx_secret_binding_plain_use).
+// additions beside it (idx_secret_binding_variable).
 func TestATargetHoldsOnePlainUseBindingPerVariable(t *testing.T) {
 	ctx := context.Background()
 	s, sb1, _, secret := bindingFixture(t)
