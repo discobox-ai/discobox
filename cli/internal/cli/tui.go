@@ -1611,6 +1611,8 @@ func (d *apiDataSource) create(ctx context.Context, req tui.RunRequest, report, 
 		Name:        req.Name,
 		Description: req.Description,
 		Tags:        req.Tags,
+
+		AnsweredWarning: req.AnsweredWarning,
 	}
 	// A Skills or User skills row left alone is nil, so what client.yaml says
 	// stands; one that was set, or `discobox run`'s own flags, replace it.

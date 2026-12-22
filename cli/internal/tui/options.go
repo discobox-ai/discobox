@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 	"github.com/discobox-ai/discobox/pkg/sourceref"
 )
 
@@ -159,6 +160,9 @@ type optionSet struct {
 	// pools are the server's pools as last listed, which the Pool row is
 	// built from; see setPools.
 	pools []Pool
+	// signedOut are the harness choices whose harness is not signed in, which
+	// the harness is marked with wherever a run is described.
+	signedOut []string
 	// lastCut is the source the last create card was answered with
 	// (askHowToCreate), in this window or — through Session.LastSource — the
 	// last one on this machine. It leads the Source row, and answering a card
@@ -487,6 +491,13 @@ func (o *optionSet) setHarnesses(harnesses []Harness) {
 		}
 	}
 
+	o.signedOut = nil
+	for _, harness := range harnesses {
+		if harness.SignIn.SignedOut() {
+			o.signedOut = append(o.signedOut, harness.flagName())
+		}
+	}
+
 	harness.choices = choices
 	harness.idx = 0
 	for i, choice := range choices {
@@ -498,6 +509,16 @@ func (o *optionSet) setHarnesses(harnesses []Harness) {
 	if def != "" {
 		harness.hint = "--harness · unset is the project default, which is " + def + " · " + HarnessesKeyName + " manages them"
 	}
+}
+
+// harnessNote is what follows the harness a run is set to: that it is not
+// signed in, or nothing.
+func (o *optionSet) harnessNote() string {
+	harness := o.opts[optHarness]
+	if harness.idx < 0 || harness.idx >= len(harness.choices) || !slices.Contains(o.signedOut, harness.choices[harness.idx]) {
+		return ""
+	}
+	return " (" + sandboxcreate.SignInState{State: sandboxcreate.SignInMissing}.Label() + ")"
 }
 
 // unsetPool is what the Pool row leads with when the project names no default
@@ -1084,7 +1105,7 @@ func (o *optionSet) renderChips(st *styles, focused bool) string {
 		if focused && harness.changed() {
 			style = st.chipOn
 		}
-		parts = append(parts, style.Render(harness.display()))
+		parts = append(parts, style.Render(harness.display()+o.harnessNote()))
 	}
 
 	if pool := o.opts[optPool]; pool.changed() {

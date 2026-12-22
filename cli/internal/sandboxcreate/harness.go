@@ -18,13 +18,19 @@ type HarnessChoice struct {
 	Override  string
 }
 
-func RunHarnessChoice(id, name, slug, parent string) HarnessChoice {
+// RunHarnessChoice is the choice for one harness, marked when signIn says it
+// has no login.
+func RunHarnessChoice(id, name, slug, parent string, signIn SignInState) HarnessChoice {
 	if strings.TrimSpace(slug) == harness.ShellSlug {
 		return HarnessChoice{Label: "Shell (no agent)", Detail: "this box only", Override: harness.ShellSlug}
 	}
+	detail := "set project default"
+	if signIn.SignedOut() {
+		detail += " · " + signIn.Label()
+	}
 	return HarnessChoice{
 		Label:     HarnessDisplayName(id, name, slug, parent),
-		Detail:    "set project default",
+		Detail:    detail,
 		DefaultID: id,
 	}
 }

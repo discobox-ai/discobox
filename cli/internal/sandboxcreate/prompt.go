@@ -59,6 +59,9 @@ type PromptOptions struct {
 	// .discobox/settings.json replaces. Leave it nil when there is nowhere to
 	// show it.
 	Warn func(string)
+	// AnsweredWarning is a warning the person answered before the create, which
+	// is dropped from the server's answer: they chose to go on.
+	AnsweredWarning string
 	// ReportInlineSecret is told, once the create has succeeded, for each
 	// value it stored as a secret of its own, where it is sent ("DB_PASS: stored, sent to
 	// corp.example"), so an @ read as a host is seen rather than discovered.
@@ -637,6 +640,9 @@ func CreatePromptSandbox(ctx context.Context, client promptSandboxCreator, proje
 				for _, secret := range body.Config.Value.Secrets {
 					opts.ReportInlineSecret(InlineSecretLine(secret))
 				}
+			}
+			if opts.AnsweredWarning != "" {
+				sandbox.Warnings = slices.DeleteFunc(sandbox.Warnings, func(w string) bool { return w == opts.AnsweredWarning })
 			}
 			if opts.Warn != nil {
 				for _, warning := range sandbox.Warnings {

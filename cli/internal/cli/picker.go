@@ -527,6 +527,9 @@ type pickerOptions struct {
 	ambiguous string
 	// confirmSingle asks even when there is only one choice.
 	confirmSingle bool
+	// hideIDs leaves the ID column out, for choices whose IDs mean something
+	// only to the command asking.
+	hideIDs bool
 	// recentKey namespaces the remembered last pick. Empty disables the memory.
 	recentKey string
 	// live rewrites the prompt line while the picker is up, for a question
@@ -563,6 +566,7 @@ func pickOne(cmd *cobra.Command, prompt string, items []pickerItem, opts pickerO
 	}
 	model := newPickerModel(prompt, items, lastSelection(opts.recentKey))
 	model.live = opts.live
+	model.hideIDs = opts.hideIDs
 	final, err := tea.NewProgram(model,
 		tea.WithContext(cmd.Context()),
 		tea.WithInput(cmd.InOrStdin()),
@@ -633,6 +637,8 @@ type pickerModel struct {
 	// live is pickerOptions.live, polled on pickerLiveInterval until it reports
 	// the prompt is final.
 	live func() (string, bool)
+	// hideIDs is pickerOptions.hideIDs.
+	hideIDs bool
 	// width is the terminal's, from the runtime. Zero until it has said, which
 	// is only ever before the first frame.
 	width              int
@@ -877,7 +883,8 @@ var (
 // border column and two of padding a side. What the terminal has past those is
 // all the detail and origin columns get to share.
 const (
-	pickerRowFixed    = 2 + pickerFieldWidth + 2 + pickerFieldWidth + 2
+	pickerIDColumn    = pickerFieldWidth + 2
+	pickerRowFixed    = 2 + pickerFieldWidth + 2 + pickerIDColumn
 	pickerCardChrome  = 2 + 4
 	pickerFieldWidth  = 24
 	pickerColumnGap   = 2
@@ -906,7 +913,7 @@ func (m *pickerModel) columnBudgets() (detail, origin int) {
 		// before the first frame. Draw it whole rather than guess it narrow.
 		return widestDetail, widestOrigin
 	}
-	available := max(m.width-pickerCardChrome-pickerRowFixed, 0)
+	available := max(m.width-pickerCardChrome-m.rowFixed(), 0)
 	detail = min(widestDetail, available)
 	if origin = min(widestOrigin, available-detail-pickerColumnGap); origin < pickerOriginMin {
 		origin = 0
@@ -961,9 +968,11 @@ func (m *pickerModel) View() tea.View {
 			detail += pickerRecentStyle.Render(label)
 		}
 		detail = padPickerRow(detail, detailWidth)
-		row := fmt.Sprintf("%s%s  %s  %s", cursor,
-			renderPickerField(match.item.title, match.titlePos, pickerFieldWidth, lipgloss.NewStyle(), selected),
-			renderPickerField(match.item.id, match.idPos, pickerFieldWidth, pickerDetailStyle, selected), detail)
+		row := cursor + renderPickerField(match.item.title, match.titlePos, pickerFieldWidth, lipgloss.NewStyle(), selected) + "  "
+		if !m.hideIDs {
+			row += renderPickerField(match.item.id, match.idPos, pickerFieldWidth, pickerDetailStyle, selected) + "  "
+		}
+		row += detail
 		if origin, shortened := shortenPickerOrigin(match.item, originWidth); origin != "" {
 			positions := match.originPos
 			if shortened {
@@ -972,7 +981,7 @@ func (m *pickerModel) View() tea.View {
 			row += strings.Repeat(" ", pickerColumnGap) +
 				renderPickerField(origin, positions, originWidth, pickerDetailStyle, selected)
 		}
-		row = padPickerRow(row, pickerRowWidth(detailWidth, originWidth))
+		row = padPickerRow(row, m.rowWidth(detailWidth, originWidth))
 		if selected {
 			row = highlightPickerRow(row)
 		}
@@ -989,10 +998,18 @@ func (m *pickerModel) View() tea.View {
 	return tea.NewView(pickerCardStyle.Render(b.String()))
 }
 
-// pickerRowWidth is what every row is padded to, so the cursor's band covers
+// rowFixed is pickerRowFixed, less the ID column when it is left out.
+func (m *pickerModel) rowFixed() int {
+	if m.hideIDs {
+		return pickerRowFixed - pickerIDColumn
+	}
+	return pickerRowFixed
+}
+
+// rowWidth is what every row is padded to, so the cursor's band covers
 // whole rows and the columns line up under each other.
-func pickerRowWidth(detailWidth, originWidth int) int {
-	width := pickerRowFixed + detailWidth
+func (m *pickerModel) rowWidth(detailWidth, originWidth int) int {
+	width := m.rowFixed() + detailWidth
 	if originWidth > 0 {
 		width += pickerColumnGap + originWidth
 	}

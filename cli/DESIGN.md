@@ -162,7 +162,9 @@ transport helpers where OpenAPI does not model the stream.
   program drives the run with `--machine`: then both are asked of it as
   events (`canAsk`), whatever the streams are. The
   [inline harness picker](internal/cli/DESIGN.md#harness-selection-for-inline-runs)
-  uses stdin and stderr. Uncommitted work is never a question for `run`:
+  uses stdin and stderr. The
+  [sign-in offer](internal/cli/DESIGN.md#the-sign-in-a-run-offers) follows it,
+  under `canAskInline`. Uncommitted work is never a question for `run`:
   `--include-dirty` is off unless given (see "Uncommitted Work at Create").
 - Such a window *is* the attach on what it opened or made, so leaving it leaves
   the window: the leader's `d`, and the primary session ending, close it

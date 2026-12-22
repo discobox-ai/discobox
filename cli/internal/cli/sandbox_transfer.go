@@ -770,7 +770,7 @@ func reportImportWarnings(stderr io.Writer, result *sandboxImportResponse) {
 	}
 	for _, warning := range result.Warnings {
 		// So do the warnings, which repeat what the archive said.
-		fmt.Fprintf(stderr, "warning: %s\n", terminalSafe(warning))
+		fmt.Fprintln(stderr, warningLine(warning))
 	}
 }
 

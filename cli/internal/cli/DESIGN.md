@@ -263,6 +263,31 @@ default commands. A
 sandbox creating another can receive a 403 for the project read. Its create
 request leaves default resolution and any missing-default error to the server.
 
+## The sign-in a run offers
+
+`offerSignIn` (`harness_signin_offer.go`) runs after the harness is settled and
+before anything is created (ADR 26-12-22-640 §4). It asks only when
+`canAskInline` holds, for `-d` and `--raw`. A run that opens the window asks
+there instead ([tui](../tui/DESIGN.md#the-sign-in-a-launch-offers)). A
+`--machine` or `--from-json` run, a script, `admin box create`, `import` and
+`transfer` never ask, and print the warning in the server's answer.
+
+- `launchSignIn` reads the state of the harness the create lands on.
+  `sandboxcreate.LaunchVariables` names the variables the create sets.
+- `sandboxcreate.AskToSignIn` words the question for both clients, so its
+  choices and their order are the same in each.
+- **Sign in** runs `admin harness login`'s own flow, limited to the providers
+  that meet an unmet need. The state is then read again. The create goes on
+  when nothing is unmet, and the question is asked again otherwise.
+- **Launch anyway** hands the state's `warning` to the create as
+  `PromptOptions.AnsweredWarning`, which drops that one warning from the
+  answer. Every other warning is still printed.
+- When the server can't say, nothing is asked. The server may predate the
+  route, or refuse the caller.
+
+`admin harness ls` shows the same state in its SIGN-IN column, and in
+`signInStates` with `-o json`. A `-` is a server that doesn't say.
+
 ## Disk per box
 
 `ls`'s DISK column, the console's `disk` cell and `admin box resources` all

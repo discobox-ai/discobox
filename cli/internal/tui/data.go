@@ -808,6 +808,9 @@ type Harness struct {
 	// Providers are the credential providers its bundle declares, in its
 	// order.
 	Providers []HarnessProvider
+	// SignIn is whether it has the login it needs, for a discobox that sets
+	// none itself; on LaunchHarness's answer, for the one being launched.
+	SignIn sandboxcreate.SignInState
 
 	Updated time.Time
 }
@@ -1517,6 +1520,11 @@ type RunRequest struct {
 	// Server is the server to create the discobox on, by name: one of
 	// Session.Servers. Empty is the primary, which is `--server` unset.
 	Server string
+
+	// AnsweredWarning is the create's warning of a harness that is not signed
+	// in, once the person has been asked and launched anyway: it is not said
+	// to them again.
+	AnsweredWarning string
 }
 
 // SourceWorkspace is what a create would carry into a discobox from the source
@@ -2605,6 +2613,12 @@ type DataSource interface {
 	// wrote back, reporting whether anything changed. The window is
 	// suspended for it.
 	EditHarnessEnv(ctx context.Context, server, harnessID string, stdin io.Reader, stdout, stderr io.Writer) (bool, error)
+
+	// LaunchHarness is the harness a run would land on, on the run's own
+	// server, and whether that discobox would have the login it needs, counting
+	// the variables the run sets. A harness that is not signed out may come back
+	// as its SignIn alone.
+	LaunchHarness(ctx context.Context, req RunRequest) (Harness, error)
 
 	// SignInHarness signs the harness in to one of its providers, with an
 	// API key when key is set or the provider has no login of its own, and

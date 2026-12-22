@@ -77,6 +77,39 @@ login`'s flow (`DataSource.SignInHarness`), which asks its questions on the
 plain terminal, as an editor does. A provider with no fixed destination is
 not listed: it is bound a secret with routes of the person's own.
 
+A row says "signed in" or "not signed in" when its harness needs a login, and
+the config card names the variables that would deliver a missing one
+(`Harness.SignIn`). The run options, the create card, the harness picker and
+the settings card's harness row mark a harness that is not signed in the same
+way. A server that doesn't say leaves them unmarked.
+
+### The sign-in a launch offers
+
+`launch_signin.go`. A run whose harness is signed out is asked about before
+anything is created (ADR 26-12-22-640 §4).
+
+```mermaid
+flowchart LR
+    R["runRequest, or the harness question answered"] --> C["checkLaunchSignIn (LaunchHarness)"]
+    C -->|"signed in, not needed, or no answer"| S["startRun"]
+    C -->|signed out| Q["Sign in / Launch anyway / Cancel"]
+    Q -->|Sign in| P["provider picker, when several"] --> X["SignInHarness on the plain terminal"]
+    X -->|"finished or not"| C
+    P -->|Esc| C
+    Q -->|"Launch anyway (AnsweredWarning)"| S
+    Q -->|Cancel| E["nothing created; the prompt stays"]
+```
+
+- The check runs on the request's own server, with the variables the request
+  sets. It waits behind a card of its own, and the question replaces only that
+  card.
+- A sign-in that fails comes back to the question with the reason in it. So
+  does one that leaves another login missing.
+- In a window that is one run, Cancel, Esc and Ctrl-C end the command with
+  `errNothingCreated` (`leavesTheRun`). Every card of the question has the
+  window's own wait screen behind it (`launchWait`), so the list never shows
+  between steps or after a sign-in.
+
 ## The workspace tree
 
 `tree.go`, `bare.go`. With a workspace open on a window at least
@@ -2114,9 +2147,9 @@ streaming a terminal of its own.
   rather than waiting for the listing — which is still read, since the header
   and the workspace's keys take the discobox back off it (`currentBox`).
 - A run is *not* started from `Init`. It waits for the harness listing
-  (`harnessesLoaded` → `startPendingRun`), because the questions the window asks
-  ahead of a create — a project with no default harness, a harness that has
-  never been set up — are asked off that listing; started before it arrived, the
+  (`harnessesLoaded` → `startPendingRun`), because the question the window asks
+  ahead of a create — a project with no default harness — is asked off that
+  listing; started before it arrived, the
   run would meet the server's refusal instead of the question. From there it is
   `runRequest`, the same path Enter in the prompt takes, so the question about
   uncommitted work and the wait are the window's own, whoever asked for the run.
@@ -3721,8 +3754,9 @@ and points to `discobox configure` for changing the default. A project with only
 Shell still gets the picker.
 
 The request travels with the choice and comes back as `resumeRunMsg`. It resumes
-at `startRun`, past the picker, so a default change can resume even before the
-harness listing has caught up. A failed default change does not resume the run.
+at `checkLaunchSignIn` (The sign-in a launch offers, above), past the picker, so
+a default change can resume even before the harness listing has caught up. A
+failed default change does not resume the run.
 
 None of this fires before the listing has landed: an empty listing and one still
 in flight look the same and mean opposite things, so a prompt is never refused
@@ -3919,6 +3953,7 @@ What `discobox provision` lists and follows, the console shows in two places
 | `list.go` | the sandbox pane: filters, selection, visual range, row rendering |
 | `options.go` | `discobox run`'s flags as a panel, the chip strip, the command preview |
 | `create.go` | the create card Enter opens: the source list, the settings under it reached by Tab |
+| `launch_signin.go` | the sign-in a run on a signed-out harness is offered before its create |
 | `dialog.go` | the one modal layer: message, confirm, action menu, input, form, help, the labelled-section card, the `/` search over a scrolling body, and keys a card answers whatever has focus (`shortcuts`; a control key where rows are typed into) |
 | `settings.go` | the settings form: `discobox admin box update` as one card over a box's name, harness, egress level and discobox API access |
 | `form.go` | the form dialog: rows typed into or chosen between, the ones an answer makes irrelevant hidden |

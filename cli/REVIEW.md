@@ -130,8 +130,10 @@
 - **Nothing teaches configuring a harness.** A harness runs with no setup
   (ADR 26-11-02-152). Help, a hint or a console band must not send somebody
   to a setup step outside a box, because that setup step was removed.
-  Signing in from here (`admin harness login`, the console's `l`) is a login,
-  not a setup (ADR 26-12-15-359 §2).
+  Signing in from here is a login, not a setup (ADR 26-12-15-359 §2):
+  `admin harness login`, the console's `l`, and the question `run` and the
+  console ask when a launch's harness is signed out (ADR 26-12-22-640). That
+  question always lets the launch go ahead without a login.
 - **Nothing offers to save what a box changed.** A login made in a box is
   never saved (ADR 26-12-18-506), and a delivered login is put back over it
   (ADR 26-12-23-117). Help or console text must not say that a

@@ -153,7 +153,13 @@ func (a *App) newHarnessListCommand() *cobra.Command {
 				return err
 			}
 		}
-		return a.writeHarnesses(cmd, harnesses, defaultHarnessConfigID)
+		var signIns map[string]sandboxcreate.SignInState
+		if !a.quiet {
+			// Best effort: a server from before it could say has a listing all
+			// the same.
+			signIns, _ = harnessSignInStates(cmd.Context(), client, projectID, "", nil)
+		}
+		return a.writeHarnesses(cmd, harnesses, defaultHarnessConfigID, signIns)
 	}}
 	a.addQuietFlag(cmd)
 	return cmd

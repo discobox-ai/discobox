@@ -14,6 +14,11 @@
   through `resolveRunSource`. A rule written for the one a person names (copy a
   directory in no repository) reaches the ones a repository names too, unless
   they are kept out of it on purpose.
+- **The value of `-s KEY=@FILE` is read once in a run, by the create.** FILE
+  can be a pipe (`KEY=@<(op read …)`), and a second read of a pipe is empty or
+  waits forever. Code that needs only the variable's name takes the argument
+  apart with `parseSecretArg`, which opens nothing. The sign-in check once read
+  the file for its name, and the create then failed on an empty value.
 - **A lookup started ahead of its turn must not be able to ask anybody
   anything.** A create runs one step ahead of a terminal, and two questions on
   it at once cannot be answered. Turning git's prompt off is not enough: git

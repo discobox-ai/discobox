@@ -220,7 +220,7 @@ func TestQuietListWritersPrintFullIDsOnly(t *testing.T) {
 		{
 			name: "harnesses",
 			write: func(cmd *cobra.Command) error {
-				return app.writeHarnesses(cmd, []apimodel.HarnessConfig{{ID: "harness-full-id"}})
+				return app.writeHarnesses(cmd, []apimodel.HarnessConfig{{ID: "harness-full-id"}}, "", nil)
 			},
 			want: "harness-full-id\n",
 		},
@@ -997,6 +997,8 @@ func TestHarnessListShowsProjectDefault(t *testing.T) {
 				`]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1":
 			_, _ = w.Write([]byte(`{"id":"project-1","ownerUserId":"user-1","name":"Project","default":true,"defaultHarnessConfigId":"` + defaultHarnessID + `","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/projects/project-1/harness-sign-in-states":
+			_, _ = w.Write([]byte(`{"states":[{"harnessConfigId":"` + defaultHarnessID + `","state":"signedOut","unmet":[{"variables":["OPENAI_API_KEY"]}],"clientSignIn":true,"maySignIn":true}]}`))
 		default:
 			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}
@@ -1019,8 +1021,8 @@ func TestHarnessListShowsProjectDefault(t *testing.T) {
 	if !strings.Contains(output, "DEFAULT") {
 		t.Fatalf("output = %q, want DEFAULT column", output)
 	}
-	if !strings.Contains(output, defaultHarnessID+"  codex  Codex  yes") {
-		t.Fatalf("output = %q, want default harness marked yes", output)
+	if !strings.Contains(output, defaultHarnessID+"  codex  Codex  yes      not signed in") {
+		t.Fatalf("output = %q, want the default harness marked yes, and not signed in", output)
 	}
 	if strings.Contains(output, "Other  yes") {
 		t.Fatalf("output = %q, non-default harness marked default", output)
