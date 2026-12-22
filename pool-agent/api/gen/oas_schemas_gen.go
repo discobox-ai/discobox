@@ -6735,6 +6735,10 @@ type PoolSandboxCreateRequest struct {
 	// what an earlier create recorded, and places them as the box's pins; assets.discobox.internal
 	// answers the sandbox only manifests and blobs they reach. Absent or empty is none.
 	Bundles OptNilBundlePinArray `json:"bundles"`
+	// Admission epoch the control plane decided config.start on. The pool validates it with the control
+	// plane under its power lock before it accepts the create, and refuses one that a later stop or
+	// start has superseded. Sent only with a create that asks for a start.
+	StartEpoch OptInt64 `json:"startEpoch"`
 	// Durable stopped-only harness change fence to apply. Must match the pool reservation when one
 	// exists.
 	HarnessChangeId OptString     `json:"harnessChangeId"`
@@ -6814,6 +6818,11 @@ func (s *PoolSandboxCreateRequest) GetAgent() OptBundlePin {
 // GetBundles returns the value of Bundles.
 func (s *PoolSandboxCreateRequest) GetBundles() OptNilBundlePinArray {
 	return s.Bundles
+}
+
+// GetStartEpoch returns the value of StartEpoch.
+func (s *PoolSandboxCreateRequest) GetStartEpoch() OptInt64 {
+	return s.StartEpoch
 }
 
 // GetHarnessChangeId returns the value of HarnessChangeId.
@@ -6924,6 +6933,11 @@ func (s *PoolSandboxCreateRequest) SetAgent(val OptBundlePin) {
 // SetBundles sets the value of Bundles.
 func (s *PoolSandboxCreateRequest) SetBundles(val OptNilBundlePinArray) {
 	s.Bundles = val
+}
+
+// SetStartEpoch sets the value of StartEpoch.
+func (s *PoolSandboxCreateRequest) SetStartEpoch(val OptInt64) {
+	s.StartEpoch = val
 }
 
 // SetHarnessChangeId sets the value of HarnessChangeId.

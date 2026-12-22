@@ -907,6 +907,10 @@ components:
                         $ref: '#/components/schemas/BundlePin'
                     nullable: true
                     type: array
+                startEpoch:
+                    description: Admission epoch the control plane decided config.start on. The pool validates it with the control plane under its power lock before it accepts the create, and refuses one that a later stop or start has superseded. Sent only with a create that asks for a start.
+                    type: integer
+                    format: int64
                 harnessChangeId:
                     description: Durable stopped-only harness change fence to apply. Must match the pool reservation when one exists.
                     minLength: 1

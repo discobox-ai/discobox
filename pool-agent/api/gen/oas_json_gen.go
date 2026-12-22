@@ -8985,6 +8985,12 @@ func (s *PoolSandboxCreateRequest) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.StartEpoch.Set {
+			e.FieldStart("startEpoch")
+			s.StartEpoch.Encode(e)
+		}
+	}
+	{
 		if s.HarnessChangeId.Set {
 			e.FieldStart("harnessChangeId")
 			s.HarnessChangeId.Encode(e)
@@ -9090,29 +9096,30 @@ func (s *PoolSandboxCreateRequest) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfPoolSandboxCreateRequest = [22]string{
+var jsonFieldsNameOfPoolSandboxCreateRequest = [23]string{
 	0:  "pullSources",
 	1:  "$schema",
 	2:  "agent",
 	3:  "bundles",
-	4:  "harnessChangeId",
-	5:  "config",
-	6:  "egress",
-	7:  "provisionEgress",
-	8:  "destinations",
-	9:  "gateways",
-	10: "usageRoutes",
-	11: "resolvedHarnessConfig",
-	12: "sandboxId",
-	13: "sentinels",
-	14: "rawSecrets",
-	15: "sentinelRoutes",
-	16: "sentinelGrants",
-	17: "sentinelGenerations",
-	18: "secretEnv",
-	19: "size",
-	20: "sshIdentities",
-	21: "secretMetadata",
+	4:  "startEpoch",
+	5:  "harnessChangeId",
+	6:  "config",
+	7:  "egress",
+	8:  "provisionEgress",
+	9:  "destinations",
+	10: "gateways",
+	11: "usageRoutes",
+	12: "resolvedHarnessConfig",
+	13: "sandboxId",
+	14: "sentinels",
+	15: "rawSecrets",
+	16: "sentinelRoutes",
+	17: "sentinelGrants",
+	18: "sentinelGenerations",
+	19: "secretEnv",
+	20: "size",
+	21: "sshIdentities",
+	22: "secretMetadata",
 }
 
 // Decode decodes PoolSandboxCreateRequest from json.
@@ -9164,6 +9171,16 @@ func (s *PoolSandboxCreateRequest) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"bundles\"")
 			}
+		case "startEpoch":
+			if err := func() error {
+				s.StartEpoch.Reset()
+				if err := s.StartEpoch.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"startEpoch\"")
+			}
 		case "harnessChangeId":
 			if err := func() error {
 				s.HarnessChangeId.Reset()
@@ -9175,7 +9192,7 @@ func (s *PoolSandboxCreateRequest) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"harnessChangeId\"")
 			}
 		case "config":
-			requiredBitSet[0] |= 1 << 5
+			requiredBitSet[0] |= 1 << 6
 			if err := func() error {
 				if err := s.Config.Decode(d); err != nil {
 					return err
@@ -9245,7 +9262,7 @@ func (s *PoolSandboxCreateRequest) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"resolvedHarnessConfig\"")
 			}
 		case "sandboxId":
-			requiredBitSet[1] |= 1 << 4
+			requiredBitSet[1] |= 1 << 5
 			if err := func() error {
 				v, err := d.Str()
 				s.SandboxId = string(v)
@@ -9356,8 +9373,8 @@ func (s *PoolSandboxCreateRequest) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [3]uint8{
+		0b01000000,
 		0b00100000,
-		0b00010000,
 		0b00000000,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {

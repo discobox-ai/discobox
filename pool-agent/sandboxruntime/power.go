@@ -1134,11 +1134,5 @@ func (r *sandboxCore) authorizeExplicitStart(ctx context.Context, sandboxID stri
 	if err := r.finishSuspend(ctx, sandboxID); err != nil {
 		return fmt.Errorf("%w: %w", ErrStartNotAuthorized, err)
 	}
-	if r.authorizeStart == nil {
-		return fmt.Errorf("explicit start authorization is unavailable")
-	}
-	if err := r.authorizeStart(ctx, sandboxID, req.StartEpoch.Value); err != nil {
-		return fmt.Errorf("%w: %w", ErrStartNotAuthorized, err)
-	}
-	return nil
+	return r.checkStartEpoch(ctx, sandboxID, req.StartEpoch.Value)
 }

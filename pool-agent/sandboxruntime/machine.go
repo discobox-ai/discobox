@@ -757,6 +757,9 @@ func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerap
 			if err := r.harnessCreateAllowed(sandboxID, req.HarnessChangeId.Or("")); err != nil {
 				return err
 			}
+			if err := r.authorizeCreateStart(ctx, sandboxID, req); err != nil {
+				return err
+			}
 			// A box its own egress restricts waits for its plan's snapshot
 			// before anything is written, so a waiting create changes
 			// nothing: its bundle record, which every start reads its pins
@@ -768,6 +771,7 @@ func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerap
 			}
 			return nil
 		},
+		joinFence: func(ctx context.Context) error { return r.authorizeCreateStart(ctx, sandboxID, req) },
 		stands: func(ctx context.Context) bool {
 			_, err := r.GetSandbox(ctx, sandboxID)
 			return err == nil

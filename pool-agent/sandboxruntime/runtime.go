@@ -719,6 +719,9 @@ func (r *DockerSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapi
 			if err := r.harnessCreateAllowed(sandboxID, req.HarnessChangeId.Or("")); err != nil {
 				return err
 			}
+			if err := r.authorizeCreateStart(ctx, sandboxID, req); err != nil {
+				return err
+			}
 			// The bundles it is pinned to, which are all
 			// assets.discobox.internal answers it (ADR 26-10-16-423 §13).
 			// Decided before the record is written, under the sandbox's
@@ -727,6 +730,7 @@ func (r *DockerSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapi
 			// on the old container's root.
 			return r.AwaitSnapshot(ctx, req)
 		},
+		joinFence: func(ctx context.Context) error { return r.authorizeCreateStart(ctx, sandboxID, req) },
 		stands: func(ctx context.Context) bool {
 			_, err := r.GetSandbox(ctx, sandboxID)
 			return err == nil
