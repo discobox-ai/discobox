@@ -310,9 +310,10 @@ the next terminal.
 
 A box built before this release has no `harness-files.json`, so no path in
 it has a digest. At the box's first launch on this release's agent, the
-agent writes every harness file that is not a credential document. An edit
-a person made to one of those files in the box, such as to
-`.claude/settings.json`, is overwritten that once. After that launch each
+agent writes every harness file that is not a credential document, except a
+create-only file that already exists. An edit a person made to one of those
+files in the box, such as to `.claude/settings.json`, is overwritten that
+once. After that launch each
 file has a digest, and an edit lasts until the config changes the file.
 
 ### 6. Older pools, agents and boxes
@@ -591,7 +592,7 @@ config that was never split.
   26-11-05-143's wait runs out.
 - A box built before this release has every harness file that is not a
   credential document written once, at its first launch on this release's
-  agent. An edit a person made to such a file in the box, such as to
+  agent. A create-only file that already exists is not written. An edit a person made to such a file in the box, such as to
   `.claude/settings.json`, is overwritten that once. After that launch the
   file has a digest, and an edit lasts until the config changes the file.
 - A box whose `sandbox.json` an earlier release wrote keeps that file until
