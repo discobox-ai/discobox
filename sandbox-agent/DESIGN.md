@@ -1375,31 +1375,25 @@ flowchart LR
   delivered credential).
 - **A harness file that is not a credential document is written when it
   changes.** The install writes such a file when it is missing, or when its
-  delivered content differs from what the agent last delivered at its path.
-  The agent keeps the digest of what it last delivered at each path in
+  delivered content differs from what the agent last wrote at its path. The
+  agent keeps the digest of what it last wrote at each path in
   `harness-files.json` beside its database (`terminal/installedfiles.go`,
   `InstalledFiles`). The run user cannot write that file, and it is on the
   box's data volume, so a repair keeps it. An edit made in the box, such as
   to `.claude/settings.json`, lasts through every terminal and every restart
   of the agent, until the harness config changes the file.
-- **A box an earlier agent ran starts its record from what that agent
-  delivered.** Such a box was built before the agent kept
-  `harness-files.json`, and has its harness files, maybe edited since. An
-  agent from before save-back removal kept a checkpoint beside its
-  database, whose baseline holds every harness file it last delivered. At
-  its first start, before it removes that checkpoint, this release's agent
-  seeds the record with the digest of each (`SeedInstalledFiles`). A file
-  whose content the config hasn't changed since is then kept, edits
-  included, and a file the config changed is written, as in any box. A
-  harness with no save-back left no checkpoint, and its older agent wrote
-  every file at each launch, so nothing is seeded and each file is written
-  once. A checkpoint that doesn't parse seeds nothing either. Any other
-  failure fails the agent's start, which a later start retries, so no launch
-  writes the files unseeded. An existing record is never seeded. A save the
-  box made under a person's override is the one edit that doesn't last: the
-  checkpoint holds the saved content, the config delivers the override, and
-  the first launch writes the override, as every other box of that config
-  already had.
+- **A box built before this release has its harness files written once.**
+  Such a box has no `harness-files.json`, so no path has a digest. At the
+  box's first launch on this release's agent, the agent writes every harness
+  file that is not a credential document, over any edit made in the box,
+  such as to `.claude/settings.json`. A create-only file that already exists
+  is the exception: the agent never writes over it. After that launch each
+  file has a digest, and an edit lasts until the harness config changes the
+  file. The sponsor accepted this one-time overwrite on PR #2639 (comment
+  7955732616), rather than seeding the record from the older agent's
+  save-back checkpoint. The amendment in #2770 records it in
+  [ADR 26-12-18-506](../docs/adr/26-12-18-506-save-back-is-removed-and-what-it-saved-stays-with-its-config.md)
+  §5 and its Consequences.
 - **A box owns an untyped document once the document exists.** An untyped
   document is a credential document whose `credentialSettings` types no
   field, like Copilot's `config.json`. The install writes an untyped document

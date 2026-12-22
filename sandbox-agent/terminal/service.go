@@ -87,8 +87,7 @@ type ServiceConfig struct {
 	// delivered (SentinelHistory); empty keeps them in memory only.
 	SentinelHistoryPath string
 	// InstalledFilesPath is where the agent keeps the digest of each harness
-	// file it last delivered (InstalledFiles); empty keeps them in memory
-	// only.
+	// file it last wrote (InstalledFiles); empty keeps them in memory only.
 	InstalledFilesPath    string
 	ManagedSkillsStateDir string
 	ManagedSkillsOwner    string
@@ -1126,7 +1125,7 @@ type FileInstaller struct {
 	// only the current sentinels count as delivered.
 	History *SentinelHistory
 	// Installed is the digest of each harness file, not a credential
-	// document, that the installer last delivered. Nil keeps none, so every such
+	// document, that the installer last wrote. Nil keeps none, so every such
 	// file is written at each launch.
 	Installed *InstalledFiles
 }
@@ -1191,7 +1190,7 @@ func (i FileInstaller) EnsureInstalled(_ context.Context, harness config.Harness
 			continue
 		}
 		// Any other file is written when it is missing, or when what is
-		// delivered differs from what was last delivered there, so an edit
+		// delivered differs from what was last written there, so an edit
 		// made in the box lasts until the harness config changes the file.
 		if i.Installed.Current(file.Path, content) {
 			if _, err := os.Lstat(path); err == nil {

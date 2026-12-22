@@ -429,8 +429,9 @@ func setRuntimeState(t *testing.T, st *store.Store, sb *model.Sandbox, state str
 // A box built before save-back was removed stops while the server can't
 // resolve the release's agent, so ensure refuses its build and the engine
 // retries it. A start runs the box again before the retry. The retry must
-// leave the running box alone: on a Docker pool a create would replace its
-// container, stop the person's session, and build it on its older agent.
+// leave the running box alone: a re-pin onto the current release can
+// restart or rebuild a running box on either pool type, which stops the
+// person's session.
 // The box's next stop then re-pins it.
 func TestTheRetryOfARefusedBuildLeavesABoxBuiltBeforeSaveBackRemovalRunning(t *testing.T) {
 	ctx := context.Background()

@@ -328,13 +328,15 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 	if sandbox.BuiltBeforeSaveBackRemoval() {
 		// A converged box that is live (model.SandboxIsLive: starting,
 		// running, stopping, suspended, or awaiting its source) is left
-		// alone, and the create below never runs for it. On a Docker pool,
-		// the create replaces the container of a box whose sandbox.json an
-		// older pool wrote, which would stop the person's session and build
-		// on the older agent. A forced reconcile reaches such a box, and so
-		// does the retry of a build refused while the box was stopped, if a
-		// start has run it since. The box's next stop marks it again, and
-		// that reconcile re-pins it.
+		// alone, and the create below never runs for it. Building it would
+		// first re-pin it onto the current release. A Docker pool restarts a
+		// running container whose bundle pins moved, and rebuilds one whose
+		// new agent can't read its sandbox.json. A machine pool restarts a
+		// running machine whose delivered pins moved, its agent included.
+		// Either would stop the person's session. A forced reconcile reaches
+		// such a box, and so does the retry of a build refused while the box
+		// was stopped, if a start has run it since. The box's next stop marks
+		// it again, and that reconcile re-pins it.
 		//
 		// A box parked for its client's source push still gives up on the
 		// push at its deadline. The create path enforces that deadline in

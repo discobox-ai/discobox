@@ -741,7 +741,11 @@ A box pinned to no agent does not count as built before the removal.
   its source) is not built either. `ensure` returns before its create for
   such a box. A forced reconcile can reach a live box. So can the retry of a
   build that `ensure` refused while the box was stopped, if a start has run
-  the box since. Neither rebuilds it, so the person's session keeps running.
+  the box since. Neither re-pins nor builds it, so the person's session keeps
+  running. A re-pin onto the current release can restart a running box. A
+  Docker pool restarts a running container whose bundle pins moved, and
+  rebuilds one whose new agent can't read its `sandbox.json`. A machine pool
+  restarts a running machine whose delivered pins moved, its agent included.
   The box's next stop marks it again, and that reconcile re-pins it. A box
   parked for its client's source push keeps its give-up timer. At the push's
   deadline, `ensure` fails the box with the timeout, as the create would
@@ -757,11 +761,7 @@ A box pinned to no agent does not count as built before the removal.
   release's agent cannot be resolved. The actions are a start or use, an
   automatic repair, an asked repair, upgrade, or harness change
   (`refuseOlderAgentRebuild`), and each automatic re-pin
-  (`automaticRepinTrigger.admits`). If an older pool wrote the `sandbox.json`
-  of a Docker pool's container, the create after the re-pin rebuilds that
-  container, so it boots on a file this release writes, with the credential
-  declaration outside `saveBack`
-  ([pool-agent DESIGN.md, Delivering the Agent](../../../../pool-agent/DESIGN.md#delivering-the-agent)).
+  (`automaticRepinTrigger.admits`).
 - Every read of a running box built before the removal carries a warning
   (`services.SandboxSignInWarning`, in `Sandbox.warnings`) when its agent's
   status does not report `signIns`, its config's credential declaration
