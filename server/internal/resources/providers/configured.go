@@ -215,6 +215,29 @@ func (s *Service) ApplyConfiguredProvidersTx(ctx context.Context, txStore *store
 	return nil
 }
 
+// ConfiguredProjectsTx lists the projects ApplyConfiguredProvidersTx locks,
+// other than the default project: those the file names by ID, and those
+// still holding a provider it kept or a conflict it recorded. A transaction
+// that locks other projects first takes these with them, in ID order
+// (store.SetDefaultProjectForUser).
+func (s *Service) ConfiguredProjectsTx(ctx context.Context, txStore *store.Store) ([]string, error) {
+	byProject, kept, err := s.configuredProjects(ctx, txStore)
+	if err != nil {
+		return nil, err
+	}
+	return append(slices.Collect(maps.Keys(byProject)), kept...), nil
+}
+
+// configuredProjects is what the apply resolves its projects from: the
+// entries the file names by project ID, and the projects still holding a
+// provider it kept or a conflict it recorded. The apply and
+// ConfiguredProjectsTx both read it here, so the projects a default-project
+// move locks first are the ones the apply then locks (store/REVIEW.md).
+func (s *Service) configuredProjects(ctx context.Context, txStore *store.Store) (map[string][]configuredEntry, []string, error) {
+	kept, err := txStore.ListProjectsWithConfiguredProviders(ctx)
+	return s.configuredByProject, kept, err
+}
+
 // applyConfiguredProviders is the apply (ADR 26-12-21-261 §§3, 4): the
 // projects the file names get its providers, and every project holding one
 // the file kept lets go of those it no longer names. A project ID that names
@@ -227,11 +250,11 @@ func (s *Service) applyConfiguredProviders(ctx context.Context, txStore *store.S
 	if !s.configuredPrepared && (len(s.configured.Default) > 0 || len(s.configured.ByProject) > 0) {
 		return nil, errors.New("the server configuration file's providers were not checked before they were applied")
 	}
-	kept, err := txStore.ListProjectsWithConfiguredProviders(ctx)
+	byProject, kept, err := s.configuredProjects(ctx, txStore)
 	if err != nil {
 		return nil, err
 	}
-	targets, err := store.ResolveConfiguredProjects(ctx, txStore, "providers", s.defaultUserID, s.configuredByProject, s.configuredDefault, kept)
+	targets, err := store.ResolveConfiguredProjects(ctx, txStore, "providers", s.defaultUserID, byProject, s.configuredDefault, kept)
 	if err != nil {
 		return nil, err
 	}

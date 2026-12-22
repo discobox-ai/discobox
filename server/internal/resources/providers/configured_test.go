@@ -41,8 +41,14 @@ type remoteConfig struct {
 
 func newConfiguredFixture(t *testing.T) *configuredFixture {
 	t.Helper()
+	return newConfiguredFixtureOn(t, ":memory:")
+}
+
+// newConfiguredFixtureOn is the fixture on the database dsn names.
+func newConfiguredFixtureOn(t *testing.T, dsn string) *configuredFixture {
+	t.Helper()
 	ctx := context.Background()
-	db, err := database.New(database.Config{DSN: ":memory:"})
+	db, err := database.New(database.Config{DSN: dsn})
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
@@ -465,7 +471,7 @@ func TestADefaultEntryConflictRefusesTheDefaultProjectMove(t *testing.T) {
 	f.pool(t, "project-2", "pool-2", "provider-2")
 
 	err := f.st.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
-		if _, err := txStore.SetDefaultProjectForUser(ctx, "user-1", "project-2"); err != nil {
+		if _, err := txStore.SetDefaultProjectForUser(ctx, "user-1", "project-2", nil); err != nil {
 			return err
 		}
 		return svc.ApplyConfiguredProvidersTx(ctx, txStore, txDB)
@@ -486,7 +492,7 @@ func TestADefaultEntryConflictRefusesTheDefaultProjectMove(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := f.st.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
-		if _, err := txStore.SetDefaultProjectForUser(ctx, "user-1", "project-2"); err != nil {
+		if _, err := txStore.SetDefaultProjectForUser(ctx, "user-1", "project-2", nil); err != nil {
 			return err
 		}
 		return svc.ApplyConfiguredProvidersTx(ctx, txStore, txDB)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -178,9 +179,43 @@ func (s *Store) GetDefaultProjectForUser(ctx context.Context, userID string) (*m
 // The flag lives on the project row, so moving it is a two-statement write that
 // has to be atomic: a crash between them would leave the user with two default
 // projects (or none), and /api/projects/default resolves by that flag alone.
-func (s *Store) SetDefaultProjectForUser(ctx context.Context, userID, projectID string) (*model.Project, error) {
+//
+// Before either statement it locks, in ID order, the user's current default
+// projects, projectID and alsoLock: the projects the caller's transaction
+// goes on to lock. Every writer that holds several project rows takes them in
+// ID order, as the configuration file's applies do at startup (ADR
+// 26-12-21-261 §7). The two updates would otherwise lock the old and new
+// default first, and an apply on another server holding a project between
+// them would deadlock with this transaction on PostgreSQL.
+//
+// Two projects can still be locked after these, out of order. One is a
+// default that another move of the same person's default set between the
+// read and the locks; the update below locks it. The other is a project
+// where another server's apply committed a provider or gateway the file
+// keeps after the caller listed alsoLock; the caller's apply locks it when it
+// reads the list again. That server's transaction has committed by then and
+// holds nothing, so only a third transaction holding that project could
+// deadlock with this one, and PostgreSQL would abort one of the two.
+func (s *Store) SetDefaultProjectForUser(ctx context.Context, userID, projectID string, alsoLock []string) (*model.Project, error) {
 	var project *model.Project
 	err := s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
+		var current []string
+		if err := tx.Model(&model.Project{}).
+			Where("default_project = ? AND id IN (?)", true,
+				tx.Model(&model.ProjectMember{}).Select("project_id").Where("user_id = ?", userID)).
+			Pluck("id", &current).Error; err != nil {
+			return err
+		}
+		ids := append(append([]string{projectID}, current...), alsoLock...)
+		slices.Sort(ids)
+		for _, id := range slices.Compact(ids) {
+			// Find rather than First: a project the file names that does
+			// not exist is skipped by the apply, and is nothing to lock.
+			var rows []model.Project
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).Find(&rows).Error; err != nil {
+				return err
+			}
+		}
 		if err := tx.Model(&model.Project{}).
 			Where("default_project = ? AND id IN (?)", true,
 				tx.Model(&model.ProjectMember{}).Select("project_id").Where("user_id = ?", userID)).

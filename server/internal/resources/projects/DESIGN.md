@@ -47,7 +47,10 @@ flag the `default` alias resolves.
   26-12-21-261 §7), because each file's `default` entry follows the flag. A
   move whose apply fails does not happen. A provider entry under `default`
   that conflicts with what the new default project holds refuses the move
-  with a 409 naming the entry.
+  with a 409 naming the entry. Before the move writes anything it locks the
+  old and new default and every project the two applies lock
+  (`ConfiguredProjectsTx`), all in ID order, the order a startup apply on
+  another server takes them in.
 - `DeleteProject` refuses the default project and any project still holding
   sandboxes or pools; those own runtime that has to drain through its own
   reconcilers. Once empty, `store.DeleteProject` removes the project's own

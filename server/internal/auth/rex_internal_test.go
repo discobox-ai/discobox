@@ -21,7 +21,7 @@ func TestARexEndpointIsItsProjectsMembersAlone(t *testing.T) {
 	if _, err := st.CreateProjectMemberIfNotExists(ctx, &model.ProjectMember{ProjectID: "proj-1", UserID: "user-1", Role: model.ProjectRoleAdmin}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.SetDefaultProjectForUser(ctx, "user-1", "proj-1"); err != nil {
+	if _, err := st.SetDefaultProjectForUser(ctx, "user-1", "proj-1", nil); err != nil {
 		t.Fatal(err)
 	}
 	member := Principal{Type: PrincipalTypeUser, UserID: "user-1"}

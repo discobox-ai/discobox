@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -128,6 +129,29 @@ func (s *Service) DeleteProjectGateway(ctx context.Context, projectID, name stri
 	return err
 }
 
+// ConfiguredProjectsTx lists the projects ApplyConfiguredGatewaysTx locks,
+// other than the default project: those the file names by ID, and those
+// still holding a gateway it kept. A transaction that locks other projects
+// first takes these with them, in ID order (store.SetDefaultProjectForUser).
+func (s *Service) ConfiguredProjectsTx(ctx context.Context, txStore *store.Store) ([]string, error) {
+	byProject, kept, err := s.configuredProjects(ctx, txStore)
+	if err != nil {
+		return nil, err
+	}
+	return append(slices.Collect(maps.Keys(byProject)), kept...), nil
+}
+
+// configuredProjects is what the apply resolves its projects from: the
+// routes the file names by project ID, and the projects still holding a
+// gateway it kept or one the API made with a header from the environment.
+// The apply and ConfiguredProjectsTx both read it here, so the projects a
+// default-project move locks first are the ones the apply then locks
+// (store/REVIEW.md).
+func (s *Service) configuredProjects(ctx context.Context, txStore *store.Store) (map[string][]gateway.Route, []string, error) {
+	kept, err := txStore.ListProjectsToConverge(ctx)
+	return s.configured.ByProject, kept, err
+}
+
 // ApplyConfiguredGatewaysTx converges every project's configuration-managed
 // gateways onto the server configuration file (ADR 26-10-17-271 §3), in the
 // caller's transaction: the projects it names get exactly the gateways it
@@ -140,11 +164,11 @@ func (s *Service) DeleteProjectGateway(ctx context.Context, projectID, name stri
 // default entry when the default project is one the file also names by ID:
 // the entry under its ID applies (§2).
 func (s *Service) ApplyConfiguredGatewaysTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB) error {
-	kept, err := txStore.ListProjectsToConverge(ctx)
+	byProject, kept, err := s.configuredProjects(ctx, txStore)
 	if err != nil {
 		return err
 	}
-	targets, err := store.ResolveConfiguredProjects(ctx, txStore, "gateways", s.defaultUserID, s.configured.ByProject, s.configured.Default, kept)
+	targets, err := store.ResolveConfiguredProjects(ctx, txStore, "gateways", s.defaultUserID, byProject, s.configured.Default, kept)
 	if err != nil {
 		return err
 	}
