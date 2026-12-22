@@ -100,7 +100,9 @@ func (r *secretResolver) Gate(ctx context.Context, req proxy.SecretGateRequest) 
 		out = out.WithContext(requestprogress.Observe(lifetime.ctx, func(string) { lifetime.touch() }))
 	}
 	if stream {
-		if out.Body != nil {
+		// Go's client recognizes a request with no body by http.NoBody. Wrapped,
+		// it would be sent as a chunked body of unknown length.
+		if out.Body != nil && out.Body != http.NoBody {
 			out.Body = &gateBody{ReadCloser: out.Body, lifetime: lifetime}
 		}
 		if strings.EqualFold(in.Header.Get("Upgrade"), "websocket") {
