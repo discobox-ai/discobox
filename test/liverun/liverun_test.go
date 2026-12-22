@@ -1,6 +1,8 @@
 // Package liverun_test runs scripts/live-run.sh, the live validation recipe,
 // without a provider: its dry run, and its live path against stand-in
 // discobox, disco-vm and curl commands that record how they were called.
+// It also runs scripts/live-run-ci.sh, CI's wrapper of that recipe, against a
+// stand-in server.
 package liverun_test
 
 import (
