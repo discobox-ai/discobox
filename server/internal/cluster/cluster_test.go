@@ -19,10 +19,17 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/database"
 )
 
-// testTTL keeps the lease tests fast: renewals every 400ms, a hold lapsing
-// 800ms after its last renewal. Shorter, a renewal on a PostgreSQL busy with
-// the other packages' tests outlasted the hold.
+// testTTL is the TTL of the tests that wait for a lease to expire. It is short
+// so that those tests are fast: a member renews every 400ms, and gives a lease
+// up 800ms after its last renewal.
 const testTTL = 1200 * time.Millisecond
+
+// keptTTL is the TTL of every other test. Those tests expect a member to keep
+// its leases, including when a database write takes 600ms, which happened on a
+// CI runner. testTTL is too short for that, because it gives each renewal
+// 200ms. The renewals of several leases can also wait for each other: with a
+// TTL of 6s, a lease was still lost when every write took 600ms.
+const keptTTL = 12 * time.Second
 
 // databases runs fn against SQLite, and against PostgreSQL when
 // DISCOBOX_TEST_POSTGRES_DSN names one: the servers that share a database
@@ -113,7 +120,7 @@ func openPostgres(t *testing.T) *gorm.DB {
 
 func join(t *testing.T, db *gorm.DB, id string) *cluster.Member {
 	t.Helper()
-	return joinTTL(t, db, id, testTTL)
+	return joinTTL(t, db, id, keptTTL)
 }
 
 func joinTTL(t *testing.T, db *gorm.DB, id string, ttl time.Duration) *cluster.Member {
@@ -148,11 +155,7 @@ func TestJoinSeesTheMembersAlreadyLive(t *testing.T) {
 
 func TestALeftMemberIsNotLive(t *testing.T) {
 	databases(t, func(t *testing.T, db *gorm.DB) {
-		a, err := cluster.Join(context.Background(), db, cluster.Options{ID: "a", TTL: testTTL})
-		if err != nil {
-			t.Fatal(err)
-		}
-		a.Leave()
+		join(t, db, "a").Leave()
 		if b := join(t, db, "b"); b.OthersLiveAtJoin() {
 			t.Fatal("a member that left was seen live")
 		}
@@ -245,17 +248,36 @@ func TestAReleasedLeaseIsTakenAtOnce(t *testing.T) {
 	})
 }
 
+// A holder that keeps renewing its lease keeps it past the TTL, even on a slow
+// disk. Every renewal here holds its connection for 600ms.
 func TestARenewedLeaseOutlivesItsTTL(t *testing.T) {
+	t.Parallel()
 	databases(t, func(t *testing.T, db *gorm.DB) {
+		// Registered before anything renews: gorm's callbacks are not
+		// safe to change while statements run.
+		var slow atomic.Bool
+		var slowed atomic.Int32
+		if err := db.Callback().Update().After("gorm:begin_transaction").Before("gorm:update").Register("test:slow-renewals", func(tx *gorm.DB) {
+			if slow.Load() && tx.Statement.Table == "server_leases" {
+				slowed.Add(1)
+				time.Sleep(600 * time.Millisecond)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
 		a, b := join(t, db, "a"), join(t, db, "b")
 		lease, held, err := a.TryAcquire(context.Background(), "duty")
 		if err != nil || !held {
 			t.Fatalf("a: held %v, %v", held, err)
 		}
 		defer lease.Release()
-		time.Sleep(3 * testTTL)
-		if _, held, _ := b.TryAcquire(context.Background(), "duty"); held {
-			t.Fatal("b took a lease a kept renewed")
+		slow.Store(true)
+		time.Sleep(3 * keptTTL / 2)
+		if slowed.Load() == 0 {
+			t.Fatal("no renewal was slow")
+		}
+		if _, held, err := b.TryAcquire(context.Background(), "duty"); held || err != nil {
+			t.Fatalf("b asked for a lease a kept renewed: held %v, %v", held, err)
 		}
 		select {
 		case <-lease.Lost():
@@ -359,6 +381,7 @@ func TestLockStartupAdmitsOneServerAtATime(t *testing.T) {
 // The lease is renewed until it is released, however short the context it
 // was acquired under: that bounds the wait, not the hold.
 func TestALeaseOutlivesTheContextItWasAcquiredUnder(t *testing.T) {
+	t.Parallel()
 	databases(t, func(t *testing.T, db *gorm.DB) {
 		a, b := join(t, db, "a"), join(t, db, "b")
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -368,7 +391,7 @@ func TestALeaseOutlivesTheContextItWasAcquiredUnder(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer lease.Release()
-		time.Sleep(3 * testTTL)
+		time.Sleep(3 * keptTTL / 2)
 		if _, held, _ := b.TryAcquire(context.Background(), "duty"); held {
 			t.Fatal("b took a lease a holds, once the context a acquired it under ended")
 		}
@@ -387,7 +410,9 @@ func TestAMemberThatRejoinsIsNotItsOwnPeer(t *testing.T) {
 		// The process died: nothing released its leases, and they have an
 		// hour to run.
 		crash()
-		again := join(t, db, "a")
+		// testTTL, because Join waits two thirds of the TTL to see whether
+		// the earlier run still renews.
+		again := joinTTL(t, db, "a", testTTL)
 		if again.OthersLiveAtJoin() {
 			t.Fatal("a restarted server took its own earlier run for a peer")
 		}
@@ -405,9 +430,10 @@ func TestAMemberThatRejoinsIsNotItsOwnPeer(t *testing.T) {
 // A second server live under the same id (a copied data directory) is
 // refused, not let in to clear the first's leases.
 func TestJoinRefusesASecondLiveServerUnderOneID(t *testing.T) {
+	t.Parallel()
 	databases(t, func(t *testing.T, db *gorm.DB) {
 		join(t, db, "a")
-		if twin, err := cluster.Join(context.Background(), db, cluster.Options{ID: "a", TTL: testTTL}); err == nil {
+		if twin, err := cluster.Join(context.Background(), db, cluster.Options{ID: "a", TTL: keptTTL}); err == nil {
 			twin.Leave()
 			t.Fatal("a second live server joined under the first's id")
 		}
@@ -423,7 +449,7 @@ func TestAMemberTakesItsLeaseAgainAfterLosingIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	sqlDB.SetMaxOpenConns(1)
-	join(t, db, "a")
+	joinTTL(t, db, "a", testTTL)
 	holder := func() string {
 		var holders []string
 		if err := db.Table("server_leases").Where("name = ? AND expires_at >= ?", "member/a", time.Now().UTC()).
@@ -517,6 +543,7 @@ func TestARenewalThatHangsLosesTheLeaseBeforeItExpires(t *testing.T) {
 // One renewal that fails, a database blip of a moment, costs no lease: the
 // renewal is tried again before the hold lapses, and the duty goes on.
 func TestOneFailedRenewalKeepsTheLease(t *testing.T) {
+	t.Parallel()
 	databases(t, func(t *testing.T, db *gorm.DB) {
 		// Registered before anything renews: gorm's callbacks are not
 		// safe to change while statements run.
@@ -540,7 +567,7 @@ func TestOneFailedRenewalKeepsTheLease(t *testing.T) {
 		}
 		defer lease.Release()
 		armed.Store(true)
-		time.Sleep(3 * testTTL)
+		time.Sleep(3 * keptTTL / 2)
 		if failed.Load() != 1 {
 			t.Fatalf("%d renewals failed, want 1", failed.Load())
 		}
@@ -576,6 +603,7 @@ func renewsLease(tx *gorm.DB, name string) bool {
 // statement's time and is tried again before the hold lapses: one dead
 // connection costs no lease.
 func TestARenewalThatHangsOnceIsTriedAgainAndKeepsTheLease(t *testing.T) {
+	t.Parallel()
 	databases(t, func(t *testing.T, db *gorm.DB) {
 		// Registered before anything renews: gorm's callbacks are not
 		// safe to change while statements run.
@@ -591,19 +619,17 @@ func TestARenewalThatHangsOnceIsTriedAgainAndKeepsTheLease(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		// Its own, longer TTL: after a renewal hangs for its sixth of the
-		// TTL and the retry waits its fifteenth, the retry has a tenth of
-		// the TTL left to answer in, 120ms at testTTL, too little for a
-		// PostgreSQL busy with the other packages' tests.
-		const ttl = 4 * testTTL
-		a, b := joinTTL(t, db, "a", ttl), joinTTL(t, db, "b", ttl)
+		// After a renewal hangs for a sixth of the TTL and the retry waits a
+		// fifteenth, the retry has a tenth of the TTL left to answer in. That
+		// is 1.2s at keptTTL, enough for one slow write.
+		a, b := join(t, db, "a"), join(t, db, "b")
 		lease, held, err := a.TryAcquire(context.Background(), "duty")
 		if err != nil || !held {
 			t.Fatalf("acquire: held %v, %v", held, err)
 		}
 		defer lease.Release()
 		armed.Store(true)
-		time.Sleep(2 * ttl)
+		time.Sleep(3 * keptTTL / 2)
 		if hung.Load() != 1 {
 			t.Fatalf("%d renewals hung, want 1", hung.Load())
 		}
@@ -787,14 +813,14 @@ func TestOneOfTheServersRacingForAnExpiredLeaseTakesIt(t *testing.T) {
 func TestMembersBelowNamesTheOlderServers(t *testing.T) {
 	databases(t, func(t *testing.T, db *gorm.DB) {
 		ctx := context.Background()
-		current, err := cluster.Join(ctx, db, cluster.Options{ID: "current", TTL: testTTL, Level: 2})
+		current, err := cluster.Join(ctx, db, cluster.Options{ID: "current", TTL: keptTTL, Level: 2})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := cluster.Join(ctx, db, cluster.Options{ID: "older", TTL: testTTL, Level: 1}); err != nil {
+		if _, err := cluster.Join(ctx, db, cluster.Options{ID: "older", TTL: keptTTL, Level: 1}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := cluster.Join(ctx, db, cluster.Options{ID: "unversioned", TTL: testTTL}); err != nil {
+		if _, err := cluster.Join(ctx, db, cluster.Options{ID: "unversioned", TTL: keptTTL}); err != nil {
 			t.Fatal(err)
 		}
 		below, err := current.MembersBelow(ctx, 2)
