@@ -40,8 +40,8 @@ func TestWatchReadsTheSecretMetadataBesideTheSecrets(t *testing.T) {
 	if got := w.Env()["CLAUDE_CODE_OAUTH_TOKEN"]; got != "sentinel" {
 		t.Fatalf("env = %v", w.Env())
 	}
-	// The watch is set up in the background, so a change made before it is
-	// in place is seen only by the backstop: write again until it is seen.
+	// Write again until the change is seen, so that a dropped event does not
+	// leave the test waiting for the backstop.
 	deadline := time.Now().Add(10 * time.Second)
 	for w.Metadata()["CLAUDE_CODE_OAUTH_TOKEN"].SubscriptionType != "max" {
 		if time.Now().After(deadline) {
