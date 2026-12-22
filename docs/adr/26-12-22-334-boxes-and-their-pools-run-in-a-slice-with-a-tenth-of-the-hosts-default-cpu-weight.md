@@ -15,6 +15,12 @@ compiles. In #2773 one box's parallel `make` used up to 52 of 64 cores, and the
 server's SQLite statements took over a second. The goroutine dumps show those
 statements ready to run and waiting for a CPU, not waiting for a lock.
 
+Boxes were not the only load. In a second burst the same night, the pool's own
+agent used 5 to 10 cores at a time, and the pool's container as a whole used
+about 13. Why the agent needs that much is not known, and
+[#2776](https://github.com/discobox-ai/discobox/issues/2776) tracks it. This ADR
+decides only who gets the CPU when there is not enough.
+
 Today, at `5e884f112`:
 
 - `boxConfig` (`pool-agent/sandboxruntime/runtime.go`) sets no parent cgroup and
@@ -74,9 +80,10 @@ cgroup of these containers is `discoboxes.slice`:
 - the pool's container;
 - every container the pool agent makes: boxes, snapshot builds, and exports.
 
-The pool's container is included because a box's image build runs in its
-BuildKit. Leaving that container in `system.slice` would let an image build
-starve the server as a box does today.
+The pool's container is included for two reasons. A box's image build runs in
+its BuildKit, and the pool agent itself can use many cores (Context). Leaving
+that container in `system.slice` would let either one starve the server as a box
+does today.
 
 The engine decides the parent from the daemon's `docker info` and passes it to
 the pool agent in its bootstrap. The pool agent uses the parent it is given and
@@ -135,6 +142,11 @@ slower than today.
   (`pool-agent/destfence`). In a test, setting this weight in a running pool
   container took effect.
 
+The pool agent comes before boxes because every box depends on it and on the
+proxy. The cost is that an agent using many cores takes them from boxes when the
+host is full. The agent gets no CPU limit for this. A limit would slow every box
+that waits on the agent, and would hide a fault that needs fixing.
+
 ### 4. A pool VM on Linux runs at niceness 10
 
 The libkrun launcher, with every thread it starts, runs at niceness 10. The VM
@@ -181,8 +193,9 @@ stall can be explained from the log without a goroutine dump.
 The implementation adds a recipe to `verify-recipes`: with `stress-ng --cpu 0`
 in a box of a Docker pool, the server's `SLOW SQL` lines and stall dumps stay
 near their idle level, and the box uses the idle cores. It repeats the check with
-an image build. Unit tests cover the parent and weights each container is
-created with. The triage's test is the first of them.
+an image build, and with a CPU load run directly in the pool's container, which
+stands in for a busy pool agent. Unit tests cover the parent and weights each
+container is created with. The triage's test is the first of them.
 
 ## Open, for implementation
 
@@ -226,8 +239,9 @@ created with. The triage's test is the first of them.
   idle that a build could use. ADR 26-11-23-445 leaves a box with no size
   unlimited on purpose.
 - **Leaving the pool's container in `system.slice`.** Its agent and proxy would
-  rank with the server, but so would every image build. BuildKit cannot leave
-  the container's cgroup by itself.
+  rank with the server, but so would every image build, and BuildKit cannot leave
+  the container's cgroup by itself. The agent's own bursts would also keep
+  competing with the server on equal terms.
 - **A systemd scope for the libkrun VM.** It needs a user systemd manager, which
   a server started without one does not have. Its weight would count against the
   server only when both are in the same slice. Niceness works in both cases.
@@ -246,9 +260,9 @@ created with. The triage's test is the first of them.
 
 ## Consequences
 
-- A build in a box, or an image build, no longer starves a server on the same
-  Linux host with systemd. It finishes later when the host is busy with other
-  work, and at the same speed when it is not.
+- A build in a box, an image build, or a busy pool agent no longer starves a
+  server on the same Linux host with systemd. A build finishes later
+  when the host is busy with other work, and at the same speed when it is not.
 - Boxes and pools also rank behind everything else on the host, such as the
   person's editor and their own builds.
 - A person's own work in `user.slice` still competes with a server there on
