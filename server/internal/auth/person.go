@@ -152,12 +152,7 @@ var PersonRoutes = []PersonRoute{
 	{Method: "GET", Path: "sandboxes/*/export", Need: member, own: ownSandbox},
 	{Method: "GET", Path: "sandboxes/*/skills", Need: member, own: ownSandbox},
 	{Method: "POST", Path: "sandboxes/*/skills", Need: member, own: ownSandbox},
-	{Method: "GET", Path: "sandboxes/*/harness-config-changes", Need: member, own: ownSandbox},
-	{Method: "POST", Path: "sandboxes/*/harness-config-changes/reconsider", Need: member, own: ownSandbox},
-	{Method: "POST", Path: "sandboxes/*/harness-config-changes/discard", Need: member, own: ownSandbox},
-	// Saving changes the project, and giving a discobox a secret gives it
-	// more access.
-	{Method: "POST", Path: "sandboxes/*/harness-config-changes/save", Need: admin},
+	// Giving a discobox a secret gives it more access.
 	{Method: "POST", Path: "sandboxes/*/harness-secrets", Need: admin},
 	{Method: "POST", Path: "sandboxes/*/secret-bindings", Need: admin},
 	{Method: "GET", Path: "sandboxes/*/host-trusts", Need: view},
