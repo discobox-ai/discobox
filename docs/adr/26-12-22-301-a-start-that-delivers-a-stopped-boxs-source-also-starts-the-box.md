@@ -10,6 +10,9 @@
 - **Relates to**:
   [26-10-12-711](26-10-12-711-using-a-failed-discobox-with-no-container-repairs-it-once.md),
   under which a stopped box stays stopped until something uses or starts it.
+  [26-11-04-167](26-11-04-167-an-explicit-start-waits-for-its-pool-to-return.md)
+  §3, which says that a newer power instruction wins over a start that is still
+  waiting. §3 below keeps that rule for a start that waits in the client.
 
 ## Context
 
@@ -42,11 +45,16 @@ A waiting box can be down for several reasons:
   with a 409. [#2772](https://github.com/discobox-ai/discobox/pull/2772)
   accepts it, and the create after the delivery then leaves the box down. The
   sponsor of that PR measured this on a live Docker pool.
+- It failed, and `discobox start` repaired it. On a machine pool, a repair stops
+  the machine and keeps it, with the record that it has run. The create after
+  the delivery therefore leaves it stopped. On a Docker pool, a repair makes a
+  new container, and the create after the delivery starts it.
 
 A start sent straight after the delivery has its own problem. The pool runs one
 operation on a box at a time, so the start queues behind the create. The server
 gives the start two minutes (`sandboxReachableStallTimeout`). If the create
-takes longer, the start fails with a 500 although the delivery worked.
+takes longer, the start fails although the delivery worked. The review of #2772
+traced that failure to a 500.
 
 The API already tells a client whether a box is down. `runtime.runtimeState` is
 `stopping`, `stopped` or `suspended` for such a box. A container that was
@@ -58,20 +66,22 @@ These rules apply to `discobox start` and to the console's start, on a machine
 that can deliver the box's source. Elsewhere the client sends the start, and the
 server's 409 says how to deliver the source, as today.
 
-### 1. The client starts a box that was down before the delivery
+### 1. The client starts a box that is down after the delivery
 
-The client reads the box before it delivers the source.
+The client delivers the source, after repairing a failed box as it does today.
+It then reads the box as the server has it once the delivery is reported.
 
-- If `runtimeState` is `stopping`, `stopped` or `suspended`, the client delivers
-  the source and then starts the box, as §2 describes.
-- If `runtimeState` has any other value, or is absent, the client delivers the
-  source and sends no start. This is today's behaviour.
-- If the box has failed, the client repairs it and delivers the source, as
-  today. It sends no start. The repair made a new container that has never
-  started, so the create after the delivery starts it.
+- If `runtimeState` is `stopping`, `stopped` or `suspended`, the client starts
+  the box, as §2 and §3 describe.
+- If `runtimeState` has any other value, or is absent, the client sends no
+  start. This is today's behaviour.
 
 The reason the box is down does not matter. The person asked for the box to
-run, and the delivery alone does not run it.
+run, and the delivery alone does not run it. A repaired box needs no rule of its
+own, because it also reads `stopped`.
+
+The read comes after the delivery because a delivery can take minutes, and a box
+can go down by itself during it.
 
 ### 2. The start waits for the create to finish
 
@@ -91,14 +101,28 @@ that the delivery caused: `state` is `ready`, and `observedGeneration` equals
 The client does not need to know whether the create already started the box. A
 start does nothing to a box that is running.
 
-### 3. A stop that arrives later is ordered like any other stop
+### 3. A newer stop wins over the waiting start
 
-- If the box was up when the client read it, the client sends no start. A stop
-  that arrives during the delivery therefore holds. The command can still print
-  that the box started, as it can today when a stop follows a start.
-- If the box was already down, the client's start is a new instruction, and it
-  takes effect over any stop the server accepted before it. A stop accepted
-  after the start holds.
+The server keeps a number for each box, `WakeEpoch`, which moves with every
+start, stop, restart, repair, and successful pause that somebody asks for. A
+delivery does not move it. The server already refuses a waiting start when the
+number has moved.
+
+- The API returns this number with the box, as an opaque value. A start request
+  can carry the value back.
+- The client reads the value before it delivers the source. If it repairs the
+  box, it uses the value from after the repair. The start in §2 carries it.
+- If the value has moved, the server refuses the start with a 409. The check and
+  the acceptance of the start are one step, so no stop can be accepted between
+  them. The start is then ordered like any other start.
+- After that refusal, the client reads the box again. If the box is running,
+  because somebody else started it, the command succeeds. Otherwise the command
+  fails, and says that a newer instruction replaced the start.
+
+A stop that somebody makes during the delivery or the wait therefore holds.
+
+A server from before this change returns no value. The client then sends the
+start without one, and that start wins over a stop made during the wait.
 
 ### 4. No other command starts the box this way
 
@@ -113,6 +137,15 @@ proposed this rule. It leaves the same false "started" for a box that went idle,
 whose shell exited, or whose pool restarted. The client also cannot apply the
 rule exactly. `powerDown` is absent after a person's stop, and also after a
 crash.
+
+**Decide from a read taken before the delivery.** This is one read fewer. It
+misses a box that goes down during a long delivery, and it needs a separate rule
+for a failed box, which differs between Docker and machine pools.
+
+**Let the client's start win over a stop made while it waits.** This needs no API
+change. But the wait has no total limit, so the start could undo a stop made
+minutes after the person typed `discobox start`. ADR 26-11-04-167 §3 already
+decided the opposite for a start that waits in the server.
 
 **Send a start after every delivery.** Most boxes are up when their source
 arrives, and need no start. Each of those starts would queue behind the create,
@@ -142,12 +175,18 @@ type the same command again, with nothing to decide in between.
 
 ## Consequences
 
-- One `discobox start` runs a box that was down while it waited for its source.
+- One `discobox start` runs a box that is down once its source is delivered,
+  unless somebody stops the box in the meantime.
 - That command takes longer than today, because it waits for the create and the
-  start. For every other box the command does the same work as today.
+  start. For a box that is up, the only added work is one read.
 - If the client is interrupted between the delivery and the start, the source is
   delivered and the box stays down. The next start or use runs it.
-- The change is in the client. It needs no new API field, and it works with a
-  server from before or after #2772.
+- A box can still go down after the client's read, while the create runs. The
+  pool can also be late to report that a box went down. The client then sends no
+  start, and prints that the box started, as today. The next start runs the box.
+  Closing this gap would make every delivery wait for the create, including for
+  boxes that are up. We accept the gap instead.
+- The API gains one value on the box and one optional field on the start
+  request. The server already has the number and the check.
 - When this ADR is accepted, the `Status` line of ADR 26-11-03-618 names it and
   the rule it supersedes. `cli/DESIGN.md` changes with the code.
