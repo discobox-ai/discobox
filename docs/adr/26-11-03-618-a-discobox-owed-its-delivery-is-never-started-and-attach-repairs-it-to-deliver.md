@@ -1,6 +1,11 @@
 # 26-11-03-618 — A discobox owed its delivery is never started, and an attach repairs a failed one to deliver it
 
-- **Status**: Accepted
+- **Status**: Accepted. One rule in §2 is superseded by
+  [26-12-22-301](26-12-22-301-a-start-that-delivers-a-stopped-boxs-source-also-starts-the-box.md):
+  that `discobox start` and the console's start deliver the source instead of
+  sending the start. After the delivery they now also start a box that is down.
+  The rest stands, including the server's refusal to start a box before its
+  source is delivered.
 - **Narrowed by**: [26-11-04-167](26-11-04-167-an-explicit-start-waits-for-its-pool-to-return.md) — explicit starts refused by an unreachable pool wait within the request (§6 of 26-10-12-711; §2 of 26-11-03-618). Source-delivery refusals remain.
 - **Date**: 2026-11-03
   Accepted by the owner by merging #466, 2026-11-03.
