@@ -212,11 +212,9 @@ discobox configure
 ```
 
 A harness is an agent program with its saved configuration. Choose one with
-the arrow keys and press **s** to make it the default. Sign in and change its
-settings inside a running box, as you would on your own machine. Then use the
-console list's **H** action to review those changes and save them for future
-boxes. Credentials may need a person's approval.
-[Concepts](concepts.md#credentials) explains how access works.
+the arrow keys and press **s** to make it the default. The list marks a harness
+that is not signed in. You don't have to sign in here, because your first run
+offers it.
 
 Create a box and open its workspace:
 
@@ -227,6 +225,24 @@ discobox run . 'fix the failing tests'
 `.` is the source, and the words after it are the agent's prompt. Each box
 gets its own checkout at the commit you select. Uncommitted files stay on your
 machine unless you add `--include-dirty`.
+
+If the harness needs a login and has none, the run asks before it creates the
+box:
+
+- **Sign in** opens the provider's sign-in, or asks for an API key. The box is
+  created when you finish. Every box on that harness then uses the login.
+- **Launch anyway** creates the box without a login. You can log in inside the
+  box, and that login stays in that box.
+- **Cancel** creates nothing.
+
+Only a project admin can sign in a harness. OpenCode and the shell work without
+a login, so a run on them never asks. A script is never asked either: the box is
+created, and a warning names the command that signs the harness in.
+
+To sign in at another time, press **l** in `discobox configure`, or run
+`discobox admin harness login HARNESS`. `discobox admin harness ls` shows which
+harnesses are signed in. [Concepts](concepts.md#credentials) explains how access
+to other services works.
 
 A run names three things: the harness, the source and the task. Choose a
 harness for one run with `-H`, and give a repository as the source instead of

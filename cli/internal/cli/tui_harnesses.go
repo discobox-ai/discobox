@@ -9,6 +9,7 @@ import (
 
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
+	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 	"github.com/discobox-ai/discobox/cli/internal/tui"
 )
 
@@ -39,9 +40,14 @@ func (d *apiDataSource) Harnesses(ctx context.Context, server string) ([]tui.Har
 	if err != nil {
 		return nil, err
 	}
+	// Best effort: a server from before it could say leaves the harnesses
+	// unmarked, and nothing is offered on the strength of it.
+	states, _ := harnessSignInStates(ctx, d.client, d.projectID, "", nil)
 	harnesses := make([]tui.Harness, 0, len(configs))
 	for _, cfg := range configs {
-		harnesses = append(harnesses, toTUIHarness(cfg, defaultID, signIns[cfg.ID]))
+		harness := toTUIHarness(cfg, defaultID, signIns[cfg.ID])
+		harness.SignIn = states[cfg.ID]
+		harnesses = append(harnesses, harness)
 	}
 	return harnesses, nil
 }
@@ -245,6 +251,33 @@ func (d *apiDataSource) EditHarnessEnv(ctx context.Context, server, harnessID st
 		return false, err
 	}
 	return editHarnessEnv(ctx, d.client, d.projectID, cfg, stdin, stdout, stderr)
+}
+
+// LaunchHarness is the harness req lands on, and whether its discobox would
+// have the login the harness needs.
+func (d *apiDataSource) LaunchHarness(ctx context.Context, req tui.RunRequest) (tui.Harness, error) {
+	d, err := d.on(ctx, req.Server)
+	if err != nil {
+		return tui.Harness{}, err
+	}
+	bindings, err := sandboxcreate.ParseBindings(req.Bind, req.Delegate)
+	if err != nil {
+		return tui.Harness{}, err
+	}
+	variables, err := sandboxcreate.LaunchVariables(ctx, d.client, d.projectID, req.Env, req.Secret, bindings)
+	if err != nil {
+		return tui.Harness{}, err
+	}
+	cfg, state, err := d.app.launchSignIn(ctx, d.client, d.projectID, strings.TrimSpace(req.Harness), variables)
+	if err != nil {
+		return tui.Harness{}, err
+	}
+	var harness tui.Harness
+	if cfg != nil {
+		harness = toTUIHarness(*cfg, "", nil)
+	}
+	harness.SignIn = state
+	return harness, nil
 }
 
 // SignInHarness runs `admin harness login` for one provider, on the terminal

@@ -20,6 +20,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 	"github.com/discobox-ai/discobox/internal/originkey"
 	"github.com/discobox-ai/discobox/pkg/provisionspec"
 	"github.com/discobox-ai/discobox/pkg/sourceref"
@@ -408,6 +409,13 @@ type fakeSource struct {
 	didHarness    []string // "verb id"
 	editedFiles   []string // "id path"
 	signIns       []string // "in id provider login|key", "out id provider"
+	// launchChecks are the runs LaunchHarness was asked about, launchErr its
+	// refusal, and signInErr SignInHarness's. signInLeavesNeed is a sign-in
+	// that leaves another login the harness needs unmet.
+	launchChecks     []RunRequest
+	launchErr        error
+	signInErr        error
+	signInLeavesNeed bool
 }
 
 // promptText is the request's prompt as one string, which is what a test
@@ -1712,6 +1720,21 @@ func (f *fakeSource) EditHarnessEnv(_ context.Context, server, id string, _ io.R
 	return f.editChanged, nil
 }
 
+func (f *fakeSource) LaunchHarness(_ context.Context, req RunRequest) (Harness, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.launchChecks = append(f.launchChecks, req)
+	if f.launchErr != nil {
+		return Harness{}, f.launchErr
+	}
+	for _, h := range f.harnesses {
+		if h.Slug == req.Harness || h.ID == req.Harness || req.Harness == "" && h.Default {
+			return h, nil
+		}
+	}
+	return Harness{}, nil
+}
+
 func (f *fakeSource) SignInHarness(_ context.Context, server, id, provider string, key bool, _ io.Reader, _, _ io.Writer) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1721,6 +1744,14 @@ func (f *fakeSource) SignInHarness(_ context.Context, server, id, provider strin
 		how = "key"
 	}
 	f.signIns = append(f.signIns, "in "+id+" "+provider+" "+how)
+	if f.signInErr != nil {
+		return f.signInErr
+	}
+	for i := range f.harnesses {
+		if f.harnesses[i].ID == id && f.harnesses[i].SignIn.SignedOut() && !f.signInLeavesNeed {
+			f.harnesses[i].SignIn = sandboxcreate.SignInState{State: sandboxcreate.SignInDone}
+		}
+	}
 	return nil
 }
 
@@ -1899,7 +1930,7 @@ func send(t *testing.T, m *Model, msgs ...tea.Msg) *Model {
 // go, so it has room to spare: an operation that narrates itself batches its
 // reporting alongside its work, which puts the work one level deeper than the
 // batch and every message it produces deeper still.
-const drainDepth = 8
+const drainDepth = 9
 
 // drain runs a command and every command its messages lead to, delivering
 // each message to the model. A timer is left unfired (timerMsg) and a

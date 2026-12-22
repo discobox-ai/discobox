@@ -1767,7 +1767,15 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		return m.chooseDefaultHarness(msg)
 
 	case resumeRunMsg:
-		return m.startRun(msg.req)
+		return m.checkLaunchSignIn(msg.req, "")
+	case launchHarnessMsg:
+		return m.launchHarnessRead(msg)
+	case launchAnswerMsg:
+		return m.launchAnswered(msg)
+	case launchSignInMsg:
+		return m.signInToLaunch(msg)
+	case launchCheckMsg:
+		return m.recheckLaunch(msg)
 
 	case harnessVerbMsg:
 		return m.runHarnessVerb(msg.verb, msg.harness, nil)
@@ -3557,7 +3565,6 @@ func (m *Model) cutFrom(card *createCard, source string) tea.Cmd {
 	if card.base != nil {
 		// The card stood in for the window's wait screen (startPendingRun),
 		// and the run it answered goes back to it rather than to the list.
-		m.exitErr = nil
 		m.dialog = m.waitDialog(creatingTitle, "starting")
 	}
 	ds, ctx := m.ds, m.ctx
@@ -3578,7 +3585,7 @@ func (m *Model) runRequest(req RunRequest) tea.Cmd {
 	if cmd, stop := m.askForRunHarness(req); stop {
 		return cmd
 	}
-	return m.startRun(req)
+	return m.checkLaunchSignIn(req, "")
 }
 
 // startPendingRun starts the run the window was opened on, once there is a
@@ -3598,7 +3605,7 @@ func (m *Model) startPendingRun() tea.Cmd {
 		m.opts.prefill(req)
 		m.dialog = m.createDialog(m.opts.newCreateCard("", &req))
 		// The window is this run, so leaving it any way at all before the
-		// card is answered — Ctrl-C included — is leaving with nothing made.
+		// create is asked for — Ctrl-C included — is leaving with nothing made.
 		m.exitErr = errNothingCreated
 		return m.refreshGitCredentialPreview()
 	}
@@ -3612,9 +3619,7 @@ func (m *Model) startPendingRun() tea.Cmd {
 var errNothingCreated = errors.New("no discobox was created")
 
 // startRun is the run itself, past the questions about which harness it lands
-// on. A run those questions interrupted resumes here rather than at run(): they
-// have already been answered, and asking again against a listing that has not
-// caught up yet would ask the same one twice.
+// on and whether that harness is signed in.
 func (m *Model) startRun(req RunRequest) tea.Cmd {
 	// A discobox with no source has no working tree to carry anything out of,
 	// so there is nothing either question could be about; and both answered
@@ -3652,7 +3657,7 @@ func (m *Model) askForRunHarness(req RunRequest) (tea.Cmd, bool) {
 	items := make([]action, 0, len(candidates))
 	choices := make([]sandboxcreate.HarnessChoice, 0, len(candidates))
 	for i, harness := range candidates {
-		choice := sandboxcreate.RunHarnessChoice(harness.ID, harness.Name, harness.Slug, harness.Parent)
+		choice := sandboxcreate.RunHarnessChoice(harness.ID, harness.Name, harness.Slug, harness.Parent, harness.SignIn)
 		choices = append(choices, choice)
 		n := itoa(i + 1)
 		items = append(items, action{
@@ -3701,8 +3706,12 @@ func (m *Model) projectDefaultHarness() *Harness {
 // run's own window, as turning down its create card does (createDialog):
 // nothing was made, and there is no list behind the question to land on. The
 // launcher's question just closes, back to the list it was asked from.
+//
+// Ctrl-C closes the window without asking the question's onCancel, so the
+// window is left saying nothing was made until the create says otherwise.
 func (m *Model) leavesTheRun(d *dialog) {
 	if m.oneShot() {
+		m.exitErr = errNothingCreated
 		d.onCancel = func() tea.Cmd { return m.exit(errNothingCreated) }
 	}
 }
@@ -3743,18 +3752,19 @@ func dirtyWorkspaceBody(workspace SourceWorkspace) string {
 	changes := "It has uncommitted changes"
 	if n := len(workspace.Changes); n > 0 {
 		changes = fmt.Sprintf("It has %s (%s)",
-			plural(n, "uncommitted change", "uncommitted changes"), summarizePaths(workspace.Changes))
+			plural(n, "uncommitted change", "uncommitted changes"), summarizeNames(workspace.Changes))
 	}
 	return changes + ". Carry them into the discobox as a snapshot on top of the checked-out commit?"
 }
 
-// summarizePaths is a few of the paths and then how many more there are: enough
-// to recognize the change by, without turning the question into a file listing.
-func summarizePaths(paths []string) string {
+// summarizeNames is a few of the names and then how many more there are: enough
+// to recognize a change by its paths, or a login by its variables, without
+// turning the line into a listing.
+func summarizeNames(names []string) string {
 	const shown = 3
-	summary := strings.Join(paths[:min(shown, len(paths))], ", ")
-	if len(paths) > shown {
-		summary = fmt.Sprintf("%s and %d more", summary, len(paths)-shown)
+	summary := strings.Join(names[:min(shown, len(names))], ", ")
+	if len(names) > shown {
+		summary = fmt.Sprintf("%s and %d more", summary, len(names)-shown)
 	}
 	return summary
 }
@@ -3915,6 +3925,8 @@ func (m *Model) create(req RunRequest) tea.Cmd {
 		// behind it for a busy line to sit under. The launcher's own runs keep
 		// the list they were started from and report on the busy line there.
 		m.dialog = m.waitDialog(creatingTitle, "")
+		// From here a discobox may exist, and leaving is not a failure.
+		m.exitErr = nil
 	}
 	m.setSubmitting(true)
 	m.waiting("creating the discobox")

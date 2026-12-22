@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -1473,7 +1474,9 @@ func formatHarnessFileSource(file harnessFile) string {
 	return from
 }
 
-func (a *App) writeHarnesses(cmd *cobra.Command, harnesses []apimodel.HarnessConfig, defaultHarnessConfigID ...string) error {
+// writeHarnesses lists the harness configs. signIns is each one's sign-in
+// state by ID, nil from a server that does not say.
+func (a *App) writeHarnesses(cmd *cobra.Command, harnesses []apimodel.HarnessConfig, defaultID string, signIns map[string]sandboxcreate.SignInState) error {
 	harnesses = sortedByRecency(harnesses, func(harness apimodel.HarnessConfig) time.Time {
 		return recencyTime(harness.UpdatedAt, harness.CreatedAt)
 	})
@@ -1481,16 +1484,20 @@ func (a *App) writeHarnesses(cmd *cobra.Command, harnesses []apimodel.HarnessCon
 		return writeResourceIDs(cmd.OutOrStdout(), harnesses, func(harness apimodel.HarnessConfig) string { return harness.ID })
 	}
 	if a.output == "json" {
-		return writeTerminalSafeJSON(cmd.OutOrStdout(), map[string]any{"harnessConfigs": harnesses})
-	}
-	defaultID := ""
-	if len(defaultHarnessConfigID) > 0 {
-		defaultID = defaultHarnessConfigID[0]
+		out := map[string]any{"harnessConfigs": harnesses}
+		if signIns != nil {
+			states := make(map[string]sandboxcreate.SignInStatus, len(signIns))
+			for id, state := range signIns {
+				states[id] = state.State
+			}
+			out["signInStates"] = states
+		}
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), out)
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tSLUG\tNAME\tDEFAULT\tRUN COMMAND\tUPDATED\tEXTENDS")
+	fmt.Fprintln(tw, "ID\tSLUG\tNAME\tDEFAULT\tSIGN-IN\tRUN COMMAND\tUPDATED\tEXTENDS")
 	for _, harness := range harnesses {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", harness.ID, harness.Slug, terminalSafe(harness.Name), formatDefaultMarker(harness.ID == defaultID), terminalSafe(strings.Join(harness.RunCommand, " ")), formatTime(harness.UpdatedAt), harness.Extends.Or(""))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", harness.ID, harness.Slug, terminalSafe(harness.Name), formatDefaultMarker(harness.ID == defaultID), cmp.Or(signIns[harness.ID].Label(), "-"), terminalSafe(strings.Join(harness.RunCommand, " ")), formatTime(harness.UpdatedAt), harness.Extends.Or(""))
 	}
 	return tw.Flush()
 }
