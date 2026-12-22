@@ -591,9 +591,9 @@ var (
 	machineListReadTimeout = 5 * time.Second
 	// machineListReads is how many of the reads run at once in one listing,
 	// so a large pool does not send its provider a request for every machine
-	// together. Listings that overlap (the state poll, the status poll and
-	// the resource report each make their own) each have this many. With 96
-	// machines that do not answer, the reads take three rounds, 15 seconds.
+	// together. It is not a cap for the pool: the agent's loops each list on
+	// their own timer, so several listings can overlap. With 96 machines that
+	// do not answer, one listing's reads take three rounds, 15 seconds.
 	machineListReads = 32
 )
 
