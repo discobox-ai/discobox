@@ -276,7 +276,9 @@ func WithBuiltBeforeRepin(repin func(context.Context, *model.Sandbox) (bool, err
 // Desired state answers existence only (ADR 0017 §9). Whether the sandbox is
 // running right now is not converged here and is not stored as intent: start,
 // stop, and restart are operations the service forwards to the pool agent, and
-// the resulting state comes back on the agent's reporting channel.
+// the resulting state comes back on the agent's reporting channel. The one
+// thing kept is a stop of a sandbox that has yet to run, which withholds the
+// start its first create would ask for (startsOnCreate).
 func (r *SandboxReconciler) ReconcileSandbox(ctx context.Context, sandbox *model.Sandbox) (reconcile.Result, error) {
 	generation := sandbox.Generation
 	switch sandbox.DesiredState {
@@ -298,7 +300,8 @@ func (r *SandboxReconciler) ReconcileSandbox(ctx context.Context, sandbox *model
 // spec. It does not start it.
 //
 // The one exception is a sandbox that has never run: creating a sandbox means
-// asking for one, so the first create issues a start. A later ensure — a
+// asking for one, so the first create issues a start, unless someone stopped
+// the sandbox before that create converged (startsOnCreate). A later ensure — a
 // re-pin, a spec change, or a rebuild after the container was lost — creates
 // the container and leaves its power state alone, which is what makes a
 // recovered sandbox stay stopped until something uses it (ADR 0017 §13). Where
@@ -422,6 +425,14 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 			if updateErr := r.update(ctx, sandbox, generation); updateErr != nil {
 				return reconcile.Result{}, updateErr
 			}
+			return reconcile.Result{}, err
+		}
+		// The pool refused the create's start: a stop or a start has moved
+		// the epoch since startsOnCreate read it, or the pool could not ask.
+		// Or a start took a stop back while a create without a start was under
+		// way. Nothing settles, and the retry decides again.
+		if errors.Is(err, ErrStartNotAuthorized) {
+			slog.InfoContext(ctx, "a create's start was overtaken or not taken by the pool; sending the create again", "sandboxId", sandbox.ID, "generation", generation, "error", err)
 			return reconcile.Result{}, err
 		}
 		// A create the pool answered stalled may yet have made the box: it
@@ -699,10 +710,10 @@ func (r *SandboxReconciler) softDelete(ctx context.Context, sandbox *model.Sandb
 // the sandbox were not yet built.
 //
 // within, when not nil, runs first in the same transaction.
-func (r *SandboxReconciler) updateAfterCreate(ctx context.Context, sandbox *model.Sandbox, generation int64, within func(*store.Store) error) error {
+func (r *SandboxReconciler) updateAfterCreate(ctx context.Context, sandbox *model.Sandbox, generation int64, within func(*store.Store, *gorm.DB) error) error {
 	if err := r.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
 		if within != nil {
-			if err := within(txStore); err != nil {
+			if err := within(txStore, txDB); err != nil {
 				return err
 			}
 		}
@@ -812,6 +823,27 @@ func (r *SandboxReconciler) createSandbox(ctx context.Context, sb *model.Sandbox
 	return nil
 }
 
+// startsOnCreate is whether the create about to be sent asks for a start:
+// it is the sandbox's first (firstCreate), and nobody stopped the sandbox
+// while it had yet to converge (model.Sandbox.StoppedBeforeRun). It reads the
+// row again, from the primary, because sb was read when the reconcile began
+// and a stop may have landed since. The epoch it answers with is the one that
+// decision was made on: the pool refuses the create if a stop or a start has
+// moved it by the time the create runs there (sandbox.ErrStartNotAuthorized).
+func (r *SandboxReconciler) startsOnCreate(ctx context.Context, sb *model.Sandbox, firstCreate bool) (bool, *int64, error) {
+	if !firstCreate {
+		return false, nil, nil
+	}
+	current, err := r.store.GetSandbox(ctx, sb.ProjectID, sb.ID, store.SandboxFromPrimary())
+	if err != nil {
+		return false, nil, fmt.Errorf("read whether the sandbox was stopped: %w", err)
+	}
+	if current.StoppedBeforeRun {
+		return false, nil, nil
+	}
+	return true, &current.WakeEpoch, nil
+}
+
 func (r *SandboxReconciler) ensureSandboxCreated(ctx context.Context, sb *model.Sandbox, provider Provider, secretState []byte, start bool) ([]byte, error) {
 	ref := sandboxRefFromSandbox(sb)
 	// Materialize the sandbox's bindings on the way up. The marks a binding
@@ -828,7 +860,9 @@ func (r *SandboxReconciler) ensureSandboxCreated(ctx context.Context, sb *model.
 	if err != nil {
 		return secretState, err
 	}
-	createOpts.Start = start
+	if createOpts.Start, ref.StartEpoch, err = r.startsOnCreate(ctx, sb, start); err != nil {
+		return secretState, err
+	}
 	if sb.SourceDeliveredAt == nil {
 		for _, delivery := range sb.SourceDeliveries {
 			if delivery.Status != sourcecache.Delivered {
@@ -849,6 +883,19 @@ func (r *SandboxReconciler) ensureSandboxCreated(ctx context.Context, sb *model.
 	}
 	if err != nil && !errors.Is(err, ErrAlreadyExists) {
 		return secretState, err
+	}
+	// A start that took the stop back while this create was under way may have
+	// found nothing on the pool to start, and it counts on the create to start
+	// the box. This one did not ask for a start, so it is sent again. A start
+	// admitted after this read finds the box on the pool.
+	if start && !createOpts.Start {
+		takenBack, _, err := r.startsOnCreate(ctx, sb, start)
+		if err != nil {
+			return secretState, err
+		}
+		if takenBack {
+			return secretState, fmt.Errorf("%w: the sandbox was started while a create that does not start it was under way", ErrStartNotAuthorized)
+		}
 	}
 	if len(state) > 0 || secretState != nil {
 		sb.SecretState = state
