@@ -2606,12 +2606,24 @@ flowchart LR
   reads (ADR 26-11-24-519 §3). A create also rebuilds the container when its
   harness declares credential files and an older pool wrote the container's
   `sandbox.json` (`declaresCredentialsUnread`). An older pool's file declares
-  the credential files only in `saveBack`, which this release's agent does not
-  read. Left alone, the agent would install the harness's credential documents
-  as literal files. The pool tells which pool wrote the file from its own
+  the credential files only in `saveBack`. This release's agent reads them
+  from there when the file declares none of its own, so it does not write the
+  documents as literal files, but the rebuild still boots the box on a file
+  this release writes, with the declaration where it belongs. The pool tells
+  which pool wrote the file from its own
   record (`noSaveBack`, set by each runtime that writes one), not from the
   file, because the sandbox can write the file itself
   ([ADR 26-12-18-506](../docs/adr/26-12-18-506-save-back-is-removed-and-what-it-saved-stays-with-its-config.md) §6).
+- **A machine keeps the `sandbox.json` it was built with.** A machine pool
+  renders a machine's `sandbox.json` from the bootstrap in its record at every
+  placement, and restarts a running machine whose rendered file's digest
+  differs from the one it recorded (`placementCurrent`). A record an earlier
+  release wrote holds that release's `saveBack` and capture baseline, which
+  the document carries as raw JSON, so the record renders the bytes it
+  rendered before and the box is not restarted onto a file without `saveBack`
+  ([`pkg/sandboxconfig`](../pkg/sandboxconfig/DESIGN.md), ADR 26-12-18-506
+  §6). A machine resumed on its old record with this release's agent reads
+  its credential declaration from that `saveBack`.
 - **Export** runs the base image with the extracted agent bound read-only at
   `exportAgentPath`: the export container is not the box, and nothing in the
   sandbox reaches the pool's copy.

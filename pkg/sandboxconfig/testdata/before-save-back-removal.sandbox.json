@@ -1,0 +1,201 @@
+{
+  "apiVersion": "discobox.ai/sandbox/v1",
+  "sandboxId": "sbx_old",
+  "provider": {
+    "kind": ""
+  },
+  "agentRuntime": {
+    "listenAddress": "",
+    "workingRoot": "",
+    "runtimeDir": "",
+    "databasePath": ""
+  },
+  "harness": {
+    "saveBack": {
+      "version": 1,
+      "watch": [
+        ".claude.json"
+      ],
+      "exportCommand": [
+        "node",
+        "export.cjs"
+      ],
+      "handoffCommand": [
+        "node",
+        "handoff.cjs"
+      ],
+      "providers": [
+        {
+          "id": "anthropic",
+          "envName": "ANTHROPIC_API_KEY",
+          "types": [
+            "token"
+          ]
+        }
+      ],
+      "settings": [
+        {
+          "path": ".claude/settings.json",
+          "format": "json"
+        }
+      ],
+      "credentialSettings": [
+        {
+          "path": ".claude/.credentials.json",
+          "format": "json",
+          "fields": {
+            "claudeAiOauth.accessToken": "secret"
+          }
+        }
+      ],
+      "credentialFiles": [
+        ".claude/.credentials.json"
+      ]
+    },
+    "captureBaseline": {
+      "harnessConfigId": "hc_claude",
+      "configRevision": 7,
+      "manifestDigest": "sha256:abc",
+      "secretRevisions": {
+        "ANTHROPIC_API_KEY": "3"
+      },
+      "files": [
+        {
+          "path": ".claude/settings.json",
+          "content": "{\"a\":1}"
+        }
+      ],
+      "projectFiles": [
+        "notes/todo.md"
+      ]
+    },
+    "id": "claude-code",
+    "name": "Claude Code",
+    "runCommand": [
+      "claude"
+    ]
+  },
+  "user": {},
+  "git": {},
+  "env": {
+    "FOO": "bar"
+  },
+  "files": [
+    {
+      "path": ".claude/.credentials.json",
+      "content": "{\"claudeAiOauth\":{\"accessToken\":{\"$secret\":\"ANTHROPIC_API_KEY\"}}}"
+    },
+    {
+      "path": ".claude/CLAUDE.md",
+      "content": "notes \u003c\u0026\u003e"
+    },
+    {
+      "path": "notes/todo.md",
+      "content": "x"
+    }
+  ],
+  "_provenance": {
+    "runtime": {
+      "captureBaseline": {
+        "harnessConfigId": "hc_claude",
+        "configRevision": 7,
+        "manifestDigest": "sha256:abc",
+        "secretRevisions": {
+          "ANTHROPIC_API_KEY": "3"
+        },
+        "files": [
+          {
+            "path": ".claude/settings.json",
+            "content": "{\"a\":1}"
+          }
+        ],
+        "projectFiles": [
+          "stale/path"
+        ]
+      },
+      "sandboxId": "sbx_old",
+      "provider": {
+        "kind": ""
+      },
+      "agentRuntime": {
+        "listenAddress": "",
+        "workingRoot": "",
+        "runtimeDir": "",
+        "databasePath": ""
+      },
+      "user": {},
+      "git": {},
+      "env": {
+        "FOO": "bar"
+      },
+      "files": [
+        {
+          "path": ".claude/CLAUDE.md",
+          "content": "notes \u003c\u0026\u003e"
+        }
+      ]
+    },
+    "image": {
+      "saveBack": {
+        "version": 1,
+        "watch": [
+          ".claude.json"
+        ],
+        "exportCommand": [
+          "node",
+          "export.cjs"
+        ],
+        "handoffCommand": [
+          "node",
+          "handoff.cjs"
+        ],
+        "providers": [
+          {
+            "id": "anthropic",
+            "envName": "ANTHROPIC_API_KEY",
+            "types": [
+              "token"
+            ]
+          }
+        ],
+        "settings": [
+          {
+            "path": ".claude/settings.json",
+            "format": "json"
+          }
+        ],
+        "credentialSettings": [
+          {
+            "path": ".claude/.credentials.json",
+            "format": "json",
+            "fields": {
+              "claudeAiOauth.accessToken": "secret"
+            }
+          }
+        ],
+        "credentialFiles": [
+          ".claude/.credentials.json"
+        ]
+      },
+      "harnessId": "claude-code",
+      "harnessName": "Claude Code",
+      "runCommand": [
+        "claude"
+      ],
+      "files": [
+        {
+          "path": ".claude/.credentials.json",
+          "content": "{\"claudeAiOauth\":{\"accessToken\":{\"$secret\":\"ANTHROPIC_API_KEY\"}}}"
+        }
+      ]
+    },
+    "project": {
+      "filesAdd": [
+        {
+          "path": "notes/todo.md",
+          "content": "x"
+        }
+      ]
+    }
+  }
+}

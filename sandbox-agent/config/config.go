@@ -170,7 +170,14 @@ func unmarshalConfig(data []byte, cfg *Config) error {
 	if !slices.Contains(sandboxconfig.ReadAPIVersions, strings.TrimSpace(effective.APIVersion)) {
 		return fmt.Errorf("apiVersion = %q, want %q", effective.APIVersion, sandboxconfig.APIVersion)
 	}
+	declaration, err := effective.Harness.CredentialDeclaration()
+	if err != nil {
+		return err
+	}
 	*cfg = configFromEffective(effective)
+	if cfg.Harness.ID != "" {
+		cfg.Harness.Declaration = declaration
+	}
 	return nil
 }
 
@@ -212,7 +219,6 @@ func configFromEffective(effective sandboxconfig.Config) Config {
 	if strings.TrimSpace(effective.Harness.ID) != "" {
 		cfg.Harness = Harness{
 			ID:              effective.Harness.ID,
-			Declaration:     effective.Harness.Declaration,
 			Name:            effective.Harness.Name,
 			Command:         cloneCommand(harnessCommand),
 			RelaunchCommand: cloneCommand(effective.Harness.RelaunchCommand),
@@ -356,4 +362,11 @@ func CaptureRecoveryDir(databasePath string) string {
 // restore loop would then overwrite as one of its own.
 func SentinelHistoryPath(databasePath string) string {
 	return filepath.Join(filepath.Dir(databasePath), "harness-sentinels.json")
+}
+
+// InstalledFilesPath is where the agent keeps the digest of each harness file
+// it last wrote, beside its database: owned by root, like the sentinel
+// history.
+func InstalledFilesPath(databasePath string) string {
+	return filepath.Join(filepath.Dir(databasePath), "harness-files.json")
 }

@@ -192,11 +192,11 @@ func (r *sandboxCore) agentReadsWritten(ctx context.Context, sandboxID string) (
 
 // declaresCredentialsUnread reports whether the sandbox's sandbox.json was
 // written before save-back was removed while its harness declares credential
-// files. That file declares them only in saveBack, which this release's agent
-// does not read, so the agent would install the harness's credential
-// documents as literal files. A container keeps the file when its pins move
-// in place, so such a container is rebuilt, which writes the declaration
-// where the agent reads it (ADR 26-12-18-506 §6).
+// files. That file declares them only in saveBack. This release's agent reads
+// them from there when the file has none of its own, but a container keeps
+// the file when its pins move in place, so such a container is rebuilt, which
+// boots it on a file this release writes, with the declaration where it
+// belongs (ADR 26-12-18-506 §6).
 func (r *sandboxCore) declaresCredentialsUnread(sandboxID string, req *workerapimodel.PoolSandboxCreateRequest) (bool, error) {
 	resolved, ok := req.ResolvedHarnessConfig.Get()
 	if !ok || len(resolved.CredentialFiles.Or(nil)) == 0 {
