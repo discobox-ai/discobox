@@ -139,6 +139,11 @@ even if the pause request failed. That is the case #2585 reports.
 A box with no target record may have a freeze or power-down record from an
 older pool agent. The pool converts it once, to `suspended`.
 
+**A stale `stopped` must never stop a box that is in use.** An older pool agent
+doesn't know the target record. After a rollback, it can start a box and leave
+an old `stopped` in place. When the newer agent takes over again, it must
+recognize that the record is older than that start, and must not act on it.
+
 ### 2. A resumed machine has two minutes to answer
 
 This applies to a machine that runs with a record of `suspended` or `up`. The
@@ -150,7 +155,9 @@ machine.
 
 If the agent answers, the pool removes the record and goes on as it does today.
 It sends the runtime-config document. It tells the agent that the box resumed
-only where 26-12-19-095 has it do so, which leaves out a suspend that failed.
+only where an earlier ADR has it do so. 26-12-19-095 covers a box the pool
+powered down, and 26-11-21-395 §5 covers a box a person suspended. A box whose
+suspend failed is not told.
 
 If the agent doesn't answer, the pool reads the machine's state from the
 provider:
@@ -369,9 +376,15 @@ dialed while its box is down.
 - The record's name and form, and whether it replaces the freeze record or sits
   beside it.
 - How §2's wait is let through §5's check.
-- How the pool recognizes a record that an older pool agent made stale. After a
-  rollback, that agent can start a box without knowing the record. The newer
-  agent must not then stop the running box because of an old `stopped`.
+- How the pool recognizes a stale `stopped`, which §1 says it must not act on.
+- How the pool remembers that it really froze a machine once a start has
+  replaced `suspended` with `up`. The guest is told that it resumed only if it
+  was paused.
+- How a start handles an Archil sandbox that is pending or resuming. Archil's
+  driver reads it as stopped today, so the start would treat it as a fresh boot
+  and remove the record. discobox-ai/vm#400, a draft, makes the driver wait up
+  to a minute for a pending sandbox and then return `machine.ErrUnavailable`.
+  The implementation should pin disco-vm past that change as well as `525aa4f`.
 - How a freeze closes connections held by an older pool agent that is still
   draining after a handover (26-11-26-536). The record is on disk, so that
   process can refuse new connections by the same check.
