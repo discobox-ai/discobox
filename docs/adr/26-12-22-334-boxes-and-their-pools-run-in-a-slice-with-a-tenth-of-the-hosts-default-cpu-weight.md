@@ -7,6 +7,9 @@
   [26-11-23-445](26-11-23-445-a-box-may-ask-for-a-cpu-and-memory-size-and-its-pools-size-is-the-default.md)
   §4, which leaves a box with no size, and the pool's container, without a CPU
   limit. Both stay without one.
+  [26-12-12-200](26-12-12-200-a-box-caps-its-workload-below-its-memory-and-keeps-a-reserve-for-its-sandbox-agent.md)
+  §1, which caps the memory of a box's `system.slice`. A pool that runs inside a
+  box stays under that cap (§1 here).
 
 ## Context
 
@@ -21,6 +24,10 @@ about 13. Why the agent needs that much is not known, and
 [#2776](https://github.com/discobox-ai/discobox/issues/2776) tracks it. This ADR
 decides only who gets the CPU when there is not enough.
 
+In a third burst, boxes used about 48 cores and the pool agent almost none. The
+server's lease renewals then timed out. With several servers on one database, a
+server whose renewals keep timing out loses its lease.
+
 Today, at `5e884f112`:
 
 - `boxConfig` (`pool-agent/sandboxruntime/runtime.go`) sets no parent cgroup and
@@ -33,6 +40,14 @@ Today, at `5e884f112`:
 - The libkrun provider starts each pool VM as a child process of the server
   (`startLauncher`, `server/providers/libkrun/driver.go`). The VM's CPU threads
   run in the server's own cgroup at the server's own priority.
+- BuildKit runs the steps of an image build in a `buildkit` cgroup at the root
+  of the pool container, beside the container's own `system.slice`. The pool
+  agent, the proxy, and BuildKit's daemon are units in that `system.slice`. A
+  `RUN` step on a live pool confirmed this.
+- Inside a box, the sandbox agent limits the memory of the box's `system.slice`
+  (`sandbox-agent/workload/systemd_linux.go`), so that a large build cannot
+  stall the box. Containers that Docker runs in the box are under that limit
+  because Docker puts them in `system.slice`.
 
 A cgroup's CPU weight counts only against its siblings, the cgroups with the
 same parent. The kernel divides the CPU between `system.slice` and `user.slice`
@@ -70,82 +85,156 @@ same cgroup:
 | 10 | 11 to 14 ms | 23 to 75 ms |
 | 19 | 9 to 11 ms | 22 to 43 ms |
 
+A third test measured a pool inside a box. The stand-in for the server ran in
+`system.slice`, as a server in a box does, against 64 busy loops:
+
+| Placement of the busy loops | Median latency | 95th percentile |
+| --- | --- | --- |
+| In `system.slice`, as today | 417 to 515 ms | 1158 to 1224 ms |
+| In a slice nested in `system.slice`, weight 10 | 10 to 14 ms | 30 to 182 ms |
+
+A fourth test measured the weight of the pool's container against boxes. Inside
+one slice, it ran eight boxes with 4 busy loops each, and a pool with an image
+build of 16 busy loops. A stand-in for the pool agent, which needed half a CPU,
+ran in the pool at ten times the build's weight.
+
+| Pool's weight, against 100 for each box | Agent's median latency | Build's CPU, as a multiple of one box's |
+| --- | --- | --- |
+| 100 | 270 to 1009 ms | 0.5 to 0.6 |
+| 174 | 21 to 121 ms | 1.0 to 1.1 |
+| 639 | 8 to 9 ms | 3.3 to 5.9 |
+
 ## Decision
 
-### 1. Pool containers and box containers go in `discoboxes.slice`
+### 1. Pool containers and box containers go in a slice of their own
 
-On a Docker daemon that uses the systemd cgroup driver on cgroup v2, the parent
-cgroup of these containers is `discoboxes.slice`:
+The engine gives these containers a parent cgroup, on a Docker daemon that uses
+the systemd cgroup driver on cgroup v2:
 
 - the pool's container;
 - every container the pool agent makes: boxes, snapshot builds, and exports.
 
 The pool's container is included for two reasons. A box's image build runs in
-its BuildKit, and the pool agent itself can use many cores (Context). Leaving
-that container in `system.slice` would let either one starve the server as a box
-does today.
+it, and the pool agent itself can use many cores (Context). Leaving that
+container in `system.slice` would let either one starve the server as a box does
+today.
 
-The engine decides the parent from the daemon's `docker info` and passes it to
-the pool agent in its bootstrap. The pool agent uses the parent it is given and
-does not work one out.
+The parent is one of two slices:
 
-The name has no hyphen on purpose. systemd reads a hyphen as nesting, so the
-issue's example, `discobox-boxes.slice`, is created inside `discobox.slice`. A
-weight on the inner slice would never count against the server.
+| Where the daemon runs | Slice | What its weight counts against |
+| --- | --- | --- |
+| A host whose `system.slice` has no memory limit | `discoboxes.slice`, at the top level | `user.slice` and `system.slice` |
+| A host whose `system.slice` has a memory limit, such as the inside of a box | `system-discoboxes.slice`, which systemd nests in `system.slice` | the other members of `system.slice`, which include a server running in the box |
 
-All pools on one daemon share the slice, including pools of different servers.
+The second row keeps a pool that runs inside a box under that box's memory
+limit. A slice at the top level would be outside the limit, and a large nested
+build could then stall the outer box again (#2449). The rule asks about the
+limit, not about whether the host is a box, because the limit is what must be
+kept.
 
-### 2. The slice's weight is 10, and the engine sets it through systemd
+`discoboxes.slice` has no hyphen on purpose. systemd reads a hyphen as nesting,
+so the issue's example, `discobox-boxes.slice`, is created inside
+`discobox.slice`. A weight on the inner slice would never count against the
+server.
 
-The weight is a constant, 10. A host slice at the default of 100 gets ten times
-the CPU of all boxes and pools together when both want more than there is. When
-nothing else wants the CPU, boxes use all of it.
+The engine passes the slice to the pool agent in its bootstrap. The pool agent
+uses the slice it is given and does not choose one. All pools on one daemon
+share the slice, including pools of different servers.
 
-Docker can name a parent cgroup but cannot set its weight. The server's engine
-sets it by running this command on the daemon's host:
+### 2. The slice's weight is 10, and the engine sets it through the host's systemd
 
-```bash
-systemctl set-property --runtime discoboxes.slice CPUWeight=10
-```
+The weight is a constant, 10. When nothing else wants the CPU, boxes use all of
+it. When everything wants more than there is, all boxes and pools together get
+about 9% of the CPU against one busy slice at the default weight of 100, and
+about 5% against two.
 
-It runs the command in a short-lived privileged container in the host's PID
-namespace. `prepareHostOutbound` (`server/providers/dockerworker/host_outbound.go`)
-already runs commands on a pool VM's host this way, from an image the server
-embeds, so nothing is pulled. This gives discobox no new power over the host:
-the pool's container is already privileged and holds the Docker socket.
+Docker can name a parent cgroup but cannot set its weight. The engine sets it by
+asking the host's systemd over D-Bus. It starts a short-lived container from the
+sandbox base image, with the host's D-Bus system socket mounted, and runs
+`busctl` in it. The container:
 
-The engine runs it before it creates or starts a pool's container, and once for
-each daemon after the server starts. A box starts only through its pool's agent,
-so the weight is set before any box runs. `--runtime` keeps the setting in
-`/run`, so it is gone after a reboot. The engine must start the pool's container
-again after a reboot, and it sets the weight then.
+1. reads the memory limit of `system.slice`, which decides the slice (§1);
+2. calls systemd's `SetUnitProperties` for that slice with `CPUWeight` 10, as a
+   runtime property.
 
-In a test, the command worked before the slice existed. The weight stayed at 10
-through a `systemctl daemon-reload`, and after the slice was stopped and created
-again.
+The container is not privileged, and shares no namespace with the host. It runs
+without Docker's AppArmor profile and SELinux label (`apparmor=unconfined`,
+`label=disable`), as the engine's other containers that reach the host do.
+Docker's AppArmor profile has no rule for D-Bus, and SELinux normally keeps a
+container from the host's sockets. It runs no program from the host, so it does
+not matter where the host keeps its programs. Docker pulls the image for the
+daemon's own CPU architecture, and the pool's container needs the same image
+anyway. A process that can reach that socket as root can control the host's
+services. That is no new power for discobox, because the pool's container is
+already privileged and holds the Docker socket.
 
-If the command fails, the engine logs a warning that names the slice, starts the
-pool anyway, and tries again the next time it would run the command. The
-containers still go in the slice, at weight 100. In the table above, that is no
-slower than today.
+The engine does this before it creates or starts a pool's container, and once
+for each daemon after the server starts. A box starts only through its pool's
+agent, so the weight is set before any box runs. A runtime property is gone
+after a reboot. The engine must start the pool's container again after a reboot,
+and it sets the weight then.
 
-### 3. Inside the slice, the pool's services come before boxes and image builds
+The engine compares the answer with the parent the pool's container has:
 
-- The pool's container gets a higher weight than a box's container. The two are
-  siblings in the slice, so Docker's `CpuShares` works here. It is set to 10240,
-  ten times Docker's default. On the Docker version measured, that is a cgroup
-  weight of 639, against 100 for a box.
-- Inside the pool's container, `discobox-buildkitd.service` gets
-  `CPUWeight=10`, so an image build does not starve the pool agent and the proxy
-  beside it. The unit stays where it is, because the rules that limit the
-  builder's network destinations match its cgroup by path
-  (`pool-agent/destfence`). In a test, setting this weight in a running pool
-  container took effect.
+| Answer | Pool's container | What the engine does |
+| --- | --- | --- |
+| A slice | Is in that slice | Keeps it. |
+| A slice | Is anywhere else | Recreates it in that slice. |
+| The call failed | Does not exist | Creates it with Docker's default placement. |
+| The call failed | Exists | Keeps it where it is. A failed call never replaces a working container. |
 
-The pool agent comes before boxes because every box depends on it and on the
-proxy. The cost is that an agent using many cores takes them from boxes when the
-host is full. The agent gets no CPU limit for this. A limit would slow every box
-that waits on the agent, and would hide a fault that needs fixing.
+After a failed call the engine logs a warning, starts the pool anyway, and calls
+again on later passes over the pool until a call succeeds. A new container does
+not go in `discoboxes.slice` after a failed call, because the engine could not
+check for a memory limit. If the first call after a reboot fails, containers
+that are already in the slice start at weight 100. They stay at that weight,
+where a box can starve the server, until a call succeeds.
+
+Tests confirmed both calls from such a container, on a host with neither
+AppArmor nor SELinux. The weight can be set before the slice exists. It stayed
+at 10 through a `systemctl daemon-reload`, and after the slice was stopped and
+created again. Hosts that enforce AppArmor or SELinux are not tested yet, and §8
+requires it.
+
+### 3. The pool's container gets more CPU than a box, and its services more than an image build
+
+- **The pool's container against boxes.** They are siblings in the slice, so
+  Docker's `CpuShares` works here. The pool's container gets 10240, ten times
+  Docker's default. On the Docker version measured, that is a cgroup weight of
+  639, against 100 for a box.
+- **The pool's services against image builds.** Inside the pool's container,
+  `system.slice` gets `CPUWeight=1000`. The build steps are outside it, in
+  `buildkit`, at 100. The pool agent and the proxy then come before the steps.
+  `discobox-buildkitd.service` gets `CPUWeight=10`, for the work BuildKit's
+  daemon does itself. In a test on a live pool, both weights took effect while a
+  build step ran.
+- **A build cannot choose its cgroup.** BuildKit lets each build step name a
+  parent cgroup, so a box could move its steps in among the pool's services. The
+  pool's `runc` wrapper (`pool-agent/cmd/discobox-pool-runc`), which starts
+  every step, puts each one under `/buildkit` whatever the build asked for. If
+  it cannot do that, the step does not start. The mediator cannot enforce this,
+  because a build's frontend can add steps that the mediator never sees.
+- **The builder's network rules must still match.** Rules in
+  `pool-agent/destfence` keep the builder from addresses its pool may not reach.
+  They find the builder's cgroup by its path in the pool's container, which does
+  not change, and by its depth, up to `cgroupLevels`, 8. Some kernels count the
+  depth from the machine's root. `system-discoboxes.slice` adds a level for each
+  box that a pool is nested in, so a pool in a box in a box goes from level 8 to
+  level 10, where the rules would silently stop matching. The change that adds
+  the slice must also raise `cgroupLevels` to cover that nesting. A pool
+  restricted to public addresses must refuse to start its builder when the
+  builder is deeper than the rules cover.
+
+**The cost: an image build also gets more CPU than a box.** Docker sets one
+weight for the whole container, so when the pool agent is idle, a build gets the
+container's full share. On a full host, one build gets about 86% of the slice
+against one busy box, and about 44% against eight. Today the two sides are
+equal. This is accepted because the alternative is worse: at a box's weight, the
+agent's median latency was 270 to 1009 ms, and every box depends on the agent
+and the proxy. The same cost applies when the agent itself uses many cores.
+
+The pool agent gets no CPU limit. A limit would slow every box that waits on the
+agent, and would hide a fault that needs fixing.
 
 ### 4. A pool VM on Linux runs at niceness 10
 
@@ -153,32 +242,39 @@ The libkrun launcher, with every thread it starts, runs at niceness 10. The VM
 shares the server's cgroup, where niceness decides between threads. Lowering a
 process's own priority needs no privilege and no systemd.
 
-Sections 1 to 3 also apply to the Docker daemon inside a pool VM. There they keep
-boxes from starving the pool agent in the same VM.
+Sections 1 to 3 also apply to the Docker daemon inside a pool VM. There they
+keep boxes from starving the pool agent in the same VM.
 
 ### 5. Existing pools move at upgrade, and existing boxes when they are rebuilt
 
 Docker fixes a container's parent cgroup when it creates the container.
 
-- **Pools.** The new parent and weight are part of the pool container's layout
-  version, so the engine recreates each pool's container once, as it does for
-  any layout change. The pool's boxes keep running.
+- **Pools.** The engine recreates a pool's container when its parent or weight
+  is not what §§1 to 3 give it, by the table in §2. The parent is known only for
+  each daemon at run time, so it cannot be part of the layout version in the
+  engine's config, which is the same for every daemon. At the upgrade, each pool
+  on a host that qualifies is recreated once, and its boxes keep running. Pools
+  on other hosts are not recreated for this.
 - **Boxes.** A box keeps its old parent until its container is next made again,
   for example by an upgrade of the box. Stopping and starting a box does not
   move it. discobox does not rebuild a box for this alone, because a rebuild
   discards what the box wrote outside its volumes. Until then, that box can
   still starve the server.
 
-### 6. Other hosts keep Docker's default placement
+### 6. Some hosts keep Docker's default placement and are not protected
 
 | Host | What happens |
 | --- | --- |
-| Docker with the `cgroupfs` driver, or cgroup v1 | Default placement. The engine logs once per daemon that boxes have no lower CPU priority there. |
-| Rootless Docker | The same. Its slices belong to the user's systemd, which the command in §2 does not reach. |
-| Docker Desktop | Whatever its daemon reports decides, by the same rule. The server runs outside Docker Desktop's VM, so a slice inside the VM does not protect the server. |
+| Docker with the `cgroupfs` driver, or cgroup v1 | Default placement. A box can still starve the server. |
+| A host whose systemd the container in §2 cannot reach: no D-Bus system socket, or a user namespace remapping or security policy that still blocks the call | The same. |
+| Rootless Docker | The same. Its slices belong to the user's systemd, not the host's. |
+| Docker Desktop | Its daemon is in a VM, and the rules above apply inside that VM. The server runs outside the VM, so nothing here protects it. |
 | A remote Docker daemon | The slice applies. It protects the pool's services and that host's other work. |
 | macOS and Windows pool VMs (vz and wslc) | §§1 to 3 apply inside the VM where its daemon qualifies. The VM's priority on the host does not change (Deferred). |
 | disco-vm providers | Nothing changes. Their boxes are not containers of this engine. |
+
+On the first three rows, the engine logs a warning once for each daemon. It says
+that boxes there have no lower CPU priority than the server, and why.
 
 ### 7. The server logs when it is short of CPU
 
@@ -192,10 +288,25 @@ stall can be explained from the log without a goroutine dump.
 
 The implementation adds a recipe to `verify-recipes`: with `stress-ng --cpu 0`
 in a box of a Docker pool, the server's `SLOW SQL` lines and stall dumps stay
-near their idle level, and the box uses the idle cores. It repeats the check with
-an image build, and with a CPU load run directly in the pool's container, which
-stands in for a busy pool agent. Unit tests cover the parent and weights each
-container is created with. The triage's test is the first of them.
+near their idle level, no lease renewal times out, and the box uses the idle
+cores. The recipe repeats the check with:
+
+- an image build with a `RUN` step that uses every core, during which the pool
+  agent must also answer promptly;
+- a CPU load run directly in the pool's container, which stands in for a busy
+  pool agent;
+- a build whose steps name `system.slice` as their parent cgroup, which must
+  still run under `/buildkit`;
+- a pool inside a box, where the box's memory limit must still cover the nested
+  pool and its boxes, and the builder's network rules must still match.
+
+Before the implementation merges, §2 must also be shown to work on stock Ubuntu,
+which enforces AppArmor, and stock Fedora, which enforces SELinux. If either one
+blocks the call, this ADR's §2 has to change. Listing such a common host in §6
+is not enough.
+
+Unit tests cover the parent and weights each container is created with. The
+triage's test is the first of them.
 
 ## Open, for implementation
 
@@ -207,6 +318,11 @@ container is created with. The triage's test is the first of them.
 - The ticker's interval, warning threshold, and rate limit, and whether the
   lateness is also exported as a metric.
 - The field's name in the pool agent's bootstrap.
+- The name, timeout, and cleanup of the container in §2. A call that hangs must
+  not hold up a pool's start.
+- How the engine recognizes rootless Docker, which can also report the systemd
+  driver.
+- How often the engine repeats a failed call.
 
 ## Alternatives rejected
 
@@ -227,6 +343,19 @@ container is created with. The triage's test is the first of them.
   and `user.slice` are both busy.
 - **Writing `cpu.weight` in the cgroup filesystem.** systemd owns the slice. In
   a test the written weight went back to 100 at the next `daemon-reload`.
+- **Running the host's `systemctl` from a privileged container.** The engine
+  already runs commands on a pool VM's host this way (`prepareHostOutbound`,
+  `server/providers/dockerworker/host_outbound.go`). That helper needs
+  `/usr/bin/nsenter` on the host, which NixOS does not have, and is built for
+  the server's CPU architecture, which a remote daemon may not share. It also
+  needs a privileged container in the host's PID namespace. The D-Bus call needs
+  none of this.
+- **`discoboxes.slice` at the top level everywhere, with the sandbox agent
+  limiting that slice too.** Two slices limited separately can together use more
+  than the box's limit, and so take the sandbox agent's reserve.
+- **Creating containers in `discoboxes.slice` when the call fails.** The
+  measured latency at 100 is close to today's, and the slice could be outside a
+  memory limit that the engine failed to read.
 - **A unit file in `/etc/systemd/system`, or `set-property` without
   `--runtime`.** Either one leaves a permanent change on the person's host that
   uninstalling would have to find and remove.
@@ -239,9 +368,11 @@ container is created with. The triage's test is the first of them.
   idle that a build could use. ADR 26-11-23-445 leaves a box with no size
   unlimited on purpose.
 - **Leaving the pool's container in `system.slice`.** Its agent and proxy would
-  rank with the server, but so would every image build, and BuildKit cannot leave
-  the container's cgroup by itself. The agent's own bursts would also keep
-  competing with the server on equal terms.
+  rank with the server, but so would every image build. The agent's own bursts
+  would also keep competing with the server on equal terms.
+- **The same weight for the pool's container and a box, or twice a box's.** Both
+  keep an image build closer to a box's share. The fourth test above shows what
+  they cost the pool agent.
 - **A systemd scope for the libkrun VM.** It needs a user systemd manager, which
   a server started without one does not have. Its weight would count against the
   server only when both are in the same slice. Niceness works in both cases.
@@ -254,6 +385,10 @@ container is created with. The triage's test is the first of them.
 - **The priority of a pool VM on macOS and Windows.** Neither has cgroups, and
   each needs its own mechanism. Revisit when the lateness warning (§7) appears
   on one of them while boxes are busy.
+- **BuildKit in a container of its own.** It could then have a box's weight
+  while the pool agent keeps a higher one, which removes the cost in §3. It
+  changes how the pool places, updates, and restricts the network of its
+  builder. Revisit when image builds are reported to slow other boxes.
 - **disco-vm's docker driver.** #487 may move Docker pools onto it. That work
   must carry §§1 to 3 over, or the stalls come back.
 - **A setting for the weight.** Revisit when a host needs a value other than 10.
@@ -261,15 +396,25 @@ container is created with. The triage's test is the first of them.
 ## Consequences
 
 - A build in a box, an image build, or a busy pool agent no longer starves a
-  server on the same Linux host with systemd. A build finishes later
-  when the host is busy with other work, and at the same speed when it is not.
+  server on the same Linux host, except on the hosts §6 lists as
+  unprotected. A build finishes later when the host is busy with other work, and
+  at the same speed when it is not.
 - Boxes and pools also rank behind everything else on the host, such as the
-  person's editor and their own builds.
+  person's editor and their own builds. While a person's own build fills the
+  machine, all boxes and pools share about 9% of the CPU, or 5% if
+  `system.slice` is also busy. Boxes' network traffic slows with them, because
+  it goes through the pool's proxy.
+- On a full host, an image build gets several times the CPU of one box (§3).
 - A person's own work in `user.slice` still competes with a server there on
   equal terms. This ADR does not change that.
-- The first server start after the upgrade recreates each Docker pool's
-  container once.
-- Every pool on a qualifying host briefly runs one more privileged container
-  when it starts.
+- The first server start after the upgrade recreates the container of each pool
+  on a host that qualifies, once. That includes pools inside a libkrun, vz, or
+  wslc VM. A build that is running in the pool then fails.
+- The host's Docker daemon does some work for boxes itself, such as unpacking an
+  image and committing a snapshot. That work stays in `system.slice` and still
+  competes with the server as it does today.
+- Starting a pool runs one more short-lived container on its daemon. Its call
+  changes a runtime setting of the host's systemd, for a slice that only
+  discobox uses.
 - `systemd-cgls` and `systemd-cgtop` show all of discobox's containers on a host
   in one place.
