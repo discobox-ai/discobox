@@ -1127,6 +1127,11 @@ is #2285 again.
   `startLocked`). Why: a driver may answer a cancelled read with what it last
   knew (disco-vm's fake driver reads stopped), which made an abandoned stop
   read as done and let a start follow it. The second site was missed once.
+- **Check `ctx.Err()` before recording a state read with `observe`**, as
+  `status` does. Why: `readSandboxes` cancels the reads still running when one
+  fails. A driver that answers a cancelled read "stopped" would make stopped
+  the state last seen of a running machine, and the next read that gets no
+  answer would report it.
 - **Both stop sites classify a failed driver stop the same way**
   (`stopConfirmed`, then `outcomeUnknown`, ADR 26-12-12-853 §1): a change to
   how one reads or marks a failed stop is made at the other in the same

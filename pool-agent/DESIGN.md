@@ -1691,7 +1691,14 @@ flowchart LR
   would report it gone, and a delta says nothing of it, so the rest of the
   pool is still reported (ADR 26-12-05-569). Only a poll that cannot list the
   pool at all publishes nothing. `ListSandboxes` itself still fails on an
-  unreadable machine: its other readers take an absence as no machine.
+  unreadable machine: its other readers take an absence as no machine. The
+  poll and `ListSandboxes` first ask the driver to list the pool, then read
+  the machines' states in parallel: 32 at once in each listing
+  (`machineListReads`), each for at most 5 seconds
+  (`machineListReadTimeout`). Up to 32 machines whose state read gets no
+  answer add 5 seconds in total, and each further 32 add 5 more. The resource
+  report, which calls `ListSandboxes`, has 30 seconds for the whole report.
+  The driver's listing has no limit of its own.
 - **A machine its provider paused** (Archil at a sandbox's session limit;
   disco-vm ADR 26-11-21-438) is `StatusPaused`: held with its memory,
   running nothing. The pool froze nothing, so it is not `StatusSuspended`

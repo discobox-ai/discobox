@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -459,4 +460,226 @@ func TestAnUnreadableMachineIsNotReportedStoppedByADelta(t *testing.T) {
 			t.Fatalf("a batch after the machine went unread reports it %q (complete %v), want nothing said of it", state, batch.Complete)
 		}
 	}
+}
+
+// A machine whose driver does not answer for its state does not hold up the
+// others: the state poll and ListSandboxes still report them promptly, and
+// the slow one keeps the state last seen of it.
+func TestASlowStateReadDoesNotDelayTheOtherMachines(t *testing.T) {
+	saved := machineListReadTimeout
+	machineListReadTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { machineListReadTimeout = saved })
+	const prompt = 5 * time.Second
+
+	f := newMachineFixture(t, nil)
+	r := f.runtime
+	for _, id := range []string{"sbx_a", "sbx_b"} {
+		if _, err := r.CreateSandbox(context.Background(), machineCreate(id)); err != nil {
+			t.Fatal(err)
+		}
+		requireStatus(t, r, id, StatusRunning, "created")
+	}
+	f.driver.stateHangsFor.Store("sbx-a", true)
+
+	t.Run("ListSandboxes", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		type result struct {
+			sandboxes []*Sandbox
+			err       error
+		}
+		listed := make(chan result, 1)
+		go func() {
+			sandboxes, err := r.ListSandboxes(ctx)
+			listed <- result{sandboxes, err}
+		}()
+		select {
+		case got := <-listed:
+			if got.err != nil {
+				t.Fatal(got.err)
+			}
+			states := map[string]Status{}
+			for _, sb := range got.sandboxes {
+				states[sb.SandboxID] = sb.Status
+			}
+			if len(states) != 2 || states["sbx_a"] != StatusRunning || states["sbx_b"] != StatusRunning {
+				t.Fatalf("listed %v, want sbx_a and sbx_b running", states)
+			}
+		case <-time.After(prompt):
+			cancel()
+			<-listed
+			t.Fatalf("ListSandboxes had not answered after %s while one machine's state read hung", prompt)
+		}
+	})
+
+	t.Run("WatchSandboxStates", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		batches := make(chan SandboxStateBatch, 16)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			r.WatchSandboxStates(ctx, slog.Default(), func(_ context.Context, batch SandboxStateBatch) error {
+				select {
+				case batches <- batch:
+				default:
+				}
+				return nil
+			})
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+		select {
+		case batch := <-batches:
+			if state := reportedState(batch, "sbx_b"); state != StateRunning {
+				t.Fatalf("the first batch reports sbx_b as %q, want %q", state, StateRunning)
+			}
+		case <-time.After(prompt):
+			t.Fatalf("no state batch was published within %s while one machine's state read hung", prompt)
+		}
+	})
+}
+
+// Several machines whose driver does not answer are waited on together, not
+// one after another, up to machineListReads at once. Each keeps the state last
+// seen of it. One never seen is named unread by the state channel, and fails
+// ListSandboxes.
+func TestSlowStateReadsDoNotAddUp(t *testing.T) {
+	savedTimeout, savedReads := machineListReadTimeout, machineListReads
+	machineListReadTimeout = time.Second
+	t.Cleanup(func() { machineListReadTimeout, machineListReads = savedTimeout, savedReads })
+
+	f := newMachineFixture(t, nil)
+	r := f.runtime
+	ctx := context.Background()
+	slow := []string{"sbx_a", "sbx_b", "sbx_c", "sbx_d", "sbx_e", "sbx_f"}
+	all := append(slices.Clone(slow), "sbx_g")
+	for _, id := range all {
+		if _, err := r.CreateSandbox(ctx, machineCreate(id)); err != nil {
+			t.Fatal(err)
+		}
+		requireStatus(t, r, id, StatusRunning, "created")
+	}
+	for _, id := range slow {
+		name, err := machineName(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.driver.stateHangsFor.Store(name, true)
+	}
+	// One after another the six reads take six seconds.
+	const prompt = 4 * time.Second
+	list := func(t *testing.T) ([]*Sandbox, error) {
+		t.Helper()
+		f.driver.hungReadsPeak.Store(0)
+		started := time.Now()
+		sandboxes, err := r.ListSandboxes(ctx)
+		if took := time.Since(started); took > prompt {
+			t.Errorf("ListSandboxes took %s with %d machines not answering, want under %s", took, len(slow), prompt)
+		}
+		return sandboxes, err
+	}
+	requireAllRunning := func(t *testing.T, sandboxes []*Sandbox) {
+		t.Helper()
+		var ids []string
+		for _, sb := range sandboxes {
+			ids = append(ids, sb.SandboxID)
+			if sb.Status != StatusRunning {
+				t.Errorf("%s is listed %s, want the running last seen", sb.SandboxID, sb.Status)
+			}
+		}
+		slices.Sort(ids)
+		if !slices.Equal(ids, all) {
+			t.Errorf("listed %v, want %v", ids, all)
+		}
+	}
+
+	t.Run("together", func(t *testing.T) {
+		sandboxes, err := list(t)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireAllRunning(t, sandboxes)
+		if peak := int(f.driver.hungReadsPeak.Load()); peak != len(slow) {
+			t.Errorf("%d reads waited at once, want all %d", peak, len(slow))
+		}
+	})
+
+	t.Run("no more than the cap at once", func(t *testing.T) {
+		machineListReads = 3
+		defer func() { machineListReads = savedReads }()
+		sandboxes, err := list(t)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireAllRunning(t, sandboxes)
+		if peak := int(f.driver.hungReadsPeak.Load()); peak != machineListReads {
+			t.Errorf("%d reads waited at once, want the cap, %d", peak, machineListReads)
+		}
+	})
+
+	t.Run("never seen", func(t *testing.T) {
+		// As after an agent restart.
+		r.observed.Delete("sbx_c")
+		if sandboxes, err := list(t); err == nil || !strings.Contains(err.Error(), "sbx_c") {
+			t.Errorf("ListSandboxes = %d sandboxes, %v; want an error naming sbx_c", len(sandboxes), err)
+		}
+		watchCtx, cancel := context.WithTimeout(ctx, prompt)
+		defer cancel()
+		var first *SandboxStateBatch
+		r.WatchSandboxStates(watchCtx, slog.Default(), func(_ context.Context, batch SandboxStateBatch) error {
+			if first == nil {
+				first = &batch
+			}
+			cancel()
+			return nil
+		})
+		if first == nil {
+			t.Fatalf("no state batch was published within %s", prompt)
+		}
+		if !first.Complete || !slices.Equal(first.Unread, []string{"sbx_c"}) {
+			t.Errorf("first batch complete %v, unread %v; want a complete sync with [sbx_c] unread", first.Complete, first.Unread)
+		}
+		for _, id := range all {
+			want := StateRunning
+			if id == "sbx_c" {
+				want = ""
+			}
+			if state := reportedState(*first, id); state != want {
+				t.Errorf("the first batch reports %s as %q, want %q", id, state, want)
+			}
+		}
+	})
+}
+
+// A state the driver gives once the read's context has ended is not recorded:
+// disco-vm's fake driver answers a canceled read stopped, and a machine that
+// runs would be reported so at the next read its driver does not answer.
+func TestACanceledStateReadIsNotTheStateLastSeen(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	r := f.runtime
+	ctx := context.Background()
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_a")); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, "sbx_a", StatusRunning, "created")
+	inst, err := r.instance(ctx, "sbx_a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, _, err := r.readMachineRecord("sbx_a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if state := r.engine.State(canceled, inst); state != engine.Stopped {
+		t.Fatalf("the fake driver answers a canceled read %q, want the stopped this test is about", state)
+	}
+	if status, err := r.status(canceled, "sbx_a", inst, record); err != nil || status != StatusRunning {
+		t.Errorf("status of a canceled read = %q, %v; want the running last seen", status, err)
+	}
+	f.driver.stateUnknown.Store(true)
+	requireStatus(t, r, "sbx_a", StatusRunning, "after a canceled read")
 }
