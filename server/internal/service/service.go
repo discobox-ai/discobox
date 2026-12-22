@@ -81,7 +81,12 @@ type Service struct {
 	stopWatchingLevels func()
 	// stopMovingSavedData ends the move of what harness save-back saved.
 	stopMovingSavedData func()
-	oidc                *oidc.Service
+	// stopWatchingHostMemory ends the watch of this machine's memory.
+	stopWatchingHostMemory func()
+	// stopPinningUndelivered ends the pinning of sandboxes from before
+	// bundles.
+	stopPinningUndelivered func()
+	oidc                   *oidc.Service
 }
 
 type Options struct {
@@ -377,6 +382,7 @@ func (s *Service) Start(ctx context.Context) error {
 	s.watchServerLevels(ctx)
 	s.moveSavedHarnessData(ctx)
 	if err := s.engine.Start(ctx); err != nil {
+		s.stopFailedStart(ctx)
 		return err
 	}
 	// Every pool reconciles once in this run, so a restart with no release
@@ -387,64 +393,71 @@ func (s *Service) Start(ctx context.Context) error {
 	// (ADR 26-12-08-903).
 	reconcileEveryPool(ctx, s.store, s.poolControlPlane.SchedulePoolStartupPass, "the server started")
 	s.assets.Start(ctx)
-	s.StartPinningUndelivered(ctx)
+	s.stopPinningUndelivered = runUntilStopped(ctx, s.KeepPinningUndelivered)
 	// The machine under every local pool VM, which only the server can read
-	// (ADR 26-12-02-595). It ends with ctx, as the server does.
-	go s.pools.WatchHostMemory(ctx)
+	// (ADR 26-12-02-595).
+	s.stopWatchingHostMemory = runUntilStopped(ctx, s.pools.WatchHostMemory)
 	if err := s.EnsureExistingSandboxProviderInstances(ctx); err != nil {
-		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		_ = s.engine.Stop(stopCtx)
-		_ = s.assets.Stop(stopCtx)
+		s.stopFailedStart(ctx)
 		return err
 	}
 	s.watchProviderInstances(ctx)
 	return nil
 }
 
+// stopFailedStart stops what Start started before it failed. The caller of a
+// failed Start does not call Stop, and closes the database next.
+func (s *Service) stopFailedStart(ctx context.Context) {
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := s.Stop(stopCtx); err != nil {
+		slog.WarnContext(ctx, "stop the services after a failed start", "error", err)
+	}
+}
+
+// runUntilStopped runs run in its own goroutine, with a context that ends with
+// ctx or when stop is called. stop returns once run has.
+func runUntilStopped(ctx context.Context, run func(context.Context)) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		run(ctx)
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
 // moveSavedHarnessData moves what harness save-back saved into each config's
 // own files, in the background, at start and while an older server that
 // still saves shares the database (ADR 26-12-18-506 §3).
 func (s *Service) moveSavedHarnessData(ctx context.Context) {
-	moveCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	done := make(chan struct{})
-	s.stopMovingSavedData = func() {
-		cancel()
-		<-done
-	}
-	go func() {
-		defer close(done)
-		s.harnessConfigs.KeepMovingSavedHarnessData(moveCtx)
-	}()
+	s.stopMovingSavedData = runUntilStopped(context.WithoutCancel(ctx), s.harnessConfigs.KeepMovingSavedHarnessData)
 }
 
 // watchServerLevels checks, at start and then regularly, that every server
 // sharing the database can hold signed-in people to their roles.
 func (s *Service) watchServerLevels(ctx context.Context) {
 	s.oidc.CheckServers(ctx)
-	watchCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	done := make(chan struct{})
-	s.stopWatchingLevels = func() {
-		cancel()
-		<-done
-	}
-	go func() {
-		defer close(done)
+	s.stopWatchingLevels = runUntilStopped(context.WithoutCancel(ctx), func(ctx context.Context) {
 		ticker := time.NewTicker(oidc.CheckInterval)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-watchCtx.Done():
+			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				s.oidc.CheckServers(watchCtx)
+				s.oidc.CheckServers(ctx)
 			}
 		}
-	}()
+	})
 }
 
 // Stop shuts down the reconcile engine, waiting for in-flight reconciles, then
-// the asset service's background work, waiting until nothing writes its blob
+// the loops Start left running, waiting for each to return, then the asset
+// service's background work, waiting until nothing writes its blob
 // store, and the secret service's token renewals, then closes every provider.
 //
 // Provider close is what releases a backend's own resources -- for wslc, the
@@ -453,10 +466,18 @@ func (s *Service) watchServerLevels(ctx context.Context) {
 // notices, and only for a backend whose resources are bound to this process at
 // all. Closing them here makes teardown deterministic rather than incidental.
 //
+// Every loop has returned when Stop does, whether or not the context Start was
+// given has ended: the caller closes the database next, which a loop still
+// running would write to.
+//
 // The engine stops first: a reconcile still in flight may be talking to a
 // provider, and closing underneath it would fail the operation rather than let
 // it finish. The asset service stops after it for the same reason: a
 // reconcile may be fetching a bundle a pool's box is placed with.
+// The pinning of sandboxes from before bundles is waited for only once the
+// asset service has stopped. It resolves the release's bundles, and a
+// resolution runs on past the loop's own context, for up to ten minutes, until
+// the asset service ends it.
 // The secret service waits for an OAuth token renewal in flight, which may
 // have spent the refresh token stored and must store the one that replaced it.
 func (s *Service) Stop(ctx context.Context) error {
@@ -473,7 +494,14 @@ func (s *Service) Stop(ctx context.Context) error {
 	if s.stopWatchingProviders != nil {
 		s.stopWatchingProviders()
 	}
-	err = errors.Join(err, s.assets.Stop(ctx), s.secrets.Stop(ctx))
+	if s.stopWatchingHostMemory != nil {
+		s.stopWatchingHostMemory()
+	}
+	err = errors.Join(err, s.assets.Stop(ctx))
+	if s.stopPinningUndelivered != nil {
+		s.stopPinningUndelivered()
+	}
+	err = errors.Join(err, s.secrets.Stop(ctx))
 	s.SandboxProviderManager().Shutdown()
 	return err
 }

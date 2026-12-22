@@ -24,6 +24,18 @@
   asset service writes its blob store there from work the test did not start
   (the release resolution, a fetch detached from a read), and on Windows a
   blob still being written fails the TempDir's removal (#891).
+- A loop `Service.Start` leaves running is started with `runUntilStopped`, and
+  `Service.Stop` calls the stop function it returns. Never start one with a
+  bare `go` that ends only with `ctx`. The server closes the database after
+  `Stop`, and `ctx` can outlive `Stop`: tests pass `context.Background()`, and
+  a server stopped by `POST /shutdown` or a listener error has not canceled its
+  own. The host memory watch was started with a bare `go`. It logged "database
+  is closed" into other tests' captured logs (#2805).
+- A loop `Service.Stop` waits for must return once its own context ends. The
+  asset service's resolutions and fetches run on past their caller's context
+  for up to ten minutes. `Stop` waits for a loop that calls them, such as the
+  pinning of sandboxes from before bundles, only after `assets.Stop`, which
+  ends them.
 - The default provider install (`ensureDefaultSandboxProviderInstalled`) is
   not only a first-boot step: a server started with `installDefaultProvider`
   off writes no installed marker, so a later boot installs into a project its
