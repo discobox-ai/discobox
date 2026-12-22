@@ -529,6 +529,14 @@ Global review expectations:
   `scripts/live-run.sh` does. Under `set -e`, a failed assignment stops the
   script. A loop that reads the listing from a `< <(...)` substitution, or a
   listing that ends in `|| true`, carries on when the listing fails.
+- A Go test that passes a repository script to `bash` or `sh` also reads the
+  script itself, with `os.ReadFile`. Go reuses a cached pass until a file that
+  the test process opened or checked changes, and it does not see the files
+  that the shell opens. `test/liverun` reported `ok (cached)` after an edit
+  that broke `scripts/live-run.sh` (#2783).
+  Go also ignores files outside the test's own module, even when the test
+  reads them. A test that runs a script from the root `scripts` directory
+  therefore belongs in the root module.
 
 - A watcher build deadline stops the whole process tree before cleanup and
   retry. Docker starts buildx as a child, and builder setup is go → task →

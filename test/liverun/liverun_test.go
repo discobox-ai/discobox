@@ -1439,10 +1439,15 @@ func TestRequiredFlags(t *testing.T) {
 	}
 }
 
+// script returns the path of scripts/live-run.sh. It reads the file so that Go
+// runs the tests again after an edit to it. Go does not see what bash opens.
 func script(t *testing.T) string {
 	t.Helper()
 	path, err := filepath.Abs("../../scripts/live-run.sh")
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(path); err != nil {
 		t.Fatal(err)
 	}
 	return path
