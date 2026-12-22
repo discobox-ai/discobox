@@ -825,7 +825,7 @@ func (p *poll) late(now time.Time, after time.Duration) bool {
 // moment that one lands rather than stacking a second on a server that has not
 // answered the first.
 func (m *Model) reread() tea.Cmd {
-	return tea.Batch(m.refresh(), m.loadResources(), m.loadCredentialRequests(), m.loadSecretRejections())
+	return tea.Batch(m.refresh(), m.loadResources(), m.loadCredentialRequests(), m.loadSecretRejections(), m.rereadPools())
 }
 
 // rereadNow is Ctrl-L's re-read. A press is a question — is this current? —
@@ -1431,12 +1431,6 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		// request out.
 		if m.harnessesOpen {
 			cmds = append(cmds, m.loadHarnesses())
-		}
-		// A pool's readiness is its agent's to change, not anybody's action,
-		// so the Pools page re-reads on the beat. Unlike the harnesses', the
-		// read is a poll (loadPools): one at a time, on a deadline.
-		if m.poolsOpen {
-			cmds = append(cmds, m.loadPools())
 		}
 		// The draft is written on the same clock the listing is read on, so a
 		// window killed outright — a closed terminal, a lost ssh session —
@@ -2644,9 +2638,8 @@ func (m *Model) openOnList() {
 
 // touched settles where the window opens as wherever it is now: a key, paste
 // or press has reached the prompt or the list. A dialog's answer, or a
-// screen over both — the harnesses, the secrets, a workspace or its audit —
-// went to that, not to
-// either, and leaves the decision to the listing.
+// screen over both — the harnesses, the secrets, the pools, a workspace or
+// its audit — went to that, not to either, and leaves the decision to the listing.
 func (m *Model) touched() {
 	if m.modalUp() || m.onConfigScreen() || m.inPanes() || m.audit != nil {
 		return
@@ -4461,21 +4454,37 @@ func (m *Model) viewHeader(width int) string {
 	hints := m.headerHints()
 	// The keys sit hard against the far end, which is where spread pins them,
 	// so where they will land is known before they are drawn. A row with no
-	// room for them drops them whole — spread would too — and an offer that is
-	// not on screen is not marked.
-	keys := hintsWidth(hints, headerSep)
+	// room even for what fitHeaderHints keeps drops them whole — spread would
+	// too — and an offer that is not on screen is not marked.
+	hints, sep := fitHeaderHints(hints, width-lipgloss.Width(left)-1)
+	keys := hintsWidth(hints, sep)
 	if width-lipgloss.Width(left)-keys < 1 {
 		return spread(left, "", width)
 	}
-	return spread(left, viewHints(m.st, &m.zones, hints, width-keys, headerSep), width)
+	return spread(left, viewHints(m.st, &m.zones, hints, width-keys, sep), width)
+}
+
+// fitHeaderHints is the header's offers cut to room, and the separator they
+// are drawn with: the narrow one first, then whole offers from the end of the
+// row back, never the first or the last. Those are help and the way out, and
+// help names the keys the cut offers would have.
+func fitHeaderHints(hints []hint, room int) ([]hint, string) {
+	if hintsWidth(hints, headerSep) <= room {
+		return hints, headerSep
+	}
+	for len(hints) > 2 && hintsWidth(hints, headerSepNarrow) > room {
+		last := len(hints) - 1
+		hints = append(slices.Clone(hints[:last-1]), hints[last])
+	}
+	return hints, headerSepNarrow
 }
 
 // viewHeaderLeft is where you are: the project when it is not the usual one,
 // and what the list is narrowed to — the server, the folder and the tag, widest
 // scope first, which is the order the eye reads them in.
 //
-// Over every screen that shares this header. The harnesses and secrets screens
-// are one server's, and this is where they say which (ADR 0131 §2): the server
+// Over every screen that shares this header. The harnesses, secrets and
+// pools screens are one server's, and this is where they say which (ADR 0131 §2): the server
 // the list is narrowed to, or the primary while it shows every server.
 func (m *Model) viewHeaderLeft() string {
 	out := m.viewHeaderBrand()
@@ -4515,9 +4524,13 @@ func (m *Model) viewHeaderBrand() string {
 }
 
 // headerSep sets the header's own offers further apart than the status line's:
-// there are three or four of them against a whole row, where the status line
+// there are up to five of them against a whole row, where the status line
 // is a list that has to fit.
 const headerSep = "  ·  "
+
+// headerSepNarrow is the separator on a row too short for headerSep: with it,
+// every offer still fits an 80 column window.
+const headerSepNarrow = " · "
 
 // headerHints is the row's right end: the keys that work wherever you are.
 //
@@ -5328,9 +5341,9 @@ func (m *Model) helpText() string {
 		"  primary — the server `--server`, DISCOBOX_SERVER or the local",
 		"  default points at. The run options' Server and Source rows are the",
 		"  same choices from the other side: changing them moves the list",
-		"  too. The harnesses and secrets screens are that server's, or the",
-		"  primary's while every server is showing; ← → there moves it. A",
-		"  credential request is marked wherever its discobox is, and",
+		"  too. The harnesses, secrets and pools screens are that server's,",
+		"  or the primary's while every server is showing; ← → there moves",
+		"  it. A credential request is marked wherever its discobox is, and",
 		"  answered on its server.",
 		"",
 		"  The filters are remembered on this machine: the next window opens",
@@ -5367,10 +5380,10 @@ func (m *Model) helpText() string {
 		"  starts it.",
 		"    " + leader + " " + paneZoomKey + "       on the list, the whole home screen and back",
 		"    n              on the list, a new discobox",
-		"    " + leader + " n / F3 / F4",
+		"    " + leader + " n / F3 / F4 / F5",
 		"                   the same as the list's entries, from anywhere",
 		"                   beside it: a new discobox, the harnesses, the",
-		"                   secrets",
+		"                   secrets, the pools",
 		"",
 		"  Beside the list there is nothing to detach to: a box is left by",
 		"  switching to another, and the window by quitting.",

@@ -484,8 +484,8 @@ func TestPoolsPageSaysAFailedReadUntilOneLands(t *testing.T) {
 }
 
 // A create refused after the header moved to another server does not reopen
-// the form over that server, but its wait card still goes: a status card
-// answers no key.
+// the form over that server, but its wait card still goes: what it waits for is
+// over.
 func TestPoolsPageCreateRefusedAfterAServerMoveClosesItsWaitCard(t *testing.T) {
 	t.Parallel()
 	m, ds := poolsFixture(t)
@@ -600,5 +600,84 @@ func TestPoolsPageRefusesCPUsThatAreNotANumber(t *testing.T) {
 			t.Fatalf("cpus %q: creates %+v, dialog %s; want it refused", bad, ds.createdPools, describe(m.dialog))
 		}
 		send(t, m, keyPress("esc"))
+	}
+}
+
+// A pool the server is still tearing down keeps the readiness it last had, so
+// the row says removing and every action on it is off; a failed one says so
+// ahead of that readiness.
+func TestPoolsPageShowsAPoolBeingRemoved(t *testing.T) {
+	t.Parallel()
+	going := Pool{ID: "p", Name: "gpu", State: "active", Ready: true, Removing: true}
+	if got := poolStateText(going); got != "removing" {
+		t.Fatalf("state = %q, want removing", got)
+	}
+	for _, a := range poolActions(going) {
+		if a.key != "n" && (a.enabled || a.why != "it is being removed") {
+			t.Fatalf("action %s = enabled %v, why %q; want it off while the pool is removed", a.key, a.enabled, a.why)
+		}
+	}
+	going.State = "failed"
+	if got := poolStateText(going); got != "failed" {
+		t.Fatalf("state = %q, want a failed removal to say failed, not ready", got)
+	}
+
+	m, ds := poolsFixture(t)
+	ds.pools[1].Removing = true
+	send(t, m, keyPress("r"), keyPress("j"), keyPress("s"))
+	if len(ds.poolCalls) != 0 || m.dialog == nil || !m.dialog.err {
+		t.Fatalf("calls %v, dialog %s; want no default made of a pool being removed", ds.poolCalls, describe(m.dialog))
+	}
+}
+
+// A pool that sets only its storage does not read as leaving every size to its
+// provider.
+func TestPoolSizesNamesEverySizeSet(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		pool Pool
+		want string
+	}{
+		{Pool{}, "default size"},
+		{Pool{StorageBytes: 100 << 30}, "100G disk"},
+		{Pool{CPUVCPUs: 8, MemoryBytes: 16 << 30, StorageBytes: 100 << 30}, "8 vCPU · 16G · 100G disk"},
+	} {
+		if got := poolSizes(tc.pool); got != tc.want {
+			t.Errorf("poolSizes(%+v) = %q, want %q", tc.pool, got, tc.want)
+		}
+	}
+}
+
+// Ctrl-L asks whether the screen is current, so on the page it re-reads the
+// pools, and off it does not.
+func TestCtrlLRereadsThePoolsOnTheirPage(t *testing.T) {
+	t.Parallel()
+	m, ds := poolsFixture(t)
+	ds.pools[1].Name = "renamed"
+	send(t, m, keyPress("ctrl+l"))
+	if !strings.Contains(plainFrame(m), "renamed") {
+		t.Fatalf("Ctrl-L should re-read the pools:\n%s", plainFrame(m))
+	}
+	m.closePools()
+	if m.rereadPools() != nil {
+		t.Fatal("the pools should not be re-read with their page away")
+	}
+}
+
+// The header's row is cut to its width, never dropped whole: every offer is on
+// an 80 column window, and a narrower one keeps help and the way out.
+func TestHeaderOffersFitANarrowWindow(t *testing.T) {
+	t.Parallel()
+	m, _ := poolsFixture(t)
+	send(t, m, sizeMsg(80, 24))
+	header := func() string { return strings.Split(plainFrame(m), "\n")[headerTop] }
+	for _, want := range []string{"F1 help", "F3 harnesses", "F4 secrets", "F5 pools", "quit"} {
+		if !strings.Contains(header(), want) {
+			t.Errorf("80 columns: no %q in %q", want, header())
+		}
+	}
+	send(t, m, sizeMsg(60, 24))
+	if h := header(); !strings.Contains(h, "F1 help") || !strings.Contains(h, "quit") || strings.Contains(h, "F5") {
+		t.Errorf("60 columns: %q, want help and quit kept and the last page cut", h)
 	}
 }

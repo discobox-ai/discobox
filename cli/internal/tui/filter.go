@@ -22,7 +22,7 @@ import (
 // the server and folder marked above them.
 type filterPicker struct {
 	list sandboxList
-	// config is a card opened over the harnesses or secrets screens, which
+	// config is a card opened over the harnesses, secrets or pools screens, which
 	// are one server's (ADR 0131 §2): it offers the servers alone, and not
 	// every server at once, which nothing can be added to.
 	config bool
@@ -125,8 +125,8 @@ func (p *filterPicker) rows() []filterRow {
 	return rows
 }
 
-// shows reports whether a server is the one marked. Over the harnesses and
-// secrets screens every server at once shows the primary's, so the primary is
+// shows reports whether a server is the one marked. Over the harnesses,
+// secrets and pools screens every server at once shows the primary's, so the primary is
 // marked there — without the list being moved onto it, which an Enter that
 // changed nothing would otherwise do behind the screen.
 func (p *filterPicker) shows(name string) bool {
@@ -356,7 +356,7 @@ func (p *filterPicker) view(st *styles, z *zones, top, inner, height int) string
 
 // filterLabel is how the filter reads in the header: what it narrows the list
 // to, and nothing about what it leaves open — the list's own sections name
-// those. Over the harnesses and secrets screens it is the server they show,
+// those. Over the harnesses, secrets and pools screens it is the server they show,
 // and nothing with one server to show.
 func (m *Model) filterLabel() string {
 	if m.onConfigScreen() {

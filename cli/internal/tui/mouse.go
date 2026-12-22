@@ -372,7 +372,7 @@ func (m *Model) press(what hit, clicks int) (tea.Cmd, bool) {
 	case hitFilter:
 		// The filter opens when it is clicked. Reaching it and opening it are
 		// two keys, because a keyboard has to get there first; a pointer is
-		// already there. Over the harnesses and secrets screens the keys stay
+		// already there. Over the harnesses, secrets and pools screens the keys stay
 		// theirs, so the focus does not move to a control those screens do
 		// not route keys to.
 		if !m.onConfigScreen() {

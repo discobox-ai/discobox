@@ -1245,12 +1245,15 @@ action the API call the matching `discobox admin pool` command makes. It is
 one server's, the server the header names (ADR 0131 §2). See `pools.go`.
 
 - **The rows.** Each pool's name, the default's `★ default`, its state
-  (`ready`, or the server's word for why not), its provider instance, its
-  platform and its sizes. The server's listing names the instance by ID only,
+  (`ready`, or the server's word for why not; `removing` from the delete until
+  the server has torn it down, or `failed` if the teardown fails, with every
+  action on that pool off), its provider instance, its
+  platform and its sizes, CPUs, memory and storage. The server's listing names the instance by ID only,
   so its name comes from the project's instance listing
-  (`DataSource.Pools` reads both); a caller refused that one sees the ID. The listing is `DataSource.Pools`, the one the run
+  (`DataSource.Pools` reads both); a caller refused that one (403) sees the ID, and any other
+  failure fails the read. The listing is `DataSource.Pools`, the one the run
   options' Pool row reads, so the two never disagree. It is re-read on the
-  beat while the page is up, because a pool's readiness changes without
+  beat, and by Ctrl-L, while the page is up, because a pool's readiness changes without
   anybody acting. Every read of it is one poll (`poolPoll`): one at a time,
   each on `poolsTimeout`, a read asked for while one is out sent once it
   lands. A failed read is said under the title until a read lands, with the
@@ -1543,7 +1546,7 @@ only ever turns its row on (`filterPicker.pick`), so the key that applies the
 card never drops the tag under the cursor. So ↓ Enter changes one filter, as any other list
 in the window takes its highlighted row, narrowing two is one trip rather than
 one dropdown each, and nothing the card shows moves the list under it until
-Enter. Esc applies nothing. Over the harnesses and secrets screens the primary
+Enter. Esc applies nothing. Over the harnesses, secrets and pools screens the primary
 is drawn marked under `all servers` (`filterPicker.shows`) without being
 written into the card's list, and a marked row marks nothing again, so an
 untouched Enter there moves nothing behind the screen. The card is drawn in a
@@ -1565,18 +1568,18 @@ list.
 
 **The server on screen is the server the prompt creates on.** The header filter
 and the run options' Server row are one control in both directions: `applyFilter` (and `cycleServer` on the
-harnesses and secrets screens) → `optionSet.setServer`, and
+harnesses, secrets and pools screens) → `optionSet.setServer`, and
 `Model.followServer` back the other way when the row is cycled in the panel. So
 narrowing the list to a machine is also the way to send the next prompt there.
 `all servers` is no answer to which server, so a create from there goes to the
 primary — `--server` unset, as §5 has it.
 
-**The harnesses and secrets screens are the header's server's**
+**The harnesses, secrets and pools screens are the header's server's**
 ([ADR 0131](../../../docs/adr/0131-the-launcher-answers-every-servers-credential-requests-and-names-the-server-its-config-screens-edit.md) §2,
 `Model.configServer`): the server the filter names, or the primary under `all
 servers`. The filter stays drawn over them as `server <name>`, and its card
 there offers the servers alone, without `all servers`, which nothing can be
-added to; ←→ on either screen moves it (`cycleServer`). It is the same control, so a server chosen there is the list's
+added to; ←→ on any of them moves it (`cycleServer`). It is the same control, so a server chosen there is the list's
 after Esc, and opening one from `all servers` and leaving leaves it there.
 Since the configured server is always where the next create goes, one list of
 harnesses serves the screen, the run options and the questions a run asks
@@ -1669,7 +1672,8 @@ own.
 Beside it the run options carry a **Pool** row (`optPool`, `pools.go`), drawn
 only when there is more than one choice (`optionSet.shown`): the
 configured server's pools (`DataSource.Pools`), read at startup, on a change of
-server and on each Ctrl-O. The project's default pool leads, so an untouched
+server, on each Ctrl-O and whenever the Pools page reads them (The Pools page,
+above). The project's default pool leads, so an untouched
 row sends no `--pool`; anything else is `RunRequest.Pool`, the pool's name in
 the preview (its ID where two share a name). A choice survives a refresh, a
 pool `discobox run --pool` named stays on the row even when unlisted, and a
@@ -2657,7 +2661,8 @@ here.
 The re-read (`rereadNow`) is because a person reaching for a repaint is asking
 whether the screen is current, and a fresh paint of an old listing is half an
 answer. It sends the beat's one-at-a-time reads (`reread`: the listing, the
-machine readout, the credential inbox, the refused credentials) and not the
+machine readout, the credential inbox, the refused credentials, and the pools
+while their page is up) and not the
 harnesses, which are not one at a time. A press while the listing is out asks
 for another when that one lands rather than stacking a second, and once it is
 late (`listingSlowAfter`) the status line says how long it has been out.
@@ -3724,7 +3729,7 @@ filters leave — and not at all once a key, a paste or a click has got there
 first: that has already said where the keys go, and a listing arriving a
 moment later must not take them out of a half-typed word. Only one that
 reached the prompt or the list counts (`touched`): a dialog's answer, or a key
-on the harnesses or secrets screen or a workspace
+on the harnesses, secrets or pools screen or a workspace
 went to that, and Ctrl-L to nobody. A listing with no rows that is still
 waiting on a server does not decide either — the rows may all be on the slow
 one. A window that opened in the prompt stays there when a discobox turns up

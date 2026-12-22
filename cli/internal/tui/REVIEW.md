@@ -142,7 +142,9 @@
   exceptions. The harnesses page's beat reload (`loadHarnesses` from the
   `tickMsg` case) still breaks it, and the Pools page's first draft copied
   it. Don't copy it again: a page that re-reads on the beat copies the Pools
-  page's `loadPools` (`poolPoll`, `poolsTimeout`).
+  page's `loadPools` (`poolPoll`, `poolsTimeout`), and sends it from `reread`,
+  not from the `tickMsg` case: Ctrl-L is `reread` too, and a read left out of it
+  answers "is this current?" with the old rows.
 
 - **Bubble Tea's own messages arrive in no order.** The size it opened with,
   the color profile, the environment and every answer to `RequestWindowSize`
@@ -471,6 +473,10 @@
   moved ahead of them, it pushed `C answer request` off at about 100. Moving
   an offer forward is checked against what it pushes out, on a rendered
   frame at the width where they compete.
+- **Measure a new header offer at 80 columns.** The header's row is cut to
+  fit by `fitHeaderHints`, which keeps help and quit and drops the pages from
+  the end. Before it was, one more offer (`F5`) took the whole row off an 80
+  column window, help and quit included, and no test failed.
 - **Nothing unprompted that answers to single letters comes up over
   typing.** A card that opens unasked over a focused terminal or the composer
   takes the letter somebody was typing as its answer. A first-time explainer
