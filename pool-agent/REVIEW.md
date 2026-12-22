@@ -461,6 +461,13 @@ outside the set it answers (`WatchSandboxVolumes`, ADR 26-10-01-876), and an
 unanswered ask is never an empty set. A new path that reclaims per-sandbox
 durable state asks the same question.
 
+## A failed list of the pool is not an empty pool
+
+- **A caller of `ListSandboxes` that gets an error skips its work.** It never
+  goes on with no sandboxes. Why: the storage scanner did. One list that timed
+  out would have recorded a walk with no sandboxes, and the resource reports
+  would have said that the pool's boxes hold no storage (#2798).
+
 ## A removed container takes its anonymous volumes
 
 Every `ContainerRemove` passes `RemoveVolumes`: a sandbox's, one replaced for

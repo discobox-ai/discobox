@@ -68,8 +68,8 @@ type storageScanner struct {
 	logger    *slog.Logger
 	// sandboxIDs is what the pool currently hosts, read at the start of each
 	// sweep rather than held, so a sandbox created since the last one is
-	// measured on this one.
-	sandboxIDs func(context.Context) []string
+	// measured on this one. A sweep that gets an error walks nothing.
+	sandboxIDs func(context.Context) ([]string, error)
 	// diskUsage is what the runtime's own store holds for the pool, asked
 	// once per sweep, since it costs about what the walk does (ADR
 	// 26-11-14-896 §3).
@@ -83,7 +83,7 @@ type storageScanner struct {
 	last *PoolStorageWalk
 }
 
-func newStorageScanner(logger *slog.Logger, root layout.Root, bootstrap Bootstrap, sandboxIDs func(context.Context) []string, diskUsage func(context.Context) (sandboxruntime.DiskUsage, error)) *storageScanner {
+func newStorageScanner(logger *slog.Logger, root layout.Root, bootstrap Bootstrap, sandboxIDs func(context.Context) ([]string, error), diskUsage func(context.Context) (sandboxruntime.DiskUsage, error)) *storageScanner {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -132,7 +132,19 @@ func (s *storageScanner) run(ctx context.Context) {
 // sweep runs one walk and records it, returning how long to wait before the
 // next. It reports false only when the context ended, which is the one case
 // where there is no next.
+//
+// A sweep that cannot list the pool's sandboxes records nothing and is tried
+// again after the shortest interval. The last walk stands: a walk with no
+// sandboxes would report that they hold no storage.
 func (s *storageScanner) sweep(ctx context.Context) (time.Duration, bool) {
+	sandboxIDs, err := s.sandboxIDs(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return 0, false
+		}
+		s.logger.Warn("list sandboxes for storage scan", "poolId", s.poolID, "error", err)
+		return s.nextInterval(0), true
+	}
 	// A daemon that does not answer costs its figures, not the sweep: they
 	// are reported absent rather than zero, as a canceled walk is discarded
 	// rather than reported as empty.
@@ -149,7 +161,7 @@ func (s *storageScanner) sweep(ctx context.Context) (time.Duration, bool) {
 	}
 	cancel()
 	asking := time.Since(asked)
-	walk, ok := walkPoolTrees(ctx, s.root, s.projectID, s.poolID, s.sandboxIDs(ctx), disk)
+	walk, ok := walkPoolTrees(ctx, s.root, s.projectID, s.poolID, sandboxIDs, disk)
 	if !ok {
 		return 0, false
 	}
