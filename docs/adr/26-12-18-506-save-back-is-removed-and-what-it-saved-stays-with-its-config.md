@@ -309,16 +309,24 @@ Without save-back, writing every file at each launch would undo that edit at
 the next terminal.
 
 A box built before this release has no `harness-files.json`, so no path in
-it has a digest. The agent writes the record at its first start, before it
-opens its database. If the database was already there, an earlier agent ran
-in the box, and the record is marked to keep existing files. While the mark
-is set, a file that exists at a path with no digest is kept, and the digest
-of what was delivered for it is recorded. Before this release, capture's
-`protect()` kept such a file, so a person's edit survives the upgrade. The
-mark applies to each harness until that harness's first install has run. In
-any other box, such as a fresh box whose home already has the file, the
-agent writes the file at a path with no digest. A record that can't be read
-keeps nothing, and each file is written once more.
+it has a digest. Its older agent kept a save-back checkpoint beside its
+database, on the box's data volume. The checkpoint's baseline holds every
+harness file that agent last delivered. At its first start, before it
+removes the checkpoint (§1), the agent seeds `harness-files.json` with the
+digest of each of those files. A file whose content the config hasn't
+changed since is then kept, with any edit made in the box. A file the config
+changed is written, as in any box. Before this release, capture's
+`protect()` kept an existing file only when `saveBack` listed it under
+`watch` or `credentialFiles`, and the agent wrote every other file at each
+launch. So the seed keeps edits to the files `protect()` kept, while the
+config's content for them is unchanged. When the config changed a watched
+file since that delivery, the agent writes it, where `protect()` kept the
+edit. Any box follows that rule. The seed also keeps an edit to an unwatched
+file made since that file's last launch, which the older agent would have
+overwritten at the next one. A harness with no `saveBack` left no
+checkpoint, so nothing is seeded and each of its files is written once. If
+the seed fails, the agent's start fails, and a later start seeds, so no
+launch writes the files unseeded.
 
 ### 6. Older pools, agents and boxes
 
@@ -578,10 +586,17 @@ config that was never split.
 - An older CLI loses its save-back commands.
 - A create on a pool that hasn't upgraded waits, and fails once ADR
   26-11-05-143's wait runs out.
-- A box built before this release keeps the harness files it already has,
-  including any edits, at each harness's first install. It gets a file's
-  new content from the config only when the config changes that file again
-  after the upgrade.
+- A box built before this release keeps an edit to a harness file while
+  the config delivers the same content it delivered before the upgrade. An
+  edit to a file `saveBack` didn't watch, made since that file's last
+  launch, is kept too, where the older agent would have overwritten it.
+- When the config changed a watched file between the older agent's last
+  delivery and the upgrade, an edit to that file in a box built before this
+  release is overwritten at the first launch, where `protect()` kept it.
+- A box that saved a file under a person's override gets the override at its
+  first launch after the upgrade. The checkpoint holds the saved content,
+  which §3 drops, and every other box of that config already had the
+  override.
 - A box built before this release is made again on a machine pool at its
   next build, even when nothing else about it changed.
 - A refusal of any bound secret, hand-bound ones included, shows on the boxes
