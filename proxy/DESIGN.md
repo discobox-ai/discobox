@@ -320,10 +320,79 @@ small headers, while the request still went out; so the recorder cuts a
 request's headers only on a blocked row. A response's headers past the limit
 are cut: the smallest values are kept whole, the rest left out, and the row
 marks that set truncated (`RequestHeadersTruncated`,
-`ResponseHeadersTruncated`). A sandbox can control an origin, so the proxy's
+`ResponseHeadersTruncated`). A request's method and URL are held to 16 KiB
+together in the same way (`RequestLineFits`), and so is the URL a gateway
+forwards to. A longer one is refused 414, whether or not the client bound below
+is on, and its blocked row keeps the first 16 KiB (`RequestLineTruncated`). A sandbox can control an origin, so the proxy's
 transport also reads at most `http.DefaultMaxHeaderBytes` (1 MB) of a
 response's headers, over HTTP/1.1 and HTTP/2 alike, and fails the exchange past
 it.
+
+### Client bound
+
+One client's rows may hold at most `Recording.MaxClientBytes` of the database
+([ADR 26-12-21-741](../docs/adr/26-12-21-741-a-sandbox-past-its-audit-database-bound-has-its-requests-refused.md)).
+The default is 2 GiB. Zero is no bound. With `Retention` zero the default does
+not apply, because no row would expire to make room. The bound covers
+`http_exchanges`, `socks_connects`, `dns_queries`, and `web_socket_responses`.
+There is no bound on the pool's total.
+
+```mermaid
+flowchart TD
+    req["request, SOCKS connect,<br/>or DNS lookup"] --> policy{"policy allows it?"}
+    policy -->|no| blocked["refuse it, record a blocked row<br/>while the refused share has room"]
+    policy -->|yes| admit{"do the largest rows it can<br/>leave fit the bound?"}
+    admit -->|no| full["refuse it, count it,<br/>write one notice row"]
+    admit -->|yes| send["reserve the room and send it"]
+    send --> row["record its rows, charge each,<br/>release what is left"]
+```
+
+- **A request that would not fit is not sent.** `httpProxy.admit` reserves room
+  for the largest rows the exchange can leave, as the last step before the
+  request goes out, a cache hit is answered, the gate is asked, or a pool host
+  is called. Without room the answer is 507 with `X-Should-Retry: false`. A git
+  RPC gets git's own form. A passthrough `CONNECT` reserves its open and close
+  rows before it dials. A SOCKS connect is refused before it dials. A DNS
+  lookup is answered REFUSED (`Server.AdmitDNS`).
+- **Each SSH operation reserves its own row** (`sshTerminator.admit`), because
+  one connection carries any number of commands. Without room a command is
+  answered as failed and not sent, a key is not offered, and a host key check
+  fails, which ends the session. A key exchange the remote starts later checks
+  the host key again, so it can end an open session.
+- **A row of traffic that went out is never dropped for the bound.** Its event
+  carries the `Admission`, and its row takes its room from it. A row larger than
+  its reservation goes past the bound.
+- **Shares.** Refused requests may hold a quarter of the bound, DNS lookups a
+  quarter, and WebSocket model responses an eighth. A lookup past its share is
+  not sent. A refused request's row, or a WebSocket response and its tokens,
+  past its share is dropped and counted in `dropped`.
+- **What a row is charged.** `footprintOf` computes what the row adds to the
+  SQLite file from the file format and the row's GORM schema, so a new column or
+  index is charged without a change here. The charge is stored on the row
+  (`Charge`), with whether its exchange was admitted (`Admitted`). A row that
+  the usage extractor rewrites later is charged the most it can become. A row
+  from an earlier release has a charge of zero until it expires.
+- **The ledger.** Each client's total is in memory (`ledger`), so the request
+  path never waits on SQLite. Every transaction that adds, changes, or deletes
+  counted rows runs through `Recorder.settle`. It first counts the rows another
+  proxy committed during a handover, and applies its own change after the
+  commit. At start the totals are summed from the rows in the background, and
+  requests are admitted against what has been counted so far. The totals are
+  summed again when a handover ends (`Recorder.recount`), because the other
+  proxy's deletes and changed charges were not seen.
+- **Text is cut to a fixed length**, except the URL of a request that was sent
+  and the SSH command or user name a remote was sent. Those are reserved and
+  recorded whole.
+  The host, reasons, errors, TLS names, DNS answers, and model names each have a
+  limit (`rows.go`). An HTTP row then has a largest size, about 87 KB with the
+  default header limit.
+- **What shows it.** `/audit/dropped` answers with the requests and lookups
+  refused, the bytes held by kind, and the bound (`AuditStanding`). The pool
+  agent reports them for each sandbox. The trail holds one blocked row with no
+  method and no URL for each kind of refusal or drop, at most once between two
+  sweeps (`writeNotice`).
+
+### Writing the queue
 
 The writer commits what is queued in batches (up to `writeBatchMax` rows, one
 transaction each, in queue order), not a row at a time, so a burst costs one
@@ -420,7 +489,7 @@ registry blob, and another copy on every hit
 Audit rows, recorded bodies, and upgraded-stream captures are kept for
 `Recording.Retention` and then reclaimed. Zero opts out, for an embedder that
 manages the database itself; every Discobox pool sets a window, because it is
-the only thing that removes rows — `DefaultRetention` (48h) unless the pool
+the only thing that removes rows of a sandbox that is not purged — `DefaultRetention` (48h) unless the pool
 container's `DISCOBOX_PROXY_AUDIT_RETENTION` overrides it. Files are also held to
 a byte budget, below.
 
@@ -539,7 +608,8 @@ flowchart TD
   index from a spool path back to its row. It has the same mtime as its file,
   so the age sweep takes both together.
 - **Rows outlive their files.** The budget never deletes a row; the age sweep
-  does.
+  does. The rows have a [bound of their own](#client-bound), which refuses
+  requests and deletes nothing.
 - **When a pass runs.** Each spool write adds to a running total. Crossing the
   budget the last pass resolved wakes the sweeper through `OverBudget`, without
   blocking the write. Passes woken this way are spaced at least
@@ -1042,9 +1112,9 @@ Key properties:
 - **Git gets git's own form**: git shows no JSON body, and no body at all of
   a failed RPC, so a git smart-HTTP step is answered in the one form its git
   prints. The advertisement (`GET .../info/refs?service=`) gets a text/plain
-  body with the answer's status, printed as `remote: <message>`. A 403 to a
-  request the proxy refused and never sent (`refusalResponse`,
-  `gitRPCRefusal`): `git-upload-pack`'s RPC gets a 200 holding an `ERR`
+  body with the answer's status, printed as `remote: <message>`. A 403 or the
+  [client bound](#client-bound)'s 507 to a request the proxy refused and never
+  sent (`refusalResponse`, `gitRPCRefusal`): `git-upload-pack`'s RPC gets a 200 holding an `ERR`
   pkt-line, which git dies on as `remote error: <message>`, and
   `git-receive-pack`'s a 200 holding a side-band error (band 3), printed as
   `remote: <message>`. The audit row keeps the status the sandbox received,
@@ -1744,8 +1814,9 @@ returns one HTTP row with every field
 and DNS rows (`GET /audit/dns`, by `client_id`, `name`, `since`, `until`, `order`,
 `limit`, and a `dns_` `after_id` or exact `id`, refusing every exchange-only filter and an
 `http_` cursor),
-reports the dropped-event counters (`/audit/dropped`, a client's own or the
-pool's totals), answers a client's model tokens (`GET /usage`, `client_id`
+reports the dropped-event counters, the requests and lookups refused, the bytes
+the rows hold by kind, and the [client bound](#client-bound) (`/audit/dropped`,
+`AuditStanding`, a client's own or the pool's totals), answers a client's model tokens (`GET /usage`, `client_id`
 required, with `task_since` for a task's sums; [Model Usage](#model-usage)),
 and serves
 body and upgraded-stream spool files only through the owning HTTP audit row
@@ -2016,7 +2087,9 @@ sequenceDiagram
   port or socket path it named, the channel type of another kind, or
   `x11`), refused; `ssh-request` (`Detail` its type), refused, for any
   other request of the sandbox's the relay does not carry. The recorder redacts the client's raw
-  values from every text a SOCKS row keeps (`redactSOCKS`).
+  values from every text a SOCKS row keeps (`redactSOCKS`). A host key check, a
+  key, and a command are each admitted against the [client bound](#client-bound)
+  before they go to the remote.
 
 ## Host Trust
 

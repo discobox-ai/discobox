@@ -180,6 +180,28 @@ func (s *sshSession) record(operation string, allowed bool, reason, detail strin
 	return event
 }
 
+// admit reserves room for event's row before what it records goes to the remote,
+// and gives event the admission, which the caller releases once the row is
+// recorded. It reports false, and records the refusal, when the row would not
+// fit the sandbox's audit limit: event must then not be sent (ADR 26-12-21-741
+// §2). One connection carries any number of commands, so the connect's own
+// admission does not cover them.
+func (t *sshTerminator) admit(event *audit.SOCKSEvent) bool {
+	admission, ok := t.audit.AdmitSOCKS(*event)
+	if !ok {
+		refused := *event
+		refused.Allowed, refused.BlockedReason = false, auditLimitReason
+		t.audit.RecordSOCKS(refused)
+		return false
+	}
+	event.Admission = admission
+	return true
+}
+
+// errSSHAuditLimit is what the sandbox is told when an operation of its session
+// is refused because it reached its audit limit.
+var errSSHAuditLimit = errors.New(auditLimitText)
+
 // hostCertificate is a certificate for the session's host, signed by the CA.
 func (t *sshTerminator) hostCertificate(host string) (ssh.Signer, error) {
 	now := time.Now()
@@ -290,27 +312,39 @@ type sshUpstream struct {
 // first the remote accepts, so a key after it is never offered and has no
 // row. A key the client holds but may not use there is recorded only when no
 // key was offered at all, as why the session was refused.
+//
+// The host key's row and each key's are admitted first (admit). The remote can
+// ask for its host key to be checked again at any time, and each check is a row,
+// so a check past the audit limit ends the session.
 func (t *sshTerminator) dialUpstream(s *sshSession, remote net.Conn, user string) (*sshUpstream, error) {
 	address := sshAddress(s.host, s.port)
 	var hostKeyErr error
 	hostKeyChecked := false
 	callback := func(_ string, _ net.Addr, key ssh.PublicKey) error {
-		verdict, err := t.known.check(address, key)
 		hostKeyChecked = true
-		hostKeyErr = err
-		reason := ""
-		if err != nil {
-			reason = err.Error()
-		}
-		t.audit.RecordSOCKS(s.record("ssh-host-key", err == nil, reason, string(verdict), func(e *audit.SOCKSEvent) {
+		// sshHostRecorded is the longest verdict.
+		event := s.record("ssh-host-key", true, "", string(sshHostRecorded), func(e *audit.SOCKSEvent) {
 			e.HostKeyFingerprint = ssh.FingerprintSHA256(sshHostPlainKey(key))
-		}))
+		})
+		if !t.admit(&event) {
+			hostKeyErr = errSSHAuditLimit
+			return hostKeyErr
+		}
+		defer event.Admission.Release()
+		verdict, err := t.known.check(address, key)
+		hostKeyErr = err
+		event.Allowed, event.Detail = err == nil, string(verdict)
+		if err != nil {
+			event.BlockedReason = err.Error()
+		}
+		t.audit.RecordSOCKS(event)
 		return err
 	}
 	var mu sync.Mutex
 	var identities []*recordingSigner
 	var refusals []sshIdentityRefusal
 	resolved := false
+	var limitErr error
 	keys := func() ([]ssh.Signer, error) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -319,8 +353,18 @@ func (t *sshTerminator) dialUpstream(s *sshSession, remote net.Conn, user string
 			var signers []sshIdentitySigner
 			signers, refusals = t.keys.sshSigners(s.ctx, s.clientID, s.host, s.port)
 			for _, identity := range signers {
-				identities = append(identities, &recordingSigner{Signer: identity.signer, identity: identity})
+				event := s.record("ssh-auth", true, "", user, func(e *audit.SOCKSEvent) {
+					e.BindingID, e.SecretID = identity.bindingID, identity.secretID
+				})
+				if !t.admit(&event) {
+					limitErr = errSSHAuditLimit
+					break
+				}
+				identities = append(identities, &recordingSigner{Signer: identity.signer, identity: identity, event: event})
 			}
+		}
+		if limitErr != nil {
+			return nil, limitErr
 		}
 		out := make([]ssh.Signer, 0, len(identities))
 		for _, identity := range identities {
@@ -342,6 +386,7 @@ func (t *sshTerminator) dialUpstream(s *sshSession, remote net.Conn, user string
 	defer mu.Unlock()
 	offered := 0
 	for _, identity := range identities {
+		defer identity.event.Admission.Release()
 		if !identity.wasOffered() {
 			continue
 		}
@@ -355,9 +400,9 @@ func (t *sshTerminator) dialUpstream(s *sshSession, remote net.Conn, user string
 		default:
 			reason = "the remote did not accept this key"
 		}
-		t.audit.RecordSOCKS(s.record("ssh-auth", accepted, reason, user, func(e *audit.SOCKSEvent) {
-			e.BindingID, e.SecretID = identity.identity.bindingID, identity.identity.secretID
-		}))
+		event := identity.event
+		event.Time, event.Allowed, event.BlockedReason = time.Now().UTC(), accepted, reason
+		t.audit.RecordSOCKS(event)
 	}
 	if err != nil && offered == 0 {
 		for _, refusal := range refusals {
@@ -371,6 +416,8 @@ func (t *sshTerminator) dialUpstream(s *sshSession, remote net.Conn, user string
 		return &sshUpstream{conn: conn, channels: channels, requests: requests}, nil
 	case hostKeyErr != nil:
 		return nil, hostKeyErr
+	case limitErr != nil:
+		return nil, limitErr
 	case !hostKeyChecked || !resolved:
 		return nil, fmt.Errorf("could not open an SSH session with %s: %w", address, err)
 	case len(identities) == 0 && len(refusals) == 0:
@@ -388,9 +435,11 @@ func (t *sshTerminator) dialUpstream(s *sshSession, remote net.Conn, user string
 type recordingSigner struct {
 	ssh.Signer
 	identity sshIdentitySigner
-	mu       sync.Mutex
-	offered  bool
-	signed   bool
+	// event is the key's row, admitted before the key can be offered.
+	event   audit.SOCKSEvent
+	mu      sync.Mutex
+	offered bool
+	signed  bool
 }
 
 func (s *recordingSigner) PublicKey() ssh.PublicKey {
@@ -553,7 +602,7 @@ func (t *sshTerminator) relayChannel(s *sshSession, incoming ssh.NewChannel, out
 // sandboxRequest judges a request on one of the sandbox's channels: only
 // sshSandboxSessionRequests are carried, a command recorded before it is (the
 // recorder redacts the client's raw values from it), and any other is refused
-// and recorded.
+// and recorded. A command whose row would pass the audit limit is refused.
 func (t *sshTerminator) sandboxRequest(s *sshSession, req *ssh.Request) bool {
 	if !sshSandboxSessionRequests[req.Type] {
 		t.refuseRequest(s, req.Type)
@@ -569,7 +618,12 @@ func (t *sshTerminator) sandboxRequest(s *sshSession, req *ssh.Request) bool {
 			t.audit.RecordSOCKS(s.record("ssh-"+req.Type, false, "the request's command could not be read", "", nil))
 			return false
 		}
-		t.audit.RecordSOCKS(s.record("ssh-"+req.Type, true, "", command.Value, nil))
+		event := s.record("ssh-"+req.Type, true, "", command.Value, nil)
+		if !t.admit(&event) {
+			return false
+		}
+		defer event.Admission.Release()
+		t.audit.RecordSOCKS(event)
 	}
 	return true
 }

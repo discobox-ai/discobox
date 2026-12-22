@@ -142,13 +142,19 @@ func newCerts(t *testing.T, sandboxes ...string) certs {
 	return out
 }
 
-// audited collects what a server hands its audit hook.
+// audited is a trail that collects what it is handed, and has no room for a
+// lookup of the names in full.
 type audited struct {
 	mu     sync.Mutex
 	events []proxy.DNSAuditEvent
+	full   map[string]bool
 }
 
-func (a *audited) record(event proxy.DNSAuditEvent) {
+func (a *audited) AdmitDNS(event proxy.DNSAuditEvent) (*proxy.AuditAdmission, bool) {
+	return nil, !a.full[event.Name]
+}
+
+func (a *audited) RecordDNS(event proxy.DNSAuditEvent) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.events = append(a.events, event)
@@ -167,7 +173,7 @@ func startServer(t *testing.T, serverTLS *tls.Config, upstream string) string {
 
 func startAuditedServer(t *testing.T, serverTLS *tls.Config, upstream string) (string, *audited) {
 	t.Helper()
-	trail := &audited{}
+	trail := &audited{full: map[string]bool{"full.example.com": true}}
 	var config net.ListenConfig
 	tcp, err := config.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
@@ -175,7 +181,7 @@ func startAuditedServer(t *testing.T, serverTLS *tls.Config, upstream string) (s
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { New(nil, upstream, trail.record).Serve(ctx, tls.NewListener(tcp, serverTLS)); close(done) }()
+	go func() { New(nil, upstream, trail).Serve(ctx, tls.NewListener(tcp, serverTLS)); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
 	return tcp.Addr().String(), trail
 }
@@ -339,7 +345,7 @@ func (l *pipeListener) Addr() net.Addr { return &net.TCPAddr{} }
 // source, which a sandbox can reach through its proxy, still is.
 func TestServerExemptsOnlyTheSourceItIsTold(t *testing.T) {
 	c := newCerts(t, "sbx_a")
-	server := New(nil, startUpstream(t), (&audited{}).record)
+	server := New(nil, startUpstream(t), &audited{})
 	exempt := netip.MustParseAddr("127.0.0.2")
 	server.ExemptSource(exempt)
 	if !server.capped(netip.MustParseAddr("127.0.0.1")) {
@@ -389,7 +395,7 @@ func TestServeReturnsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		New(nil, "127.0.0.1:1", func(proxy.DNSAuditEvent) {}).Serve(ctx, tls.NewListener(tcp, c.server))
+		New(nil, "127.0.0.1:1", &audited{}).Serve(ctx, tls.NewListener(tcp, c.server))
 		close(done)
 	}()
 	cancel()
@@ -489,7 +495,7 @@ func TestAuditEventReadsTheQuestionAndOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	event := auditEvent(query, answer, nil)
+	event := withOutcome(questionEvent(query), answer, nil)
 	if event.Name != "www.example.com" || event.Type != "A" || event.RCode != "NOERROR" || event.Error != "" {
 		t.Fatalf("event = %+v", event)
 	}
@@ -497,14 +503,14 @@ func TestAuditEventReadsTheQuestionAndOutcome(t *testing.T) {
 		t.Fatalf("answers = %q", got)
 	}
 
-	failed := auditEvent(dnsQuery(t, "gone.example.com.", dnsmessage.TypeAAAA), nil, errors.New("upstream timed out"))
+	failed := withOutcome(questionEvent(dnsQuery(t, "gone.example.com.", dnsmessage.TypeAAAA)), nil, errors.New("upstream timed out"))
 	if failed.Name != "gone.example.com" || failed.Type != "AAAA" || failed.RCode != "" || failed.Error != "upstream timed out" {
 		t.Fatalf("failed exchange = %+v", failed)
 	}
 
 	nx := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: 1, Response: true, RCode: dnsmessage.RCodeNameError})
 	nxAnswer, _ := nx.Finish()
-	if got := auditEvent(query, nxAnswer, nil).RCode; got != "NXDOMAIN" {
+	if got := withOutcome(questionEvent(query), nxAnswer, nil).RCode; got != "NXDOMAIN" {
 		t.Fatalf("rcode = %q, want NXDOMAIN", got)
 	}
 }
@@ -519,7 +525,7 @@ func TestADrainClosesAnIdleConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := New(nil, startUpstream(t), func(proxy.DNSAuditEvent) {})
+	server := New(nil, startUpstream(t), &audited{})
 	served := make(chan struct{})
 	go func() { server.Serve(context.Background(), tls.NewListener(tcp, c.server)); close(served) }()
 	conn := dial(t, tcp.Addr().String(), c.clients["sbx_a"])
@@ -538,5 +544,52 @@ func TestADrainClosesAnIdleConnection(t *testing.T) {
 	}
 	if _, err := readMessage(conn); err == nil {
 		t.Fatal("the idle connection is still open after the drain")
+	}
+}
+
+// A lookup the trail has no room for is answered REFUSED, with its ID and its
+// question, and never reaches the upstream, which would carry the name out
+// unrecorded. The connection stays open for the next one.
+func TestALookupTheTrailHasNoRoomForIsRefusedAndNotSent(t *testing.T) {
+	c := newCerts(t, "sbx_a")
+	udp, tcp := listenUDPAndTCP(t)
+	defer func() { _ = udp.Close(); _ = tcp.Close() }()
+	addr, trail := startAuditedServer(t, c.server, udp.LocalAddr().String())
+	conn := dial(t, addr, c.clients["sbx_a"])
+
+	query := dnsQuery(t, "full.example.com.", dnsmessage.TypeTXT)
+	for range 2 {
+		var answer dnsmessage.Message
+		if err := answer.Unpack([]byte(ask(t, conn, string(query)))); err != nil {
+			t.Fatal(err)
+		}
+		if !answer.Response || answer.RCode != dnsmessage.RCodeRefused || answer.ID != 1 || !answer.RecursionDesired ||
+			len(answer.Questions) != 1 || answer.Questions[0].Name.String() != "full.example.com." || answer.Questions[0].Type != dnsmessage.TypeTXT {
+			t.Fatalf("answer = %+v, want REFUSED to the question asked", answer)
+		}
+	}
+	_ = udp.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+	if n, _, err := udp.ReadFrom(make([]byte, 512)); err == nil {
+		t.Fatalf("the upstream was sent %d bytes of a refused lookup", n)
+	}
+	if events := trail.all(); len(events) != 0 {
+		t.Fatalf("recorded %+v: the trail had no room", events)
+	}
+}
+
+// A refused message whose question does not decode is answered by its header
+// alone, and one shorter than a header is not answered.
+func TestRefusalOfWhatDoesNotDecode(t *testing.T) {
+	garbled := append([]byte{0, 7, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0}, 0xff)
+	answer, err := refusal(garbled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var message dnsmessage.Message
+	if err := message.Unpack(answer); err != nil || message.ID != 7 || message.RCode != dnsmessage.RCodeRefused || len(message.Questions) != 0 {
+		t.Fatalf("refusal = %+v, %v", message, err)
+	}
+	if answer, err := refusal(garbled[:11]); err == nil {
+		t.Fatalf("a message without a header was answered %v", answer)
 	}
 }

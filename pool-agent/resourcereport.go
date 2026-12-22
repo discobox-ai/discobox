@@ -260,7 +260,7 @@ func startPoolResourceReporter(
 	runtime sandboxruntime.Runtime,
 	samples sandboxResourceSource,
 	client PoolResourceClient,
-	usage sandboxUsageSource,
+	audit sandboxAuditSource,
 ) {
 	if runtime == nil || client == nil || identity == nil || samples == nil {
 		return
@@ -276,7 +276,7 @@ func startPoolResourceReporter(
 		runtime:   runtime,
 		samples:   samples,
 		client:    client,
-		usage:     usage,
+		audit:     audit,
 		usageWait: modelUsageReadTimeout,
 		previous:  map[string]sandboxResourceSample{},
 	}
@@ -284,7 +284,7 @@ func startPoolResourceReporter(
 	// Reading CPU and memory is a handful of small files; walking disk is one
 	// pass over every inode the pool owns, and a schedule that suits one suits
 	// the other only by accident (ADR 0071 resource accounting §7).
-	reporter.storage = newStorageScanner(logger, root, bootstrap, reporter.hostedSandboxIDs, runtime.DiskUsage)
+	reporter.storage = newStorageScanner(logger, root, bootstrap, reporter.hostedSandboxIDs, runtime.DiskUsage, audit)
 	reporter.storage.start(ctx)
 	go func() {
 		ticker := time.NewTicker(resourceReportInterval)
@@ -315,9 +315,13 @@ type sandboxResourceSample struct {
 	Usage sandboxapi.SandboxAgentResourceUsage
 }
 
-// sandboxUsageSource reads a sandbox's model tokens from the pool proxy, and
-// those since a time. proxy.ControlClient is the implementation.
-type sandboxUsageSource interface {
+// sandboxAuditSource reads what the pool proxy's audit trail holds of a
+// sandbox. proxy.ControlClient is the implementation.
+type sandboxAuditSource interface {
+	// Standing is the bytes of its records, their limit, and what the limit
+	// refused.
+	Standing(ctx context.Context, sandboxID string) (proxy.AuditStanding, error)
+	// Usage is its model tokens, and those since a time.
 	Usage(ctx context.Context, sandboxID string, taskSince time.Time) (proxy.AuditUsage, error)
 }
 
@@ -329,7 +333,7 @@ type poolResourceReporter struct {
 	runtime   sandboxruntime.Runtime
 	samples   sandboxResourceSource
 	client    PoolResourceClient
-	usage     sandboxUsageSource
+	audit     sandboxAuditSource
 	// usageWait is modelUsageReadTimeout, held here so a test can shorten it.
 	usageWait time.Duration
 	// usageAfter is the sandbox whose read the last tick's reads stopped on,
@@ -392,7 +396,7 @@ func (r *poolResourceReporter) report(ctx context.Context) {
 // after the one they stopped on, so a slow sandbox does not starve the ones
 // sorted after it.
 func (r *poolResourceReporter) attachModelUsage(ctx context.Context, sandboxes []SandboxResourceUsage) {
-	if r.usage == nil {
+	if r.audit == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, r.usageWait)
@@ -417,7 +421,7 @@ func (r *poolResourceReporter) attachModelUsage(ctx context.Context, sandboxes [
 		if err != nil {
 			r.logger.Warn("read a sandbox's last send", "sandboxId", sandboxID, "error", err)
 		}
-		usage, err := r.usage.Usage(ctx, sandboxID, since)
+		usage, err := r.audit.Usage(ctx, sandboxID, since)
 		if err != nil {
 			r.logger.Warn("read a sandbox's model usage", "sandboxId", sandboxID, "error", err)
 			continue

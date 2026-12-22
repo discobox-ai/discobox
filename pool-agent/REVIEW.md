@@ -1747,6 +1747,12 @@ route's own would land inside the helper's.
   upstream hop is not such a rule (`proxy/REVIEW.md`). Why: an upstream
   exempted automatically let a build step, and then `buildkitd`, ask it for any
   private address.
+- A setting the proxy unit reads from its environment must be written to
+  `proxy.env` (`forwardedEnvironment`), and a test must read it from what
+  `unitEnvironment` renders. Why: systemd starts the unit with none of the
+  agent's environment. The audit retention and recording size settings were
+  accepted and had no effect, and tests that set the variable in their own
+  process passed.
 
 ## Request parameters
 

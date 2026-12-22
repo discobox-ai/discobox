@@ -651,22 +651,25 @@ type HTTPAuditExchangeDetail struct {
 	// RequestHeadersTruncated and ResponseHeadersTruncated are a header set
 	// the proxy kept only the smallest values of, past what an audit row
 	// keeps.
-	RequestHeadersTruncated  bool     `json:"requestHeadersTruncated,omitempty"`
-	ResponseHeadersTruncated bool     `json:"responseHeadersTruncated,omitempty"`
-	AppliedRuleID            string   `json:"appliedRuleId,omitempty"`
-	AppliedPattern           string   `json:"appliedPattern,omitempty"`
-	ForwardedURL             string   `json:"forwardedUrl,omitempty"`
-	AppliedHeaders           []string `json:"appliedHeaders"`
-	CacheKey                 string   `json:"cacheKey,omitempty"`
-	CacheStored              bool     `json:"cacheStored"`
-	CacheError               string   `json:"cacheError,omitempty"`
-	RequestBodyFormat        string   `json:"requestBodyFormat,omitempty"`
-	RequestBodyError         string   `json:"requestBodyError,omitempty"`
-	RequestBodyRecorded      bool     `json:"requestBodyRecorded"`
-	ResponseBodyFormat       string   `json:"responseBodyFormat,omitempty"`
-	ResponseBodyError        string   `json:"responseBodyError,omitempty"`
-	ResponseBodyRecorded     bool     `json:"responseBodyRecorded"`
-	UpgradeC2SBytes          int64    `json:"upgradeC2sBytes"`
+	RequestHeadersTruncated  bool `json:"requestHeadersTruncated,omitempty"`
+	ResponseHeadersTruncated bool `json:"responseHeadersTruncated,omitempty"`
+	// RequestLineTruncated is a refused request whose method and URLs were
+	// longer than an audit row keeps, and were cut.
+	RequestLineTruncated bool     `json:"requestLineTruncated,omitempty"`
+	AppliedRuleID        string   `json:"appliedRuleId,omitempty"`
+	AppliedPattern       string   `json:"appliedPattern,omitempty"`
+	ForwardedURL         string   `json:"forwardedUrl,omitempty"`
+	AppliedHeaders       []string `json:"appliedHeaders"`
+	CacheKey             string   `json:"cacheKey,omitempty"`
+	CacheStored          bool     `json:"cacheStored"`
+	CacheError           string   `json:"cacheError,omitempty"`
+	RequestBodyFormat    string   `json:"requestBodyFormat,omitempty"`
+	RequestBodyError     string   `json:"requestBodyError,omitempty"`
+	RequestBodyRecorded  bool     `json:"requestBodyRecorded"`
+	ResponseBodyFormat   string   `json:"responseBodyFormat,omitempty"`
+	ResponseBodyError    string   `json:"responseBodyError,omitempty"`
+	ResponseBodyRecorded bool     `json:"responseBodyRecorded"`
+	UpgradeC2SBytes      int64    `json:"upgradeC2sBytes"`
 	// UpgradeInspected is a WebSocket connection whose messages were read
 	// for credentials, and UpgradeC2SSentBytes what of the sandbox's bytes
 	// reached the origin there (ADR 26-11-06-442 §4).

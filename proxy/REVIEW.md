@@ -8,7 +8,7 @@
   missed once when the sentinel one was converted (#1746), and every other
   answer stayed plain text until #1770. An answered refusal records the
   status its response carries, never a constant: a git RPC's refusal is a
-  200. Only a 403 becomes git's 200: a refusal whose status is part of a
+  200. Only a 403 and the audit bound's 507 become git's 200: a refusal whose status is part of a
   contract (the unresolved credential's 503 and `Retry-After`, the untrusted
   upstream's 502 and `X-Discobox-Untrusted-Host`) keeps it for git too, or a
   client that reads the status misreads the answer. An answer to a request
@@ -50,6 +50,29 @@
 - The proxied request path must never synchronously wait on SQLite audit writes.
   New audit data must go through the bounded async recorder or an equivalent
   non-blocking spool.
+- A new kind of audit row is charged to its client: add its table to
+  `countedModels`, and write, change, and delete its rows inside
+  `Recorder.settle`. Its room is either reserved before its traffic goes out, or
+  it has a share of the bound. A row of traffic that went out is never dropped
+  for the bound. Why: without a charge one sandbox can fill the disk every
+  sandbox of its pool shares, and a row dropped after its request went out lets
+  a sandbox choose what goes unrecorded (ADR 26-12-21-741).
+- A new way to answer a request from anywhere but policy calls `admit` first,
+  sets `Admission: meta.admission` on every event of the exchange, and releases
+  it when the exchange ends (`TestEveryEndingGivesItsRoomBack`). Why: a
+  reservation that is never released takes room from the sandbox until the proxy
+  restarts.
+- New text on an audit row that a client or an origin can choose is cut to a
+  fixed length in `shapeHTTP`, and added at its longest to `largestHTTP`. Why: a
+  row larger than its reservation passes the bound.
+- A new SSH operation that reaches the remote calls `sshTerminator.admit` before
+  it is sent, and releases the admission once its row is recorded. Never copy
+  the connect's admission to it, and never record it as allowed with none. Why:
+  a row marked allowed is written without a check, so a sandbox could run
+  commands on one connection until the disk is full
+  (`TestSSHPastTheAuditLimitSendsNothing`).
+- Nothing on the recorder's writer goroutine writes a notice (`writeNotice`).
+  Why: it queues a row, and can wait for a `Close` that waits for the writer.
 - A client's HTTP or SOCKS event goes on the shared queue only through
   `enqueue`, which holds one of the client's budgeted slots for it, and a
   client-chosen size it carries (headers, today) is bounded before it is
@@ -67,6 +90,18 @@
   request, whose row is dropped and counted against it. The issue accepted
   that, and a change that relies on every sent request being recorded must
   not assume otherwise.
+- A limit on recorded text is sized for the text after every change made to it,
+  such as lowercasing or escaping, not for its size on the wire. Why:
+  lowercasing makes three bytes of each byte that is not UTF-8, so a legal DNS
+  name of 217 bytes became 594, and a 512-byte limit cut off the domain it was
+  sent to.
+- A query that runs in every write transaction is checked with
+  `EXPLAIN QUERY PLAN` to seek by row ID or an index. Why: with `GROUP BY
+  client_id` and only a lower limit on `id`, SQLite scanned a whole index under
+  the write lock, and each commit slowed as the trail grew.
+- A total kept in memory over rows that two proxies write is summed again when
+  the handover ends. Why: a proxy sees the rows the other one adds, but not
+  those it deletes or changes.
 - A size limit on recorded headers is measured after every redaction the row
   applies. Why: measured on raw values, a long credential header, which the
   row keeps as `[REDACTED]`, was the first left out, and the row lost that it

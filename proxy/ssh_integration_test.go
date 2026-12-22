@@ -1267,3 +1267,121 @@ func TestSSHRemoteOpensNothingTowardTheBox(t *testing.T) {
 		t.Fatalf("the box was reached by %q, want %q", got, want)
 	}
 }
+
+// fillingResolver uses up sandbox-1's audit limit as it resolves a key.
+type fillingResolver struct {
+	stubResolver
+	fill func()
+}
+
+func (r *fillingResolver) Resolve(ctx context.Context, req secrets.ResolveRequest) (secrets.ResolveResult, error) {
+	r.fill()
+	return r.stubResolver.Resolve(ctx, req)
+}
+
+// Each SSH operation is admitted against the sandbox's audit limit before it
+// reaches the remote, because one connection can carry any number of them. Past
+// the limit a command is not run, a key is not offered, and a session is not
+// opened, on connections that were made before the limit was reached.
+func TestSSHPastTheAuditLimitSendsNothing(t *testing.T) {
+	key, keyPEM := sshTestKeyPEM(t)
+	config := Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: map[string]string{"handle-1": "sbd-1"}}}}}
+	stub := stubResolver{value: keyPEM, secretID: "secret-1"}
+	// fill leaves too little room for any SSH operation.
+	fill := func(t *testing.T, f *sshProxyFixture) {
+		t.Helper()
+		fillBound(t, f.server)
+		for range 1000 {
+			if _, ok := f.server.audit.AdmitSOCKS(audit.SOCKSEvent{ClientID: "sandbox-1"}); !ok {
+				return
+			}
+		}
+		t.Fatal("the bound was never reached")
+	}
+
+	t.Run("command", func(t *testing.T) {
+		remote := newSSHRemote(t, key.PublicKey())
+		f := startSSHProxy(t, config, stub)
+		_, address := sshRemoteName(t, remote)
+		client, err := f.sandboxSSH(f.dial(t, "sandbox-1", address), address, "git")
+		if err != nil {
+			t.Fatal(err)
+		}
+		run := func(command string) error {
+			session, err := client.NewSession()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+			return session.Run(command)
+		}
+		// A command is kept whole, however long.
+		long := "echo " + strings.Repeat("x", 100<<10)
+		var exit *ssh.ExitError
+		if err := run(long); !errors.As(err, &exit) {
+			t.Fatalf("run = %v, want the remote's exit status", err)
+		}
+		<-remote.ran
+		waitForTrail(t, f.server)
+		fillBound(t, f.server)
+		// It fits what is left only as a refused row, whose text is cut.
+		if err := run(long); err == nil || errors.As(err, &exit) {
+			t.Fatalf("run past the limit = %v, want it refused", err)
+		}
+		select {
+		case command := <-remote.ran:
+			t.Fatalf("the remote ran a command of %d bytes past the audit limit", len(command))
+		default:
+		}
+		_ = client.Close()
+		var commands []audit.SOCKSConnect
+		for _, row := range f.rows(t, "sandbox-1") {
+			if row.Operation == "ssh-exec" {
+				commands = append(commands, row)
+			}
+		}
+		if len(commands) != 2 {
+			t.Fatalf("%d commands recorded, want 2", len(commands))
+		}
+		if ran := commands[0]; !ran.Allowed || !ran.Admitted || ran.Detail != long {
+			t.Fatalf("the command that ran: allowed %v, admitted %v, %d bytes recorded of %d", ran.Allowed, ran.Admitted, len(ran.Detail), len(long))
+		}
+		if refused := commands[1]; refused.Allowed || refused.Admitted || refused.BlockedReason != auditLimitReason || len(refused.Detail) >= len(long) {
+			t.Fatalf("the refused command: allowed %v, admitted %v, reason %q, %d bytes recorded", refused.Allowed, refused.Admitted, refused.BlockedReason, len(refused.Detail))
+		}
+	})
+
+	t.Run("session", func(t *testing.T) {
+		remote := newSSHRemote(t, key.PublicKey())
+		f := startSSHProxy(t, config, stub)
+		_, address := sshRemoteName(t, remote)
+		conn := f.dial(t, "sandbox-1", address)
+		waitForTrail(t, f.server)
+		fill(t, f)
+		if _, err := f.sandboxSSH(conn, address, "git"); err == nil || !strings.Contains(err.Error(), auditLimitText) {
+			t.Fatalf("sign in = %v, want the audit limit named", err)
+		}
+		if len(remote.user) != 0 {
+			t.Fatal("the sandbox was signed in to the remote")
+		}
+	})
+
+	t.Run("key", func(t *testing.T) {
+		remote := newSSHRemote(t, key.PublicKey())
+		resolver := &fillingResolver{stubResolver: stub}
+		f := startSSHProxy(t, config, resolver)
+		resolver.fill = func() { fill(t, f) }
+		_, address := sshRemoteName(t, remote)
+		if _, err := f.sandboxSSH(f.dial(t, "sandbox-1", address), address, "git"); err == nil || !strings.Contains(err.Error(), auditLimitText) {
+			t.Fatalf("sign in = %v, want the audit limit named", err)
+		}
+		if len(remote.user) != 0 {
+			t.Fatal("the sandbox was signed in to the remote")
+		}
+		for _, row := range f.rows(t, "sandbox-1") {
+			if row.Operation == "ssh-auth" && row.Allowed {
+				t.Fatalf("a key was offered past the audit limit: %+v", row)
+			}
+		}
+	})
+}

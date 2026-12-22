@@ -171,7 +171,7 @@ func TestControlDroppedIsNarrowedToTheTokensSandbox(t *testing.T) {
 	served := httptest.NewServer(server.ControlHandler())
 	t.Cleanup(served.Close)
 	client := NewControlClient(served.URL, privateKey, "project-1", "pool-1", nil)
-	read := func(sandboxID string) map[string]uint64 {
+	read := func(sandboxID string) AuditStanding {
 		t.Helper()
 		token, err := CreateControlToken(privateKey, ControlTokenClaims{ProjectID: "project-1", PoolID: "pool-1", SandboxID: sandboxID, Scopes: []string{ScopeAuditRead}})
 		if err != nil {
@@ -185,16 +185,30 @@ func TestControlDroppedIsNarrowedToTheTokensSandbox(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("GET /audit/dropped as %q = %d, want 200", sandboxID, resp.StatusCode)
 		}
-		var counts map[string]uint64
-		if err := json.NewDecoder(resp.Body).Decode(&counts); err != nil {
+		var standing AuditStanding
+		if err := json.NewDecoder(resp.Body).Decode(&standing); err != nil {
 			t.Fatal(err)
 		}
-		return counts
+		return standing
 	}
-	if pool := read(""); pool["dnsDropped"] == 0 {
-		t.Fatalf("pool-wide read = %v, want sandbox-2's drops counted", pool)
+	if pool := read(""); pool.DNSDropped == 0 {
+		t.Fatalf("pool-wide read = %+v, want sandbox-2's drops counted", pool)
 	}
-	if own := read("sandbox-1"); own["dnsDropped"] != 0 || own["dropped"] != 0 {
-		t.Fatalf("sandbox-1's token read %v, want its own counts (none), not the pool's", own)
+	if own := read("sandbox-1"); own.DNSDropped != 0 || own.Dropped != 0 {
+		t.Fatalf("sandbox-1's token read %+v, want its own counts (none), not the pool's", own)
+	}
+	// The bytes its rows hold are its own as well, through the client the pool
+	// agent uses.
+	waitForTrail(t, server)
+	pool, err := client.Standing(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := client.Standing(ctx, "sandbox-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if own.Bytes.DNS == 0 || own.Bytes.DNS >= pool.Bytes.DNS {
+		t.Fatalf("sandbox-1's rows hold %d bytes of the pool's %d, want its one lookup's", own.Bytes.DNS, pool.Bytes.DNS)
 	}
 }

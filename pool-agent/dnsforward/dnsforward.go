@@ -14,6 +14,9 @@
 // upstream's business, exactly as it is for the pool itself. Each is also
 // decoded enough to audit — the question, the outcome, the answers — into the
 // proxy's trail beside the sandbox's HTTP (ADR 0148).
+//
+// A lookup whose record would not fit the sandbox's audit limit is answered
+// REFUSED here and never sent upstream (ADR 26-12-21-741 §3).
 package dnsforward
 
 import (
@@ -64,11 +67,21 @@ const (
 	maxMessage = 65535
 )
 
+// Trail is the audit trail lookups are recorded in: the pool proxy's
+// (*proxy.Server). Neither method may block.
+type Trail interface {
+	// AdmitDNS reserves room for a lookup's record before the lookup is sent,
+	// and reports false when it must not be.
+	AdmitDNS(event proxy.DNSAuditEvent) (*proxy.AuditAdmission, bool)
+	// RecordDNS records a lookup and its outcome.
+	RecordDNS(event proxy.DNSAuditEvent)
+}
+
 // Server answers DNS-over-TLS connections from sandboxes.
 type Server struct {
 	logger   *slog.Logger
 	upstream string
-	audit    func(proxy.DNSAuditEvent)
+	trail    Trail
 	// uncapped is a source whose connections do not count toward
 	// maxConnsPerSource (ExemptSource); the zero Addr is none.
 	uncapped netip.Addr
@@ -85,13 +98,13 @@ type Server struct {
 	draining bool
 }
 
-// New returns a server that answers from upstream, a host:port, and hands
-// every query it answered, or failed to, to audit. audit must not block.
-func New(logger *slog.Logger, upstream string, audit func(proxy.DNSAuditEvent)) *Server {
+// New returns a server that answers from upstream, a host:port, and records
+// every query it sent there in trail.
+func New(logger *slog.Logger, upstream string, trail Trail) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Server{logger: logger, upstream: upstream, audit: audit, sources: map[netip.Addr]int{}, clients: map[string]int{}, open: map[*tls.Conn]bool{}}
+	return &Server{logger: logger, upstream: upstream, trail: trail, sources: map[netip.Addr]int{}, clients: map[string]int{}, open: map[*tls.Conn]bool{}}
 }
 
 // ExemptSource stops counting connections from source toward
@@ -240,15 +253,11 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) {
 			return
 		}
 		s.busy(tlsConn, true)
-		start := time.Now()
-		answer, err := s.exchange(ctx, query)
-		event := auditEvent(query, answer, err)
-		event.Time = start.UTC()
-		event.Duration = time.Since(start)
+		event := questionEvent(query)
 		event.ClientID = client
 		event.ClientSubject = cert.Subject.String()
 		event.ClientSerial = cert.SerialNumber.String()
-		s.audit(event)
+		answer, err := s.answer(ctx, query, event)
 		if err != nil {
 			s.logger.Debug("sandbox dns exchange failed", "sandbox", client, "error", err)
 			return
@@ -258,6 +267,46 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) {
 			return
 		}
 	}
+}
+
+// answer relays the upstream's answer to query, and records the lookup as event
+// with its outcome. A lookup the trail has no room for is answered REFUSED and
+// not sent: DNS carries data out in the names it asks for, so one that went
+// unrecorded would be a way past the trail. REFUSED is an answer, so a resolver
+// does not wait for a timeout.
+func (s *Server) answer(ctx context.Context, query []byte, event proxy.DNSAuditEvent) ([]byte, error) {
+	event.Time = time.Now().UTC()
+	admission, ok := s.trail.AdmitDNS(event)
+	if !ok {
+		return refusal(query)
+	}
+	defer admission.Release()
+	event.Admission = admission
+	start := time.Now()
+	answer, err := s.exchange(ctx, query)
+	event.Duration = time.Since(start)
+	s.trail.RecordDNS(withOutcome(event, answer, err))
+	return answer, err
+}
+
+// refusal is the REFUSED answer to query. It repeats the question when the
+// query decodes, which some resolvers require of an answer. A message too short
+// to be a DNS header has no answer.
+func refusal(query []byte) ([]byte, error) {
+	var parser dnsmessage.Parser
+	header, err := parser.Start(query)
+	if err != nil {
+		return nil, fmt.Errorf("refuse a query that does not decode: %w", err)
+	}
+	message := dnsmessage.Message{Header: dnsmessage.Header{
+		ID: header.ID, Response: true, OpCode: header.OpCode,
+		RecursionDesired: header.RecursionDesired, RecursionAvailable: true,
+		RCode: dnsmessage.RCodeRefused,
+	}}
+	if question, err := parser.Question(); err == nil {
+		message.Questions = []dnsmessage.Question{question}
+	}
+	return message.Pack()
 }
 
 func (s *Server) admitSource(source netip.Addr) bool {
@@ -351,11 +400,10 @@ func (s *Server) exchangeTCP(ctx context.Context, query []byte) ([]byte, error) 
 	return readMessage(conn)
 }
 
-// auditEvent is what the trail keeps of one exchange: the question, and the
-// outcome — an rcode and the answers' data, or why there was no answer. A
-// message that does not decode is still recorded, as that, since what a
-// sandbox sent is the point of the trail.
-func auditEvent(query, answer []byte, exchangeErr error) proxy.DNSAuditEvent {
+// questionEvent is what the trail keeps of a query before it is answered: the
+// question. A message that does not decode is still recorded, as that, since
+// what a sandbox sent is the point of the trail.
+func questionEvent(query []byte) proxy.DNSAuditEvent {
 	var event proxy.DNSAuditEvent
 	var parser dnsmessage.Parser
 	if _, err := parser.Start(query); err != nil {
@@ -366,10 +414,20 @@ func auditEvent(query, answer []byte, exchangeErr error) proxy.DNSAuditEvent {
 		event.Name = strings.ToLower(strings.TrimSuffix(question.Name.String(), "."))
 		event.Type = strings.TrimPrefix(question.Type.String(), "Type")
 	}
+	return event
+}
+
+// withOutcome is a query's event with how it ended: an rcode and the answers'
+// data, or why there was no answer.
+func withOutcome(event proxy.DNSAuditEvent, answer []byte, exchangeErr error) proxy.DNSAuditEvent {
+	if event.Error != "" {
+		return event
+	}
 	if exchangeErr != nil {
 		event.Error = exchangeErr.Error()
 		return event
 	}
+	var parser dnsmessage.Parser
 	header, err := parser.Start(answer)
 	if err != nil {
 		event.Error = "answer does not decode: " + err.Error()

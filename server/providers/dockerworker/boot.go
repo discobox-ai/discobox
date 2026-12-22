@@ -20,7 +20,7 @@ import (
 func (e *Engine) poolPolicyEnv() map[string]string {
 	env := poolruntime.PoolPolicy{
 		ProxyAuditRetention: poolruntime.Duration(e.cfg.ProxyAuditRetention),
-		AuditSpoolBudget:    e.cfg.AuditSpoolBudget,
+		AuditLimits:         e.cfg.AuditLimits,
 		SandboxIdleTimeout:  poolruntime.Duration(e.cfg.SandboxIdleTimeout),
 	}.Env()
 	if e.cfg.ImageRetention > 0 {

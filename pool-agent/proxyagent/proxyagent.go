@@ -178,17 +178,22 @@ func unitEnvironment(prefix, controlPlaneURL, projectID, poolID, tunnelURL strin
 	// the proxy unit would otherwise start with none of them and try to reach
 	// origins directly — which a sandbox has no route for. Forwarding them here
 	// is what lets the inner proxy chain through the outer one.
-	content += proxyEnvironment(os.Environ())
+	//
+	// The audit settings are forwarded for the same reason. The server sets them
+	// on the pool, so they reach this process, and only the proxy unit reads them.
+	content += forwardedEnvironment(os.Environ())
 	return content
 }
 
-// proxyEnvironment renders the proxy-trust subset of an environment as
-// systemd EnvironmentFile lines. Names are matched rather than listed
-// separately so this stays in step with what a sandbox actually injects.
-func proxyEnvironment(environ []string) string {
+// forwardedEnvironment renders the variables of an environment that the proxy
+// unit reads as systemd EnvironmentFile lines: the proxy-trust ones a sandbox
+// injects, and the audit settings.
+func forwardedEnvironment(environ []string) string {
 	wanted := map[string]bool{}
-	for _, name := range append(append([]string{}, UpstreamProxyEnvVarNames...), "NO_PROXY", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR") {
-		wanted[name] = true
+	for _, names := range [][]string{UpstreamProxyEnvVarNames, {"NO_PROXY", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"}, auditEnvVarNames} {
+		for _, name := range names {
+			wanted[name] = true
+		}
 	}
 	var names []string
 	values := map[string]string{}
@@ -329,8 +334,9 @@ func RunProxy(ctx context.Context, root layout.Root, logger *slog.Logger) error 
 		cfg.Recording.Retention = retention
 	}
 	// Age alone bounds the trees by time, not bytes: a busy pool fills its
-	// disk well inside the window. The budget is what bounds them by size.
-	if err := ConfigureAuditSpoolBudget(&cfg.Recording); err != nil {
+	// disk well inside the window. The budget bounds them by size, and the
+	// client bound the rows.
+	if err := ConfigureAuditLimits(&cfg.Recording); err != nil {
 		return err
 	}
 	// A proxy that is active as this one starts is one this one takes over

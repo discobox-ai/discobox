@@ -186,12 +186,11 @@ func (r *Recorder) dropPurged(event any) bool {
 	var client string
 	var files []string
 	switch e := event.(type) {
-	case HTTPEvent:
-		client, files = e.ClientID, []string{e.RequestBodyFile, e.ResponseBodyFile, e.StreamFile}
-	case SOCKSEvent:
-		client = e.ClientID
-	case DNSEvent:
-		client = e.ClientID
+	case *auditRow:
+		client = e.clientID
+		if row, ok := e.model.(*HTTPExchange); ok {
+			files = []string{row.RequestBodyFile, row.ResponseBodyFile, row.StreamFile}
+		}
 	case usageWrite:
 		client = e.clientID
 	default:
@@ -212,6 +211,9 @@ func (r *Recorder) dropPurged(event any) bool {
 		// change, and nothing went wrong.
 		write.done <- nil
 		return true
+	}
+	if row, ok := event.(*auditRow); ok {
+		r.discard(row)
 	}
 	for i, file := range files {
 		dir := r.bodyDir
@@ -241,7 +243,7 @@ func removeSpool(dir, relativePath string) {
 // written first, in batches: the writer takes DNS only when nothing else
 // waits, so one of the client's could otherwise land after its purge.
 func (r *Recorder) purge(request purgeRequest) {
-	var rows []any
+	var rows []*auditRow
 	for pending := len(r.dnsCh); pending > 0; pending-- {
 		select {
 		case event, ok := <-r.dnsCh:
@@ -249,8 +251,8 @@ func (r *Recorder) purge(request purgeRequest) {
 				pending = 0
 				continue
 			}
-			if !r.dropPurged(event) {
-				rows = append(rows, event)
+			if row, ok := event.(*auditRow); ok && !r.dropPurged(event) {
+				rows = append(rows, row)
 			}
 		default:
 			pending = 0
@@ -371,9 +373,12 @@ type handoverEndOutcome struct {
 	err     error
 }
 
-// endHandover is the writer's half of FinishHandover.
+// endHandover is the writer's half of FinishHandover. The writer is counted in
+// wg, so the load that recount starts is added before Close can stop waiting.
 func (r *Recorder) endHandover(request handoverEnd) {
-	r.handover.Store(false)
+	if r.handover.Swap(false) {
+		r.recount()
+	}
 	var clients []string
 	err := r.db.WithContext(request.ctx).Model(&HandoverPurge{}).Order("purged_at").Pluck("client_id", &clients).Error
 	if err != nil {
@@ -408,20 +413,20 @@ func (r *Recorder) purgeClient(ctx context.Context, clientID string) (PurgeResul
 	// and one statement for them all held the write lock against the other
 	// proxy of a handover for minutes (#2314). A purge stopped part-way
 	// fails, and its retry deletes what is left.
-	if result.HTTPRows, err = deleteBatches(ctx, r.db, &HTTPExchange{}, "client_id = ?", clientID); err != nil {
+	if result.HTTPRows, err = r.deleteBatches(ctx, httpTable, "client_id = ?", clientID); err != nil {
 		return result, fmt.Errorf("delete http audit rows of %s: %w", clientID, err)
 	}
-	if result.SOCKSRows, err = deleteBatches(ctx, r.db, &SOCKSConnect{}, "client_id = ?", clientID); err != nil {
+	if result.SOCKSRows, err = r.deleteBatches(ctx, socksTable, "client_id = ?", clientID); err != nil {
 		return result, fmt.Errorf("delete socks audit rows of %s: %w", clientID, err)
 	}
-	if result.DNSRows, err = deleteBatches(ctx, r.db, &DNSQuery{}, "client_id = ?", clientID); err != nil {
+	if result.DNSRows, err = r.deleteBatches(ctx, dnsTable, "client_id = ?", clientID); err != nil {
 		return result, fmt.Errorf("delete dns audit rows of %s: %w", clientID, err)
 	}
 	// The usage its records were summed into goes with them, rollup and
 	// series too (ADR 26-12-01-953 §5): new traffic after a purge starts a
 	// new series. Its WebSocket responses can be many, so they go in
 	// batches as its audit rows do; the rest are a handful of rows a client.
-	if _, err = deleteBatches(ctx, r.db, &WebSocketResponse{}, "client_id = ?", clientID); err != nil {
+	if _, err = r.deleteBatches(ctx, webSocketTable, "client_id = ?", clientID); err != nil {
 		return result, fmt.Errorf("delete usage of %s: %w", clientID, err)
 	}
 	for _, model := range []any{&UsageRollup{}, &UsageSeries{}, &PlanObservation{}} {
@@ -430,6 +435,7 @@ func (r *Recorder) purgeClient(ctx context.Context, clientID string) (PurgeResul
 		}
 	}
 	r.forgetClient(clientID)
+	r.ledger.forget(clientID)
 
 	var errs []error
 	for _, tree := range []struct{ dir, kind string }{{r.bodyDir, "bodies"}, {r.streamDir, "streams"}} {

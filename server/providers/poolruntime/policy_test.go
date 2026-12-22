@@ -75,7 +75,7 @@ func TestPolicyFieldsAreOfferedByProviderCatalogs(t *testing.T) {
 		keys = append(keys, field.Key)
 		placeholders[field.Key] = field.Placeholder
 	}
-	want := []string{"proxyAuditRetention", "proxyAuditMaxSize", "proxyAuditMaxPercent", "proxyAuditBodyHead", "sandboxIdleTimeout"}
+	want := []string{"proxyAuditRetention", "proxyAuditMaxSize", "proxyAuditMaxPercent", "proxyAuditBodyHead", "proxyAuditMaxSandboxSize", "sandboxIdleTimeout"}
 	if !slices.Equal(keys, want) {
 		t.Fatalf("PoolPolicyConfigFields() keys = %v, want %v", keys, want)
 	}
@@ -87,16 +87,16 @@ func TestPolicyFieldsAreOfferedByProviderCatalogs(t *testing.T) {
 	}
 }
 
-// The spool budget's fields flatten into the policy under the keys its catalog
-// offers (ADR 26-10-08-698 §5), and are refused when written rather than when
+// The audit limits' fields flatten into the policy under the keys its catalog
+// offers (ADR 26-10-08-698 §5, ADR 26-12-21-741 §7), and are refused when written rather than when
 // a pool starts.
-func TestAuditSpoolBudgetFlattensIntoThePolicy(t *testing.T) {
+func TestAuditLimitsFlattensIntoThePolicy(t *testing.T) {
 	var cfg PoolPolicy
-	if err := json.Unmarshal([]byte(`{"proxyAuditMaxSize":"20GiB","proxyAuditMaxPercent":"10%","proxyAuditBodyHead":"1MiB"}`), &cfg); err != nil {
+	if err := json.Unmarshal([]byte(`{"proxyAuditMaxSize":"20GiB","proxyAuditMaxPercent":"10%","proxyAuditBodyHead":"1MiB","proxyAuditMaxSandboxSize":"1GiB"}`), &cfg); err != nil {
 		t.Fatalf("Unmarshal() error = %v", err)
 	}
-	if cfg.MaxSize != "20GiB" || cfg.MaxPercent != "10%" || cfg.BodyHead != "1MiB" {
-		t.Fatalf("budget = %+v", cfg.AuditSpoolBudget)
+	if cfg.MaxSize != "20GiB" || cfg.MaxPercent != "10%" || cfg.BodyHead != "1MiB" || cfg.MaxSandboxSize != "1GiB" {
+		t.Fatalf("budget = %+v", cfg.AuditLimits)
 	}
 	if err := json.Unmarshal([]byte(`{"proxyAuditMaxPercent":"200%"}`), &cfg); err == nil {
 		t.Fatal("Unmarshal() accepted a percentage over 100")

@@ -131,7 +131,7 @@ func poolEngineConfig(cfg Config, serverDefaults dockerworker.ServerDefaults) do
 		HostMounts:          cfg.HostMounts,
 		Labels:              map[string]string{labelProviderType: ProviderType},
 		ProxyAuditRetention: cfg.ProxyAuditRetention.Value(),
-		AuditSpoolBudget:    cfg.AuditSpoolBudget,
+		AuditLimits:         cfg.AuditLimits,
 		SandboxIdleTimeout:  cfg.SandboxIdleTimeout.Value(),
 	}
 }

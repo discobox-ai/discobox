@@ -161,6 +161,7 @@ func (h *httpProxy) servePoolHost(req *http.Request, meta *requestMeta, client c
 			Blocked:        true,
 			BlockedReason:  host.host + ": " + reason,
 			RequestHeaders: req.Header,
+			Admission:      meta.admission,
 		})
 		meta.span.End()
 		return resp
@@ -176,6 +177,9 @@ func (h *httpProxy) servePoolHost(req *http.Request, meta *requestMeta, client c
 	target, err := host.targetFor(req.URL)
 	if err != nil {
 		return refuse(http.StatusBadRequest, err.Error())
+	}
+	if refused := h.admit(req, meta); refused != nil {
+		return refused
 	}
 	out, err := http.NewRequestWithContext(meta.ctx, req.Method, target, req.Body)
 	if err != nil {

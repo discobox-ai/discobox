@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -89,20 +90,34 @@ func TestRecordHTTPRedactsThenCuts(t *testing.T) {
 	headers := http.Header{"Authorization": {big}, "X-Swapped": {big}, "X-Data": {big}, "X-Small": {"s"}}
 	recorder.RecordHTTP(HTTPEvent{ClientID: "sandbox-1", RequestHeaders: headers, RedactRequestHeaders: []string{"X-Swapped"}, ResponseHeaders: headers})
 	recorder.RecordHTTP(HTTPEvent{ClientID: "sandbox-1", RequestHeaders: headers, Blocked: true})
-	sent := release(<-recorder.ch).(HTTPEvent)
-	if sent.RequestHeadersTruncated || sent.RequestHeaders.Get("X-Data") != big {
-		t.Fatalf("a sent request's headers were cut: %v", sent.RequestHeaders)
+	type kept struct {
+		*HTTPExchange
+		request, response http.Header
 	}
-	if !sent.ResponseHeadersTruncated || sent.ResponseHeaders.Get("Authorization") != redactedValue ||
-		sent.ResponseHeaders.Get("X-Data") != "" || sent.ResponseHeaders.Get("X-Small") != "s" {
-		t.Fatalf("response headers %v, want Authorization redacted and kept, X-Data left out", sent.ResponseHeaders)
+	next := func() kept {
+		t.Helper()
+		row := kept{HTTPExchange: release(<-recorder.ch).(*auditRow).model.(*HTTPExchange)}
+		for text, headers := range map[string]*http.Header{row.RequestHeaders: &row.request, row.ResponseHeaders: &row.response} {
+			if err := json.Unmarshal([]byte(text), headers); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return row
 	}
-	if sent.RequestHeaders.Get("Authorization") != redactedValue || sent.RequestHeaders.Get("X-Swapped") != redactedValue {
-		t.Fatalf("request headers %v, want the credential and the swapped header redacted before queueing", sent.RequestHeaders)
+	sent := next()
+	if sent.RequestHeadersTruncated || sent.request.Get("X-Data") != big {
+		t.Fatalf("a sent request's headers were cut: %v", sent.request)
 	}
-	refused := release(<-recorder.ch).(HTTPEvent)
-	if !refused.RequestHeadersTruncated || refused.RequestHeaders.Get("X-Data") != "" || refused.RequestHeaders.Get("Authorization") != redactedValue {
-		t.Fatalf("a refused request's headers %v, want them cut to the limit as the row keeps them", refused.RequestHeaders)
+	if !sent.ResponseHeadersTruncated || sent.response.Get("Authorization") != redactedValue ||
+		sent.response.Get("X-Data") != "" || sent.response.Get("X-Small") != "s" {
+		t.Fatalf("response headers %v, want Authorization redacted and kept, X-Data left out", sent.response)
+	}
+	if sent.request.Get("Authorization") != redactedValue || sent.request.Get("X-Swapped") != redactedValue {
+		t.Fatalf("request headers %v, want the credential and the swapped header redacted before queueing", sent.request)
+	}
+	refused := next()
+	if !refused.RequestHeadersTruncated || refused.request.Get("X-Data") != "" || refused.request.Get("Authorization") != redactedValue {
+		t.Fatalf("a refused request's headers %v, want them cut to the limit as the row keeps them", refused.request)
 	}
 	if headers.Get("Authorization") != big {
 		t.Fatal("RecordHTTP changed the caller's headers")

@@ -1183,12 +1183,15 @@ bounded by bytes rather than time.
 `proxyAuditMaxSize`, `proxyAuditMaxPercent` and `proxyAuditBodyHead` are the
 pool proxy's spool budget
 ([proxy/DESIGN.md](../../proxy/DESIGN.md#spool-budget)). They are declared once
-as `proxyagent.AuditSpoolBudget` and embedded in both `PoolPolicy` and the
-Docker engine's `Config`. Each value is validated when a provider configuration
+as `proxyagent.AuditLimits` and embedded in both `PoolPolicy` and the
+Docker engine's `Config`. `proxyAuditMaxSandboxSize`, declared with them, is the
+most one sandbox's audit records may hold of the proxy's database, past which
+its requests are refused ([proxy/DESIGN.md](../../proxy/DESIGN.md#client-bound)). Each value is validated when a provider configuration
 is read, kept as written, and passed verbatim to the pool container's
-`DISCOBOX_PROXY_AUDIT_*` environment. That keeps an unset field (serialized
+`DISCOBOX_PROXY_AUDIT_*` environment. The pool agent copies those variables into
+`proxy.env`, which the proxy unit reads (`forwardedEnvironment`). That keeps an unset field (serialized
 away, so revisions are unchanged) distinct from an explicit `0` (which drops
-that term from the budget).
+that term from the budget, or turns the sandbox bound off).
 
 `SandboxIdleTimeout` is how long a sandbox on the provider's pools runs with
 nothing happening in it before it is powered down (ADR 0108, ADR 26-10-16-337).

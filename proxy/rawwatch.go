@@ -132,6 +132,7 @@ func (h *httpProxy) watchRaw(req *http.Request, meta *requestMeta, client client
 			req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
 			hits = append(hits, set.FindBytes(body)...)
 		} else {
+			meta.bodyWatched = true
 			req.Body = &rawBodyWatch{
 				source: req.Body,
 				set:    set,

@@ -63,19 +63,22 @@ type HTTPEvent struct {
 	// the recorder's header limit (capHeaders).
 	RequestHeadersTruncated  bool
 	ResponseHeadersTruncated bool
-	ResponseBytes            int64
-	RequestBodyFile          string
-	RequestBodyFormat        string
-	RequestBodyBytes         int64
-	RequestBodyError         string
-	ResponseBodyFile         string
-	ResponseBodyFormat       string
-	ResponseBodyBytes        int64
-	ResponseBodyError        string
-	Upgrade                  bool
-	UpgradeType              string
-	UpgradeC2SBytes          int64
-	UpgradeS2CBytes          int64
+	// RequestLineTruncated is set by RecordHTTP when it cut the method, the
+	// URL or the forwarded URL of a blocked row (RequestLineBytes).
+	RequestLineTruncated bool
+	ResponseBytes        int64
+	RequestBodyFile      string
+	RequestBodyFormat    string
+	RequestBodyBytes     int64
+	RequestBodyError     string
+	ResponseBodyFile     string
+	ResponseBodyFormat   string
+	ResponseBodyBytes    int64
+	ResponseBodyError    string
+	Upgrade              bool
+	UpgradeType          string
+	UpgradeC2SBytes      int64
+	UpgradeS2CBytes      int64
 	// UpgradeInspected is a WebSocket connection whose client messages were
 	// read for credentials (ADR 26-11-06-442), and UpgradeC2SSentBytes what
 	// of them reached the origin: UpgradeC2SBytes is what the client sent,
@@ -94,6 +97,9 @@ type HTTPEvent struct {
 	// (ADR 26-12-01-953 §3), "" when none covers it. A response row written
 	// with one is pending until the extractor has read it.
 	UsageFormat string
+	// Admission is what the exchange was admitted with (AdmitHTTP), nil for
+	// one refused before that.
+	Admission *Admission `gorm:"-"`
 }
 
 // A tunnel row's phase (Tunnel.Phase).
@@ -166,6 +172,10 @@ type SOCKSEvent struct {
 	Detail string
 	// ConnectionID is shared by every row about one connection.
 	ConnectionID string
+	// Admission is what the connect, or the SSH operation on it, was admitted
+	// with (AdmitSOCKS), nil for one refused before that. The rows of one
+	// connection each have their own.
+	Admission *Admission `gorm:"-"`
 }
 
 // DNSEvent is an asynchronous audit event for one DNS query a sandbox asked
@@ -184,6 +194,8 @@ type DNSEvent struct {
 	Answers       []string
 	Duration      time.Duration
 	Error         string
+	// Admission is what the lookup was admitted with (AdmitDNS).
+	Admission *Admission `gorm:"-"`
 }
 
 // HTTPExchange is the GORM model for audited HTTP exchanges.
@@ -242,19 +254,23 @@ type HTTPExchange struct {
 	// whose rows read them as whole.
 	RequestHeadersTruncated  bool
 	ResponseHeadersTruncated bool
-	ResponseBytes            int64
-	RequestBodyFile          string
-	RequestBodyFormat        string
-	RequestBodyBytes         int64
-	RequestBodyError         string
-	ResponseBodyFile         string
-	ResponseBodyFormat       string
-	ResponseBodyBytes        int64
-	ResponseBodyError        string
-	Upgrade                  bool
-	UpgradeType              string
-	UpgradeC2SBytes          int64
-	UpgradeS2CBytes          int64
+	// RequestLineTruncated is a blocked row that keeps only the start of a
+	// method and URL longer than RequestLineBytes. AutoMigrate adds it to a
+	// database written before it, whose rows read it as whole.
+	RequestLineTruncated bool
+	ResponseBytes        int64
+	RequestBodyFile      string
+	RequestBodyFormat    string
+	RequestBodyBytes     int64
+	RequestBodyError     string
+	ResponseBodyFile     string
+	ResponseBodyFormat   string
+	ResponseBodyBytes    int64
+	ResponseBodyError    string
+	Upgrade              bool
+	UpgradeType          string
+	UpgradeC2SBytes      int64
+	UpgradeS2CBytes      int64
 	// UpgradeInspected and UpgradeC2SSentBytes are HTTPEvent's. AutoMigrate
 	// adds them to a database written before them, whose rows read them as
 	// not inspected.
@@ -274,6 +290,12 @@ type HTTPExchange struct {
 	// WebSocketResponse. AutoMigrate adds the columns to a database written
 	// before them, whose rows read as never read.
 	Usage Usage `gorm:"embedded;embeddedPrefix:usage_"`
+	// Admitted is whether the exchange was admitted (AdmitHTTP). Blocked does
+	// not say so: an admitted exchange can be refused after it sent data.
+	Admitted bool `gorm:"not null;default:false"`
+	// Charge is the bytes the row counts against its client's bound (ledger),
+	// zero on a row an earlier release wrote.
+	Charge int64 `gorm:"not null;default:0"`
 }
 
 // SOCKSConnect is the GORM model for audited SOCKS connections.
@@ -297,6 +319,9 @@ type SOCKSConnect struct {
 	BindingID          string
 	Detail             string
 	ConnectionID       string `gorm:"index"`
+	// Admitted and Charge are HTTPExchange's.
+	Admitted bool  `gorm:"not null;default:false"`
+	Charge   int64 `gorm:"not null;default:0"`
 }
 
 // DNSQuery is the GORM model for audited DNS queries.
@@ -323,6 +348,8 @@ type DNSQuery struct {
 	DurationMillis int64
 	DurationMicros int64
 	Error          string
+	// Charge is HTTPExchange's.
+	Charge int64 `gorm:"not null;default:0"`
 }
 
 // Recorder asynchronously persists audit events.
@@ -354,7 +381,13 @@ type Recorder struct {
 	streamQueueSize int
 	streamWg        sync.WaitGroup
 	dropped         atomic.Uint64
-	closed          atomic.Bool
+	// refusedRequests and refusedLookups count what every client was refused
+	// for its bound (Bound).
+	refusedRequests atomic.Uint64
+	refusedLookups  atomic.Uint64
+	// ledger is what each client's rows hold of the database.
+	ledger ledger
+	closed atomic.Bool
 	// openSpool names the spool files currently being written, so the
 	// retention sweep does not reclaim one out from under a live stream, and
 	// holds each one's closer, so a purge of its client can close it before
@@ -641,18 +674,21 @@ func Open(ctx context.Context, dsn string, queueSize int, enabled bool) (*Record
 		done:         make(chan struct{}),
 		usage:        newExtractor(),
 	}
-	r.wg.Add(1)
+	if err := r.openLedger(ctx); err != nil {
+		_ = pools.Close()
+		return nil, err
+	}
+	r.wg.Add(2)
 	go r.run()
+	go r.loadLedger(closing)
 	return r, nil
 }
 
-// RecordHTTP queues an HTTP audit event without blocking on SQLite. Its
-// headers are redacted here, all of it, so that the queue holds no value the
-// row will not, and then cut to the recorder's header limit, measured as the
-// row keeps them (capHeaders). A request's are cut only on a blocked row,
-// which went nowhere: a request that is sent is first held to the limit
-// whole (RequestHeadersFit), so the client never chooses what of what it sent
-// goes unrecorded.
+// RecordHTTP queues an HTTP audit event without blocking on SQLite. It is
+// shaped here, all of it (shapeHTTP), so that the queue holds no value the row
+// will not. A row of an admitted exchange takes its room from the admission. One
+// refused before that must fit its share of the client's bound, or is dropped
+// and counted.
 func (r *Recorder) RecordHTTP(event HTTPEvent) {
 	if !r.records(event.ClientID) {
 		return
@@ -660,14 +696,32 @@ func (r *Recorder) RecordHTTP(event HTTPEvent) {
 	if event.EnqueuedAt.IsZero() {
 		event.EnqueuedAt = time.Now().UTC()
 	}
-	event = redactHTTP(event, r.redactorFor(event.ClientID))
-	event.RequestHeaders = redactHeaderNames(event.RequestHeaders, event.RedactRequestHeaders)
-	event.ResponseHeaders = redactHeaderNames(event.ResponseHeaders, nil)
-	if event.Blocked {
-		event.RequestHeaders, event.RequestHeadersTruncated = capHeaders(event.RequestHeaders, r.headerLimit)
+	model := httpRow(r.shapeHTTP(event))
+	row := &auditRow{ctx: event.Context, clientID: event.ClientID, table: httpTable, kind: rowRefused, model: model, size: httpFootprint(model)}
+	// Traffic that went out is never dropped for the bound, so a row that is
+	// not blocked counts as admitted whatever it carries.
+	if event.Admission != nil || !event.Blocked {
+		row.kind, model.Admitted = rowSent, true
 	}
-	event.ResponseHeaders, event.ResponseHeadersTruncated = capHeaders(event.ResponseHeaders, r.headerLimit)
-	r.enqueue(event.ClientID, event)
+	r.record(row, event.Admission, event.ClientSubject, event.ClientSerial)
+}
+
+// record reserves an HTTP or SOCKS row's room and queues it.
+func (r *Recorder) record(row *auditRow, admission *Admission, subject, serial string) {
+	need := row.size.ceiling()
+	switch {
+	case admission != nil:
+		admission.take(need)
+	case row.kind == rowSent:
+		r.ledger.force(row.clientID, rowSent, need)
+	case !r.ledger.reserve(row.clientID, row.kind, need):
+		r.dropped.Add(1)
+		r.client(row.clientID).dropped.Add(1)
+		r.writeNotice(row.clientID, subject, serial, noticeRefusedRows)
+		return
+	}
+	row.reserved = need
+	r.enqueue(row)
 }
 
 // DNS audit budget per sandbox: a sustained rate and a burst above it. Past
@@ -691,10 +745,26 @@ func (r *Recorder) RecordDNS(event DNSEvent) {
 		event.EnqueuedAt = time.Now().UTC()
 	}
 	client := r.client(event.ClientID)
-	if !client.dnsLimit.Allow() || !r.enqueueOn(r.dnsCh, event) {
-		r.dnsDropped.Add(1)
-		client.dnsDropped.Add(1)
+	if client.dnsLimit.Allow() {
+		model := dnsRow(event)
+		row := &auditRow{ctx: event.Context, clientID: event.ClientID, table: dnsTable, kind: rowDNS, model: model, size: footprintOf(model)}
+		need := row.size.ceiling()
+		fits := true
+		if event.Admission != nil {
+			event.Admission.take(need)
+		} else {
+			fits = r.ledger.reserve(event.ClientID, rowDNS, need)
+		}
+		if fits {
+			row.reserved = need
+			if r.enqueueOn(r.dnsCh, row) {
+				return
+			}
+			r.discard(row)
+		}
 	}
+	r.dnsDropped.Add(1)
+	client.dnsDropped.Add(1)
 }
 
 // clientState is one client's DNS audit budget, the slots it holds in the
@@ -706,6 +776,9 @@ type clientState struct {
 	queued     atomic.Int64
 	dropped    atomic.Uint64
 	dnsDropped atomic.Uint64
+	// refusedRequests and refusedLookups are Recorder's, for this client.
+	refusedRequests atomic.Uint64
+	refusedLookups  atomic.Uint64
 }
 
 // hold takes one of queue's slots for the client, if it holds fewer than are
@@ -757,14 +830,21 @@ func (r *Recorder) RecordSOCKS(event SOCKSEvent) {
 	if event.EnqueuedAt.IsZero() {
 		event.EnqueuedAt = time.Now().UTC()
 	}
-	r.enqueue(event.ClientID, redactSOCKS(event, r.redactorFor(event.ClientID)))
+	model := socksRow(redactSOCKS(event, r.redactorFor(event.ClientID)))
+	row := &auditRow{ctx: event.Context, clientID: event.ClientID, table: socksTable, kind: rowRefused, model: model, size: footprintOf(model)}
+	if event.Admission != nil || event.Allowed {
+		row.kind, model.Admitted = rowSent, true
+	}
+	r.record(row, event.Admission, event.ClientSubject, event.ClientSerial)
 }
 
 // Drops counts the audit events dropped rather than written.
 type Drops struct {
 	// Dropped is HTTP and SOCKS events, dropped because their client held its
 	// whole budget of the queue they share (clientState.hold), the queue was
-	// full, the recorder closed, or the database would not take their row. A
+	// full, the recorder closed, the database would not take their row, or
+	// their request was refused and refused requests' share of the client's
+	// bound was full. It also counts WebSocket responses past their share. A
 	// client's own count is its events alone: another client's flood drops
 	// only that client's.
 	Dropped uint64 `json:"dropped"`
@@ -961,25 +1041,23 @@ func (r *Recorder) Close() error {
 	return errors.Join(errs...)
 }
 
-// enqueue queues an HTTP or SOCKS event within clientID's budget in the queue
-// (clientState.hold), counting it against the pool and clientID when it is
+// enqueue queues an HTTP or SOCKS row within its client's budget in the queue
+// (clientState.hold), counting it against the pool and the client when it is
 // dropped: over the budget, or with the queue full or the recorder closed.
-func (r *Recorder) enqueue(clientID string, event any) {
-	if r == nil || !r.enabled {
-		return
-	}
-	client := r.client(clientID)
+func (r *Recorder) enqueue(row *auditRow) {
+	client := r.client(row.clientID)
 	if client.hold(r.ch) {
-		if r.enqueueOn(r.ch, heldEvent{event: event, client: client}) {
+		if r.enqueueOn(r.ch, heldEvent{event: row, client: client}) {
 			return
 		}
 		client.queued.Add(-1)
 	} else {
-		_, span := tracer().Start(eventContext(event), "proxy.audit.enqueue")
+		_, span := tracer().Start(eventContext(row), "proxy.audit.enqueue")
 		span.SetAttributes(attribute.Bool("proxy.audit.enqueued", false))
 		span.SetStatus(codes.Error, "client over its audit queue budget")
 		span.End()
 	}
+	r.discard(row)
 	r.dropped.Add(1)
 	client.dropped.Add(1)
 }
@@ -1028,7 +1106,7 @@ func (r *Recorder) run() {
 	defer r.wg.Done()
 	defer close(r.done)
 	ch, dns := r.ch, r.dnsCh
-	var rows []any
+	var rows []*auditRow
 	for ch != nil || dns != nil {
 		event, ok := r.take(&ch, &dns, len(rows) == 0)
 		if !ok {
@@ -1057,7 +1135,10 @@ func (r *Recorder) run() {
 			r.applyUsage(write)
 			continue
 		}
-		if rows = append(rows, event); len(rows) >= writeBatchMax {
+		if row, ok := event.(*auditRow); ok {
+			rows = append(rows, row)
+		}
+		if len(rows) >= writeBatchMax {
 			rows = r.writeRows(rows)
 		}
 	}
@@ -1139,21 +1220,20 @@ const writeBatchAttempts = 3
 // Once a closing recorder's flush bound has passed (flushing), a batch under
 // way is interrupted and nothing more is tried: every row is counted as
 // dropped, and as unwritten.
-func (r *Recorder) writeRows(rows []any) []any {
+func (r *Recorder) writeRows(rows []*auditRow) []*auditRow {
 	if len(rows) == 0 {
 		return rows
 	}
 	_, span := tracer().Start(context.Background(), "proxy.audit.commit", trace.WithAttributes(attribute.Int("proxy.audit.rows", len(rows))))
 	defer span.End()
-	db := r.db.WithContext(r.flushing)
 	var err error
 	var pending []usageJob
 	refused := false
 	for attempt := 1; attempt <= writeBatchAttempts && !refused && r.flushing.Err() == nil; attempt++ {
 		pending = pending[:0]
-		err = db.Transaction(func(tx *gorm.DB) error {
+		err = r.settle(r.flushing, func(tx *gorm.DB, s *settlement) error {
 			for _, row := range rows {
-				if err := r.insert(tx, row, &pending); err != nil {
+				if err := r.insert(tx, s, row, &pending); err != nil {
 					refused = true
 					return err
 				}
@@ -1181,7 +1261,9 @@ func (r *Recorder) writeRows(rows []any) []any {
 		span.SetAttributes(attribute.Bool("proxy.audit.rows_one_by_one", true))
 		pending = pending[:0]
 		for _, row := range rows {
-			if r.insert(db, row, &pending) != nil {
+			read := len(pending)
+			if r.settle(r.flushing, func(tx *gorm.DB, s *settlement) error { return r.insert(tx, s, row, &pending) }) != nil {
+				pending = pending[:read]
 				r.lost(row)
 				if r.flushing.Err() != nil {
 					r.unwritten.Add(1)
@@ -1208,134 +1290,165 @@ func (r *Recorder) offerUsage(jobs []usageJob) {
 
 // lost counts a row the database never took as dropped, against the pool and
 // its client, as a full queue's are.
-func (r *Recorder) lost(event any) {
-	switch e := event.(type) {
-	case HTTPEvent:
-		r.dropped.Add(1)
-		r.client(e.ClientID).dropped.Add(1)
-	case SOCKSEvent:
-		r.dropped.Add(1)
-		r.client(e.ClientID).dropped.Add(1)
-	case DNSEvent:
+func (r *Recorder) lost(row *auditRow) {
+	r.discard(row)
+	if row.kind == rowDNS {
 		r.dnsDropped.Add(1)
-		r.client(e.ClientID).dnsDropped.Add(1)
+		r.client(row.clientID).dnsDropped.Add(1)
+		return
+	}
+	r.dropped.Add(1)
+	r.client(row.clientID).dropped.Add(1)
+}
+
+// insert writes one HTTP, SOCKS or DNS row in s's transaction, charged for what
+// it adds to the file. An HTTP row a provider's response left pending a usage
+// read adds its read to pending, which the caller queues once the row is
+// committed.
+func (r *Recorder) insert(tx *gorm.DB, s *settlement, row *auditRow, pending *[]usageJob) error {
+	_, span := tracer().Start(eventContext(row), "proxy.audit.write")
+	defer span.End()
+	var err error
+	var id, charge int64
+	writtenAt := time.Now().UTC()
+	switch model := row.model.(type) {
+	case *HTTPExchange:
+		span.SetAttributes(attribute.String("proxy.audit.type", "http"))
+		inserted := *model
+		charge = s.charge(row.table, row.size, inserted.Usage.State == UsageStatePending)
+		inserted.WrittenAt, inserted.Charge = writtenAt, charge
+		err = tx.Create(&inserted).Error
+		id = int64(inserted.ID)
+		if err == nil && inserted.Usage.State == UsageStatePending {
+			// Queued for reading once the row is committed: a batch
+			// that never commits never writes it.
+			*pending = append(*pending, usageJob{exchange: inserted.ID})
+		}
+	case *SOCKSConnect:
+		span.SetAttributes(attribute.String("proxy.audit.type", "socks"))
+		inserted := *model
+		charge = s.charge(row.table, row.size, false)
+		inserted.WrittenAt, inserted.Charge = writtenAt, charge
+		err = tx.Create(&inserted).Error
+		id = int64(inserted.ID)
+	case *DNSQuery:
+		span.SetAttributes(attribute.String("proxy.audit.type", "dns"))
+		inserted := *model
+		charge = s.charge(row.table, row.size, false)
+		inserted.WrittenAt, inserted.Charge = writtenAt, charge
+		err = tx.Create(&inserted).Error
+		id = int64(inserted.ID)
+	}
+	if err != nil {
+		recordError(span, err)
+		return err
+	}
+	s.tables[row.table].cursor = max(s.tables[row.table].cursor, id)
+	s.add(row.clientID, row.kind, charge)
+	s.rows = append(s.rows, row)
+	return nil
+}
+
+// httpRow is a shaped event's row (shapeHTTP). The writer adds when it was
+// written and its charge.
+func httpRow(e HTTPEvent) *HTTPExchange {
+	return &HTTPExchange{
+		CreatedAt:                nonZeroTime(e.Time),
+		EnqueuedAt:               nonZeroTime(e.EnqueuedAt),
+		ClientID:                 e.ClientID,
+		ClientSubject:            e.ClientSubject,
+		ClientSerial:             e.ClientSerial,
+		Method:                   e.Method,
+		URL:                      e.URL,
+		Host:                     e.Host,
+		Status:                   e.Status,
+		DurationMillis:           e.Duration.Milliseconds(),
+		DurationMicros:           e.Duration.Microseconds(),
+		Blocked:                  e.Blocked,
+		BlockedReason:            e.BlockedReason,
+		CacheHit:                 e.CacheHit,
+		CacheStored:              e.CacheStored,
+		CacheKey:                 e.CacheKey,
+		CacheError:               e.CacheError,
+		AppliedRuleID:            e.AppliedRuleID,
+		AppliedPattern:           e.AppliedPattern,
+		AppliedHeaders:           strings.Join(e.AppliedHeaders, ","),
+		ForwardedURL:             e.ForwardedURL,
+		SwappedSecretIDs:         strings.Join(e.SwappedSecretIDs, ","),
+		RawBindingIDs:            strings.Join(e.RawBindingIDs, ","),
+		RequestHeaders:           marshalHeaders(e.RequestHeaders),
+		ResponseHeaders:          marshalHeaders(e.ResponseHeaders),
+		RequestHeadersTruncated:  e.RequestHeadersTruncated,
+		ResponseHeadersTruncated: e.ResponseHeadersTruncated,
+		RequestLineTruncated:     e.RequestLineTruncated,
+		ResponseBytes:            e.ResponseBytes,
+		RequestBodyFile:          e.RequestBodyFile,
+		RequestBodyFormat:        e.RequestBodyFormat,
+		RequestBodyBytes:         e.RequestBodyBytes,
+		RequestBodyError:         e.RequestBodyError,
+		ResponseBodyFile:         e.ResponseBodyFile,
+		ResponseBodyFormat:       e.ResponseBodyFormat,
+		ResponseBodyBytes:        e.ResponseBodyBytes,
+		ResponseBodyError:        e.ResponseBodyError,
+		Upgrade:                  e.Upgrade,
+		UpgradeType:              e.UpgradeType,
+		UpgradeC2SBytes:          e.UpgradeC2SBytes,
+		UpgradeS2CBytes:          e.UpgradeS2CBytes,
+		UpgradeInspected:         e.UpgradeInspected,
+		UpgradeC2SSentBytes:      e.UpgradeC2SSentBytes,
+		StreamSessionID:          e.StreamSessionID,
+		StreamFile:               e.StreamFile,
+		StreamFormat:             e.StreamFormat,
+		StreamDroppedChunks:      e.StreamDroppedChunks,
+		StreamDroppedBytes:       e.StreamDroppedBytes,
+		Tunnel:                   e.Tunnel,
+		Usage:                    pendingUsage(e),
 	}
 }
 
-// insert writes one HTTP, SOCKS or DNS row through db: the recorder's write
-// handle, or a batch's transaction on it. An HTTP row a provider's response
-// left pending a usage read adds its read to pending, which the caller queues
-// once the row is committed.
-func (r *Recorder) insert(db *gorm.DB, event any, pending *[]usageJob) error {
-	var err error
-	switch e := event.(type) {
-	case HTTPEvent:
-		_, span := tracer().Start(eventContext(e), "proxy.audit.write", trace.WithAttributes(attribute.String("proxy.audit.type", "http")))
-		writtenAt := time.Now().UTC()
-		row := &HTTPExchange{
-			CreatedAt:                nonZeroTime(e.Time),
-			EnqueuedAt:               nonZeroTime(e.EnqueuedAt),
-			WrittenAt:                writtenAt,
-			ClientID:                 e.ClientID,
-			ClientSubject:            e.ClientSubject,
-			ClientSerial:             e.ClientSerial,
-			Method:                   e.Method,
-			URL:                      e.URL,
-			Host:                     e.Host,
-			Status:                   e.Status,
-			DurationMillis:           e.Duration.Milliseconds(),
-			DurationMicros:           e.Duration.Microseconds(),
-			Blocked:                  e.Blocked,
-			BlockedReason:            e.BlockedReason,
-			CacheHit:                 e.CacheHit,
-			CacheStored:              e.CacheStored,
-			CacheKey:                 e.CacheKey,
-			CacheError:               e.CacheError,
-			AppliedRuleID:            e.AppliedRuleID,
-			AppliedPattern:           e.AppliedPattern,
-			AppliedHeaders:           strings.Join(e.AppliedHeaders, ","),
-			ForwardedURL:             e.ForwardedURL,
-			SwappedSecretIDs:         strings.Join(e.SwappedSecretIDs, ","),
-			RawBindingIDs:            strings.Join(e.RawBindingIDs, ","),
-			RequestHeaders:           marshalHeaders(e.RequestHeaders),
-			ResponseHeaders:          marshalHeaders(e.ResponseHeaders),
-			RequestHeadersTruncated:  e.RequestHeadersTruncated,
-			ResponseHeadersTruncated: e.ResponseHeadersTruncated,
-			ResponseBytes:            e.ResponseBytes,
-			RequestBodyFile:          e.RequestBodyFile,
-			RequestBodyFormat:        e.RequestBodyFormat,
-			RequestBodyBytes:         e.RequestBodyBytes,
-			RequestBodyError:         e.RequestBodyError,
-			ResponseBodyFile:         e.ResponseBodyFile,
-			ResponseBodyFormat:       e.ResponseBodyFormat,
-			ResponseBodyBytes:        e.ResponseBodyBytes,
-			ResponseBodyError:        e.ResponseBodyError,
-			Upgrade:                  e.Upgrade,
-			UpgradeType:              e.UpgradeType,
-			UpgradeC2SBytes:          e.UpgradeC2SBytes,
-			UpgradeS2CBytes:          e.UpgradeS2CBytes,
-			UpgradeInspected:         e.UpgradeInspected,
-			UpgradeC2SSentBytes:      e.UpgradeC2SSentBytes,
-			StreamSessionID:          e.StreamSessionID,
-			StreamFile:               e.StreamFile,
-			StreamFormat:             e.StreamFormat,
-			StreamDroppedChunks:      e.StreamDroppedChunks,
-			StreamDroppedBytes:       e.StreamDroppedBytes,
-			Tunnel:                   e.Tunnel,
-			Usage:                    pendingUsage(e),
-		}
-		err = db.Create(row).Error
-		recordError(span, err)
-		span.End()
-		if err == nil && row.Usage.State == UsageStatePending {
-			// Queued for reading once the row is committed: a batch
-			// that never commits never writes it.
-			*pending = append(*pending, usageJob{exchange: row.ID})
-		}
-	case SOCKSEvent:
-		_, span := tracer().Start(eventContext(e), "proxy.audit.write", trace.WithAttributes(attribute.String("proxy.audit.type", "socks")))
-		writtenAt := time.Now().UTC()
-		err = db.Create(&SOCKSConnect{
-			ConnectionID:       e.ConnectionID,
-			CreatedAt:          nonZeroTime(e.Time),
-			EnqueuedAt:         nonZeroTime(e.EnqueuedAt),
-			WrittenAt:          writtenAt,
-			ClientID:           e.ClientID,
-			ClientSubject:      e.ClientSubject,
-			ClientSerial:       e.ClientSerial,
-			Destination:        e.Destination,
-			Port:               e.Port,
-			Allowed:            e.Allowed,
-			BlockedReason:      e.BlockedReason,
-			Operation:          e.Operation,
-			HostKeyFingerprint: e.HostKeyFingerprint,
-			SecretID:           e.SecretID,
-			BindingID:          e.BindingID,
-			Detail:             e.Detail,
-		}).Error
-		recordError(span, err)
-		span.End()
-	case DNSEvent:
-		_, span := tracer().Start(eventContext(e), "proxy.audit.write", trace.WithAttributes(attribute.String("proxy.audit.type", "dns")))
-		err = db.Create(&DNSQuery{
-			CreatedAt:      nonZeroTime(e.Time),
-			EnqueuedAt:     nonZeroTime(e.EnqueuedAt),
-			WrittenAt:      time.Now().UTC(),
-			ClientID:       e.ClientID,
-			ClientSubject:  e.ClientSubject,
-			ClientSerial:   e.ClientSerial,
-			Name:           e.Name,
-			Type:           e.Type,
-			RCode:          e.RCode,
-			Answers:        strings.Join(e.Answers, ","),
-			DurationMillis: e.Duration.Milliseconds(),
-			DurationMicros: e.Duration.Microseconds(),
-			Error:          e.Error,
-		}).Error
-		recordError(span, err)
-		span.End()
+// socksRow is a redacted event's row. Text of a refused event is cut to a limit,
+// because it went nowhere. An admitted event's Detail is kept whole: it is the
+// command or the user name the remote was sent, and its admission reserved room
+// for all of it. One SSH packet holds it, so it is at most 256 KiB.
+func socksRow(e SOCKSEvent) *SOCKSConnect {
+	detail := e.Detail
+	if e.Admission == nil && !e.Allowed {
+		detail = cutText(detail, reasonTextBytes)
 	}
-	return err
+	return &SOCKSConnect{
+		CreatedAt:          nonZeroTime(e.Time),
+		EnqueuedAt:         nonZeroTime(e.EnqueuedAt),
+		ClientID:           e.ClientID,
+		ClientSubject:      e.ClientSubject,
+		ClientSerial:       e.ClientSerial,
+		Destination:        cutText(e.Destination, hostTextBytes),
+		Port:               e.Port,
+		Allowed:            e.Allowed,
+		BlockedReason:      cutText(e.BlockedReason, reasonTextBytes),
+		Operation:          e.Operation,
+		HostKeyFingerprint: e.HostKeyFingerprint,
+		SecretID:           e.SecretID,
+		BindingID:          e.BindingID,
+		Detail:             detail,
+		ConnectionID:       e.ConnectionID,
+	}
+}
+
+func dnsRow(e DNSEvent) *DNSQuery {
+	return &DNSQuery{
+		CreatedAt:      nonZeroTime(e.Time),
+		EnqueuedAt:     nonZeroTime(e.EnqueuedAt),
+		ClientID:       e.ClientID,
+		ClientSubject:  e.ClientSubject,
+		ClientSerial:   e.ClientSerial,
+		Name:           cutText(e.Name, hostTextBytes),
+		Type:           cutText(e.Type, nameTextBytes),
+		RCode:          cutText(e.RCode, nameTextBytes),
+		Answers:        joinWithin(e.Answers, answersTextBytes),
+		DurationMillis: e.Duration.Milliseconds(),
+		DurationMicros: e.Duration.Microseconds(),
+		Error:          cutText(e.Error, errorTextBytes),
+	}
 }
 
 // pendingUsage is a new row's usage: pending, in the format its route gives
@@ -1356,17 +1469,9 @@ func eventContext(event any) context.Context {
 	switch e := event.(type) {
 	case heldEvent:
 		return eventContext(e.event)
-	case HTTPEvent:
-		if e.Context != nil {
-			return e.Context
-		}
-	case SOCKSEvent:
-		if e.Context != nil {
-			return e.Context
-		}
-	case DNSEvent:
-		if e.Context != nil {
-			return e.Context
+	case *auditRow:
+		if e.ctx != nil {
+			return e.ctx
 		}
 	}
 	return context.Background()
