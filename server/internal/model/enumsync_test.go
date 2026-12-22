@@ -83,6 +83,7 @@ var yamlEnumAliases = map[string]string{
 //nolint:gosec // G101: these are contract enum names, not credentials.
 var yamlOwnedEnums = map[string]string{
 	"WhoAmI.kind":                            "which authenticator admitted the caller; no model stores it",
+	"HarnessSignInState.state":               "derived from the declared credential needs and what is bound, on every read; no model stores it",
 	"HarnessSignInFlow.kind":                 "Owned by the harness package (SignInPKCEPaste, SignInDeviceCode, SignInCodexDeviceCode), which validates a bundle's declaration; the model stores the providers whole.",
 	"HarnessSignIn.encoding":                 "Owned by the harness package (SignInEncodingJSON, SignInEncodingForm), which validates a bundle's declaration; the model stores the providers whole.",
 	"HarnessSignInClaim.source":              "Owned by the harness package (ClaimFromTokenResponse, ClaimFromJWT, ClaimFromURL), which validates a bundle's declaration; the model stores the providers whole.",

@@ -908,6 +908,7 @@ func snapshotImageMetadata(config *model.HarnessConfig, inspected imageMetadata)
 	config.Credentials = &image.Declaration
 	config.Presentation = image.Presentation
 	config.Providers = image.Providers
+	config.SignInOptional = image.SignInOptional
 	config.RunCommand, config.RelaunchCommand = conventionCommands(config.Slug, *image)
 	config.Files = bundleFiles(inspected)
 	config.Secrets = declaredSecrets(image)
@@ -1145,7 +1146,7 @@ func sameClientDeclarations(config *model.HarnessConfig, image *harness.Image) b
 	if image == nil {
 		image = &harness.Image{}
 	}
-	if config.Presentation != image.Presentation {
+	if config.Presentation != image.Presentation || config.SignInOptional != image.SignInOptional {
 		return false
 	}
 	for _, pair := range [][2]any{{config.Credentials, &image.Declaration}, {config.Providers, image.Providers}} {

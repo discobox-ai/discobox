@@ -601,7 +601,7 @@ components:
                     nullable: true
                     type: array
                 boundSecrets:
-                    description: How many of the harness's environment variables have a project secret bound. Zero means every discobox on it starts its harness signed out. Absent from servers that predate it.
+                    description: How many of the harness's environment variables have a project secret bound on the harness config. It does not say whether the harness is signed in; list-harness-sign-in-states does. Absent from servers that predate it.
                     format: int64
                     readOnly: true
                     type: integer
@@ -6789,7 +6789,7 @@ components:
                     $ref: '#/components/schemas/SandboxModelUsage'
                     description: "The discobox's model tokens, as its pool's proxy read them from each model response that crossed the wire: tokens, not money, and only on the routes its harness declares. Absent until a pool has reported any. A subscription's plan windows are the account's, not the discobox's: planSecretIds names the secrets they are on (Secret.planUsage)."
                 warnings:
-                    description: What a create left out and why, on the answer to the create; and, on any read of a running discobox, a warning about it that still holds, such as a sign-in its agent may not honor.
+                    description: What a create left out and why, and that its harness has no login when it needs one, on the answer to the create; and, on any read of a running discobox, a warning about it that still holds, such as a sign-in its agent may not honor.
                     items:
                         type: string
                     type: array
@@ -8380,6 +8380,60 @@ components:
                 - stream
                 - error
             type: object
+        ListHarnessSignInStatesBody:
+            additionalProperties: false
+            required: [states]
+            type: object
+            properties:
+                $schema:
+                    description: A URL to the JSON Schema for this object.
+                    example: https://example.com/schemas/ListHarnessSignInStatesBody.json
+                    format: uri
+                    readOnly: true
+                    type: string
+                states:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/HarnessSignInState'
+                    description: One per harness config.
+        HarnessSignInState:
+            additionalProperties: false
+            description: Whether a discobox the caller creates on the harness config would have the login its harness needs. It says whether a credential is there, not whether its provider accepts it.
+            required: [harnessConfigId, state, unmet, clientSignIn, maySignIn]
+            type: object
+            properties:
+                harnessConfigId:
+                    type: string
+                    description: The harness config.
+                state:
+                    type: string
+                    enum: [signedIn, signedOut, notNeeded]
+                    description: signedIn when every login the harness needs is delivered, signedOut when one is not, and notNeeded for a harness that works with no login.
+                unmet:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/HarnessSignInNeed'
+                    description: The logins the harness needs and is not delivered. Empty unless the state is signedOut.
+                clientSignIn:
+                    type: boolean
+                    description: Whether signing the harness config in from a client can meet one of the unmet needs. When false, only binding a secret can.
+                maySignIn:
+                    type: boolean
+                    description: Whether the caller may sign the harness config in.
+                warning:
+                    type: string
+                    description: The warning that creating a discobox in this state answers with, in the same words. Present when the state is signedOut.
+        HarnessSignInNeed:
+            additionalProperties: false
+            description: One login a harness needs.
+            required: [variables]
+            type: object
+            properties:
+                variables:
+                    type: array
+                    items:
+                        type: string
+                    description: The environment variables a credential can be delivered in. Any one of them is enough.
         HarnessSignInBody:
             additionalProperties: false
             description: A login a person made from a client for one of the harness config's providers. Exactly one of key and oauth is given. Where the login renews and where it may be sent come from the provider as the harness declares it, never from the request.
@@ -11832,6 +11886,50 @@ paths:
                                 $ref: '#/components/schemas/ErrorModel'
                     description: Error
             summary: Reset a harness config to its bundle's defaults
+            tags:
+                - Harness Configs
+    /api/projects/{projectId}/harness-sign-in-states:
+        get:
+            operationId: list-harness-sign-in-states
+            description: Whether each harness config has the login its harness needs. A client about to create a discobox reads it first, to offer a sign-in. A discobox cannot read it.
+            parameters:
+                - description: Project ID
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    default: default
+                    description: Project ID
+                    type: string
+                - description: Only this harness config, by slug, name or ID
+                  in: query
+                  name: harness
+                  required: false
+                  schema:
+                    type: string
+                - description: The name of an environment variable the new discobox is given by its own create, which counts as delivered. Send names, never values; repeat the parameter for each variable
+                  explode: true
+                  in: query
+                  name: variable
+                  required: false
+                  schema:
+                    items:
+                        type: string
+                    type: array
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListHarnessSignInStatesBody'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: List harness sign-in states
             tags:
                 - Harness Configs
     /api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins:

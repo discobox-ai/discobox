@@ -33,7 +33,7 @@ func (s *Service) prepareHarnessChange(ctx context.Context, sb *model.Sandbox, c
 	var target *model.HarnessConfig
 	var err error
 	if hasSelector {
-		target, err = s.harnessConfigBySelector(ctx, sb.ProjectID, strings.TrimSpace(selector))
+		target, err = s.store.GetHarnessConfigBySelector(ctx, sb.ProjectID, strings.TrimSpace(selector))
 	} else {
 		target, err = s.store.GetHarnessConfig(ctx, sb.ProjectID, strings.TrimSpace(explicit))
 	}

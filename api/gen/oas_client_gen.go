@@ -616,6 +616,13 @@ type Invoker interface {
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/harness-hooks
 	ListHarnessHooks(ctx context.Context, params ListHarnessHooksParams) (ListHarnessHooksRes, error)
+	// ListHarnessSignInStates invokes list-harness-sign-in-states operation.
+	//
+	// Whether each harness config has the login its harness needs. A client about to create a discobox
+	// reads it first, to offer a sign-in. A discobox cannot read it.
+	//
+	// GET /api/projects/{projectId}/harness-sign-in-states
+	ListHarnessSignInStates(ctx context.Context, params ListHarnessSignInStatesParams) (ListHarnessSignInStatesRes, error)
 	// ListJobs invokes list-jobs operation.
 	//
 	// List jobs for a project.
@@ -12240,6 +12247,147 @@ func (c *Client) sendListHarnessHooks(ctx context.Context, params ListHarnessHoo
 
 	stage = "DecodeResponse"
 	result, err := decodeListHarnessHooksResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// ListHarnessSignInStates invokes list-harness-sign-in-states operation.
+//
+// Whether each harness config has the login its harness needs. A client about to create a discobox
+// reads it first, to offer a sign-in. A discobox cannot read it.
+//
+// GET /api/projects/{projectId}/harness-sign-in-states
+func (c *Client) ListHarnessSignInStates(ctx context.Context, params ListHarnessSignInStatesParams) (ListHarnessSignInStatesRes, error) {
+	res, err := c.sendListHarnessSignInStates(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendListHarnessSignInStates(ctx context.Context, params ListHarnessSignInStatesParams) (res ListHarnessSignInStatesRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("list-harness-sign-in-states"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/harness-sign-in-states"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, ListHarnessSignInStatesOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [3]string
+	pathParts[0] = "/api/projects/"
+	{
+		// Encode "projectId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "projectId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ProjectId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/harness-sign-in-states"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeQueryParams"
+	q := uri.NewQueryEncoder()
+	{
+		// Encode "harness" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "harness",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Harness.Get(); ok {
+				return e.EncodeValue(conv.StringToString(val))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
+		// Encode "variable" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "variable",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if params.Variable != nil {
+				return e.EncodeArray(func(e uri.Encoder) error {
+					for i, item := range params.Variable {
+						if err := func() error {
+							return e.EncodeValue(conv.StringToString(item))
+						}(); err != nil {
+							return errors.Wrapf(err, "[%d]", i)
+						}
+					}
+					return nil
+				})
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	u.RawQuery = q.Values().Encode()
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeListHarnessSignInStatesResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}

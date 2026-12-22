@@ -3696,6 +3696,7 @@ func (*ErrorModelStatusCode) listBoundSecretsRes()               {}
 func (*ErrorModelStatusCode) listDNSAuditRes()                   {}
 func (*ErrorModelStatusCode) listHTTPAuditRes()                  {}
 func (*ErrorModelStatusCode) listHarnessConfigsRes()             {}
+func (*ErrorModelStatusCode) listHarnessSignInStatesRes()        {}
 func (*ErrorModelStatusCode) listJobsRes()                       {}
 func (*ErrorModelStatusCode) listOidcIssuersRes()                {}
 func (*ErrorModelStatusCode) listOidcRulesRes()                  {}
@@ -6117,8 +6118,9 @@ type HarnessConfig struct {
 	// Supplementary OS groups (already present in the image, e.g. "docker") the sandbox user is added to
 	// at boot, declared by the registered image label.
 	AdditionalGroups OptNilStringArray `json:"additionalGroups"`
-	// How many of the harness's environment variables have a project secret bound. Zero means every
-	// discobox on it starts its harness signed out. Absent from servers that predate it.
+	// How many of the harness's environment variables have a project secret bound on the harness config.
+	// It does not say whether the harness is signed in; list-harness-sign-in-states does. Absent from
+	// servers that predate it.
 	BoundSecrets OptInt64 `json:"boundSecrets"`
 	// True for the included harnesses seeded by the server. Built-in configs track their image and
 	// cannot be deleted.
@@ -7519,6 +7521,156 @@ func (s *HarnessSignInFlowKind) UnmarshalText(data []byte) error {
 		return nil
 	case HarnessSignInFlowKindCodexDeviceCode:
 		*s = HarnessSignInFlowKindCodexDeviceCode
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// One login a harness needs.
+// Ref: #/components/schemas/HarnessSignInNeed
+type HarnessSignInNeed struct {
+	// The environment variables a credential can be delivered in. Any one of them is enough.
+	Variables []string `json:"variables"`
+}
+
+// GetVariables returns the value of Variables.
+func (s *HarnessSignInNeed) GetVariables() []string {
+	return s.Variables
+}
+
+// SetVariables sets the value of Variables.
+func (s *HarnessSignInNeed) SetVariables(val []string) {
+	s.Variables = val
+}
+
+// Whether a discobox the caller creates on the harness config would have the login its harness needs.
+//
+//	It says whether a credential is there, not whether its provider accepts it.
+//
+// Ref: #/components/schemas/HarnessSignInState
+type HarnessSignInState struct {
+	// The harness config.
+	HarnessConfigId string `json:"harnessConfigId"`
+	// SignedIn when every login the harness needs is delivered, signedOut when one is not, and notNeeded
+	// for a harness that works with no login.
+	State HarnessSignInStateState `json:"state"`
+	// The logins the harness needs and is not delivered. Empty unless the state is signedOut.
+	Unmet []HarnessSignInNeed `json:"unmet"`
+	// Whether signing the harness config in from a client can meet one of the unmet needs. When false,
+	// only binding a secret can.
+	ClientSignIn bool `json:"clientSignIn"`
+	// Whether the caller may sign the harness config in.
+	MaySignIn bool `json:"maySignIn"`
+	// The warning that creating a discobox in this state answers with, in the same words. Present when
+	// the state is signedOut.
+	Warning OptString `json:"warning"`
+}
+
+// GetHarnessConfigId returns the value of HarnessConfigId.
+func (s *HarnessSignInState) GetHarnessConfigId() string {
+	return s.HarnessConfigId
+}
+
+// GetState returns the value of State.
+func (s *HarnessSignInState) GetState() HarnessSignInStateState {
+	return s.State
+}
+
+// GetUnmet returns the value of Unmet.
+func (s *HarnessSignInState) GetUnmet() []HarnessSignInNeed {
+	return s.Unmet
+}
+
+// GetClientSignIn returns the value of ClientSignIn.
+func (s *HarnessSignInState) GetClientSignIn() bool {
+	return s.ClientSignIn
+}
+
+// GetMaySignIn returns the value of MaySignIn.
+func (s *HarnessSignInState) GetMaySignIn() bool {
+	return s.MaySignIn
+}
+
+// GetWarning returns the value of Warning.
+func (s *HarnessSignInState) GetWarning() OptString {
+	return s.Warning
+}
+
+// SetHarnessConfigId sets the value of HarnessConfigId.
+func (s *HarnessSignInState) SetHarnessConfigId(val string) {
+	s.HarnessConfigId = val
+}
+
+// SetState sets the value of State.
+func (s *HarnessSignInState) SetState(val HarnessSignInStateState) {
+	s.State = val
+}
+
+// SetUnmet sets the value of Unmet.
+func (s *HarnessSignInState) SetUnmet(val []HarnessSignInNeed) {
+	s.Unmet = val
+}
+
+// SetClientSignIn sets the value of ClientSignIn.
+func (s *HarnessSignInState) SetClientSignIn(val bool) {
+	s.ClientSignIn = val
+}
+
+// SetMaySignIn sets the value of MaySignIn.
+func (s *HarnessSignInState) SetMaySignIn(val bool) {
+	s.MaySignIn = val
+}
+
+// SetWarning sets the value of Warning.
+func (s *HarnessSignInState) SetWarning(val OptString) {
+	s.Warning = val
+}
+
+// SignedIn when every login the harness needs is delivered, signedOut when one is not, and notNeeded
+// for a harness that works with no login.
+type HarnessSignInStateState string
+
+const (
+	HarnessSignInStateStateSignedIn  HarnessSignInStateState = "signedIn"
+	HarnessSignInStateStateSignedOut HarnessSignInStateState = "signedOut"
+	HarnessSignInStateStateNotNeeded HarnessSignInStateState = "notNeeded"
+)
+
+// AllValues returns all HarnessSignInStateState values.
+func (HarnessSignInStateState) AllValues() []HarnessSignInStateState {
+	return []HarnessSignInStateState{
+		HarnessSignInStateStateSignedIn,
+		HarnessSignInStateStateSignedOut,
+		HarnessSignInStateStateNotNeeded,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s HarnessSignInStateState) MarshalText() ([]byte, error) {
+	switch s {
+	case HarnessSignInStateStateSignedIn:
+		return []byte(s), nil
+	case HarnessSignInStateStateSignedOut:
+		return []byte(s), nil
+	case HarnessSignInStateStateNotNeeded:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *HarnessSignInStateState) UnmarshalText(data []byte) error {
+	switch HarnessSignInStateState(data) {
+	case HarnessSignInStateStateSignedIn:
+		*s = HarnessSignInStateStateSignedIn
+		return nil
+	case HarnessSignInStateStateSignedOut:
+		*s = HarnessSignInStateStateSignedOut
+		return nil
+	case HarnessSignInStateStateNotNeeded:
+		*s = HarnessSignInStateStateNotNeeded
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -9005,6 +9157,36 @@ func (s *ListHarnessHooksOrder) UnmarshalText(data []byte) error {
 		return errors.Errorf("invalid value: %q", data)
 	}
 }
+
+// Ref: #/components/schemas/ListHarnessSignInStatesBody
+type ListHarnessSignInStatesBody struct {
+	// A URL to the JSON Schema for this object.
+	Schema OptURI `json:"$schema"`
+	// One per harness config.
+	States []HarnessSignInState `json:"states"`
+}
+
+// GetSchema returns the value of Schema.
+func (s *ListHarnessSignInStatesBody) GetSchema() OptURI {
+	return s.Schema
+}
+
+// GetStates returns the value of States.
+func (s *ListHarnessSignInStatesBody) GetStates() []HarnessSignInState {
+	return s.States
+}
+
+// SetSchema sets the value of Schema.
+func (s *ListHarnessSignInStatesBody) SetSchema(val OptURI) {
+	s.Schema = val
+}
+
+// SetStates sets the value of States.
+func (s *ListHarnessSignInStatesBody) SetStates(val []HarnessSignInState) {
+	s.States = val
+}
+
+func (*ListHarnessSignInStatesBody) listHarnessSignInStatesRes() {}
 
 // Ref: #/components/schemas/ListHostTrustsBody
 type ListHostTrustsBody struct {
@@ -28207,8 +28389,9 @@ type Sandbox struct {
 	// reported any. A subscription's plan windows are the account's, not the discobox's: planSecretIds
 	// names the secrets they are on (Secret.planUsage).
 	Usage OptSandboxModelUsage `json:"usage"`
-	// What a create left out and why, on the answer to the create; and, on any read of a running
-	// discobox, a warning about it that still holds, such as a sign-in its agent may not honor.
+	// What a create left out and why, and that its harness has no login when it needs one, on the answer
+	// to the create; and, on any read of a running discobox, a warning about it that still holds, such
+	// as a sign-in its agent may not honor.
 	Warnings []string `json:"warnings"`
 	// The discobox may call the discobox API through its pool, in the sandbox role, acting only on the
 	// discoboxes it leads (ADR 26-10-27-880 §9).

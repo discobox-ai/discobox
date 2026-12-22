@@ -69,6 +69,15 @@ from the id_token); and Copilot's `github` and the xAI OAuth entries of omp,
 opencode and pi (`device-code`). Every other provider's login is made in a
 box, or bound as a key.
 
+A harness is signed out until a box on it is delivered the login its image
+declares it needs. Each `required` secret is one need, and the secrets of one
+`oneOfGroup` are one need together. An image with no `required` secret and some
+providers, as omp and pi have, needs any one provider's credential.
+`harness.signInOptional` says the CLI does useful work with no login, so the
+harness needs none (ADR 26-12-22-640 §1). Only opencode and shell set it. A
+launch on a signed-out harness offers a sign-in or warns. See
+[whether a harness is signed in](../server/internal/resources/harnessconfigs/DESIGN.md#whether-a-harness-is-signed-in).
+
 The server stores a login a person makes from a client on the harness
 config as a sign-in. The sign-in's secret holds the token URL, client ID and
 encoding from the config's snapshot of the provider's declaration at that

@@ -98,6 +98,7 @@ const (
 	ListHTTPAuditOperation                  OperationName = "ListHTTPAudit"
 	ListHarnessConfigsOperation             OperationName = "ListHarnessConfigs"
 	ListHarnessHooksOperation               OperationName = "ListHarnessHooks"
+	ListHarnessSignInStatesOperation        OperationName = "ListHarnessSignInStates"
 	ListJobsOperation                       OperationName = "ListJobs"
 	ListOidcIssuersOperation                OperationName = "ListOidcIssuers"
 	ListOidcRulesOperation                  OperationName = "ListOidcRules"

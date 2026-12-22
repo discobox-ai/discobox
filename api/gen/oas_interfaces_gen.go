@@ -369,6 +369,10 @@ type ListHarnessHooksRes interface {
 	listHarnessHooksRes()
 }
 
+type ListHarnessSignInStatesRes interface {
+	listHarnessSignInStatesRes()
+}
+
 type ListJobsRes interface {
 	listJobsRes()
 }

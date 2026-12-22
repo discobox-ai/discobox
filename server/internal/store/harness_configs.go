@@ -214,6 +214,22 @@ func (s *Store) GetHarnessConfigBySlug(ctx context.Context, projectID, slug stri
 	return &config, nil
 }
 
+// GetHarnessConfigBySelector is the harness config a harness selector names,
+// wherever one is taken: a create's harnessName, an import's --harness, the
+// sign-in states route's harness. It is its stable slug (such as "codex"),
+// then its display name, then its ID. None answering is ErrNotFound.
+func (s *Store) GetHarnessConfigBySelector(ctx context.Context, projectID, selector string) (*model.HarnessConfig, error) {
+	config, err := s.GetHarnessConfigBySlug(ctx, projectID, selector)
+	if !errors.Is(err, ErrNotFound) {
+		return config, err
+	}
+	config, err = s.GetHarnessConfigByName(ctx, projectID, selector)
+	if !errors.Is(err, ErrNotFound) {
+		return config, err
+	}
+	return s.GetHarnessConfig(ctx, projectID, selector)
+}
+
 // UpdateHarnessConfig saves the config's row, all but the egress level a
 // person set, which only SetHarnessConfigEgress writes (see egressColumn).
 func (s *Store) UpdateHarnessConfig(ctx context.Context, config *model.HarnessConfig) error {

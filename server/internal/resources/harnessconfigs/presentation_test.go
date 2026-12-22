@@ -230,6 +230,7 @@ func TestSeedingFillsPresentationAtTheSamePin(t *testing.T) {
 	svc, inspector := bundleService(t)
 	svc.harnesses = bundleReferences(map[string]string{"shell": "example.com/acme:v1"})
 	declarePresentation(inspector, "example.com/acme:v1", acmePresentation, acmeCredentials(), acmeProviders())
+	inspector.byImage["example.com/acme:v1"].Harness.SignInOptional = true
 	if err := svc.SeedBuiltIns(ctx, "project-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +246,10 @@ func TestSeedingFillsPresentationAtTheSamePin(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cfg.Presentation, cfg.Providers, cfg.Credentials = harness.Presentation{}, nil, nil
+		if !cfg.SignInOptional {
+			t.Fatalf("%s was seeded without the bundle's signInOptional", cfg.Slug)
+		}
+		cfg.Presentation, cfg.Providers, cfg.Credentials, cfg.SignInOptional = harness.Presentation{}, nil, nil, false
 		if err := svc.store.UpdateHarnessConfig(ctx, cfg); err != nil {
 			t.Fatal(err)
 		}
@@ -259,7 +263,7 @@ func TestSeedingFillsPresentationAtTheSamePin(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Presentation != acmePresentation || len(got.Providers) != 3 || got.Providers[1].SignIn == nil ||
+		if !got.SignInOptional || got.Presentation != acmePresentation || len(got.Providers) != 3 || got.Providers[1].SignIn == nil ||
 			got.Credentials == nil || !reflect.DeepEqual(*got.Credentials, acmeCredentials()) {
 			t.Fatalf("%s not refilled: %+v %+v", got.Slug, got.Presentation, got.Credentials)
 		}

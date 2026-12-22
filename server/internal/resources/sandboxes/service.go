@@ -508,6 +508,7 @@ func (s *Service) CreateSandbox(ctx context.Context, projectID string, input ser
 		if !errors.Is(err, store.ErrSandboxNameTaken) {
 			if err == nil {
 				err = s.warnRawWithheld(ctx, created)
+				created.Warnings = append(created.Warnings, s.signedOutWarnings(ctx, created, harnessConfig)...)
 			}
 			return created, err
 		}
@@ -543,6 +544,33 @@ func (s *Service) warnRawWithheld(ctx context.Context, created *model.Sandbox) e
 			created.Warnings = append(created.Warnings, assignment.EnvName+" is left out: a discobox of a project member is never given a secret's value itself")
 		}
 	}
+	return nil
+}
+
+// signedOutWarnings is what the answer to a create or an import says when the
+// new discobox's harness needs a sign-in and nothing delivers it one (ADR
+// 26-12-22-640 §5): one warning, or none. It is not stored. The discobox
+// exists by now, so a check that fails is logged, never the request's failure.
+func (s *Service) signedOutWarnings(ctx context.Context, created *model.Sandbox, config *model.HarnessConfig) []string {
+	primary := s.store.WithPrimaryRead()
+	bindings, err := primary.ResolveSandboxBindings(ctx, created, time.Now())
+	if err == nil {
+		var mayHoldRaw bool
+		if mayHoldRaw, err = primary.MayHoldRawValue(ctx, created); err == nil {
+			delivered := services.DeliveredVariables(bindings, mayHoldRaw)
+			for name, value := range created.Env {
+				if value != "" {
+					delivered = append(delivered, name)
+				}
+			}
+			if signIn := services.JudgeHarnessSignIn(config, delivered); signIn.SignedOut() {
+				return []string{signIn.Warning()}
+			}
+			return nil
+		}
+	}
+	slog.WarnContext(ctx, "cannot tell whether a new discobox's harness has a login",
+		"sandboxId", created.ID, "harnessConfigId", config.ID, "error", err)
 	return nil
 }
 
@@ -597,22 +625,6 @@ func refuseOtherPlatform(sandboxPlatform platform.Platform, pool *model.Pool) er
 // project with a harness configured and no default set with a shell, which is
 // indistinguishable from a working setup until you are inside the sandbox
 // wondering where the harness went.
-// harnessConfigBySelector is the harness config a `--harness` selector names,
-// wherever one is taken — create's harnessName, an import's --harness: its
-// stable slug (e.g. "codex"), then its display name, then its ID. None
-// answering is store.ErrNotFound.
-func (s *Service) harnessConfigBySelector(ctx context.Context, projectID, selector string) (*model.HarnessConfig, error) {
-	config, err := s.store.GetHarnessConfigBySlug(ctx, projectID, selector)
-	if !errors.Is(err, store.ErrNotFound) {
-		return config, err
-	}
-	config, err = s.store.GetHarnessConfigByName(ctx, projectID, selector)
-	if !errors.Is(err, store.ErrNotFound) {
-		return config, err
-	}
-	return s.store.GetHarnessConfig(ctx, projectID, selector)
-}
-
 func (s *Service) resolveHarnessConfigID(ctx context.Context, project *model.Project, harnessConfigID, harnessName services.OptString) (string, error) {
 	if project == nil {
 		return "", fmt.Errorf("project is required")
@@ -626,7 +638,7 @@ func (s *Service) resolveHarnessConfigID(ctx context.Context, project *model.Pro
 	}
 	name, ok := harnessName.Get()
 	if ok && strings.TrimSpace(name) != "" {
-		config, err := s.harnessConfigBySelector(ctx, project.ID, strings.TrimSpace(name))
+		config, err := s.store.GetHarnessConfigBySelector(ctx, project.ID, strings.TrimSpace(name))
 		if err != nil {
 			return "", apperrors.NotFound(err, "harness config not found")
 		}

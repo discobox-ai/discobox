@@ -597,6 +597,13 @@ type Handler interface {
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/harness-hooks
 	ListHarnessHooks(ctx context.Context, params ListHarnessHooksParams) (ListHarnessHooksRes, error)
+	// ListHarnessSignInStates implements list-harness-sign-in-states operation.
+	//
+	// Whether each harness config has the login its harness needs. A client about to create a discobox
+	// reads it first, to offer a sign-in. A discobox cannot read it.
+	//
+	// GET /api/projects/{projectId}/harness-sign-in-states
+	ListHarnessSignInStates(ctx context.Context, params ListHarnessSignInStatesParams) (ListHarnessSignInStatesRes, error)
 	// ListJobs implements list-jobs operation.
 	//
 	// List jobs for a project.

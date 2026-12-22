@@ -386,6 +386,39 @@ sign out every sign-in. A project copy leaves sign-ins and their
 bindings behind. A re-snapshot only narrows a sign-in's routes, as
 [Routes on a config's secrets](#routes-on-a-configs-secrets) says.
 
+## Whether a harness is signed in
+
+`services.JudgeHarnessSignIn` is the one function that decides whether a
+harness has the login it needs (ADR 26-12-22-640 §2). It takes the config's
+snapshot and the variables a discobox on it is delivered. Its callers differ
+only in where those variables come from.
+
+```mermaid
+flowchart LR
+    route["GET harness-sign-in-states"] -->|"config and project bindings, and the names the client says its create sets"| judge["JudgeHarnessSignIn"]
+    create["create, import"] -->|"the new box's own bindings and environment"| judge
+    judge --> state["signed in, signed out or not needed, and the unmet variables"]
+    state --> offer["a client offers a sign-in"]
+    state --> warning["one warning on the answer"]
+```
+
+- **The clients never repeat the rule.** They show the state, and offer a
+  sign-in only for a provider whose variable is in an unmet need.
+- **The state says a credential is there, not that its provider accepts it.**
+  A refused credential is reported by [its own path](../secrets/DESIGN.md).
+- **A raw binding counts only where the box may hold a raw value**
+  (`services.DeliveredVariables`). A box made by a person who is not a project
+  admin is never handed one, so for that person it delivers no login.
+- **Whoever lists harness configs may read the states**, a workload included.
+  A discobox may not: its creates are never asked about, and the answer to
+  each carries the warning. `maySignIn` in each state is what the sign-in route
+  itself would allow the caller.
+- **The state carries the create's warning, word for word.** A client drops
+  exactly that warning from the answer when the person has just chosen to
+  launch anyway.
+- **Variable names travel, values never do.** The client sends the names
+  `--env`, `--secret` and `--bind` set.
+
 ## Two file sets, each with one owner
 
 A config's files are two separate sets, so each writer can replace its own

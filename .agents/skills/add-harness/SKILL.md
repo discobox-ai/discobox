@@ -117,6 +117,9 @@ Write these down before writing scripts; most become ADR sections.
    rule's `statuses` (`[{host, paths, statuses: [403]}]`), never `401`, `407`
    or `429` (ADR 26-12-01-379). Without it that refusal is neither retried
    nor reported.
+   Set `signInOptional` only when the CLI does useful work with no login at
+   all, as opencode does with its free models. Every other harness offers a
+   sign-in when a box is launched without one.
 3. **Delivery.** `delivery: file` when the CLI reads metadata beside the token
    or prefers an env var that would defeat the file (claude-code, codex); the
    default env delivery when the CLI documents an env var for headless use
@@ -287,7 +290,10 @@ credential the user grants through `discobox-access`. Copilot's run, which
 passed, is the template:
 
 1. **prep, no credential**: in a detached tmux pane, create a box on the
-   harness as a user would, `discobox new --no-source -H <id>`, and drive it
+   harness as a user would, `discobox new --no-source -H <id>`. Unless the
+   harness declares `signInOptional`, the command first asks whether to sign
+   in: check that the question names the harness, then choose **Launch
+   anyway**. Enter alone would start a real sign-in. Drive the box
    to the point where the CLI's TUI is up, signed out, ready for a sign-in.
    Waiting on a pane's text is enough; save every pane to `/dev/shm` for the
    report.

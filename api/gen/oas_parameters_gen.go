@@ -12931,6 +12931,185 @@ func decodeListHarnessHooksParams(args [2]string, argsEscaped bool, r *http.Requ
 	return params, nil
 }
 
+// ListHarnessSignInStatesParams is parameters of list-harness-sign-in-states operation.
+type ListHarnessSignInStatesParams struct {
+	// Project ID.
+	ProjectId string
+	// Only this harness config, by slug, name or ID.
+	Harness OptString `json:",omitempty,omitzero"`
+	// The name of an environment variable the new discobox is given by its own create, which counts as
+	// delivered. Send names, never values; repeat the parameter for each variable.
+	Variable []string `json:",omitempty"`
+}
+
+func unpackListHarnessSignInStatesParams(packed middleware.Parameters) (params ListHarnessSignInStatesParams) {
+	{
+		key := middleware.ParameterKey{
+			Name: "projectId",
+			In:   "path",
+		}
+		params.ProjectId = packed[key].(string)
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "harness",
+			In:   "query",
+		}
+		if v, ok := packed[key]; ok {
+			params.Harness = v.(OptString)
+		}
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "variable",
+			In:   "query",
+		}
+		if v, ok := packed[key]; ok {
+			params.Variable = v.([]string)
+		}
+	}
+	return params
+}
+
+func decodeListHarnessSignInStatesParams(args [1]string, argsEscaped bool, r *http.Request) (params ListHarnessSignInStatesParams, _ error) {
+	q := uri.NewQueryDecoder(r.URL.Query())
+	// Set default value for path: projectId.
+	{
+		val := string("default")
+		params.ProjectId = val
+	}
+	// Decode path: projectId.
+	if err := func() error {
+		param := args[0]
+		if argsEscaped {
+			unescaped, err := url.PathUnescape(args[0])
+			if err != nil {
+				return errors.Wrap(err, "unescape path")
+			}
+			param = unescaped
+		}
+		if len(param) > 0 {
+			d := uri.NewPathDecoder(uri.PathDecoderConfig{
+				Param:   "projectId",
+				Value:   param,
+				Style:   uri.PathStyleSimple,
+				Explode: false,
+			})
+
+			if err := func() error {
+				val, err := d.DecodeValue()
+				if err != nil {
+					return err
+				}
+
+				c, err := conv.ToString(val)
+				if err != nil {
+					return err
+				}
+
+				params.ProjectId = c
+				return nil
+			}(); err != nil {
+				return err
+			}
+		} else {
+			return validate.ErrFieldRequired
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "projectId",
+			In:   "path",
+			Err:  err,
+		}
+	}
+	// Decode query: harness.
+	if err := func() error {
+		cfg := uri.QueryParameterDecodingConfig{
+			Name:    "harness",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.HasParam(cfg); err == nil {
+			if err := q.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotHarnessVal string
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToString(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotHarnessVal = c
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.Harness.SetTo(paramsDotHarnessVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "harness",
+			In:   "query",
+			Err:  err,
+		}
+	}
+	// Decode query: variable.
+	if err := func() error {
+		cfg := uri.QueryParameterDecodingConfig{
+			Name:    "variable",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.HasParam(cfg); err == nil {
+			if err := q.DecodeParam(cfg, func(d uri.Decoder) error {
+				return d.DecodeArray(func(d uri.Decoder) error {
+					var paramsDotVariableVal string
+					if err := func() error {
+						val, err := d.DecodeValue()
+						if err != nil {
+							return err
+						}
+
+						c, err := conv.ToString(val)
+						if err != nil {
+							return err
+						}
+
+						paramsDotVariableVal = c
+						return nil
+					}(); err != nil {
+						return err
+					}
+					params.Variable = append(params.Variable, paramsDotVariableVal)
+					return nil
+				})
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "variable",
+			In:   "query",
+			Err:  err,
+		}
+	}
+	return params, nil
+}
+
 // ListJobsParams is parameters of list-jobs operation.
 type ListJobsParams struct {
 	// Project ID.

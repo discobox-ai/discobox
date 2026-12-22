@@ -504,6 +504,11 @@ type HarnessConfig struct {
 	// are never given them. nil is a bundle declaring none, or a config
 	// snapshotted before the field.
 	Providers []harness.Provider `gorm:"column:providers;type:text;serializer:json" json:"providers,omitempty" doc:"Credential providers the registered bundle declares, and how a client signs in to each, snapshotted from its label."`
+	// SignInOptional is whether the bundle declares that the harness works
+	// with no login (ADR 26-12-22-640 §1), snapshotted like the rest of the
+	// manifest. It is not served: an older client refuses a field it doesn't
+	// know, and the sign-in states route says what follows from it.
+	SignInOptional bool `gorm:"column:sign_in_optional;not null;default:false" json:"-"`
 	// HookEvents are the hook events the registered bundle declares its
 	// wiring publishes, each with its canonical name (ADR 26-12-01-879 §2).
 	// nil (a NULL column) is undeclared — a bundle that names none, or a
@@ -577,6 +582,7 @@ func (a *HarnessConfig) InheritBundle(parent *HarnessConfig) {
 	a.Volumes, a.AdditionalGroups = parent.Volumes, parent.AdditionalGroups
 	a.Credentials, a.ImageEgressHosts = parent.Credentials, parent.ImageEgressHosts
 	a.Presentation, a.Providers = parent.Presentation, parent.Providers
+	a.SignInOptional = parent.SignInOptional
 	a.HookEvents = parent.HookEvents
 	a.ImageUsageRoutes = parent.ImageUsageRoutes
 }
