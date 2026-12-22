@@ -95,9 +95,13 @@ refused earlier changes nothing.
 | A suspend, or a power-down that freezes | `suspended`, before the pause |
 | A suspend whose pause failed | `up`, because a failed suspend changes nothing |
 | A power-down that stops, including one whose pause failed | `stopped`, before the stop |
-| A person's stop, an archive, or the stop that ends a failed start | `stopped`, before the stop |
+| A person's stop, or the stop that ends a failed start | `stopped`, before the stop. The record stays afterwards |
+| An archive | `stopped`, before the stop. The record stays while the box is archived |
+| An unarchive | Nothing. The record still says `stopped` until a start boots the box |
+| A delete | Nothing. The record is removed with the box |
 | A restart, or any other operation that stops a machine to boot it again | `up`, before the stop |
 | A start that finds the machine paused, or finds it running with a record | `up`, before the resume |
+| A start that finds the machine stopped | `up`, until its fresh boot begins |
 | The state poll's resume of a machine its provider paused, with no record | `up`, because the box was in use |
 
 Each write replaces the value before it. A person's stop therefore always
@@ -172,8 +176,10 @@ often than every five minutes. That is the interval it already uses for a
 failed resume.
 
 With a record of `stopped`, those later stops don't ask the agent. The box was
-asked to go down, so a healthy agent is no reason to leave it up. A start or a
-use that arrives first writes `up`, which cancels the stop.
+asked to go down, so a healthy agent is no reason to leave it up. The pool
+also doesn't tell the guest that it resumed, because it may never have paused.
+A start or a use that arrives first writes `up`, which cancels the stop. That
+start then hands over the wakes as 26-12-19-095 §2 says.
 
 A box with no target record is outside this rule. If its agent stops answering,
 26-12-07-469 and 26-12-09-943 apply.
@@ -199,8 +205,10 @@ down. It drops that record when a box is reported `starting` or `running`, and
 an answer to a blocked box's request then no longer wakes it.
 
 The pool logs a warning when a machine runs again with a record of `suspended`
-or `stopped`, saying that the pool did not ask for it. It logs another when it
-stops a machine under §2. Each names the box.
+or `stopped`, saying that the pool did not ask for it. For `suspended`, it also
+logs whether the agent answered, so the log shows how often Archil wakes a
+healthy box. It logs another warning when it stops a machine under §2. Each
+names the box.
 
 ### 4. A freeze is done only when the driver's pause succeeds
 
