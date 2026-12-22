@@ -79,7 +79,21 @@ func (r *DockerSandboxRuntime) StopSandbox(ctx context.Context, sandboxID string
 	if err := r.finishSuspend(ctx, sandboxID); err != nil {
 		return err
 	}
-	return r.stopLocked(ctx, sandboxID)
+	err = r.stopLocked(ctx, sandboxID)
+	if !errors.Is(err, ErrNoContainer) {
+		return err
+	}
+	// A sandbox whose container the pool removed for a rebuild is stopped by
+	// dropping the record that would start the next one (rebuildRunningName). A
+	// restart keeps the record: it wants the sandbox up.
+	rebuilding, readErr := r.rebuildsRunning(sandboxID)
+	if readErr != nil {
+		return readErr
+	}
+	if !rebuilding {
+		return err
+	}
+	return r.clearRebuildRunning(sandboxID)
 }
 
 func (r *DockerSandboxRuntime) RestartSandbox(ctx context.Context, sandboxID string, _ *workerapimodel.PoolSandboxOperationRequest) error {
@@ -625,6 +639,7 @@ func (r *DockerSandboxRuntime) startLocked(ctx context.Context, sandboxID string
 		r.endBoot(sandboxID, boot, err)
 		return err
 	}
+	r.rebuildStarted(ctx, sandboxID)
 	return r.finishBoot(ctx, sandboxID, boot, wake)
 }
 
@@ -1025,6 +1040,10 @@ func (r *DockerSandboxRuntime) stopLocked(ctx context.Context, sandboxID string)
 	}
 	sb, err := r.powerTarget(ctx, sandboxID)
 	if err != nil {
+		return err
+	}
+	// A container whose removal for a rebuild failed still has its record.
+	if err := r.clearRebuildRunning(sandboxID); err != nil {
 		return err
 	}
 	// A container that is not running (exited, or created and never

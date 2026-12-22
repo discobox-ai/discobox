@@ -796,10 +796,66 @@ func (r *DockerSandboxRuntime) builtProjectLayer(ctx context.Context, sb *Sandbo
 
 // rebuildForProjectLayer removes a container whose delivered source declares
 // project configuration it was not built with, for the control plane to
-// recreate on the bootstrap the recorded layer now gives it.
+// recreate on the bootstrap the recorded layer now gives it. The container is
+// running (ConvergeRuntimeConfig), and the create that replaces it carries no
+// start, so what it was doing is recorded first (recordRebuildRunning).
 func (r *DockerSandboxRuntime) rebuildForProjectLayer(ctx context.Context, sb *Sandbox) error {
+	if err := r.recordRebuildRunning(sb.SandboxID); err != nil {
+		return err
+	}
 	slog.InfoContext(ctx, "removing a sandbox container whose delivered source declares project configuration it was not built with; the control plane rebuilds it", "sandboxId", sb.SandboxID)
 	return r.removeForRebuild(ctx, sb)
+}
+
+// rebuildRunningName is the pool's record that it removed a running container
+// for the control plane to recreate (rebuildForProjectLayer), beside
+// project-layer.json. A create replacing a container takes its power state from
+// that container (ADR 0021 §3), and this one is gone by the time its create
+// comes.
+//
+// It is read and written under the sandbox's power lock. It stands until a
+// container of the sandbox starts, however that start came about, or until a
+// stop or an archive, so it cannot start a sandbox that was put down since.
+const rebuildRunningName = "rebuild-running"
+
+func (r *sandboxCore) rebuildRunningPath(sandboxID string) string {
+	return filepath.Join(r.sandboxRoot(sandboxID), rebuildRunningName)
+}
+
+func (r *sandboxCore) recordRebuildRunning(sandboxID string) error {
+	if err := fsdurable.WriteFile(r.rebuildRunningPath(sandboxID), nil, 0o600); err != nil {
+		return fmt.Errorf("record that sandbox %s was running: %w", sandboxID, err)
+	}
+	return nil
+}
+
+func (r *sandboxCore) rebuildsRunning(sandboxID string) (bool, error) {
+	_, err := os.Stat(r.rebuildRunningPath(sandboxID))
+	if err != nil && !os.IsNotExist(err) {
+		return false, fmt.Errorf("read whether sandbox %s was running: %w", sandboxID, err)
+	}
+	return err == nil, nil
+}
+
+func (r *sandboxCore) clearRebuildRunning(sandboxID string) error {
+	running, err := r.rebuildsRunning(sandboxID)
+	if err != nil || !running {
+		return err
+	}
+	if err := fsdurable.Remove(r.rebuildRunningPath(sandboxID)); err != nil {
+		return fmt.Errorf("clear that sandbox %s was running: %w", sandboxID, err)
+	}
+	return nil
+}
+
+// rebuildStarted drops the record once a container has started. A failure is
+// logged and not returned, because the container is already up: what is left
+// behind can only start the sandbox again on a later create, and the next stop
+// drops it.
+func (r *sandboxCore) rebuildStarted(ctx context.Context, sandboxID string) {
+	if err := r.clearRebuildRunning(sandboxID); err != nil {
+		slog.WarnContext(ctx, "a started sandbox keeps the record of its rebuild", "sandboxId", sandboxID, "error", err)
+	}
 }
 
 // containerProjectLayerDigest is the project layer digest a container was
