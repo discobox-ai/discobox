@@ -56,7 +56,8 @@ func (r *SandboxReconciler) settleCreate(ctx context.Context, sandbox *model.San
 		}
 		// A stop is of the create it interrupted. Left set, it would hold
 		// down a sandbox that a rebuild takes back to waiting for its source.
-		return txStore.SetSandboxStoppedBeforeRunTx(ctx, txDB, sandbox.ProjectID, sandbox.ID, false)
+		_, err = txStore.SetSandboxStoppedBeforeRunTx(ctx, txDB, sandbox.ProjectID, sandbox.ID, false)
+		return err
 	}); err != nil {
 		return err
 	}

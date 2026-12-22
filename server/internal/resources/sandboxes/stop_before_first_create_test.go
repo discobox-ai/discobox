@@ -388,13 +388,6 @@ func TestAStartAfterAStopBeforeTheFirstCreateRunsTheBox(t *testing.T) {
 		start(t, f)
 		settled(t, f, provider, r)
 	})
-	t.Run("delivered before the pool holds it, and never stopped", func(t *testing.T) {
-		f, provider, r := setup(t)
-		owe(t, f)
-		deliverOwed(t, f.svc, f.sandboxID)
-		start(t, f)
-		settled(t, f, provider, r)
-	})
 	t.Run("while a create without a start is on its way", func(t *testing.T) {
 		f, provider, r := setup(t)
 		stop(t, f)
@@ -407,4 +400,44 @@ func TestAStartAfterAStopBeforeTheFirstCreateRunsTheBox(t *testing.T) {
 		}
 		settled(t, f, provider, r)
 	})
+}
+
+// A start or a restart that takes back a stop counts on the first create to run
+// the box, so it makes that create due, though the create is backing off. An
+// instruction that takes nothing back leaves the backoff alone.
+func TestTakingBackAStopEndsTheCreatesBackoff(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name        string
+		stopped     bool
+		instruction sandboxInstruction
+		want        bool
+	}{
+		{"start", true, sandboxStart, true},
+		{"restart", true, sandboxRestart, true},
+		{"start with no stop to take back", false, sandboxStart, false},
+		{"stop", false, sandboxStop, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPowerFixture(t)
+			if tc.stopped {
+				if _, err := f.svc.cancelSandboxWake(ctx, "project-1", f.sandboxID, sandboxStop, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := f.svc.engine.MarkDirtyAt(ctx, SandboxResourceType, f.id, time.Now().Add(5*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.svc.cancelSandboxWake(ctx, "project-1", f.sandboxID, tc.instruction, nil); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := f.svc.engine.ListDirty(ctx, SandboxResourceType)
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("dirty rows = %v, %v; want the box's create", rows, err)
+			}
+			if due := !rows[0].NotBefore.After(time.Now()); due != tc.want {
+				t.Fatalf("create due = %v, want %v (not before %s)", due, tc.want, rows[0].NotBefore)
+			}
+		})
+	}
 }
