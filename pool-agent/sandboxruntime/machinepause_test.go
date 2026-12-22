@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -682,4 +683,158 @@ func TestACanceledStateReadIsNotTheStateLastSeen(t *testing.T) {
 	}
 	f.driver.stateUnknown.Store(true)
 	requireStatus(t, r, "sbx_a", StatusRunning, "after a canceled read")
+}
+
+// A driver that never answers the list of the pool's machines fails
+// ListSandboxes within the pool's own limit, and does not stop the state
+// poll: a later poll reports the sandboxes once the driver answers.
+func TestAListTheDriverNeverAnswersIsGivenUp(t *testing.T) {
+	shortenMachineLists(t)
+	const prompt = 5 * time.Second
+
+	f := newMachineFixture(t, nil)
+	r := f.runtime
+	if _, err := r.CreateSandbox(context.Background(), machineCreate("sbx_v")); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, "sbx_v", StatusRunning, "created")
+
+	t.Run("ListSandboxes", func(t *testing.T) {
+		f.driver.listHangs.Store(true)
+		defer f.driver.listHangs.Store(false)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		listed := make(chan error, 1)
+		go func() {
+			_, err := r.ListSandboxes(ctx)
+			listed <- err
+		}()
+		select {
+		case err := <-listed:
+			if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "did not list the pool's machines within") {
+				t.Fatalf("ListSandboxes = %v, want its deadline exceeded, and saying so", err)
+			}
+		case <-time.After(prompt):
+			cancel()
+			<-listed
+			t.Fatalf("ListSandboxes had not given up after %s on a list the driver never answers", prompt)
+		}
+	})
+
+	t.Run("WatchSandboxStates", func(t *testing.T) {
+		f.driver.listHangs.Store(true)
+		defer f.driver.listHangs.Store(false)
+		givenUp := f.driver.listsGivenUp.Load()
+		batches := watchStates(t, r, slog.Default())
+		waitForLists(t, &f.driver.listsGivenUp, givenUp+1)
+		select {
+		case batch := <-batches:
+			t.Fatalf("published %+v while the driver had not listed the pool", batch)
+		default:
+		}
+		f.driver.listHangs.Store(false)
+		select {
+		case batch := <-batches:
+			if state := reportedState(batch, "sbx_v"); !batch.Complete || state != StateRunning {
+				t.Fatalf("the first batch = %+v, want a complete sync with sbx_v running", batch)
+			}
+		case <-time.After(prompt):
+			t.Fatalf("no state batch was published within %s of the driver answering again", prompt)
+		}
+	})
+}
+
+// A list that times out is a failed list, not an empty one: ListSandboxes
+// gives no list, and the state poll, which has reported the sandboxes,
+// reports none of them gone or stopped, neither while the lists time out nor
+// once the driver answers. It logs why each poll published nothing.
+func TestAListThatTimesOutReportsNoSandboxGone(t *testing.T) {
+	shortenMachineLists(t)
+
+	f := newMachineFixture(t, nil)
+	r := f.runtime
+	all := []string{"sbx_v", "sbx_w"}
+	for _, id := range all {
+		if _, err := r.CreateSandbox(context.Background(), machineCreate(id)); err != nil {
+			t.Fatal(err)
+		}
+		requireStatus(t, r, id, StatusRunning, "created")
+	}
+
+	var log lockedBuffer
+	batches := watchStates(t, r, slog.New(slog.NewTextHandler(&log, nil)))
+	select {
+	case batch := <-batches:
+		for _, id := range all {
+			if state := reportedState(batch, id); !batch.Complete || state != StateRunning {
+				t.Fatalf("the first batch = %+v, want a complete sync with %s running", batch, id)
+			}
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no first state batch was published")
+	}
+
+	f.driver.listHangs.Store(true)
+	waitForLists(t, &f.driver.listsGivenUp, f.driver.listsGivenUp.Load()+2)
+	if sandboxes, err := r.ListSandboxes(context.Background()); err == nil || sandboxes != nil {
+		t.Errorf("ListSandboxes = %v, %v; want no list and an error", sandboxes, err)
+	}
+	f.driver.listHangs.Store(false)
+	// The second answered list begins after the first one's batch is out.
+	waitForLists(t, &f.driver.listsAnswered, f.driver.listsAnswered.Load()+2)
+
+	// Nothing changed, so there is nothing to report.
+	select {
+	case batch := <-batches:
+		t.Errorf("published %+v around lists that timed out, want nothing", batch)
+	default:
+	}
+	if got := log.String(); !strings.Contains(got, "did not list the pool's machines within") {
+		t.Errorf("the log does not say why the pool was not reported:\n%s", got)
+	}
+}
+
+// shortenMachineLists has the state poll look, and give up on a list,
+// sooner, for the test.
+func shortenMachineLists(t *testing.T) {
+	t.Helper()
+	timeout, interval := machineListTimeout, machineStatePollInterval
+	machineListTimeout, machineStatePollInterval = 200*time.Millisecond, 100*time.Millisecond
+	t.Cleanup(func() { machineListTimeout, machineStatePollInterval = timeout, interval })
+}
+
+// watchStates runs the state channel until the test ends, and gives the
+// batches it publishes.
+func watchStates(t *testing.T, r *MachineSandboxRuntime, logger *slog.Logger) <-chan SandboxStateBatch {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	batches := make(chan SandboxStateBatch, 16)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.WatchSandboxStates(ctx, logger, func(_ context.Context, batch SandboxStateBatch) error {
+			select {
+			case batches <- batch:
+			default:
+			}
+			return nil
+		})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	return batches
+}
+
+// waitForLists waits until the driver has counted want lists.
+func waitForLists(t *testing.T, lists *atomic.Int32, want int32) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for lists.Load() < want {
+		if time.Now().After(deadline) {
+			t.Fatalf("the driver counted %d lists, want %d", lists.Load(), want)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
