@@ -188,8 +188,9 @@ func TestSharedStopDrainsPreparedFreezeBeforeChangingItsEvidence(t *testing.T) {
 }
 
 // A create sent before a stop reaches the pool after it. Its epoch is no
-// longer current, so it is refused before anything is made or started, on both
-// runtimes. A create that asks for no start is not checked (#2734).
+// longer current, so it is refused before anything is made or started. A create
+// that asks for no start is not checked (#2734). The Docker runtime's is
+// TestADockerCreateSentBeforeAStopIsRefused.
 func TestACreateSentBeforeAStopDoesNotStartTheSandbox(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
@@ -237,10 +238,5 @@ func TestACreateSentBeforeAStopDoesNotStartTheSandbox(t *testing.T) {
 	epoch.Store(3) // A start the server admitted and the pool never heard.
 	if sb, err = r.CreateSandbox(ctx, fenced(3)); err != nil || sb.Status != StatusRunning {
 		t.Fatalf("create sent after a later start = %+v, %v; want it running", sb, err)
-	}
-
-	docker := &DockerSandboxRuntime{sandboxCore: sandboxCore{root: layout.ContainerAt(t.TempDir()), authorizeStart: authorize}}
-	if err := docker.authorizeCreateStart(ctx, "sbx_1", fenced(1)); !errors.Is(err, ErrStartNotAuthorized) {
-		t.Fatalf("docker create sent before the stop = %v, want it refused", err)
 	}
 }

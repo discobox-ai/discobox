@@ -775,7 +775,13 @@ func (r *DockerSandboxRuntime) createAccepted(ctx context.Context, sandboxID str
 	// A container this create replaces takes its power state with it: an upgrade
 	// restarts a running sandbox into the new image and leaves a stopped one
 	// stopped (ADR 0021 §3).
-	replacedRunning := false
+	//
+	// One the pool removed itself, for this create to rebuild, left a record of
+	// its power state (rebuildRunningName).
+	replacedRunning, err := r.rebuildsRunning(sandboxID)
+	if err != nil {
+		return nil, err
+	}
 	var replaced *Sandbox
 	if existing, err := r.GetSandbox(ctx, sandboxID); err == nil {
 		drifted, err := r.containerSpecDrifted(ctx, existing, req)
@@ -836,6 +842,12 @@ func (r *DockerSandboxRuntime) createAccepted(ctx context.Context, sandboxID str
 					return nil, err
 				}
 				return r.observedSandbox(ctx, sandboxID)
+			case replacedRunning && existing.Status != StatusRunning && existing.Status != StatusSuspended:
+				// The record stands, so nothing has started since the pool
+				// took the running container down: this is that container, its
+				// removal cut short, or one an earlier create made and did not
+				// start.
+				reason = "the pool took it down for a rebuild that did not finish"
 			case createStarts(req) && existing.Status == StatusCreated:
 				// A create asked to start that finds the container built and
 				// never started is finishing one whose request was lost in
@@ -861,7 +873,7 @@ func (r *DockerSandboxRuntime) createAccepted(ctx context.Context, sandboxID str
 		replaced = existing
 		// A suspended container is replaced by a running one: what it held
 		// in memory goes with the container either way.
-		replacedRunning = existing.Status == StatusRunning || existing.Status == StatusSuspended
+		replacedRunning = replacedRunning || existing.Status == StatusRunning || existing.Status == StatusSuspended
 		slog.InfoContext(ctx, "replacing sandbox container",
 			"sandboxId", sandboxID,
 			"reason", reason,
@@ -1051,6 +1063,7 @@ func (r *DockerSandboxRuntime) buildSandboxContainer(ctx context.Context, sandbo
 		r.endBoot(sandboxID, boot, err)
 		return nil, false, err
 	}
+	r.rebuildStarted(ctx, sandboxID)
 	// The container is up and the agent inside it is not yet answering. This is
 	// the last phase the pool agent can see: what happens after it is the
 	// sandbox agent's own boot, which reports on no channel this one owns

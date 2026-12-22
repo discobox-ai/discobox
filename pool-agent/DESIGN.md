@@ -753,6 +753,15 @@ sequenceDiagram
   recorded layer; a machine pool makes the machine again in place itself, from
   the bootstrap it kept (`rebuildForProjectLayer`). It takes the primary's slug from `project-layer.json`, and settles
   nothing for a record from before that named one: only a create can say.
+  The container a container pool removes here was running, and the create that
+  replaces it asks for no start. The pool therefore writes `rebuild-running` in
+  the sandbox's root before it removes the container. The create reads the file
+  and starts the new container, as it does when it replaces a running one
+  itself. The file stays until a container of the sandbox starts, whether a
+  create or a start instruction starts it. A stop or an archive also deletes
+  the file. A stop that finds the file and no container succeeds, because the
+  sandbox then stays stopped. A restart that finds no container fails and
+  leaves the file, so the rebuilt container still starts.
 - **Upgrade.** A checkout a pool cloned before this keeps the empty marker it
   wrote, which the agent reads as materialized; one from before the marker —
   a commit checked out and an `origin` that is a filesystem path — is adopted

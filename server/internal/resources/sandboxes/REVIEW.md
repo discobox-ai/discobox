@@ -108,7 +108,9 @@
   the pool. Send the `WakeEpoch` the decision was made on, and let the pool ask
   whether it is still current. Why: the first version of the fix for #2734 kept
   such a flag, and it would have held a box down after a `restart` the pool
-  never heard.
+  never heard. The pool's `rebuild-running` file is not such a flag. It records
+  what a container was doing when the pool itself removed it, and a stop or an
+  archive deletes it.
 - **`Start` on a create starts only a runtime that has never run.** Clearing
   `StoppedBeforeRun` does not start a box whose container ran and was stopped,
   which is usual for one stopped while it waited for its source. Send the pool a
