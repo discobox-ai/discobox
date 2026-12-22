@@ -318,7 +318,7 @@ func (m *Model) loadHarnesses() tea.Cmd {
 func (m *Model) harnessesLoaded(msg harnessesLoadedMsg) tea.Cmd {
 	if m.session.serverName(msg.server) != m.configServer() {
 		// Read for a server the header has since moved off. The one it is on
-		// now was asked for when it moved (configServerChanged).
+		// now was asked for when it moved (syncConfigServer).
 		return nil
 	}
 	m.harnessesAnswered = true
@@ -337,7 +337,9 @@ func (m *Model) harnessesLoaded(msg harnessesLoadedMsg) tea.Cmd {
 			}
 		}
 	}
-	m.opts.setHarnesses(msg.harnesses)
+	if m.optionsFollow() {
+		m.opts.setHarnesses(msg.harnesses)
+	}
 	m.layout()
 	// `discobox run` handed its request to this window, and this is the first
 	// moment the window can ask what it asks before a create. See pendingRun.

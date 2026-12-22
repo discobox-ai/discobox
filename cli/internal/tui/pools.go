@@ -294,8 +294,11 @@ func poolSizes(p Pool) string {
 type poolsLoadedMsg struct {
 	// server is the server the listing was read from; see harnessesLoadedMsg.
 	server string
-	pools  []Pool
-	err    error
+	// read is the poll's number for this read (poll.sent). One that is not
+	// the poll's latest was abandoned.
+	read  uint64
+	pools []Pool
+	err   error
 }
 
 // poolsTimeout is how long one read of the pools may take. A read on the beat
@@ -310,23 +313,41 @@ const poolsTimeout = 15 * time.Second
 //
 // Every one of those is the same poll (cli/internal/tui/REVIEW.md): while a
 // read is out, another asked for is sent once that one lands, so a server
-// that stops answering is never asked twice at once.
+// that stops answering is never asked twice at once. A change of server is the
+// exception: it ends the old server's read first (abandonPoolsRead).
 func (m *Model) loadPools() tea.Cmd {
 	if !m.poolPoll.start(m.now()) {
 		return nil
 	}
-	server, parent := m.configServer(), m.ctx
+	server, read := m.configServer(), m.poolPoll.sent
+	parent, end := context.WithCancel(m.ctx)
+	m.poolReadCancel = end
 	return func() tea.Msg {
+		defer end()
 		ctx, cancel := context.WithTimeout(parent, poolsTimeout)
 		defer cancel()
 		pools, err := m.ds.Pools(ctx, server)
-		return poolsLoadedMsg{server: server, pools: pools, err: err}
+		return poolsLoadedMsg{server: server, read: read, pools: pools, err: err}
 	}
+}
+
+// abandonPoolsRead ends the read that is out, for a change of server: the new
+// server's pools must not wait up to poolsTimeout for one that has stopped
+// answering. The request is canceled, so changing servers back and forth
+// leaves none behind.
+func (m *Model) abandonPoolsRead() {
+	if m.poolReadCancel != nil {
+		m.poolReadCancel()
+		m.poolReadCancel = nil
+	}
+	m.poolPoll.abandon()
 }
 
 // poolsLoaded takes a listing. It feeds the run options and the Pools page
 // both, the way harnessesLoaded feeds the run options and its own page: one
-// listing, so the two never disagree about which pools there are.
+// listing, so the two never disagree about which pools a server has. While a
+// palette result has the page on another server than the options, the options
+// keep their own (optionsFollow).
 //
 // A refused one leaves the options' row on the default without a word: a
 // caller the server will not show its pools to creates on the default all the
@@ -334,15 +355,17 @@ func (m *Model) loadPools() tea.Cmd {
 // something nobody asked for. On the page, where the pools are what was asked
 // for, it is said.
 func (m *Model) poolsLoaded(msg poolsLoadedMsg) tea.Cmd {
-	// Every listing is loadPools', so every one lands the poll.
+	if msg.read != m.poolPoll.sent || m.poolPoll.since.IsZero() {
+		// Abandoned (abandonPoolsRead). It must not land the read sent since.
+		return nil
+	}
 	var again tea.Cmd
 	if m.poolPoll.landed() {
 		again = m.loadPools()
 	}
 	if m.session.serverName(msg.server) != m.configServer() {
-		// Read for a server the header has since moved off. The one it is on
-		// now was asked for when it moved (configServerChanged), and if that
-		// ask came while this read was out, again sends it.
+		// Read for a server the header is not on. The one it is on is asked
+		// for when it moves (syncConfigServer).
 		return again
 	}
 	if msg.err != nil {
@@ -356,7 +379,9 @@ func (m *Model) poolsLoaded(msg poolsLoadedMsg) tea.Cmd {
 	}
 	m.poolRows.err = ""
 	m.pools = msg.pools
-	m.opts.setPools(msg.pools)
+	if m.optionsFollow() {
+		m.opts.setPools(msg.pools)
+	}
 	m.poolRows.setAll(msg.pools)
 	if id := m.poolRows.selectID; id != "" {
 		for i, p := range msg.pools {
@@ -773,20 +798,42 @@ func (m *Model) confirmResizePool(server string, pool Pool, update PoolUpdate) t
 
 // savePool writes an edit back, naming what changed. Nothing changed is not an
 // error and not a write: it closes and says so, as saveSecret does.
+//
+// A rename and new sizes are two writes, the rename first. The server refuses
+// a whole update over one size it does not take, and the resize card has said
+// the name is saved either way (confirmResizePool). A refused rename stops
+// there, and the pool keeps its sizes.
 func (m *Model) savePool(server string, was Pool, update PoolUpdate) tea.Cmd {
 	var did []string
+	var writes []PoolUpdate
 	if update.Name != nil {
 		did = append(did, "renamed "+was.Name+" to "+*update.Name)
+		writes = append(writes, PoolUpdate{Name: update.Name})
 	}
 	if update.CPUVCPUs != nil || update.MemoryBytes != nil || update.StorageBytes != nil {
 		did = append(did, "resized "+was.Name)
+		sizes := update
+		sizes.Name = nil
+		writes = append(writes, sizes)
 	}
 	if len(did) == 0 {
 		m.dialog = nil
 		return m.report(false, "%s is unchanged", was.Name)
 	}
 	return m.runPoolAction(strings.Join(did, ", "), "saving "+was.Name+"…", func() error {
-		return m.ds.UpdatePool(m.ctx, server, was.ID, update)
+		for i, write := range writes {
+			err := m.ds.UpdatePool(m.ctx, server, was.ID, write)
+			switch {
+			case err == nil:
+			case i > 0:
+				return fmt.Errorf("%s, but did not resize it: %w", did[0], err)
+			case len(writes) > 1:
+				return fmt.Errorf("neither renamed nor resized %s: %w", was.Name, err)
+			default:
+				return err
+			}
+		}
+		return nil
 	})
 }
 

@@ -166,7 +166,7 @@ func TestWritePoolsTableEscapesNamesAndMessages(t *testing.T) {
 		Name:               "evil\x1b]0;owned\x07",
 		ProviderInstanceId: "provider-1",
 		State:              "failed",
-		ErrorMessage:       apiclientgen.NewOptString("boom\x1b[2J"),
+		ErrorMessage:       apiclientgen.NewOptString("boom\x1b[2J\noutput:\nrm: denied"),
 	}})
 	if err != nil {
 		t.Fatalf("writePools: %v", err)
@@ -175,7 +175,7 @@ func TestWritePoolsTableEscapesNamesAndMessages(t *testing.T) {
 	if strings.ContainsRune(output, 0x1b) || strings.ContainsRune(output, 0x07) {
 		t.Fatalf("pools output carries a raw control character: %q", output)
 	}
-	for _, want := range []string{`evil\x1b]0;owned\a`, `boom\x1b[2J`} {
+	for _, want := range []string{`evil\x1b]0;owned\a`, `boom\x1b[2J output: rm: denied`} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("pools output = %q, want %q printed inert", output, want)
 		}

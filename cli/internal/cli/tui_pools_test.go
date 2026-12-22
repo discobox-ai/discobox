@@ -286,7 +286,7 @@ func TestProviderInstanceWithNoNameIsShownByItsID(t *testing.T) {
 // pool's table, as it is in the listing.
 func TestWritePoolEscapesServerText(t *testing.T) {
 	const evil = "x\x1b[2J"
-	pool := &apimodel.Pool{ID: evil, Name: evil, ProviderInstanceId: evil, State: apiclientgen.PoolState(evil), ErrorMessage: apiclientgen.NewOptString(evil),
+	pool := &apimodel.Pool{ID: evil, Name: evil, ProviderInstanceId: evil, State: apiclientgen.PoolState(evil), ErrorMessage: apiclientgen.NewOptString("exit status 1\noutput: " + evil),
 		LastRestart:  apiclientgen.NewOptPoolRestart(apimodel.PoolRestart{Reason: evil}),
 		ApplyFailure: apiclientgen.NewOptPoolApplyFailure(apimodel.PoolApplyFailure{Reason: evil})}
 	var out strings.Builder
@@ -297,5 +297,8 @@ func TestWritePoolEscapesServerText(t *testing.T) {
 	}
 	if strings.ContainsRune(out.String(), 0x1b) {
 		t.Fatalf("output holds a raw escape: %q", out.String())
+	}
+	if want := `exit status 1 output: x\x1b[2J`; !strings.Contains(out.String(), want) {
+		t.Fatalf("output = %q, want the message on one line as %q", out.String(), want)
 	}
 }

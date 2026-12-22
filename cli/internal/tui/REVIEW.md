@@ -145,6 +145,23 @@
   page's `loadPools` (`poolPoll`, `poolsTimeout`), and sends it from `reread`,
   not from the `tickMsg` case: Ctrl-L is `reread` too, and a read left out of it
   answers "is this current?" with the old rows.
+- **A poll whose rows belong to one server is abandoned when that server
+  changes.** Queued behind the old server's read, the new server's rows wait
+  for a server that may have stopped answering. The Pools page made a healthy
+  server wait up to 15 seconds this way. Cancel the old request, send the new
+  one, and check the answer's number (`abandonPoolsRead`), or the old answer
+  ends the new read.
+- **Nothing but `syncConfigServer` reacts to a change of the header's
+  server.** `Update` runs it after every message. The palette and the saved
+  view once moved `list.server` without it, so the config pages kept one
+  server's rows under another's name, and an action sent one server's ID to
+  the other. Never make a caller of a server change responsible for the
+  reload. The run options' lists follow their own Server row
+  (`optionsServer`), not the header.
+- **A card that promises something is saved whatever the answer needs a
+  request of its own for it.** The server applies an update whole or not at
+  all. The resize card said a rename was saved either way, and a refused size
+  took the rename with it.
 
 - **Bubble Tea's own messages arrive in no order.** The size it opened with,
   the color profile, the environment and every answer to `RequestWindowSize`

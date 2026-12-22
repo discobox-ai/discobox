@@ -109,6 +109,12 @@ type Model struct {
 	// poolPoll is the pools listing, which the Pools page re-reads on the beat
 	// while it is up: one at a time, each on poolsTimeout (loadPools).
 	poolPoll poll
+	// configFor is the server the harness, secret and pool rows were read for,
+	// and optionsFor the one the run options' pools are (syncConfigServer).
+	configFor, optionsFor string
+	// poolReadCancel ends the pools read that is out, for a change of server
+	// (abandonPoolsRead).
+	poolReadCancel context.CancelFunc
 
 	// renewSession is the tokens this window may renew without asking, each
 	// with the exact command it was allowed to run (sessionKey), for as long
@@ -811,6 +817,13 @@ func (p *poll) landed() bool {
 	return owed
 }
 
+// abandon gives up on the request still out, so the next start sends one at
+// once. The caller ends that request, and tells its late answer from the next
+// one's by its number (sent).
+func (p *poll) abandon() {
+	p.since, p.again = time.Time{}, false
+}
+
 // late reports whether the request still out has been out longer than after.
 // It is elapsed time rather than a timer firing, because nothing ties a timer
 // to the request that armed it: one left over from a request that landed in
@@ -1094,7 +1107,15 @@ func status(format string, args ...any) tea.Cmd {
 // Update is the window's one entry point for a message. Everything it does is
 // in update below; what is here is what has to happen around every message
 // rather than in any handler.
-func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m *Model) Update(msg tea.Msg) (_ tea.Model, cmd tea.Cmd) {
+	// Whatever this message did may have moved the header to another server,
+	// whose rows the harnesses, secrets and pools pages then have to show.
+	// Here, on every way out, no new way to move it can forget them.
+	defer func() {
+		if reload := m.syncConfigServer(); reload != nil {
+			cmd = tea.Batch(cmd, reload)
+		}
+	}()
 	// A drop waiting for Enter is confirmed only where it was pasted, so
 	// whatever this message did, on whichever way out of here, a drop the
 	// panel no longer has the keys for is let go (syncFilesDrop).
@@ -1143,7 +1164,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		msg = shifted
 	}
-	cmd := m.update(msg)
+	optionsWereOpen := m.optionsOpen
+	cmd = m.update(msg)
+	// The run options are about the next create, as the composer is, so
+	// opening them puts back the filter a palette result was shown past: the
+	// panel, its harness questions and the header are then on one server.
+	if m.optionsOpen && !optionsWereOpen {
+		m.restorePaletteView()
+	}
 	// The new discobox card is modal: nothing walks off its composer.
 	if m.newOpen && m.focus == focusList {
 		m.listFront = false
@@ -1263,6 +1291,10 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		m.opts.setFolder(m.list.folder.source)
 		m.opts.openOnLastCut(msg.session.LastSource)
 		m.opts.setServer(m.list.server)
+		// Before a waiting run fills the options in: a saved view can open on
+		// another server than the first reads asked, and moving the options to
+		// it clears their pool.
+		reload := m.syncConfigServer()
 		// The listing can land first, and what it says the project was cut
 		// from is what the Source row and the create card offer.
 		m.opts.setSources(m.list.sources())
@@ -1271,7 +1303,7 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		m.opts.setHarnesses(m.harnesses.all)
 		m.opts.setPools(m.pools)
 		m.openOnList()
-		return tea.Batch(cmd, m.startPendingRun())
+		return tea.Batch(cmd, reload, m.startPendingRun())
 
 	case resourcesLoadedMsg:
 		// The follow-up a skipped read earns is not taken here; see the fields.

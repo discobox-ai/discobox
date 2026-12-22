@@ -445,3 +445,161 @@ func TestPaletteReservesWorkspaceShortcutsAtEightyColumns(t *testing.T) {
 		}
 	})
 }
+
+// paletteOutsideFilter is a window narrowed to beta whose harnesses and
+// secrets have been read, with a stopped discobox on alpha for the palette to
+// find. It is stopped so that choosing it points at its row and opens nothing.
+func paletteOutsideFilter(t *testing.T) (*Model, *fakeSource) {
+	t.Helper()
+	boxes := testSandboxes()[:1]
+	boxes[0].State = StateStopped
+	ds := newFakeSource(onServer("alpha", boxes)...)
+	ds.session.Servers = []string{"alpha", "beta"}
+	ds.harnessesOn = map[string][]Harness{
+		"alpha": {{ID: "har_a", Name: "alpha harness"}},
+		"beta":  {{ID: "har_b", Name: "beta harness"}},
+	}
+	ds.secretsOn = map[string][]Secret{
+		"alpha": {{ID: "sec_a", Name: "alpha token"}},
+		"beta":  {{ID: "sec_b", Name: "beta token"}},
+	}
+	m := newTestModel(t, ds)
+	ds.pools = []Pool{{ID: "pool_b", Name: "beta pool"}}
+	filterTo(t, m, "beta")
+	send(t, m, keyPress(secretsKey), keyPress("esc"))
+	wantConfigRows(t, m, "har_b", "sec_b", "pool_b")
+	return m, ds
+}
+
+// chooseInPalette opens the palette from the list and chooses the discobox id
+// names, returning what the choice asked for without running it.
+func chooseInPalette(t *testing.T, m *Model, id string) tea.Cmd {
+	t.Helper()
+	m.focus = focusList
+	send(t, m, keyPress(":"))
+	m.palette.input.SetValue(id)
+	m.rebuildPalette(true)
+	_, cmd := m.Update(keyPress("enter"))
+	if m.paletteReveal == nil {
+		t.Fatalf("%s was not shown outside the filter: status = %q", id, m.status)
+	}
+	return cmd
+}
+
+// wantConfigRows checks the rows kept for the harnesses, secrets and pools.
+// An empty ID is no rows.
+func wantConfigRows(t *testing.T, m *Model, harness, secret, pool string) {
+	t.Helper()
+	var harnesses, secrets, pools string
+	for _, h := range m.harnesses.all {
+		harnesses += h.ID
+	}
+	for _, s := range m.secrets.all {
+		secrets += s.ID
+	}
+	for _, p := range m.pools {
+		pools += p.ID
+	}
+	if harnesses != harness {
+		t.Errorf("on %s: harnesses = %q, want %q", m.configServer(), harnesses, harness)
+	}
+	if secrets != secret {
+		t.Errorf("on %s: secrets = %q, want %q", m.configServer(), secrets, secret)
+	}
+	if pools != pool {
+		t.Errorf("on %s: pools = %q, want %q", m.configServer(), pools, pool)
+	}
+}
+
+// Choosing a discobox the filter hides moves the list off beta, so beta's
+// rows go before anything is read, and alpha's harnesses and pools are read.
+func TestAPaletteResultOutsideTheFilterDropsTheOldServersConfigRows(t *testing.T) {
+	t.Parallel()
+	m, ds := paletteOutsideFilter(t)
+	ds.pools = []Pool{{ID: "pool_a", Name: "alpha pool"}}
+
+	cmd := chooseInPalette(t, m, "sbx_one")
+	if m.configServer() != "alpha" {
+		t.Fatalf("the config pages are %q's, want alpha's", m.configServer())
+	}
+	wantConfigRows(t, m, "", "", "")
+	drain(t, m, cmd, 0)
+	wantConfigRows(t, m, "har_a", "", "pool_a")
+}
+
+// Opening the new discobox card puts the filter back on beta, so rows read for
+// alpha in between go too, and the prompt is checked against beta's harnesses.
+func TestLeavingAPaletteResultDropsItsServersConfigRows(t *testing.T) {
+	t.Parallel()
+	m, ds := paletteOutsideFilter(t)
+	ds.pools = []Pool{{ID: "pool_a", Name: "alpha pool"}}
+	drain(t, m, chooseInPalette(t, m, "sbx_one"), 0)
+	send(t, m, keyPress(harnessesKey), keyPress(harnessesKey), keyPress(secretsKey), keyPress(secretsKey))
+	ds.pools = []Pool{{ID: "pool_b", Name: "beta pool"}}
+
+	send(t, m, keyPress("n"))
+	if m.paletteReveal != nil || m.configServer() != "beta" {
+		t.Fatalf("the filter was not put back: config server %q, focus %v", m.configServer(), m.focus)
+	}
+	wantConfigRows(t, m, "har_b", "", "pool_b")
+}
+
+// A palette result moves the header and not the run options' Server row, so
+// what was chosen on that row's server is still chosen once the filter is back.
+func TestAPaletteResultKeepsTheRunOptionsPool(t *testing.T) {
+	t.Parallel()
+	m, ds := paletteOutsideFilter(t)
+	m.opts.choosePool("pool_b")
+	chosen := m.opts.opts[optPool].selected()
+	if chosen == "" {
+		t.Fatal("beta's pool was not chosen")
+	}
+	ds.pools = []Pool{{ID: "pool_a", Name: "alpha pool"}}
+	drain(t, m, chooseInPalette(t, m, "sbx_one"), 0)
+	if got := m.opts.opts[optPool].selected(); got != chosen {
+		t.Fatalf("pool = %q while the result is shown, want beta's %q", got, chosen)
+	}
+	ds.pools = []Pool{{ID: "pool_b", Name: "beta pool"}}
+	send(t, m, keyPress("n"))
+	if got := m.opts.opts[optPool].selected(); got != chosen || len(m.opts.pools) != 1 || m.opts.pools[0].ID != "pool_b" {
+		t.Fatalf("pool = %q of %+v, want beta's %q kept", got, m.opts.pools, chosen)
+	}
+}
+
+// Opening the run options puts the filter back before anything is read off
+// them, so the panel and the harness question before a create are on the server
+// the header names.
+func TestOpeningTheRunOptionsPutsTheFilterBack(t *testing.T) {
+	t.Parallel()
+	m, ds := paletteOutsideFilter(t)
+	ds.pools = []Pool{{ID: "pool_a", Name: "alpha pool"}}
+	drain(t, m, chooseInPalette(t, m, "sbx_one"), 0)
+	ds.pools = []Pool{{ID: "pool_b", Name: "beta pool"}}
+	send(t, m, keyPress(optionsKey))
+	if !m.optionsOpen || m.paletteReveal != nil || m.configServer() != "beta" || m.optionsServer() != "beta" {
+		t.Fatalf("open %v, header %q, options %q; want both on beta", m.optionsOpen, m.configServer(), m.optionsServer())
+	}
+	wantConfigRows(t, m, "har_b", "", "pool_b")
+	if len(m.opts.pools) != 1 || m.opts.pools[0].ID != "pool_b" {
+		t.Fatalf("options' pools = %+v, want beta's", m.opts.pools)
+	}
+}
+
+// A server chosen while a palette result is shown stays chosen when the filter
+// comes back, so the header and the next create are on the same one, with that
+// server's pools and harnesses offered.
+func TestAServerChosenDuringAPaletteResultIsKept(t *testing.T) {
+	t.Parallel()
+	m, ds := paletteOutsideFilter(t)
+	ds.pools = []Pool{{ID: "pool_a", Name: "alpha pool"}}
+	drain(t, m, chooseInPalette(t, m, "sbx_one"), 0)
+	_, cmd := m.Update(filterChosenMsg{server: "alpha", folder: m.list.folder, tags: m.list.tags})
+	drain(t, m, cmd, 0)
+	send(t, m, keyPress("n"))
+	if m.configServer() != "alpha" || m.optionsServer() != "alpha" {
+		t.Fatalf("header %q, options %q; want both on alpha", m.configServer(), m.optionsServer())
+	}
+	if len(m.opts.pools) != 1 || m.opts.pools[0].ID != "pool_a" || !slices.Contains(m.opts.opts[optHarness].choices, "alpha harness") {
+		t.Fatalf("options offer pools %+v and harnesses %v, want alpha's", m.opts.pools, m.opts.opts[optHarness].choices)
+	}
+}
