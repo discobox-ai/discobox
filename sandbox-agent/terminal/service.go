@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 
 	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
@@ -84,7 +85,10 @@ type ServiceConfig struct {
 	RuntimeDir  string
 	// SentinelHistoryPath is where the agent keeps the sentinels the box was
 	// delivered (SentinelHistory); empty keeps them in memory only.
-	SentinelHistoryPath   string
+	SentinelHistoryPath string
+	// InstalledFilesPath is where the agent keeps the digest of each harness
+	// file it last wrote (InstalledFiles); empty keeps them in memory only.
+	InstalledFilesPath    string
 	ManagedSkillsStateDir string
 	ManagedSkillsOwner    string
 	// SecretEnv returns the sandbox's current secret-bound
@@ -234,6 +238,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 				Secrets:       cfg.SecretEnv,
 				Metadata:      cfg.SecretMetadata,
 				History:       LoadSentinelHistory(cfg.SentinelHistoryPath),
+				Installed:     LoadInstalledFiles(cfg.InstalledFilesPath),
 			},
 		}}
 	}
@@ -1119,6 +1124,10 @@ type FileInstaller struct {
 	// History is every sentinel the box was delivered. Nil keeps none, so
 	// only the current sentinels count as delivered.
 	History *SentinelHistory
+	// Installed is the digest of each harness file, not a credential
+	// document, that the installer last wrote. Nil keeps none, so every such
+	// file is written at each launch.
+	Installed *InstalledFiles
 }
 
 // EnsureInstalled writes the harness's files into the run user's home, each
@@ -1134,6 +1143,16 @@ func (i FileInstaller) EnsureInstalled(_ context.Context, harness config.Harness
 		return fmt.Errorf("harness %q has files to install but %w", harness.ID, err)
 	}
 	home = filepath.Clean(home)
+	// A harness with nothing to write, and no context to publish or take
+	// back, takes no lock: the shell harness of a box with no credential
+	// files never opens the box's .config/discobox.
+	if len(harness.Files) == 0 && !i.publishes() {
+		// A context cannot be there when a directory on its way is missing or
+		// is not a directory.
+		if _, err := os.Lstat(filepath.Join(home, sentinelContextPath)); errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return nil
+		}
+	}
 	release, err := lockCredentials(home, i.User)
 	if err != nil {
 		return err
@@ -1165,9 +1184,26 @@ func (i FileInstaller) EnsureInstalled(_ context.Context, harness config.Harness
 			if !install {
 				continue
 			}
+			if err := writeHarnessFile(path, content, file.CreateOnly, i.uid(), i.gid()); err != nil {
+				return fmt.Errorf("harness %q file %q: %w", harness.ID, file.Path, err)
+			}
+			continue
+		}
+		// Any other file is written when it is missing, or when what is
+		// delivered differs from what was last written there, so an edit
+		// made in the box lasts until the harness config changes the file.
+		if i.Installed.Current(file.Path, content) {
+			if _, err := os.Lstat(path); err == nil {
+				continue
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return fmt.Errorf("harness %q file %q: %w", harness.ID, file.Path, err)
+			}
 		}
 		if err := writeHarnessFile(path, content, file.CreateOnly, i.uid(), i.gid()); err != nil {
 			return fmt.Errorf("harness %q file %q: %w", harness.ID, file.Path, err)
+		}
+		if err := i.Installed.Record(file.Path, content); err != nil {
+			return fmt.Errorf("record harness file %q: %w", file.Path, err)
 		}
 	}
 	return nil
