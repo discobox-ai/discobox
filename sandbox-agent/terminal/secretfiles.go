@@ -225,10 +225,12 @@ func (i FileInstaller) restore(declaration harnesscred.Declaration, path string,
 
 // boxOwns reports whether the credential document on disk at path is the
 // box's own: one whose schema types no field, one that no longer reads as
-// JSON, or one any of whose secret leaves
-// holds a value that is neither empty nor a sentinel this box was delivered
-// for that leaf's variable, a login made in the box. entries are the
-// delivered document's, which name each leaf's variable.
+// JSON, or one any of whose secret leaves holds a login made in the box. A
+// leaf holds no login when it is empty, holds one of Discobox's placeholders
+// (harnesscred.Placeholder), holds a {"$secret": NAME} reference an agent
+// wrote without resolving it, or holds a sentinel this box was delivered for
+// that leaf's variable. entries are the delivered document's, which name each
+// leaf's variable.
 func (i FileInstaller) boxOwns(declaration harnesscred.Declaration, path string, entries []harnesscred.CredentialEntry, onDisk []byte, sentinels map[string]string) bool {
 	if !declaration.Typed(path) {
 		// Nothing in an untyped document, such as Copilot's config.json,
@@ -247,7 +249,13 @@ func (i FileInstaller) boxOwns(declaration harnesscred.Declaration, path string,
 		}
 	}
 	for _, v := range values {
-		if v.Value == nil || v.Value == "" {
+		if v.Value == nil || v.Value == "" || harnesscred.Placeholder(v.Value) {
+			continue
+		}
+		if _, ok := harnesscred.SecretReference(v.Value); ok {
+			// Discobox's own reference, written literally by an agent that
+			// read no credential declaration (ADR 26-12-18-506 §6): the
+			// install replaces it with the sentinel.
 			continue
 		}
 		value, ok := v.Value.(string)

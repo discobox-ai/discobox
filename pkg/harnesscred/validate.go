@@ -1,6 +1,26 @@
 package harnesscred
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
+
+// placeholders are the values Discobox's own sign-in writers put where a
+// harness expects a token that Discobox obtains another way: a refresh the
+// control plane makes, or a Copilot token the box exchanges.
+var placeholders = []string{
+	"discobox-refresh-happens-in-the-control-plane",
+	"discobox-access-happens-in-the-control-plane",
+	"discobox-copilot-token-is-exchanged-in-the-sandbox",
+}
+
+// Placeholder reports whether v is one of Discobox's own placeholder values,
+// which a credential document may hold at a leaf typed placeholder or
+// secret-or-placeholder. It is never a login.
+func Placeholder(v any) bool {
+	s, ok := v.(string)
+	return ok && slices.Contains(placeholders, s)
+}
 
 // SecretReference recognizes a single, explicit credential binding. It never
 // evaluates strings or reads arbitrary sandbox configuration.

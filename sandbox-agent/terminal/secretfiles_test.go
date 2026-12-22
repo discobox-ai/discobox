@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -654,5 +655,80 @@ func TestInstallKeepsADocumentWhoseSchemaNamesNoFields(t *testing.T) {
 	}
 	if raw, err := os.ReadFile(path); err != nil || string(raw) != login {
 		t.Fatalf("file = %s, %v; want the box's login after a changed delivery", raw, err)
+	}
+}
+
+// shippedDeclaration is the credential declaration the built-in harness id
+// ships in its image.json.
+func shippedDeclaration(t *testing.T, id string) harnesscred.Declaration {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "harness", id, "image.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct {
+		Harness harnesscred.Declaration `json:"harness"`
+	}
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Harness.CredentialFiles) != 1 {
+		t.Fatalf("%s declares credential files %v, want one", id, manifest.Harness.CredentialFiles)
+	}
+	return manifest.Harness
+}
+
+// A credential document whose secret leaves hold Discobox's own values is not
+// a login made in the box: a placeholder a sign-in writer put at a refresh
+// token, and a {"$secret": NAME} reference an agent that read no declaration
+// wrote literally. Only a value Discobox did not deliver is the box's. Each
+// case uses a harness's shipped credentialSettings.
+func TestDiscoboxsOwnValuesAreNotALoginMadeInTheBox(t *testing.T) {
+	const sentinel = "sentinel-anthropic"
+	const refresh = "discobox-refresh-happens-in-the-control-plane"
+	ref := `{"$secret":"ANTHROPIC_OAUTH"}`
+	for _, tc := range []struct {
+		id    string
+		shape func(access, refresh string) string
+	}{
+		{"pi", func(a, r string) string {
+			return `{"anthropic":{"type":"oauth","access":` + a + `,"refresh":` + r + `,"expires":1}}`
+		}},
+		{"omp", func(a, r string) string {
+			return `{"version":1,"credentials":{"anthropic":{"provider":"anthropic","credential":{"type":"oauth","access":` + a + `,"refresh":` + r + `}}}}`
+		}},
+		{"opencode", func(a, r string) string {
+			return `{"anthropic":{"id":"anthropic","value":{"type":"oauth","access":` + a + `,"refresh":` + r + `}}}`
+		}},
+	} {
+		declaration := shippedDeclaration(t, tc.id)
+		path := declaration.CredentialFiles[0]
+		quote := strconv.Quote
+		file := config.HarnessFile{Path: path, Content: tc.shape(ref, quote(refresh))}
+		for _, c := range []struct {
+			name, onDisk string
+			owned        bool
+		}{
+			{"the sentinel and the placeholder", tc.shape(quote(sentinel), quote(refresh)), false},
+			{"the reference written literally", tc.shape(ref, quote(refresh)), false},
+			{"a login made in the box", tc.shape(quote("sk-ant-oat01-real"), quote("sk-ant-ort01-real")), true},
+		} {
+			home := t.TempDir()
+			full := filepath.Join(home, path)
+			if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(full, []byte(c.onDisk), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			installer := FileInstaller{HomeDirectory: home, Secrets: func() map[string]string { return map[string]string{"ANTHROPIC_OAUTH": sentinel} }}
+			owned, err := installer.boxOwnsFile(declaration, full, file)
+			if err != nil {
+				t.Fatalf("%s, %s: %v", tc.id, c.name, err)
+			}
+			if owned != c.owned {
+				t.Errorf("%s, %s: box owns it = %t, want %t", tc.id, c.name, owned, c.owned)
+			}
+		}
 	}
 }

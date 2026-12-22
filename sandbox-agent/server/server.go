@@ -317,13 +317,15 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		}
 	}
 	// A runtime with no database of its own (a test's) keeps the sentinel
-	// history in memory.
-	var sentinelHistory string
+	// history and the installed files' digests in memory.
+	var sentinelHistory, installedFiles string
 	if cfg.DatabasePath != "" {
 		sentinelHistory = config.SentinelHistoryPath(cfg.DatabasePath)
+		installedFiles = config.InstalledFilesPath(cfg.DatabasePath)
 	}
 	manager, err := terminal.NewService(terminal.ServiceConfig{
 		SentinelHistoryPath:   sentinelHistory,
+		InstalledFilesPath:    installedFiles,
 		ManagedSkillsStateDir: filepath.Dir(cfg.DatabasePath),
 		ManagedSkillsOwner:    cfg.Identity.ProjectID + "/" + cfg.Identity.SandboxID,
 		Execs:                 execManager,
