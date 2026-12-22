@@ -1202,8 +1202,11 @@ func (i FileInstaller) EnsureInstalled(_ context.Context, harness config.Harness
 		if err := writeHarnessFile(path, content, file.CreateOnly, i.uid(), i.gid()); err != nil {
 			return fmt.Errorf("harness %q file %q: %w", harness.ID, file.Path, err)
 		}
+		// The file is written, so a record that can't be written down only
+		// costs a later launch writing the file again, over any edit made
+		// in the box since. That is no reason to fail this launch.
 		if err := i.Installed.Record(file.Path, content); err != nil {
-			return fmt.Errorf("record harness file %q: %w", file.Path, err)
+			slog.Warn("record the installed harness file; a later launch may write it again", "harness", harness.ID, "path", file.Path, "error", err)
 		}
 	}
 	return nil

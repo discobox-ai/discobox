@@ -25,6 +25,30 @@ func TestFileInstallerKeepsSettingsLiteral(t *testing.T) {
 	}
 }
 
+// A launch whose record of installed files can't be written still installs
+// the harness's files and goes on. A later launch may write a file again.
+func TestALaunchGoesOnWhenItsRecordCannotBeWritten(t *testing.T) {
+	home := t.TempDir()
+	// The record's folder is a regular file, so the record can't be written,
+	// whoever runs the test.
+	blocker := filepath.Join(t.TempDir(), "not-a-folder")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	installer := FileInstaller{HomeDirectory: home, Installed: LoadInstalledFiles(filepath.Join(blocker, "harness-files.json"))}
+	harness := config.Harness{ID: "claude", Files: []config.HarnessFile{{Path: ".claude/settings.json", Content: `{"theme":"dark"}`}}}
+	if err := installer.EnsureInstalled(context.Background(), harness, "", nil); err != nil {
+		t.Fatalf("EnsureInstalled = %v with a record it can't write, want the launch to go on", err)
+	}
+	data, err := os.ReadFile(filepath.Join(home, ".claude", "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != `{"theme":"dark"}` {
+		t.Fatalf("installed %q, want the delivered file", data)
+	}
+}
+
 // A harness file that is not a credential document is written again only when
 // it is missing or the harness config delivers other content than the agent
 // last wrote there: an edit made in the box lasts through every launch, and an

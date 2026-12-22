@@ -1382,6 +1382,9 @@ flowchart LR
   box's data volume, so a repair keeps it. An edit made in the box, such as
   to `.claude/settings.json`, lasts through every terminal and every restart
   of the agent, until the harness config changes the file.
+  A record the agent can't write down doesn't stop a launch. The agent logs a
+  warning and launches the harness with the file already written. A later
+  launch may write that file again, over an edit made in the box since.
 - **A box built before this release has its harness files written once.**
   Such a box has no `harness-files.json`, so no path has a digest. At the
   box's first launch on this release's agent, the agent writes every harness
