@@ -351,6 +351,90 @@ func TestListEveryServerLeavesOutARegisteredServerThatGoesSilent(t *testing.T) {
 	}
 }
 
+// shortenRegisteredServerTotalTimeout keeps a test of the limit on a
+// registered server's whole answer from waiting it out in full.
+func shortenRegisteredServerTotalTimeout(t *testing.T, limit time.Duration) {
+	t.Helper()
+	previous := registeredServerTotalTimeout
+	registeredServerTotalTimeout = limit
+	t.Cleanup(func() { registeredServerTotalTimeout = previous })
+}
+
+// endlessServer starts its listing and never finishes it, sending a space
+// every 100ms: never silent, never done.
+func endlessServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	gone := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"sandboxes":[`))
+		for {
+			w.(http.Flusher).Flush()
+			select {
+			case <-gone:
+				return
+			case <-r.Context().Done():
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
+			if _, err := w.Write([]byte(" ")); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(gone) })
+	return server
+}
+
+// A registered server that keeps sending, never silent for long enough to be
+// left out for its silence, is left out once its whole answer has taken the
+// total limit.
+func TestListEveryServerLeavesOutARegisteredServerThatNeverFinishesSending(t *testing.T) {
+	// The silence limit is seconds above the gap between the server's writes,
+	// so it is the total limit that ends the answer, not a stall.
+	shortenRegisteredServerTimeout(t, 4*time.Second)
+	shortenRegisteredServerTotalTimeout(t, 6*time.Second)
+	useTempServersFile(t)
+	primary := fakeServer(t, "alpha", sandboxA)
+	registerForTest(t, registeredServer{Name: "beta", Address: endlessServer(t).URL})
+
+	// A limit that never fires fails the test rather than hanging it.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	started := time.Now()
+	app := &App{serverURL: primary.URL, projectID: "project-1"}
+	listed, unreachable, err := app.listEveryServer(ctx, sandboxFilter{})
+	if err != nil {
+		t.Fatalf("listEveryServer() error = %v", err)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("listEveryServer() waited on a server past its total limit")
+	}
+	// Not before the total limit, which shows the total limit ended it.
+	if took := time.Since(started); took < registeredServerTotalTimeout {
+		t.Fatalf("listEveryServer() gave up after %s, before the %s total limit", took, registeredServerTotalTimeout)
+	}
+	if len(listed) != 1 || listed[0].sandbox.ID != sandboxA {
+		t.Fatalf("listed = %+v, want the primary's discobox", listed)
+	}
+	if len(unreachable) != 1 || unreachable[0].server.name != "beta" {
+		t.Fatalf("unreachable = %+v, want beta", unreachable)
+	}
+	if err := unreachable[0].err; !strings.Contains(err.Error(), "the answer took longer than 6s") || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want the total limit named, as a deadline", err)
+	}
+	// It answered, too slowly: every message about it says so, not that it
+	// did not answer.
+	var noted []string
+	unreachable[0].note(func(format string, args ...any) { noted = append(noted, fmt.Sprintf(format, args...)) }, "listed")
+	for _, got := range append(noted, unansweredWhy(unreachable)) {
+		if !strings.Contains(got, "beta was still sending when the time ran out") || strings.Contains(got, "did not answer") {
+			t.Errorf("message = %q, want beta said to be still sending", got)
+		}
+	}
+}
+
 // A listing narrowed to a server is that server's alone, by the name it is
 // listed under — a registered server's, or the one a primary nobody registered
 // offers. The others are not asked, so one that is down goes unremarked; the

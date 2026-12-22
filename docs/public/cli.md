@@ -5896,8 +5896,8 @@ shortage does.
 Every server is listed: the primary, and the ones "discobox admin remote"
 registered, with a SERVER column once there is more than one. A registered
 server that sends nothing for 10 seconds is left out, with a note on stderr.
-One that is still sending its list is waited for, however long the list takes
-to arrive. The primary has no time limit, and the command fails if it cannot be
+One that is still sending its list is waited for, for up to 3 minutes in all.
+The primary has no time limit, and the command fails if it cannot be
 listed. With --on, the command fails if the server it names cannot be listed.
 ~~~~
 

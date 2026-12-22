@@ -323,8 +323,10 @@ const unreachableServerRetry = 10 * time.Second
 // still being asked for the life of the window, and it would never be asked
 // again.
 //
-// A command that spans servers is the other way round — someone is waiting on
-// it — and keeps the much shorter registeredServerTimeout.
+// A command that spans servers has someone waiting on it, so it drops a
+// registered server silent for registeredServerTimeout. Its total limit,
+// registeredServerTotalTimeout, is longer than this one, because it only ends
+// a server that is still sending, whose answer the person waiting wants.
 const pollTimeout = 2 * time.Minute
 
 // listPatience is how long one poll waits for the servers it asked. A request
