@@ -2879,7 +2879,7 @@ tasks:
         # depot builds each architecture on a native machine, so there is no
         # per-arch fan-out and no manifest list to assemble (ADR 0066 §6).
         if command -v depot >/dev/null 2>&1; then
-          depot build --platform {{.PLATFORMS}} {{.ATTEST_ARGS}} -f {{.DOCKERFILE}} {{.TARGET_ARG}} {{.BUILD_ARGS}} $tags {{.PUSH_ARGS}} {{.CONTEXT}}
+          scripts/depot-build.sh --platform {{.PLATFORMS}} {{.ATTEST_ARGS}} -f {{.DOCKERFILE}} {{.TARGET_ARG}} {{.BUILD_ARGS}} $tags {{.PUSH_ARGS}} {{.CONTEXT}}
         else
           echo "depot not found; falling back to emulated docker buildx." >&2
           echo "Both Dockerfiles run their Go stage FROM --platform=\$BUILDPLATFORM, so no Go" >&2
@@ -3121,7 +3121,7 @@ tasks:
         # buildx fallback emulates, which for a build that runs apt and
         # mkfs.ext4 over a whole root filesystem is slow rather than broken.
         if command -v depot >/dev/null 2>&1; then
-          depot build --platform {{.PUSH_PLATFORMS}} \
+          scripts/depot-build.sh --platform {{.PUSH_PLATFORMS}} \
             -f {{.PUSH_DOCKERFILE}} -t "$ref" --push \
             --metadata-file "$metadata" .
         else

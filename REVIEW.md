@@ -264,6 +264,13 @@ Global review expectations:
   expression state the same condition.
   `test/cichanges` checks the tag-triggered workflows (`on.push.tags`),
   `ci.yml` and `main-build.yml`, not the rest.
+- A Go test that depends on a file only its child process opens also reads
+  that file itself (`os.ReadFile`): `Taskfile.yml` for a test that runs
+  `go tool task`, or a script passed to an interpreter (`bash script.sh`). Go
+  reuses a cached pass until a file the test process used changes, and it does
+  not see what a child process opens. Without the read, `go test` reports
+  `ok (cached)` for an edit that breaks the target. A script the test executes
+  by its own path needs no read, because Go tracks that file.
 - A Taskfile target that must force an environment variable sets it on the
   command (`VAR=value go tool task <target>`), never as a task's `env:`. Task
   lets a variable the caller already exports win over `env:`, so a forced

@@ -385,6 +385,12 @@ flowchart TD
   retries a target once when the log shows a transport error on a Go module
   fetch, or the proxy answering one with a 502, 503 or 504. Any other status,
   a 404 or 410 above all, is a version that is really missing and fails.
+- **Depot builds that push an image** run through `scripts/depot-build.sh`, for
+  both `release:image` and `vm:push`. After depot pushes a manifest for each
+  platform, it reads them back to merge them under one tag, and ghcr sometimes
+  answers 404 for a manifest it has just accepted. The script runs the build
+  again for that error alone, at most twice, and only when the manifest is in a
+  repository the build pushes to. Every other error fails at once.
 - **Live provider runs** (ADR 26-12-08-246): `live-providers.yml` runs
   `ci:live-run:build` then `ci:live-run:run` once a day, and by hand, for
   each remote driver known to work: boxd and archil. The second runs
