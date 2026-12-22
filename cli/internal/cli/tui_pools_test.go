@@ -245,6 +245,14 @@ func TestPoolsListWhenTheProjectAndProviderNamesAreRefused(t *testing.T) {
 	}
 }
 
+// A pool's recorded error is carried on one line, made safe to draw.
+func TestPoolsCarryTheirError(t *testing.T) {
+	pool := apimodel.Pool{ErrorMessage: apiclientgen.NewOptString("no\nroom\x1b[2J")}
+	if got := toTUIPool(pool, "").Message; got != `no room\x1b[2J` {
+		t.Fatalf("message = %q, want one inert line", got)
+	}
+}
+
 // A pool the server has been told to delete is listed until it is torn down,
 // and carries that.
 func TestPoolsCarryRemoval(t *testing.T) {

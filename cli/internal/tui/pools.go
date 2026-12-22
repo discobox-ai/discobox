@@ -162,7 +162,13 @@ func (l *poolList) view(st *styles, z *zones) string {
 	for len(body) < room {
 		body = append(body, blank)
 	}
-	block := append(append(out, body...), blank)
+	// The row under the list says why the pool under the cursor is not well,
+	// cut to the width; its menu has the whole of it (poolMenu).
+	foot := blank
+	if p := l.current(); p != nil && p.Message != "" {
+		foot = st.stateErr.Render(pad("  "+truncate(p.Message, max(l.width-2, 0)), l.width))
+	}
+	block := append(append(out, body...), foot)
 	z.markList(hitPoolRow, l.drawn, l.width, len(block))
 	return lipgloss.JoinVertical(lipgloss.Left, block...)
 }
@@ -198,7 +204,7 @@ func (l *poolList) row(st *styles, p Pool, i int) string {
 	addCol("  "+def, 13)
 	state, stateStyle := poolStateText(p), st.statusWA
 	switch {
-	case p.State == "failed" || p.State == "offline":
+	case poolStateText(p) == "failed" || p.State == "offline" && !p.Removing:
 		stateStyle = st.statusER
 	case p.Ready && !p.Removing:
 		stateStyle = st.statusOK
@@ -235,13 +241,16 @@ func (l *poolList) row(st *styles, p Pool, i int) string {
 // poolStateText is the state column: "ready" for a pool that takes discoboxes,
 // and otherwise the server's word for where it is, so an active pool whose
 // host is not answering does not read as a working one. A pool keeps its last
-// readiness while it is removed and after it fails, so both are said first.
+// readiness and its last state while it is removed, and its readiness after it
+// fails, so both of those are said first.
 func poolStateText(p Pool) string {
 	switch {
-	case p.State == "failed":
+	case p.removalFailed():
 		return "failed"
 	case p.Removing:
 		return "removing"
+	case p.State == "failed":
+		return "failed"
 	case p.Ready:
 		return "ready"
 	case p.State == "active":
@@ -428,7 +437,7 @@ func (m *Model) poolMenu() tea.Cmd {
 	if pool == nil {
 		return m.poolAct("n")
 	}
-	m.dialog = actionsDialog(pool.Name, "", poolActions(*pool),
+	m.dialog = actionsDialog(pool.Name, pool.Message, poolActions(*pool),
 		func(key string) tea.Cmd { return m.poolAct(key) })
 	return nil
 }
@@ -436,10 +445,19 @@ func (m *Model) poolMenu() tea.Cmd {
 // poolActions is what can be done to one pool, filtered against what it can
 // take. An action that does not apply stays on the menu with the reason.
 //
-// A pool being removed takes none of them: the server still lists it, and
-// would still make it the default, until what its provider runs is gone.
+// A pool being removed is not edited or made the default: the server still
+// lists it, and would still take both, until what its provider runs is gone.
+// One whose removal failed can be removed again, which has the server retry at
+// once rather than when its backoff ends. The default can always be cleared,
+// since removing it waits on that.
 func poolActions(p Pool) []action {
-	const going = "it is being removed"
+	going := "it is being removed"
+	switch {
+	case p.removalFailed() && p.Default:
+		going = "its removal failed; to retry, clear the default (c), then remove it again (d)"
+	case p.removalFailed():
+		going = "its removal failed; remove it again (d) to retry"
+	}
 	why := func(reason string) string {
 		if p.Removing {
 			return going
@@ -452,13 +470,22 @@ func poolActions(p Pool) []action {
 			why: going},
 		{key: "s", press: "s", label: "default", detail: "where a discobox that names no pool is created", enabled: !p.Default && !p.Removing,
 			why: why("already the default")},
-		{key: "c", press: "c", label: "clear default", detail: "leave the project with no default pool", enabled: p.Default && !p.Removing,
-			why: why("not the default")},
+		{key: "c", press: "c", label: "clear default", detail: "leave the project with no default pool", enabled: p.Default,
+			why: "not the default"},
 		// The server refuses to delete the project's default pool, so the
 		// page says so before asking rather than after.
-		{key: "d", press: "d", label: "remove", detail: "delete it, and what its provider runs for it", enabled: !p.Default && !p.Removing,
-			why: why("it is the project's default pool; clear the default first (c)")},
+		{key: "d", press: "d", label: "remove", detail: "delete it, and what its provider runs for it", enabled: !p.Default && (!p.Removing || p.removalFailed()),
+			why: whyNotRemove(p)},
 	}
+}
+
+// whyNotRemove is why d is off, which for the default is always that it is the
+// default: that is the one the person can do something about.
+func whyNotRemove(p Pool) string {
+	if p.Default {
+		return "it is the project's default pool; clear the default first (c)"
+	}
+	return "it is being removed"
 }
 
 // poolAct runs an action against the pool under the cursor; n needs none.
@@ -483,7 +510,11 @@ func (m *Model) poolAct(key string) tea.Cmd {
 		return nil
 	}
 	if !chosen.enabled {
-		m.dialog = errorDialog("Cannot "+chosen.label+" "+pool.Name, chosen.why)
+		body := chosen.why
+		if pool.Message != "" {
+			body += "\n\n" + pool.Message
+		}
+		m.dialog = errorDialog("Cannot "+chosen.label+" "+pool.Name, body)
 		return nil
 	}
 	server := m.configServer()

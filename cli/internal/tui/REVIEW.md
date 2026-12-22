@@ -588,3 +588,9 @@
   missing as gone and what comes back as new: the bell rang again for every
   request on a server that missed a beat until it remembered what it had
   seen.
+- **A pool's `State` alone does not say what is happening to it now.** The
+  server leaves `State` as it was when it accepts a delete, and clears the
+  recorded error. Read `State` with `Removing` and `Message`
+  (`Pool.removalFailed`). The Pools page once showed `failed` through the
+  whole removal of a pool that had failed to create, and offered to retry a
+  removal that had not failed.

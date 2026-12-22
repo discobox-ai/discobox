@@ -1246,10 +1246,10 @@ one server's, the server the header names (ADR 0131 §2). See `pools.go`.
 
 - **The rows.** Each pool's name, the default's `★ default`, its state
   (`ready`, or the server's word for why not; `removing` from the delete until
-  the server has torn it down, or `failed` if the teardown fails, with every
-  action on that pool off), its provider instance, its
-  platform and its sizes, CPUs, memory and storage. The server's listing names the instance by ID only,
-  so its name comes from the project's instance listing
+  the server has torn it down, or `failed` if the teardown fails), its provider
+  instance, its platform and its sizes, CPUs, memory and storage. The server's
+  listing names the instance by ID only, so its name comes from the project's
+  instance listing
   (`DataSource.Pools` reads both); a caller refused that one (403) sees the ID, and any other
   failure fails the read. The listing is `DataSource.Pools`, the one the run
   options' Pool row reads, so the two never disagree. It is re-read on the
@@ -1259,6 +1259,16 @@ one server's, the server the header names (ADR 0131 §2). See `pools.go`.
   lands. A failed read is said under the title until a read lands, with the
   last listing kept below it, never on the status line, which the beat would
   overwrite every few seconds. Every text in it is escaped by the data source.
+- **Why a pool is not well.** The error the server recorded on a pool
+  (`Pool.Message`) is on the row under the list while the cursor is on that
+  pool, cut to the width. The pool's menu, and the card a refused action opens,
+  have all of it.
+- **A pool being removed** cannot be edited or made the default, and cannot be
+  removed again while it reads `removing`. Once its removal failed
+  (`Pool.removalFailed`), it reads `failed` and `d` is on:
+  a second delete has the server retry at once instead of when its failure
+  backoff ends. `c` stays on for the default in every state, because the
+  server refuses to remove the default.
 - **The letters.** `n` creates, `e` edits, `s` makes the pool the default,
   `c` clears the default, `d` removes; `.` and Enter open them as a menu, and
   `r` re-reads. `d` asks first, with No the default answer, and is refused on
