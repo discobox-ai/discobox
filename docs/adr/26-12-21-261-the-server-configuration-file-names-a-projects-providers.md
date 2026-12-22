@@ -158,13 +158,20 @@ its pools to reconcile now, as an API update does.
 entry's `config` differs from the stored one, or the entry leaves out a secret
 field that has a value, the entry is not applied (§5). The error names the
 fields that differ. The operator adds them to the entry and restarts, or
-changes the provider through the API first. Without this rule, an entry that
-only says `type: libkrun` would reset a custom `stateDir`, the directory that
-holds the pools' disks. The pools would then start on new, empty disks.
-`stateDir` is not marked `Immutable`, so the `Immutable` rule in §5 would not
-catch it. A secret's value may differ, because the API never returns the stored
-one for the operator to copy. `disabled` and `defaultForNewProjects` may differ
-too, because they change nothing for existing pools.
+changes the provider through the API first.
+
+The `Immutable` rule in §5 is not enough here, because an update can still
+change other config fields while the provider has pools. The Docker
+provider's `host`, the address of the Docker daemon that runs the pools, is one
+of those fields. Without the takeover rule, an entry that only says
+`type: docker` would unset a custom `host`. The server would then connect to its
+default Docker daemon and create the pools' containers again there. The original
+containers, with the pools' boxes and data, would stay on the old daemon, where
+the server no longer looks.
+
+A secret's value may differ, because the API never returns the stored one for
+the operator to copy. `disabled` and `defaultForNewProjects` may differ too,
+because they change nothing for existing pools.
 
 Once the file manages the provider, a changed entry is applied as an API update
 is, and only the conflicts in §5 stop it.
@@ -290,7 +297,8 @@ providers too.
   would have to delete every pool to start using the file, or keep two
   providers for one account.
 - **Apply the entry when taking over a provider that has pools, and log what
-  changed.** The pools could lose their disks before anyone read the log.
+  changed.** The server could create the pools again on another Docker daemon,
+  without their boxes and data, before anyone read the log.
 - **Change the default project despite a conflict, and return a warning.** The
   file's provider could then be in neither project until someone fixed the
   conflict and restarted the server.
@@ -318,10 +326,16 @@ providers too.
 - Starting a server with the wrong file deletes the file-managed providers that
   have no pools. Starting it with the right file creates them again with new
   IDs. Providers with pools are never lost this way.
-- Only disco-vm's driver fields are `Immutable` today. On a local provider type
-  such as `libkrun` or `vz`, editing `stateDir` in the entry of a provider the
-  file already manages still separates its pools from their disks. An API update
-  does the same today.
+- The directory that holds a local provider's pool disks is `Immutable`, as a
+  disco-vm driver's fields are. It is `stateDir` on `libkrun` and `vz`, and
+  `storageDir` on `wslc`. If an entry changes that directory while the provider
+  has pools, the entry conflicts (§5) and the provider keeps its stored config.
+  The API blocks the same change. Neither check is complete while
+  [#2722](https://github.com/discobox-ai/discobox/issues/2722) is open.
+- A field that is not `Immutable` can still separate pools from their data once
+  the file manages the provider. Editing `host` in a Docker provider's entry
+  moves the server to another daemon and leaves the pools' containers on the old
+  one. An API update does the same.
 - A mistake in one provider's entry, or a missing secret file, stops the whole
   server.
 - `server/config.schema.json` can describe `config` only as an object, because
