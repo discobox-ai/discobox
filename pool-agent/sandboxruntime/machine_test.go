@@ -1664,6 +1664,10 @@ type agentDriver struct {
 	// leave the machine stopped, as archil's does for a guest whose root no
 	// longer has the service that runs systemd.
 	initMissing atomic.Bool
+	// initMissingLeftRunning has the machine's state read running whatever
+	// it is, as archil's does for a guest with no init that a stop after the
+	// failed start did not finish stopping.
+	initMissingLeftRunning atomic.Bool
 	// guestSilent has the guest's liveness check (true, run by
 	// awaitGuestInit) fail with machine.ErrUnreachable, as a guest that has
 	// stopped answering does.
@@ -2126,6 +2130,9 @@ func (d *agentDriver) State(ctx context.Context, inst machine.Instance) (machine
 	}
 	if d.readsPaused.Load() {
 		return machine.StatePaused, nil
+	}
+	if d.initMissingLeftRunning.Load() {
+		return machine.StateRunning, nil
 	}
 	if d.pending.Load() {
 		if d.pendingReadsRunning.Load() {

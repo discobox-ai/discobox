@@ -421,8 +421,11 @@ func (r *MachineSandboxRuntime) answersRunning(ctx context.Context, sandboxID st
 	if status, ok := r.lastObserved(sandboxID); !ok || status != StatusRunning || r.SandboxBooting(sandboxID) || !r.hostsSandbox(sandboxID) || r.isArchived(sandboxID) {
 		return false
 	}
+	// A lost root (RootLost) is no box, whatever its provider says of the
+	// machine: archil can leave one running when the stop after its failed
+	// start does not finish. The start below refuses it with ErrRootLost.
 	record, ok, err := r.readMachineRecord(sandboxID)
-	if err != nil || !ok || record.Frozen || record.PoweredDown {
+	if err != nil || !ok || record.Frozen || record.PoweredDown || record.RootLost {
 		return false
 	}
 	// A create cut short may have left a machine running by the name that
@@ -455,12 +458,15 @@ func (r *MachineSandboxRuntime) startUnlessRunning(ctx context.Context, sandboxI
 				}
 				// One the pool froze, thawed outside it, is owed its after-thaw
 				// steps, which the start below runs, and so is one the pool powered
-				// down that runs in the boot it slept in (PoweredDown).
+				// down that runs in the boot it slept in (PoweredDown). One whose
+				// root is lost runs no box, and the start refuses it
+				// (startRefusal) rather than forwarding into a guest with no
+				// init (#2613).
 				record, _, err := r.readMachineRecord(sandboxID)
 				if err != nil {
 					return false, err
 				}
-				if !record.Frozen && !record.PoweredDown {
+				if !record.Frozen && !record.PoweredDown && !record.RootLost {
 					if current, err := r.placementCurrent(stepCtx, sandboxID, sb.ID); err != nil || current {
 						return false, err
 					}

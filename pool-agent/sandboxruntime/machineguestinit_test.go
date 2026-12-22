@@ -116,6 +116,35 @@ func TestAStartOfAGuestWithNoInitServiceReportsItsRootLost(t *testing.T) {
 	}
 }
 
+// A machine its provider leaves running after the start that found its root
+// lost reads as running, which it is, and a request into it is refused with
+// the lost root without reaching the driver: answered as running, the server
+// would forward a Git fetch or an exec into a guest where nothing answers
+// (#2613).
+func TestAMachineLeftRunningWithALostRootIsRefusedOnUse(t *testing.T) {
+	f, inst := freezeFixture(t, nil, "sbx_44")
+	ctx := context.Background()
+	r := f.runtime
+	if err := r.StopSandbox(ctx, "sbx_44", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.driver.initMissing.Store(true)
+	requireRootLostError(t, r.StartSandbox(ctx, "sbx_44", nil), "sbx_44")
+	f.driver.initMissingLeftRunning.Store(true)
+	sb, err := r.GetSandbox(ctx, "sbx_44")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sb.Status != StatusRunning {
+		t.Fatalf("a machine left running with a lost root reads %q, want %q", sb.Status, StatusRunning)
+	}
+	f.driver.takeEvents(inst.Name)
+	requireRootLostError(t, r.EnsureSandboxRunning(ctx, "sbx_44"), "sbx_44")
+	if events := f.driver.takeEvents(inst.Name); len(events) != 0 {
+		t.Fatalf("a request into a lost root reached the driver: %v", events)
+	}
+}
+
 // A repair is an archive and a create, and the create starts the machine on
 // the root it has. A repair of a root that still has no service to run its
 // init reports the root lost again, and does not advise the repair that just
