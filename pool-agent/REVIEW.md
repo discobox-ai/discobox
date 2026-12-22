@@ -275,8 +275,14 @@ reasons.
   Only the fetch registered as the cache's flight may outlive its pull. Work
   that outlives its request is the process's to stop: anything new that
   does must be stopped by the agent's drain, as `StopFetches` is, never left
-  for the exit to kill. A test that cuts a pull waits for its fetch as the
-  sweep does (`waitForFetches`) before it returns. A flight
+  for the exit to kill. A test cuts a pull only once the pull's fetch has
+  started. `slowRemote.cutPull` does both steps, for a test that does nothing
+  between them. The test then waits for the fetch as the sweep does
+  (`waitForFetches`) before it returns. A test that checks that a fetch was
+  stopped waits with `waitForStoppedFetches`. Keep its `stopLimit` below
+  `gitStopGrace` and below `http.lowSpeedTime` in `pullArgs`. Git gives up on a
+  silent remote after `http.lowSpeedTime`, so a longer limit passes even when
+  nothing stops the fetch. A flight
   is keyed by the cache, not the URL fetched; that holds only while
   `remoteURL` refuses a URL that is not the cache key's own.
 - In a `gitcache` test, wait for a pull to reach a step. Never sleep for it.
