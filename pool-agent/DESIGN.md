@@ -2622,8 +2622,13 @@ flowchart LR
   the document carries as raw JSON, so the record renders the bytes it
   rendered before and the box is not restarted onto a file without `saveBack`
   ([`pkg/sandboxconfig`](../pkg/sandboxconfig/DESIGN.md), ADR 26-12-18-506
-  §6). A machine resumed on its old record with this release's agent reads
-  its credential declaration from that `saveBack`.
+  §6). The record is kept until a create. A create whose harness declares
+  credential files makes a machine again from the request when its record
+  holds `saveBack` (`recordDeclaresCredentialsUnread`), even when its spec
+  fingerprint is unchanged, as a Docker pool rebuilds such a container. The
+  spec fingerprint leaves out the agent pin, so resuming the record would
+  keep the earlier file. The new record holds no `saveBack`, so this happens
+  once.
 - **Export** runs the base image with the extracted agent bound read-only at
   `exportAgentPath`: the export container is not the box, and nothing in the
   sandbox reaches the pool's copy.

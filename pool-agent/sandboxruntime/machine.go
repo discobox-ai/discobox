@@ -732,14 +732,18 @@ func (r *MachineSandboxRuntime) createAccepted(ctx context.Context, sandboxID st
 		if err != nil {
 			return nil, err
 		}
-		if record.SpecFingerprint == strings.TrimSpace(optString(req.Config.SpecFingerprint)) {
+		switch {
+		case recordDeclaresCredentialsUnread(record, req):
+			slog.InfoContext(ctx, "making a sandbox machine again in place", "sandboxId", sandboxID,
+				"reason", "its record is an earlier release's, which declares its harness's credential files only in saveBack")
+		case record.SpecFingerprint == strings.TrimSpace(optString(req.Config.SpecFingerprint)):
 			sb, done, err := r.resumeCreate(ctx, existing, record, req)
 			if err != nil || done {
 				return sb, err
 			}
 			slog.InfoContext(ctx, "making a sandbox machine again in place", "sandboxId", sandboxID,
 				"reason", "the project configuration its delivered source declares")
-		} else {
+		default:
 			slog.InfoContext(ctx, "making a sandbox machine again in place", "sandboxId", sandboxID,
 				"reason", "a spec change", "running", existing.Status == StatusRunning || existing.Status == StatusSuspended)
 		}
@@ -759,6 +763,23 @@ func (r *MachineSandboxRuntime) createAccepted(ctx context.Context, sandboxID st
 			"reason", "the project configuration its delivered source declares")
 		existing = sb
 	}
+}
+
+// recordDeclaresCredentialsUnread reports whether a machine's record was
+// written before save-back was removed while its harness declares credential
+// files. Such a record holds saveBack, and sandbox.json rendered from it
+// declares the credential files only there. This release's agent reads them
+// from there, but resuming the record would keep that file for as long as
+// the spec fingerprint stays the same, which leaves out the agent pin. So the
+// machine is made again from this create, as a Docker pool rebuilds such a
+// container (declaresCredentialsUnread; ADR 26-12-18-506 §6). The record the
+// create writes holds no saveBack, so this happens once.
+func recordDeclaresCredentialsUnread(record machineRecord, req *workerapimodel.PoolSandboxCreateRequest) bool {
+	resolved, ok := req.ResolvedHarnessConfig.Get()
+	if !ok || len(resolved.CredentialFiles.Or(nil)) == 0 {
+		return false
+	}
+	return len(record.Bootstrap.Image.SaveBack) > 0
 }
 
 // resumeCreate is a create that finds the sandbox's machine made from its

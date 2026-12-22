@@ -3203,3 +3203,76 @@ func jsonEqual(t *testing.T, got json.RawMessage, want string) bool {
 	}
 	return reflect.DeepEqual(g, w)
 }
+
+// A create that finds a machine whose record an earlier pool wrote, with the
+// harness's credential files declared only in saveBack, makes the machine
+// again from the request even though its spec fingerprint is the same, as a
+// Docker pool rebuilds such a container. Resuming the record would keep the
+// earlier sandbox.json. A harness that declares no credential files resumes
+// the record as before (ADR 26-12-18-506 §6).
+func TestAMachineRecordWithSaveBackIsMadeAgainWhenItsHarnessDeclaresCredentials(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		declared []string
+		madeOver bool
+	}{
+		{name: "credential files declared", declared: []string{".claude/.credentials.json"}, madeOver: true},
+		{name: "none declared", madeOver: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMachineFixture(t, nil)
+			ctx := context.Background()
+			r := f.runtime
+			req := machineCreate("sbx_1")
+			if tc.declared != nil {
+				req.ResolvedHarnessConfig = workerclient.NewOptResolvedHarnessConfig(workerclient.ResolvedHarnessConfig{
+					CredentialFiles: workerclient.NewOptNilStringArray(tc.declared),
+				})
+			}
+			if _, err := r.CreateSandbox(ctx, req); err != nil {
+				t.Fatal(err)
+			}
+
+			// The record as the earlier pool wrote it, with saveBack in the
+			// image layer.
+			path := r.machineRecordPath("sbx_1")
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var raw map[string]any
+			if err := json.Unmarshal(data, &raw); err != nil {
+				t.Fatal(err)
+			}
+			bootstrap := raw["bootstrap"].(map[string]any)
+			image, _ := bootstrap["image"].(map[string]any)
+			if image == nil {
+				image = map[string]any{}
+				bootstrap["image"] = image
+			}
+			image["saveBack"] = json.RawMessage(`{"version":1,"credentialFiles":[".claude/.credentials.json"]}`)
+			if data, err = json.Marshal(raw); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			// The upgrade's create moves a pin, which the spec fingerprint
+			// leaves out, so it is not the first create read again.
+			req.Bundles = workerclient.NewOptNilBundlePinArray([]workerapimodel.BundlePin{
+				{Name: "discobox-platform", Digest: "sha256:" + strings.Repeat("b", 64)},
+			})
+			if _, err := r.CreateSandbox(ctx, req); err != nil {
+				t.Fatal(err)
+			}
+			record, _, err := r.readMachineRecord("sbx_1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if kept := len(record.Bootstrap.Image.SaveBack) > 0; kept == tc.madeOver {
+				t.Fatalf("record keeps saveBack = %t after a create with the same spec, want %t", kept, !tc.madeOver)
+			}
+		})
+	}
+}
