@@ -619,31 +619,15 @@ func (a *HarnessConfig) CredentialVariable(name string) (string, bool) {
 	return harnesscred.CredentialVariable(name, declared)
 }
 
-// SignInCovers reports whether a sign-in at envName covers name: name is
-// envName, another variable of its oneOfGroup, or a numbered form (NAME_2) of
-// either (ADR 26-12-15-359 §3). Nothing else may save a credential for a
-// variable a sign-in covers.
+// SignInCovers reports whether a sign-in at envName covers name, by
+// harnesscred.SignInCovers over the variables the config declares. Nothing
+// else may save a credential for a variable a sign-in covers.
 func (a *HarnessConfig) SignInCovers(envName, name string) bool {
-	group := ""
+	declared := make([]harnesscred.Variable, 0, len(a.Secrets))
 	for _, secret := range a.Secrets {
-		if secret.Name == envName {
-			group = secret.OneOfGroup
-		}
+		declared = append(declared, harnesscred.Variable{Name: secret.Name, OneOf: secret.OneOfGroup})
 	}
-	bases := []string{envName}
-	if group != "" {
-		for _, secret := range a.Secrets {
-			if secret.OneOfGroup == group && secret.Name != envName {
-				bases = append(bases, secret.Name)
-			}
-		}
-	}
-	for _, base := range bases {
-		if name == base || harnesscred.NumberedAccount(name, base) {
-			return true
-		}
-	}
-	return false
+	return harnesscred.SignInCovers(declared, envName, name)
 }
 
 // CredentialDeclaration is the credential documents a box on the config

@@ -175,8 +175,8 @@ func TestTUIHarnessListsItsProviders(t *testing.T) {
 	}
 	got := toTUIHarness(cfg, "", []string{"openai"}).Providers
 	want := []tui.HarnessProvider{
-		{ID: "openai", Account: "ChatGPT", Key: true, SignedIn: true},
-		{ID: "custom", Key: true, Manual: true},
+		{ID: "openai", EnvName: "OPENAI_API_KEY", Account: "ChatGPT", Key: true, SignedIn: true},
+		{ID: "custom", EnvName: "C", Key: true, Manual: true},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("providers = %+v, want %+v", got, want)

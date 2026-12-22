@@ -149,3 +149,28 @@ func TestNumberedAccount(t *testing.T) {
 		}
 	}
 }
+
+func TestSignInCovers(t *testing.T) {
+	declared := []Variable{
+		{Name: "ANTHROPIC_API_KEY", OneOf: "anthropic"},
+		{Name: "CLAUDE_CODE_OAUTH_TOKEN", OneOf: "anthropic"},
+		{Name: "GH_TOKEN"},
+	}
+	for _, tc := range []struct {
+		envName, name string
+		want          bool
+	}{
+		{"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", true},
+		{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", true},
+		{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY_2", true},
+		{"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_3", true},
+		{"CLAUDE_CODE_OAUTH_TOKEN", "GH_TOKEN", false},
+		{"GH_TOKEN", "ANTHROPIC_API_KEY", false},
+		{"CUSTOM_API_KEY", "CUSTOM_API_KEY", true},
+		{"CUSTOM_API_KEY", "ANTHROPIC_API_KEY", false},
+	} {
+		if got := SignInCovers(declared, tc.envName, tc.name); got != tc.want {
+			t.Errorf("SignInCovers(%q, %q) = %v, want %v", tc.envName, tc.name, got, tc.want)
+		}
+	}
+}

@@ -447,3 +447,50 @@ func TestARejectionOnlyMarksBoxesOnItsOwnServer(t *testing.T) {
 		t.Fatal("a box on another server was marked by a harness ID that only means something on beta")
 	}
 }
+
+// A key bound by hand for a provider with routes of a person's own is its
+// harness's all the same, and shows on the harness's boxes, but no sign-in
+// replaces it: its band offers the new value, not a sign-in that refuses the
+// provider. A key at a variable a sign-in covers keeps the sign-in advice.
+func TestTheRemedyFollowsWhatTheRefusedSecretIs(t *testing.T) {
+	t.Parallel()
+	pi := Harness{
+		ID: "harness_claude", Name: "pi",
+		Secrets: []HarnessSecret{{Name: "ANTHROPIC_API_KEY", OneOf: "anthropic"}, {Name: "ANTHROPIC_AUTH_TOKEN", OneOf: "anthropic"}},
+		Providers: []HarnessProvider{
+			{ID: "anthropic", EnvName: "ANTHROPIC_AUTH_TOKEN", Account: "Claude"},
+			{ID: "custom", EnvName: "CUSTOM_API_KEY", Key: true, Manual: true},
+		},
+	}
+	for _, tc := range []struct {
+		name, envName string
+		signIn        bool
+	}{
+		{"a key a sign-in covers", "ANTHROPIC_API_KEY", true},
+		{"its numbered account", "ANTHROPIC_API_KEY_2", true},
+		{"a key for manual routes", "CUSTOM_API_KEY", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rejection := harnessRejection()
+			rejection.EnvName = tc.envName
+			rejection.SandboxID = "sbx_other"
+			m, _ := workspaceWithRejection(t, rejection)
+			m.harnesses.setAll([]Harness{pi})
+
+			if !m.hasRejection(m.paneBox) {
+				t.Fatal("the refusal is not shown on a box of the harness that owns it")
+			}
+			if got := m.signInReplaces(rejection); got != tc.signIn {
+				t.Fatalf("signInReplaces = %v, want %v", got, tc.signIn)
+			}
+			row := ansi.Strip(m.viewRejectedBanner(160))
+			if got := strings.Contains(row, signInElsewhere); got != tc.signIn {
+				t.Fatalf("band = %q, sign-in advice shown %v, want %v", row, got, tc.signIn)
+			}
+			if !tc.signIn && !strings.Contains(row, tc.envName+" refused") {
+				t.Fatalf("band = %q, want it to name the key by its variable", row)
+			}
+		})
+	}
+}

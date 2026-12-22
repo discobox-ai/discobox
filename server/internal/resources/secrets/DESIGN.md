@@ -778,6 +778,12 @@ delivers. When there are several owners, the listing also lists every owner in
 `harnessConfigIds`, and the console's `rejectionsFor` matches against that
 list. When there is one owner, the server leaves the list out, because a
 client generated before the field existed rejects a response that carries it.
+The listing names every owner, whatever the secret is. The console chooses
+the remedy, not the listing. Signing in again is the remedy when a provider
+of the owner takes a sign-in or a key, has no routes of a person's own, and a
+sign-in of it covers the variable the listing names. Any other refusal, such
+as a key bound by hand for a provider with manual routes, keeps the remedy
+that replaces the secret's value (`cli/internal/tui`, `signInReplaces`).
 A sandbox's list of what it holds
 (`ListSandboxCredentials`) carries each standing rejection of a secret it
 holds at a host one of its grants may send it to (`secretroute.HostAllowed`

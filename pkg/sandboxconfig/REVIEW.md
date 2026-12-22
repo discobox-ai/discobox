@@ -24,10 +24,12 @@
   guard tests catch what the pool sets and what sudo keeps, not variables set
   anywhere else.
 - `Withheld`, the launcher engine's `withheld` (`harness/capture/signin.cjs`)
-  and `HarnessConfig.SignInCovers` say one thing: a sign-in's variable, a
+  and `harnesscred.SignInCovers` say one thing: a sign-in's variable, a
   variable it displaces, or a numbered form of either by
   `harnesscred.NumberedAccount`. Change all three together, with a test for
   each. Why: the agent's first rule parsed the suffix itself and took only
   2 and up with no leading zero, while the server takes any run of digits.
   So a box installed a `KEY_1` entry that the server treats as displaced
-  (#2408 review).
+  (#2408 review). The server's `HarnessConfig.SignInCovers` and the console's
+  remedy (`signInReplaces` in `cli/internal/tui`) call
+  `harnesscred.SignInCovers`; neither keeps a copy.
