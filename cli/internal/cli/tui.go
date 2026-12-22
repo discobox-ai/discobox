@@ -1779,7 +1779,8 @@ func (d *apiDataSource) DeliverSource(ctx context.Context, sandboxID string, rep
 	if err != nil {
 		return err
 	}
-	return d.app.deliverBeforeAttach(ctx, d.client, d.projectID, sandboxID, report, tuiCredentialDeliveryOptions(ctx, credentials))
+	_, err = d.app.deliverBeforeAttach(ctx, d.client, d.projectID, sandboxID, report, tuiCredentialDeliveryOptions(ctx, credentials))
+	return err
 }
 
 // Do runs a lifecycle verb against one sandbox. These go straight to the API
@@ -1795,7 +1796,7 @@ func (d *apiDataSource) Do(ctx context.Context, verb tui.Verb, sandboxID string,
 		if err != nil {
 			return "", err
 		}
-		delivered, err := d.app.deliverInsteadOfStart(ctx, d.client, d.projectID, sandboxID, nil, tuiCredentialDeliveryOptions(ctx, credentials))
+		delivered, err := d.app.deliverAndStart(ctx, d.client, d.projectID, sandboxID, credentials.Report, tuiCredentialDeliveryOptions(ctx, credentials))
 		if err != nil || delivered {
 			return "", err
 		}

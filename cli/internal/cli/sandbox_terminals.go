@@ -370,7 +370,7 @@ func (a *App) attachSandboxTerminal(ctx context.Context, projectID, sandboxID, t
 	ui.SetIn(stdin)
 	ui.SetOut(stdout)
 	ui.SetErr(stderr)
-	err = a.deliverBeforeAttach(ctx, apiClient, projectID, sandboxID, delivering.set, credentialDeliveryOptions(ui, delivering))
+	_, err = a.deliverBeforeAttach(ctx, apiClient, projectID, sandboxID, delivering.set, credentialDeliveryOptions(ui, delivering))
 	delivering.clear()
 	if err != nil {
 		return err

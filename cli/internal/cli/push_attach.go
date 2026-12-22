@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"time"
 
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
@@ -72,7 +74,29 @@ func deliverableHere(sb apimodel.Sandbox, hostID string) bool {
 // has finished, and err is its answer from then on.
 type delivery struct {
 	done chan struct{}
-	err  error
+	deliveryOutcome
+	err error
+}
+
+// deliveryOutcome is what a delivery did to the discobox's power revision, the
+// value a start carries so that a newer stop wins over it (ADR 26-12-22-301
+// §3). Only a repair moves it: read is the value the delivery read before it
+// did anything, and repaired is the one its repair answered with.
+type deliveryOutcome struct {
+	didRepair      bool
+	read, repaired apiclientgen.OptString
+}
+
+// startRevision is the power revision a start carries after this delivery,
+// given the one the start read before it. The delivery's own repair does not
+// supersede the start, so a value read before that repair gives way to the
+// repair's. A start can join a delivery that repaired the discobox earlier, and
+// the value it read since then already counts the repair, so it stands.
+func (o deliveryOutcome) startRevision(before apiclientgen.OptString) apiclientgen.OptString {
+	if o.didRepair && before == o.read {
+		return o.repaired
+	}
+	return before
 }
 
 // deliverBeforeAttach delivers the source a discobox is still waiting for, when
@@ -85,7 +109,7 @@ type delivery struct {
 // delivery runs on the context of the attach that started it. A create's own
 // delivery is not joined here; one overlapping it is DeliverSource's to
 // tolerate.
-func (a *App) deliverBeforeAttach(ctx context.Context, client *apiclientgen.Client, projectID, sandboxID string, report func(string), options sandboxcreate.DeliveryOptions) error {
+func (a *App) deliverBeforeAttach(ctx context.Context, client *apiclientgen.Client, projectID, sandboxID string, report func(string), options sandboxcreate.DeliveryOptions) (deliveryOutcome, error) {
 	a.pushMu.Lock()
 	if running := a.deliveries[sandboxID]; running != nil {
 		a.pushMu.Unlock()
@@ -94,9 +118,9 @@ func (a *App) deliverBeforeAttach(ctx context.Context, client *apiclientgen.Clie
 		}
 		select {
 		case <-running.done:
-			return running.err
+			return running.deliveryOutcome, running.err
 		case <-ctx.Done():
-			return ctx.Err()
+			return deliveryOutcome{}, ctx.Err()
 		}
 	}
 	running := &delivery{done: make(chan struct{})}
@@ -106,24 +130,27 @@ func (a *App) deliverBeforeAttach(ctx context.Context, client *apiclientgen.Clie
 	a.deliveries[sandboxID] = running
 	a.pushMu.Unlock()
 
-	running.err = a.deliverOwedSource(ctx, client, projectID, sandboxID, report, options)
+	running.deliveryOutcome, running.err = a.deliverOwedSource(ctx, client, projectID, sandboxID, report, options)
 	a.pushMu.Lock()
 	delete(a.deliveries, sandboxID)
 	a.pushMu.Unlock()
 	close(running.done)
-	return running.err
+	return running.deliveryOutcome, running.err
 }
 
-// deliverInsteadOfStart delivers a discobox that is owed its delivery and
-// this machine's to deliver, in place of a start, and reports whether it did.
+// deliverAndStart starts a discobox that is owed its delivery and is this
+// machine's to deliver, and reports whether it did. The caller sends an
+// ordinary start for any other discobox. One owed its delivery that this
+// machine cannot deliver is among those: the server refuses that start and
+// says how to deliver the source.
 //
-// A start is refused for a discobox owed its source, parked or failed (ADR
-// 26-11-03-618 §2): its delivery is what starts it, and that is what a person
-// starting it from its origin host is asking for. So `discobox start` and the
-// console's start deliver first, repairing a failed one, and only a discobox
-// that is not owed — or one this machine cannot deliver, which the server's
-// refusal then explains — is sent the start.
-func (a *App) deliverInsteadOfStart(ctx context.Context, client *apiclientgen.Client, projectID, sandboxID string, report func(string), options sandboxcreate.DeliveryOptions) (bool, error) {
+// The source is delivered first, since the server refuses to start a discobox
+// that is owed it (ADR 26-11-03-618 §2). That delivery brings up a discobox
+// that has never run. One that is down, whatever put it down, stays down, so
+// it is then sent a start (ADR 26-12-22-301).
+//
+// ctx is the one the caller observes the requests' progress on.
+func (a *App) deliverAndStart(ctx context.Context, client *apiclientgen.Client, projectID, sandboxID string, report func(string), options sandboxcreate.DeliveryOptions) (bool, error) {
 	sandbox, err := getSandbox(ctx, client, projectID, sandboxID)
 	if err != nil {
 		return false, err
@@ -132,30 +159,121 @@ func (a *App) deliverInsteadOfStart(ctx context.Context, client *apiclientgen.Cl
 	if !sandboxOwedSource(*sandbox) || !deliverableHere(*sandbox, hostID) {
 		return false, nil
 	}
-	return true, a.deliverBeforeAttach(ctx, client, projectID, sandboxID, report, options)
+	outcome, err := a.deliverBeforeAttach(ctx, client, projectID, sandboxID, report, options)
+	if err != nil {
+		return true, err
+	}
+	revision := outcome.startRevision(sandbox.Runtime.PowerRevision)
+	// Read after the delivery, not before: a delivery can take minutes, and
+	// the discobox can power itself down during it.
+	sandbox, err = getSandbox(ctx, client, projectID, sandboxID)
+	if err != nil {
+		return true, fmt.Errorf("the discobox has its source, but whether it is running could not be read: %w", err)
+	}
+	if !sandboxDown(*sandbox) {
+		return true, nil
+	}
+	if err := a.startDelivered(ctx, client, projectID, sandboxID, revision, report); err != nil {
+		return true, fmt.Errorf("the discobox has its source, but was not started: %w", err)
+	}
+	return true, nil
+}
+
+// startDelivered starts a discobox that was down when its source arrived. The
+// start waits for the create that the delivery caused, because the pool runs
+// one operation on a discobox at a time and the server gives a start less time
+// than a create can take (ADR 26-12-22-301 §2).
+func (a *App) startDelivered(ctx context.Context, client *apiclientgen.Client, projectID, sandboxID string, revision apiclientgen.OptString, report func(string)) error {
+	step := func(step sandboxcreate.Step) {
+		if report != nil {
+			report(string(step))
+		}
+	}
+	if err := sandboxcreate.AwaitCreateFinished(ctx, client, projectID, sandboxID, step); err != nil {
+		return err
+	}
+	step(sandboxcreate.StepStarting)
+	// A server from before powerRevision gives none, and the start then goes
+	// without the condition.
+	res, err := client.StartSandbox(ctx, &apimodel.StartSandboxBody{IfPowerRevision: revision}, apiclientgen.StartSandboxParams{ProjectId: projectID, SandboxId: sandboxID})
+	if err != nil {
+		return err
+	}
+	_, err = expectResponse[apimodel.Sandbox](res)
+	var problem *sandboxcreate.ProblemError
+	if !errors.As(err, &problem) || problem.Status != http.StatusConflict {
+		return err
+	}
+	// Somebody else's newer instruction may have been a start, which is what
+	// this one was for. Its pool reports the discobox up a moment after that
+	// start, so one read would come too early. Otherwise the server's refusal
+	// says what replaced this start.
+	for deadline := time.Now().Add(otherStartWait); ; {
+		current, readErr := getSandbox(ctx, client, projectID, sandboxID)
+		if readErr != nil {
+			return err
+		}
+		if sandboxUp(*current) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// otherStartWait is how long a start that lost to a newer instruction waits to
+// see the discobox come up. A variable, so that a test can shorten it.
+var otherStartWait = 10 * time.Second
+
+// sandboxDown reports whether the discobox's pool last saw it stopped, frozen,
+// or on its way there.
+func sandboxDown(sandbox apimodel.Sandbox) bool {
+	switch sandbox.Runtime.RuntimeState.Or("") {
+	case apiclientgen.SandboxRuntimeRuntimeStateStopping, apiclientgen.SandboxRuntimeRuntimeStateStopped, apiclientgen.SandboxRuntimeRuntimeStateSuspended:
+		return true
+	}
+	return false
+}
+
+// sandboxUp reports whether the discobox's pool last saw it running or
+// starting. It is not the opposite of sandboxDown: a discobox no pool has
+// reported is neither.
+func sandboxUp(sandbox apimodel.Sandbox) bool {
+	switch sandbox.Runtime.RuntimeState.Or("") {
+	case apiclientgen.SandboxRuntimeRuntimeStateStarting, apiclientgen.SandboxRuntimeRuntimeStateRunning:
+		return true
+	}
+	return false
 }
 
 // deliverOwedSource is one attach's delivery, once it is this attach's to make.
 // Another client delivering the same discobox at the same moment is
 // DeliverSource's to tolerate (ADR 26-09-24-005 §3), for this delivery and the create's
 // alike.
-func (a *App) deliverOwedSource(ctx context.Context, client *apiclientgen.Client, projectID, sandboxID string, report func(string), options sandboxcreate.DeliveryOptions) error {
+func (a *App) deliverOwedSource(ctx context.Context, client *apiclientgen.Client, projectID, sandboxID string, report func(string), options sandboxcreate.DeliveryOptions) (deliveryOutcome, error) {
 	sandbox, err := getSandbox(ctx, client, projectID, sandboxID)
 	if err != nil {
-		return err
+		return deliveryOutcome{}, err
 	}
+	outcome := deliveryOutcome{read: sandbox.Runtime.PowerRevision}
 	if err := sandboxcreate.CleanupConfirmedSources(ctx, a.serverURL, sandbox); err != nil {
-		return err
+		return outcome, err
 	}
 	// A machine with no resolvable identity delivers nothing, which is the
 	// answer it gives for a discobox created somewhere else; see pushable.
 	hostID, _ := hostid.Get()
 	if !deliverableHere(*sandbox, hostID) {
-		return nil
+		return outcome, nil
 	}
 	gitServerURL, releaseGitServerURL, err := a.gitServerURL(ctx)
 	if err != nil {
-		return err
+		return outcome, err
 	}
 	defer releaseGitServerURL()
 	step := func(step sandboxcreate.Step) {
@@ -163,14 +281,17 @@ func (a *App) deliverOwedSource(ctx context.Context, client *apiclientgen.Client
 			report(string(step))
 		}
 	}
-	_, err = a.deliverParkedSource(ctx, client, projectID, sandbox, sandboxcreate.PendingSourcePushes(sandbox), hostID, gitServerURL, nil, step, options)
+	_, repaired, err := a.deliverParkedSource(ctx, client, projectID, sandbox, sandboxcreate.PendingSourcePushes(sandbox), hostID, gitServerURL, nil, step, options)
+	if repaired != nil {
+		outcome.didRepair, outcome.repaired = true, repaired.Runtime.PowerRevision
+	}
 	if err == nil || errors.Is(err, context.Canceled) {
-		return err
+		return outcome, err
 	}
 	for _, entry := range sandboxcreate.PendingSourcePushes(sandbox) {
 		if entry.Source.NoLocalRepository.Or(false) {
-			return fmt.Errorf("the discobox is still waiting for its source: %w", err)
+			return outcome, fmt.Errorf("the discobox is still waiting for its source: %w", err)
 		}
 	}
-	return fmt.Errorf("the discobox is still waiting for its source, and it could not be delivered from here: %w; `discobox push --dir SLUG=PATH` delivers it from another directory", err)
+	return outcome, fmt.Errorf("the discobox is still waiting for its source, and it could not be delivered from here: %w; `discobox push --dir SLUG=PATH` delivers it from another directory", err)
 }

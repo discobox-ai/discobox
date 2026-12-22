@@ -358,6 +358,61 @@ func awaitSourceRequested(ctx context.Context, client sourceDeliveryClient, proj
 	}
 }
 
+// AwaitCreateFinished waits until the server has finished the create that a
+// source delivery caused, so that a start sent next does not queue behind it
+// (ADR 26-12-22-301 §2). It returns the create's error if the create failed.
+//
+// Like awaitSourceRequested it has no total limit: it gives up once the create
+// has reported nothing new for awaitSourceStall.
+func AwaitCreateFinished(ctx context.Context, client sourceDeliveryClient, projectID, sandboxID string, report Report) error {
+	stall := NewStallClock(awaitSourceStall)
+	last := StepAwaitingCreate
+	report.step(last)
+	for {
+		res, err := client.GetSandbox(ctx, apiclientgen.GetSandboxParams{ProjectId: projectID, SandboxId: sandboxID})
+		if err != nil {
+			return err
+		}
+		sandbox, err := expectSandbox(res)
+		if err != nil {
+			return err
+		}
+		runtime := sandbox.Runtime
+		if runtime.DesiredState != apiclientgen.SandboxRuntimeDesiredStatePresent {
+			return fmt.Errorf("it was archived or deleted in the meantime")
+		}
+		if runtime.ObservedGeneration == runtime.Generation {
+			switch runtime.State {
+			case apiclientgen.SandboxRuntimeStateReady:
+				return nil
+			case apiclientgen.SandboxRuntimeStateFailed:
+				return fmt.Errorf("its create failed: %s", displaySafe(runtime.ErrorMessage.Or("unknown error")))
+			}
+		}
+		// The source is delivered, so a discobox the server has not acted on
+		// yet is not waiting for it, which is what its status would say.
+		phase := StepAwaitingCreate
+		if runtime.State != apiclientgen.SandboxRuntimeStateAwaitingSource {
+			phase = Status(ctx, client, projectID, sandbox)
+		} else if recorded := recordedPhase(runtime); recorded != "" {
+			phase = recorded
+		}
+		if phase != "" && phase != last {
+			last = phase
+			report.step(phase)
+			stall.Progressed()
+		}
+		if stall.Expired() {
+			return fmt.Errorf("gave up after %s with no further progress toward the discobox being ready to start (last: %s)", awaitSourceStall, last)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(awaitSourcePollInterval):
+		}
+	}
+}
+
 // pushSource sends the commit, and any workspace snapshot, into the source's
 // origin repository, which the sandbox then clones (ADR 0058 §4).
 //

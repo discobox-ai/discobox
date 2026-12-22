@@ -399,6 +399,9 @@ sandbox create requests.
   making anyway. It lives here rather than in a frontend for the same reason the
   `Step` constants do, and because `internal/cli`'s other narrated waits — the
   attach watch and the wait for a provisioned sandbox — render from it too.
+  `AwaitCreateFinished`, a start's wait after a delivery, does not use `Status`
+  while the state is still `awaiting_source`: `Status` would say that the
+  discobox waits for a source it already has.
   A discobox with nothing left to provision renders nothing, which leaves the
   caller's own step standing rather than blanking it.
 - A repair in flight (`Repairing`: `displayState` is `repairing`,
@@ -410,8 +413,8 @@ sandbox create requests.
   waits through a repair rather than reporting its `failed` as the answer.
 - Waits on a discobox are bounded by silence, not total time (`StallClock`):
   the deadline restarts whenever the reported status changes.
-  `awaitSourceRequested` gives up after five minutes with no progress, and
-  `internal/cli`'s provisioned-sandbox and pool-staging waits use the same
+  `awaitSourceRequested` and `AwaitCreateFinished` give up after five minutes
+  with no progress, and `internal/cli`'s provisioned-sandbox and pool-staging waits use the same
   clock.
 - The sandbox name is generated here (`randomname`), and sandbox names are
   unique within a project, so `CreatePromptSandbox` retries a 409 with a fresh
