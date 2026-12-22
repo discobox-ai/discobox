@@ -145,6 +145,42 @@ func NumberedAccount(env, base string) bool {
 	return ok && base != "" && suffix != "" && strings.Trim(suffix, "0123456789") == ""
 }
 
+// Variable is a variable a harness declares, and the one-of group it is in,
+// empty when it is in none.
+type Variable struct {
+	Name  string
+	OneOf string
+}
+
+// SignInCovers reports whether a sign-in at envName covers name among the
+// variables a harness declares: name is envName, another variable of
+// envName's one-of group, or a numbered form (NAME_2) of either (ADR
+// 26-12-15-359 §3). The server reads it to decide what nothing but a sign-in
+// may save, and the console to decide whether signing in again replaces a
+// refused credential.
+func SignInCovers(declared []Variable, envName, name string) bool {
+	group := ""
+	for _, v := range declared {
+		if v.Name == envName {
+			group = v.OneOf
+		}
+	}
+	bases := []string{envName}
+	if group != "" {
+		for _, v := range declared {
+			if v.OneOf == group && v.Name != envName {
+				bases = append(bases, v.Name)
+			}
+		}
+	}
+	for _, base := range bases {
+		if name == base || NumberedAccount(name, base) {
+			return true
+		}
+	}
+	return false
+}
+
 // CredentialVariable returns the variable of declared — the variables a
 // harness declares for a credential — that name is, or is a numbered
 // account of (NAME_2). Case does not matter: a Windows discobox's variables

@@ -420,8 +420,9 @@ type Sandbox struct {
 	Created time.Time // when the sandbox was created
 	Upgrade bool      // running an image older than its harness config resolves to
 	// Message is the detail behind the state, shown when the row is under the
-	// cursor: the error a box settled on, or what a repair nobody typed is
-	// answering while it runs.
+	// cursor: the error a box settled on, what a repair nobody typed is
+	// answering while it runs, or, on a box with neither, a warning the
+	// server gives about it while it runs.
 	Message string
 	// Provisioning is what the box reports of its provisioning, shown when the
 	// row is under the cursor: the features still being provisioned, or the
@@ -660,9 +661,10 @@ func (r SecretRejection) occurrence() string {
 	return attention.RefusalName(r.SecretID, r.Host, r.FirstSeen)
 }
 
-// harnessOwned reports whether the refused credential is a harness's shared
-// login, replaced by signing in again from a client rather than from the band
-// (ADR 26-12-01-379 §5, ADR 26-12-18-506).
+// harnessOwned reports whether a harness config owns the refused credential:
+// its sign-in, or a secret its binding holds at a variable it declares (ADR
+// 26-12-18-506 §4). The refusal then shows on the boxes of every owner.
+// Whether signing in again is the remedy is Model.signInReplaces.
 func (r SecretRejection) harnessOwned() bool { return r.HarnessConfigID != "" }
 
 // name is what to call the refused credential on one line: the variable it
@@ -742,6 +744,8 @@ type Harness struct {
 // and how a person can sign in to it from here.
 type HarnessProvider struct {
 	ID string
+	// EnvName is the variable a sign-in to it delivers the credential in.
+	EnvName string
 	// Account is what its own login signs in with ("ChatGPT"), empty when
 	// it declares none.
 	Account string

@@ -316,7 +316,7 @@ func (m *Model) viewBanner(width int) string {
 	case bannerRejected:
 		row = m.viewRejectedBanner(width)
 		rejection, ok := m.shownRejection(m.currentBox())
-		m.banner.inert = ok && rejection.harnessOwned()
+		m.banner.inert = ok && m.signInReplaces(rejection)
 	case bannerCredential:
 		row = m.viewCredentialBanner(width)
 	}

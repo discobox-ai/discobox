@@ -96,6 +96,7 @@ func toTUIHarness(cfg apimodel.HarnessConfig, defaultID string, signedIn []strin
 	for _, p := range cfg.Providers {
 		harness.Providers = append(harness.Providers, tui.HarnessProvider{
 			ID:       terminalSafe(p.ID),
+			EnvName:  p.EnvName,
 			Account:  terminalSafe(p.SignIn.Or(apimodel.HarnessSignIn{}).Account),
 			Key:      slices.Contains(p.Types, "token"),
 			Manual:   p.ManualRoutes.IsSet(),

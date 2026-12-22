@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/discobox-ai/discobox/pkg/harnesscred"
 )
 
 // The refused credential: what the window says about a credential an upstream
@@ -147,7 +149,7 @@ func (m *Model) viewRejectedBanner(width int) string {
 		return ""
 	}
 	st := m.st
-	subject := st.attentionText.Render(rejectionHeadline(rejection))
+	subject := st.attentionText.Render(m.rejectionHeadline(rejection))
 	if rejection.Host != "" {
 		subject += st.attentionHint.Render("  ·  ") + st.attentionText.Render(rejection.Host)
 	}
@@ -170,7 +172,7 @@ func (m *Model) viewRejectedBanner(width int) string {
 	// there is readable by the code running there, and stays in that box. It
 	// names the sign-in from a client instead. Its parts are dropped whole on
 	// a narrow window, never cut: "sign in again" alone would read as "here".
-	if rejection.harnessOwned() {
+	if m.signInReplaces(rejection) {
 		key := m.leader() + " " + bannerDismissKey
 		sep := st.attentionHint.Render("  ·  ")
 		fields := []string{subject, st.attentionHint.Render(signInElsewhere)}
@@ -194,8 +196,8 @@ func (m *Model) viewRejectedBanner(width int) string {
 // renew — and because the two words a reader might otherwise supply for
 // themselves, *your login inside this box*, are the ones that send them
 // somewhere nothing can be fixed.
-func rejectionHeadline(rejection SecretRejection) string {
-	if rejection.harnessOwned() {
+func (m *Model) rejectionHeadline(rejection SecretRejection) string {
+	if m.signInReplaces(rejection) {
 		return rejection.HarnessConfigName + " sign-in refused"
 	}
 	return rejection.name() + " refused"
@@ -214,7 +216,7 @@ func (m *Model) openRejectedRemedy(box Sandbox) tea.Cmd {
 	if !ok {
 		return m.report(false, "nothing refused on this discobox")
 	}
-	if rejection.harnessOwned() {
+	if m.signInReplaces(rejection) {
 		// The band above names the harness; the report is only the advice.
 		// A status line too narrow for it is cut from the middle, keeping
 		// two thirds from the end, so the advice ends on how to sign in: any
@@ -237,6 +239,37 @@ func (m *Model) openRejectedRemedy(box Sandbox) tea.Cmd {
 		}
 		return rejectionRemedyMsg{rejection: rejection, err: errNoSecret}
 	}
+}
+
+// signInReplaces reports whether signing the refused credential's harness in
+// again from a client is the remedy, which the band then names in place of
+// replacing the value here (ADR 26-12-01-379 §5). It is when a provider of the
+// owning harness takes a sign-in or a key, has no routes of a person's own,
+// and a sign-in of it covers the variable the credential is bound at. A key
+// bound by hand for a provider with manual routes is owned by its harness all
+// the same, and shows on its boxes, but only a new value replaces it.
+//
+// Without the owner in the harnesses listing (another server's, or not read
+// yet), a harness's credential is taken as its sign-in.
+func (m *Model) signInReplaces(rejection SecretRejection) bool {
+	if !rejection.harnessOwned() {
+		return false
+	}
+	if rejection.EnvName == "" || !m.harnesses.loaded || m.session.serverName(rejection.Server) != m.configServer() {
+		return true
+	}
+	i := slices.IndexFunc(m.harnesses.all, func(h Harness) bool { return h.ID == rejection.HarnessConfigID })
+	if i < 0 {
+		return true
+	}
+	owner := m.harnesses.all[i]
+	declared := make([]harnesscred.Variable, 0, len(owner.Secrets))
+	for _, secret := range owner.Secrets {
+		declared = append(declared, harnesscred.Variable{Name: secret.Name, OneOf: secret.OneOf})
+	}
+	return slices.ContainsFunc(owner.Providers, func(p HarnessProvider) bool {
+		return p.CanSignIn() && p.EnvName != "" && harnesscred.SignInCovers(declared, p.EnvName, rejection.EnvName)
+	})
 }
 
 // rejectionNoRemedy says why a harness's refused login opens nothing, and the
