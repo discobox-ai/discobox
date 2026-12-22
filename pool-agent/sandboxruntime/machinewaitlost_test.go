@@ -443,6 +443,136 @@ func TestTheRetryOfAStalledStartWaitsForTheAgent(t *testing.T) {
 	}
 }
 
+// A create that stalled in its wait for the agent leaves the machine running,
+// and its provider may stop it before the server sends the create again. The
+// placement is recorded, so only the agent-unseen mark says the box never came
+// up: the retry starts the machine. A stop someone asked for (StopSandbox)
+// removes the mark, so a sandbox someone stopped stays stopped.
+func TestTheRetryOfAStalledCreateStartsAMachineStoppedSince(t *testing.T) {
+	for name, tc := range map[string]struct {
+		stop    func(t *testing.T, f *machineFixture)
+		started bool
+	}{
+		"its provider stopped it": {func(t *testing.T, f *machineFixture) {
+			inst, err := f.owner.Instance(t.Context(), "sbx-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			m, err := f.owner.Attach(t.Context(), inst)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := m.Kill(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			f.runtime.observed.Delete("sbx_1")
+		}, true},
+		"someone stopped it": {func(t *testing.T, f *machineFixture) {
+			if err := f.runtime.StopSandbox(t.Context(), "sbx_1", nil); err != nil {
+				t.Fatal(err)
+			}
+			wantAgentUnseen(t, f, false)
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newMachineFixture(t, nil)
+			r := f.runtime
+			if _, err := r.CreateSandbox(t.Context(), machineCreate("sbx_1")); err != nil {
+				t.Fatal(err)
+			}
+			agent := f.agents.get(t, "sbx_1")
+			stallAgentWait(t, f)
+			tc.stop(t, f)
+			restoreAgent(f, agent)
+			r.dropKept("sbx_1")
+			f.driver.takeEvents("sbx-1")
+
+			sb, err := r.CreateSandbox(t.Context(), machineCreate("sbx_1"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := StatusStopped
+			if tc.started {
+				want = StatusRunning
+			}
+			if sb.Status != want {
+				t.Fatalf("retried create = %s, want %s", sb.Status, want)
+			}
+			if booted := slices.Contains(f.driver.takeEvents("sbx-1"), "boot"); booted != tc.started {
+				t.Errorf("retried create booted the machine = %t, want %t", booted, tc.started)
+			}
+			wantAgentUnseen(t, f, false)
+		})
+	}
+}
+
+// A start that follows a create whose wait stalled stalls after the boot, in
+// its placement: a retried create's start of the machine its provider stopped
+// since, or a restart's, whose stop comes before its start, as a restart onto
+// moved pins does. Neither stop the pool makes on the way, before the start
+// or after it failed, removes the mark: no start since has learned whether the
+// box came up, so the next retry starts the machine.
+func TestThePoolsOwnStopsKeepTheAgentUnseenMark(t *testing.T) {
+	for name, start := range map[string]func(t *testing.T, f *machineFixture) error{
+		"a retried create's start": func(t *testing.T, f *machineFixture) error {
+			inst, err := f.owner.Instance(t.Context(), "sbx-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			m, err := f.owner.Attach(t.Context(), inst)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := m.Kill(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			f.runtime.observed.Delete("sbx_1")
+			_, err = f.runtime.CreateSandbox(t.Context(), machineCreate("sbx_1"))
+			return err
+		},
+		"a restart's start": func(t *testing.T, f *machineFixture) error {
+			return f.runtime.RestartSandbox(t.Context(), "sbx_1", nil)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			shortenPlaceBounds(t, 200*time.Millisecond, time.Minute)
+			f := newMachineFixture(t, nil)
+			r := f.runtime
+			if _, err := r.CreateSandbox(t.Context(), machineCreate("sbx_1")); err != nil {
+				t.Fatal(err)
+			}
+			agent := f.agents.get(t, "sbx_1")
+			stallAgentWait(t, f)
+			restoreAgent(f, agent)
+			r.dropKept("sbx_1")
+
+			f.driver.copyToRootHangs.Store(true)
+			err := start(t, f)
+			f.driver.copyToRootHangs.Store(false)
+			if !errors.Is(PowerOutcome(err), ErrStalled) {
+				t.Fatalf("a start whose placement never answered = %v, want it stalled", err)
+			}
+			if sb, err := r.GetSandbox(t.Context(), "sbx_1"); err != nil || sb.Status != StatusStopped {
+				t.Fatalf("after the failed start = %+v, %v; want the machine stopped", sb, err)
+			}
+			wantAgentUnseen(t, f, true)
+			f.driver.takeEvents("sbx-1")
+
+			sb, err := r.CreateSandbox(t.Context(), machineCreate("sbx_1"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sb.Status != StatusRunning {
+				t.Fatalf("next retry = %s, want running", sb.Status)
+			}
+			if !slices.Contains(f.driver.takeEvents("sbx-1"), "boot") {
+				t.Error("next retry did not boot the machine")
+			}
+			wantAgentUnseen(t, f, false)
+		})
+	}
+}
+
 // A machine whose wait for its agent stalled, then whose root was found lost,
 // or whose guest was found to need a repair, by a start its provider left
 // running, runs no agent: a retried create refuses it at once, as a start
