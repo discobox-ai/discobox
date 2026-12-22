@@ -422,6 +422,36 @@ func TestARawBindingASignInDisplacesIsNotPushed(t *testing.T) {
 	}
 }
 
+// The push that attaches a harness config carries every grant its binding
+// brings: the binding's own, and that of an addition the sandbox already holds,
+// which stacks on the binding once the config is attached (#2799).
+func TestAFirstAttachPushesTheGrantsOfTheAttachedConfig(t *testing.T) {
+	ctx := context.Background()
+	svc, rec := newAssignFixture(t)
+	st := svc.store
+	config := codexConfig(t, st)
+	sec := bearerSecret(t, st, "openai", "api.openai.com")
+	bindUse(t, st, sec.ID, model.SecretBindingTargetHarnessConfig, config.ID, "OPENAI_API_KEY")
+	hour := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+	if err := st.CreateSecretBinding(ctx, &model.SecretBinding{
+		ProjectID: "project-1", SecretID: sec.ID, TargetKind: model.SecretBindingTargetSandbox, TargetID: "sb-1",
+		Use: true, Adds: true, EnvName: "OPENAI_API_KEY", Routes: []model.SecretRoute{{Hosts: []string{"api.openai.com"}, Methods: []string{"POST"}}}, ExpiresAt: &hour,
+	}, store.BindingChange{Actor: "user-1"}); err != nil {
+		t.Fatal(err)
+	}
+	env, err := svc.AssignSandboxHarnessSecrets(ctx, "project-1", "sb-1", config.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.updates) != 1 {
+		t.Fatalf("pushes = %d, want one", len(rec.updates))
+	}
+	grants := rec.updates[0].SentinelGrants[env["OPENAI_API_KEY"]]
+	if len(grants) != 2 || grants[0].ExpiresAt != nil || grants[1].ExpiresAt == nil || !grants[1].ExpiresAt.Equal(hour) {
+		t.Fatalf("pushed grants = %+v, want the attached binding's and the addition's with its expiry", rec.updates[0].SentinelGrants)
+	}
+}
+
 // An attach marks the sandbox's delivery in its own transaction, so a push
 // that fails is made again: the next call finds nothing changed and makes none
 // (#2799).
