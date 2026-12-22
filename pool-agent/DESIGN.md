@@ -325,7 +325,9 @@ Sweeps are staggered by a hash of the pool ID, because one Docker daemon hosts
 every local pool (ADR 0003) and a host reboot would otherwise start them all in
 lockstep. A hash rather than a random jitter keeps each pool's schedule
 reproducible. A canceled sweep is discarded rather than reported partially:
-half a walk reports every unvisited tree as empty.
+half a walk reports every unvisited tree as empty. A sweep that cannot list the
+pool's sandboxes walks nothing. The report keeps the last completed sweep, and
+the next one runs about a minute later.
 
 The sweep also sums the per-sandbox figures into `dataBytes`, so a reader has the
 three buckets — data, cache, free — without joining across the sandbox rows,
