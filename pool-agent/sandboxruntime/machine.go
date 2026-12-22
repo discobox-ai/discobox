@@ -294,6 +294,14 @@ type machineRecord struct {
 	PoweredDown bool `json:"poweredDown,omitempty"`
 	// GuestRepairNeeded records a classified init failure until archive or repair.
 	GuestRepairNeeded bool `json:"guestRepairNeeded,omitempty"`
+	// RootLost records a start the driver failed with
+	// machine.ErrGuestInitMissing (recordRootLost): the machine's root no
+	// longer holds the service its create set up there to run its init, as
+	// when its provider lost the disk and booted a blank one (#2613), or
+	// something in the guest removed the service. Every start refuses it with
+	// ErrRootLost without asking the driver, until an archive, and so a
+	// repair, clears it and starts the same root again.
+	RootLost bool `json:"rootLost,omitempty"`
 	// TreePlaced is the instance an imported tree's staged `data` and
 	// `sources` were placed in (placeImportedTree), written once the copy
 	// is synced to its disk. While it is set the machine holds the tree,
@@ -1891,6 +1899,67 @@ func guestRepairMessage(sandboxID string) string {
 	return fmt.Sprintf("sandbox %s's guest init is unavailable. Run discobox admin box repair %s", sandboxID, sandboxID)
 }
 
+// ErrRootLost is a start refused, or failed, because the sandbox's machine
+// boots without the service its create set up on its root to run its init
+// (machine.ErrGuestInitMissing, recordRootLost). The pool's API carries it as
+// a type of its own, so no layer above the pool adds repair advice to it: a
+// repair starts the same root.
+var ErrRootLost = errors.New("the sandbox machine's root has no service to run its init")
+
+// rootLostError is ErrRootLost with the person's account of it, and the
+// driver's error it came from.
+type rootLostError struct{ err error }
+
+func (e *rootLostError) Error() string        { return e.err.Error() }
+func (e *rootLostError) Unwrap() error        { return e.err }
+func (e *rootLostError) Is(target error) bool { return target == ErrRootLost }
+
+// recordRootLost records that the sandbox's machine has lost the service
+// that runs its init (machineRecord.RootLost), so every start refuses it with
+// rootLostMessage, and logs why. It is called under the sandbox's power lock,
+// with a start's error that wraps machine.ErrGuestInitMissing: only that,
+// from a start of a machine its create finished, is the driver's settled
+// answer. The driver cannot tell a disk its provider lost from a service
+// removed in the guest, and neither says the box's work is gone, so the
+// message names both causes and leaves the root alone.
+func (r *MachineSandboxRuntime) recordRootLost(ctx context.Context, sandboxID string, cause error) error {
+	slog.ErrorContext(ctx, "a sandbox machine boots without the service that runs its init; its provider may have lost its disk", "sandboxId", sandboxID, "error", cause)
+	record, ok, err := r.readMachineRecord(sandboxID)
+	if err == nil && ok {
+		record.RootLost = true
+		err = r.writeMachineRecord(sandboxID, record)
+	}
+	return &rootLostError{err: fmt.Errorf("%s: %w", rootLostMessage(sandboxID), errors.Join(cause, err))}
+}
+
+// machineStartFailed is what a start of the sandbox's machine that failed
+// with err returns: the root recorded lost where the driver says the guest
+// has no service to run its init (recordRootLost), and err otherwise.
+func (r *MachineSandboxRuntime) machineStartFailed(ctx context.Context, sandboxID string, err error) error {
+	if errors.Is(err, machine.ErrGuestInitMissing) {
+		return r.recordRootLost(ctx, sandboxID, err)
+	}
+	return err
+}
+
+// rootLostMessage is what a person is told of a lost root. It names no
+// repair, which starts the same disk.
+func rootLostMessage(sandboxID string) string {
+	return fmt.Sprintf("sandbox %s's machine boots without the service that runs its init, which was set up on its disk when the box was made, so it cannot start. Its provider may have lost the disk, or something in the box removed the service. A repair starts the same disk again, so it cannot put the service back", sandboxID)
+}
+
+// startRefusal is why a start of a sandbox whose machine record is record is
+// refused before it asks the driver anything, or nil.
+func startRefusal(sandboxID string, record machineRecord) error {
+	switch {
+	case record.RootLost:
+		return &rootLostError{err: errors.New(rootLostMessage(sandboxID))}
+	case record.GuestRepairNeeded:
+		return errors.New(guestRepairMessage(sandboxID))
+	}
+	return nil
+}
+
 // applyCommand is `discobox-provision apply` on a machine placed before with
 // what it is placed now: it mounts nothing, and starts the agent its boot
 // did not.
@@ -2324,8 +2393,8 @@ func (r *MachineSandboxRuntime) ArchiveSandbox(ctx context.Context, sandboxID st
 	if err != nil {
 		return err
 	}
-	if ok && record.GuestRepairNeeded {
-		record.GuestRepairNeeded = false
+	if ok && (record.GuestRepairNeeded || record.RootLost) {
+		record.GuestRepairNeeded, record.RootLost = false, false
 		if err := r.writeMachineRecord(sandboxID, record); err != nil {
 			return err
 		}

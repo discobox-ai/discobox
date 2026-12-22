@@ -1660,6 +1660,10 @@ type agentDriver struct {
 	// initGone has every command in a guest fail with
 	// machine.ErrGuestNotRunning, as a guest whose init stays gone does.
 	initGone atomic.Bool
+	// initMissing has every start fail with machine.ErrGuestInitMissing and
+	// leave the machine stopped, as archil's does for a guest whose root no
+	// longer has the service that runs systemd.
+	initMissing atomic.Bool
 	// guestSilent has the guest's liveness check (true, run by
 	// awaitGuestInit) fail with machine.ErrUnreachable, as a guest that has
 	// stopped answering does.
@@ -1836,6 +1840,10 @@ func (d *agentDriver) Listen(ctx context.Context, inst machine.Instance) (string
 func (d *agentDriver) Start(ctx context.Context, inst machine.Instance, opts machine.BootOptions) (machine.Machine, error) {
 	if d.startRefused.Load() {
 		return nil, fmt.Errorf("start %s: refused: %w", inst.Name, machine.ErrUnavailable)
+	}
+	if d.initMissing.Load() {
+		d.record(inst.Name, "start without an init service")
+		return nil, fmt.Errorf("archil: systemd was not launched in %s: %w", inst.Name, machine.ErrGuestInitMissing)
 	}
 	// A paused machine is resumed, booting nothing: its guest, its /run and
 	// its agent carry on as they were.

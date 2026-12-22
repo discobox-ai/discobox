@@ -1292,7 +1292,7 @@ sandbox when the client disconnected is counted. `error.type` is one of these:
   `canceled`, and `other`. `claim_lost` means that this server lost its claim on
   the resource. Either another server took the claim, or this server could not
   renew it in time, for example because the database was slow.
-- For types that call a sandbox provider: `image_unavailable`,
+- For types that call a sandbox provider: `image_unavailable`, `root_lost`,
   `pool_agent_unsupported`, `pool_operation_stalled`, `pool_host_filesystem`,
   `pool_config_apply`, `pool_unreachable`, `provider_unreachable`, and
   `no_capacity` (`sandbox.ReconcileErrorType`).

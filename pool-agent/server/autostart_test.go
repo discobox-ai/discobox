@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -47,6 +48,7 @@ func TestStartOnUsePreservesStartupFailure(t *testing.T) {
 		{"unknown sandbox", needsSandbox, sandboxruntime.ErrNotFound, http.StatusNotFound, false},
 		{"archived sandbox", needsSandbox, sandboxruntime.ErrArchived, http.StatusConflict, false},
 		{"missing container", needsSandbox, sandboxruntime.ErrNoContainer, http.StatusConflict, false},
+		{"lost root", needsSandbox, fmt.Errorf("start sandbox sbx_1's machine: %w", sandboxruntime.ErrRootLost), http.StatusInternalServerError, false},
 		{"running sandbox", needsSandbox, nil, http.StatusNoContent, true},
 		// The pool serves origins from its own files, so a source's origin can
 		// be fetched while its sandbox cannot start.
@@ -68,6 +70,14 @@ func TestStartOnUsePreservesStartupFailure(t *testing.T) {
 			}
 			if !tc.proxied && !strings.Contains(rec.Body.String(), tc.err.Error()) {
 				t.Fatalf("startup failure lost: %q", rec.Body.String())
+			}
+			// A failed start names the repair for when it persists, but a
+			// lost root names none: a repair starts the same disk.
+			if tc.status == http.StatusInternalServerError {
+				wantAdvice := !errors.Is(tc.err, sandboxruntime.ErrRootLost)
+				if got := strings.Contains(rec.Body.String(), "admin box repair"); got != wantAdvice {
+					t.Fatalf("repair advice = %v, want %v: %q", got, wantAdvice, rec.Body.String())
+				}
 			}
 		})
 	}

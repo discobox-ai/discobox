@@ -76,6 +76,81 @@ func TestAGuestInitThatStaysGoneNeedsARepair(t *testing.T) {
 	}
 }
 
+// A start the driver fails because the guest has no service to run its init
+// (machine.ErrGuestInitMissing, archil's guest whose provider lost its root
+// and booted a blank one) records the root lost, logged with its cause, and
+// says so without advising a repair, which starts the same root again
+// (#2613). A later start or restart is refused the same way without asking
+// the driver, and the outcome is a definite failure, not a stall.
+func TestAStartOfAGuestWithNoInitServiceReportsItsRootLost(t *testing.T) {
+	logged := captureLog(t)
+	f, inst := freezeFixture(t, nil, "sbx_47")
+	ctx := context.Background()
+	r := f.runtime
+	if err := r.StopSandbox(ctx, "sbx_47", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.driver.initMissing.Store(true)
+	f.driver.takeEvents(inst.Name)
+	err := r.StartSandbox(ctx, "sbx_47", nil)
+	requireRootLostError(t, err, "sbx_47")
+	if errors.Is(PowerOutcome(err), ErrStalled) {
+		t.Fatalf("a start whose root is lost = %v, reported stalled", err)
+	}
+	requireRootLost(t, r, "sbx_47", true)
+	if line := logged.String(); !strings.Contains(line, "may have lost its disk") || !strings.Contains(line, "sandboxId=sbx_47") || !strings.Contains(line, "no service to run its init") {
+		t.Fatalf("the lost root is not logged with the sandbox and its cause: %q", line)
+	}
+	if events := f.driver.takeEvents(inst.Name); !slices.Equal(events, []string{"start without an init service"}) {
+		t.Fatalf("driver events of the start = %v, want the one start that failed", events)
+	}
+
+	if err := r.StartSandbox(ctx, "sbx_47", nil); err == nil || strings.Contains(err.Error(), "admin box repair") || !errors.Is(err, ErrRootLost) {
+		t.Fatalf("a later start = %v, want it refused as a lost root", err)
+	}
+	if err := r.RestartSandbox(ctx, "sbx_47", nil); err == nil || strings.Contains(err.Error(), "admin box repair") || !errors.Is(err, ErrRootLost) {
+		t.Fatalf("a restart = %v, want it refused as a lost root", err)
+	}
+	if events := f.driver.takeEvents(inst.Name); len(events) != 0 {
+		t.Fatalf("a refused start or restart reached the driver: %v", events)
+	}
+}
+
+// A repair is an archive and a create, and the create starts the machine on
+// the root it has. A repair of a root that still has no service to run its
+// init reports the root lost again, and does not advise the repair that just
+// failed (#2613). One whose root is back (a provider that restored the disk)
+// starts.
+func TestARepairOfALostRootReportsItLostAndNeverAdvisesAnotherRepair(t *testing.T) {
+	f, _ := freezeFixture(t, nil, "sbx_46")
+	ctx := context.Background()
+	r := f.runtime
+	if err := r.StopSandbox(ctx, "sbx_46", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.driver.initMissing.Store(true)
+	requireRootLostError(t, r.StartSandbox(ctx, "sbx_46", nil), "sbx_46")
+
+	// The repair: archive, then the unarchiving create, on the same root.
+	if err := r.ArchiveSandbox(ctx, "sbx_46"); err != nil {
+		t.Fatal(err)
+	}
+	requireRootLost(t, r, "sbx_46", false)
+	_, err := r.CreateSandbox(ctx, machineCreate("sbx_46"))
+	requireRootLostError(t, err, "sbx_46")
+	requireRootLost(t, r, "sbx_46", true)
+
+	if err := r.ArchiveSandbox(ctx, "sbx_46"); err != nil {
+		t.Fatal(err)
+	}
+	f.driver.initMissing.Store(false)
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_46")); err != nil {
+		t.Fatalf("the repair of a root that is back: %v", err)
+	}
+	requireRootLost(t, r, "sbx_46", false)
+	requireGuestRepair(t, r, "sbx_46", false)
+}
+
 // A guest that stops answering while the start waits for its init has not
 // said its init is gone: the start's outcome is not known, and nothing that
 // needs a repair is recorded (ADR 26-12-12-853 §1).
@@ -175,5 +250,32 @@ func requireGuestRepair(t *testing.T, r *MachineSandboxRuntime, sandboxID string
 	}
 	if record.GuestRepairNeeded != want {
 		t.Fatalf("%s's guestRepairNeeded = %v, want %v", sandboxID, record.GuestRepairNeeded, want)
+	}
+}
+
+// requireRootLostError checks that err reports sandboxID's root lost, and
+// advises no repair.
+func requireRootLostError(t *testing.T, err error, sandboxID string) {
+	t.Helper()
+	switch {
+	case err == nil:
+		t.Fatalf("%s: a start whose root is lost succeeded", sandboxID)
+	case strings.Contains(err.Error(), "admin box repair"):
+		t.Fatalf("%s: %v: it advises a repair, which starts the same root", sandboxID, err)
+	case !errors.Is(err, ErrRootLost) || !strings.Contains(err.Error(), "may have lost the disk") || !strings.Contains(err.Error(), "cannot put the service back"):
+		t.Fatalf("%s: %v: want ErrRootLost, saying the disk may be lost and a repair cannot help", sandboxID, err)
+	case strings.Contains(err.Error(), "Delete the box"):
+		t.Fatalf("%s: %v: it advises deleting a root that may still hold the box's work", sandboxID, err)
+	}
+}
+
+func requireRootLost(t *testing.T, r *MachineSandboxRuntime, sandboxID string, want bool) {
+	t.Helper()
+	record, ok, err := r.readMachineRecord(sandboxID)
+	if err != nil || !ok {
+		t.Fatalf("read %s's machine record: ok=%v err=%v", sandboxID, ok, err)
+	}
+	if record.RootLost != want {
+		t.Fatalf("%s's rootLost = %v, want %v", sandboxID, record.RootLost, want)
 	}
 }

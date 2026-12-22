@@ -15,6 +15,8 @@ func ReconcileErrorType(err error) string {
 	switch {
 	case errors.Is(err, ErrImageUnavailable):
 		return "image_unavailable"
+	case errors.Is(err, ErrRootLost):
+		return "root_lost"
 	case errors.Is(err, ErrPoolAgentUnsupported):
 		return "pool_agent_unsupported"
 	case errors.Is(err, ErrPoolOperationStalled):

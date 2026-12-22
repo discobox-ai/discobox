@@ -871,6 +871,19 @@ rule set per restart.
   and records it lost, or refuses a start, on one `ErrGuestNotRunning` must
   wait the same way. Why: recording it on first sight left healed guests
   refused until a manual repair (#2276), the same mistake as #1240's bus.
+- **A start that fails with `machine.ErrGuestInitMissing` goes through
+  `machineStartFailed`, and nothing that reports it names a repair.** That
+  error means the guest's root lost the service its create set up, and a
+  repair starts the same root. A new path that starts or resumes a machine
+  through the engine records the lost root the same way. A layer that adds
+  repair advice to a failed start (`startOnUse`, the server's `ensureRunning`)
+  checks `ErrRootLost` first, so check the outermost message a person reads,
+  not only where the error is built. Don't tell the user the work is gone or
+  to delete the box: the driver cannot tell a lost disk from a service
+  removed in the guest. Don't read `init-missing` from a running guest's
+  report as the same verdict: disco-vm says the reason can be temporary
+  while a machine is created or started. Why: advising a repair that
+  restarts a blank root sent the user around the same repair again (#2613).
 
 ## A provider's pause is not a sleep
 

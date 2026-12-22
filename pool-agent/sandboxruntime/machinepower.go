@@ -76,8 +76,10 @@ func (r *MachineSandboxRuntime) RestartSandbox(ctx context.Context, sandboxID st
 			if err != nil {
 				return struct{}{}, err
 			}
-			if ok && record.GuestRepairNeeded {
-				return struct{}{}, errors.New(guestRepairMessage(sandboxID))
+			if ok {
+				if err := startRefusal(sandboxID, record); err != nil {
+					return struct{}{}, err
+				}
 			}
 			stepCtx, endStep := requestBound(ctx)
 			defer endStep()
@@ -557,8 +559,8 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	if !ok {
 		return ErrNoContainer
 	}
-	if record.GuestRepairNeeded {
-		return errors.New(guestRepairMessage(sandboxID))
+	if err := startRefusal(sandboxID, record); err != nil {
+		return err
 	}
 	// What the start finds says what it does: boots a stopped machine,
 	// resumes a paused or frozen one, or places what a running one boots on.
@@ -739,7 +741,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 			// boot of its own.
 			started = r.engine.State(context.WithoutCancel(ctx), inst) == engine.Running
 			booted = started
-			return fail(fmt.Errorf("start sandbox %s's machine: %w", sandboxID, err))
+			return fail(r.machineStartFailed(ctx, sandboxID, fmt.Errorf("start sandbox %s's machine: %w", sandboxID, err)))
 		}
 		started, booted = true, true
 	}
@@ -780,7 +782,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 		if err := r.engine.Start(ctx, inst, engine.StartOptions{Timeout: machineStartTimeout}); err != nil {
 			started = r.engine.State(context.WithoutCancel(ctx), inst) == engine.Running
 			booted = started
-			return fail(fmt.Errorf("restart sandbox %s's machine: %w", sandboxID, err))
+			return fail(r.machineStartFailed(ctx, sandboxID, fmt.Errorf("restart sandbox %s's machine: %w", sandboxID, err)))
 		}
 		booted = true
 		r.endpoints.Delete(sandboxID)
@@ -868,7 +870,7 @@ func (r *MachineSandboxRuntime) resumeLocked(ctx context.Context, sandboxID stri
 		if statusErr == nil {
 			r.publishSandboxState(ctx, sandboxID, stateFromStatus(status), record.startedFrom())
 		}
-		return fmt.Errorf("resume sandbox %s's machine: %w", sandboxID, err)
+		return r.machineStartFailed(ctx, sandboxID, fmt.Errorf("resume sandbox %s's machine: %w", sandboxID, err))
 	}
 	r.observe(sandboxID, StatusRunning)
 	r.publishSandboxState(ctx, sandboxID, StateRunning, record.startedFrom())
