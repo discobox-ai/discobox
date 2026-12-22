@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -183,5 +184,63 @@ func TestSharedStopDrainsPreparedFreezeBeforeChangingItsEvidence(t *testing.T) {
 	}
 	if !completed {
 		t.Fatal("shared stop discarded successful freeze")
+	}
+}
+
+// A create sent before a stop reaches the pool after it. Its epoch is no
+// longer current, so it is refused before anything is made or started, on both
+// runtimes. A create that asks for no start is not checked (#2734).
+func TestACreateSentBeforeAStopDoesNotStartTheSandbox(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	var epoch atomic.Int64
+	epoch.Store(1)
+	authorize := func(_ context.Context, _ string, want int64) error {
+		if epoch.Load() != want {
+			return errors.New("superseded")
+		}
+		return nil
+	}
+	r.authorizeStart = authorize
+	fenced := func(at int64) *workerapimodel.PoolSandboxCreateRequest {
+		req := machineCreate("sbx_1")
+		req.StartEpoch.SetTo(at)
+		return req
+	}
+	f.driver.systemdCheckLost.Store(true)
+	if _, err := r.CreateSandbox(ctx, fenced(1)); !errors.Is(PowerOutcome(err), ErrStalled) {
+		t.Fatalf("a create whose start lost the guest = %v, want it stalled", err)
+	}
+	f.driver.systemdCheckLost.Store(false)
+	epoch.Store(2) // The server admits the stop, which then reaches the pool.
+	if err := r.StopSandbox(ctx, "sbx_1", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.driver.takeEvents("sbx-1")
+
+	if _, err := r.CreateSandbox(ctx, fenced(1)); !errors.Is(err, ErrStartNotAuthorized) {
+		t.Fatalf("create sent before the stop = %v, want it refused", err)
+	}
+	noStart := machineCreate("sbx_1")
+	noStart.Config.Start.SetTo(false)
+	sb, err := r.CreateSandbox(ctx, noStart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sb.Status != StatusStopped {
+		t.Fatalf("create sent after the stop = %s, want it left stopped", sb.Status)
+	}
+	if got := f.driver.takeEvents("sbx-1"); slices.Contains(got, "boot") {
+		t.Fatalf("events since the stop = %v, want no boot", got)
+	}
+	epoch.Store(3) // A start the server admitted and the pool never heard.
+	if sb, err = r.CreateSandbox(ctx, fenced(3)); err != nil || sb.Status != StatusRunning {
+		t.Fatalf("create sent after a later start = %+v, %v; want it running", sb, err)
+	}
+
+	docker := &DockerSandboxRuntime{sandboxCore: sandboxCore{root: layout.ContainerAt(t.TempDir()), authorizeStart: authorize}}
+	if err := docker.authorizeCreateStart(ctx, "sbx_1", fenced(1)); !errors.Is(err, ErrStartNotAuthorized) {
+		t.Fatalf("docker create sent before the stop = %v, want it refused", err)
 	}
 }

@@ -59,14 +59,14 @@ func startAdmission(req *workerapimodel.PoolSandboxOperationRequest) admission {
 }
 
 // createAdmission digests the fields of a create that decide what is built: the
-// spec fingerprint, the bundle and harness pins, the harness change, Start, the
-// size and the sources to pull. The credential and egress fields are left out:
+// spec fingerprint, the bundle and harness pins, the harness change, Start and
+// the epoch it was decided on, the size and the sources to pull. The credential and egress fields are left out:
 // they change between attempts with nothing to rebuild, and the server delivers
 // them again after the create (825 §2).
 func createAdmission(req *workerapimodel.PoolSandboxCreateRequest) admission {
 	key := []json.RawMessage{
 		optJSON(req.PullSources), optJSON(req.Agent), optJSON(req.Bundles), optJSON(req.HarnessChangeId),
-		optJSON(req.Config.SpecFingerprint), optJSON(req.Config.Start), optJSON(req.Config.Source),
+		optJSON(req.Config.SpecFingerprint), optJSON(req.Config.Start), optJSON(req.StartEpoch), optJSON(req.Config.Source),
 		optJSON(req.Config.SourceCodeReferences), optJSON(req.Size),
 	}
 	data, err := canonicalJSON(key)
@@ -586,15 +586,32 @@ func (c *sandboxCore) joinFence(sandboxID string, req *workerapimodel.PoolSandbo
 	if req == nil || !req.StartEpoch.IsSet() {
 		return nil
 	}
-	return func(ctx context.Context) error {
-		if c.authorizeStart == nil {
-			return fmt.Errorf("explicit start authorization is unavailable")
-		}
-		if err := c.authorizeStart(ctx, sandboxID, req.StartEpoch.Value); err != nil {
-			return fmt.Errorf("%w: %w", ErrStartNotAuthorized, err)
-		}
+	return func(ctx context.Context) error { return c.checkStartEpoch(ctx, sandboxID, req.StartEpoch.Value) }
+}
+
+// checkStartEpoch asks the server whether epoch is still the sandbox's
+// current one.
+func (c *sandboxCore) checkStartEpoch(ctx context.Context, sandboxID string, epoch int64) error {
+	if c.authorizeStart == nil {
+		return fmt.Errorf("explicit start authorization is unavailable")
+	}
+	if err := c.authorizeStart(ctx, sandboxID, epoch); err != nil {
+		return fmt.Errorf("%w: %w", ErrStartNotAuthorized, err)
+	}
+	return nil
+}
+
+// authorizeCreateStart is the fence of a create that asks for a start: the
+// epoch the server decided the start on must still be current when the pool
+// accepts the create. A stop the server admitted since moved it, so a create
+// sent before that stop does not start the sandbox after it (#2734). The
+// server then sends the create again on what it has recorded by then. A create
+// that asks for no start, or that carries no epoch, is not checked.
+func (c *sandboxCore) authorizeCreateStart(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest) error {
+	if !createStarts(req) || !req.StartEpoch.IsSet() {
 		return nil
 	}
+	return c.checkStartEpoch(ctx, sandboxID, req.StartEpoch.Value)
 }
 
 type sourcePullKey struct{}
