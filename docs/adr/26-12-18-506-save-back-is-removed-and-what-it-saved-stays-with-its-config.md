@@ -315,10 +315,10 @@ in the box, and the record is marked to keep existing files. While the mark
 is set, a file that exists at a path with no digest is kept, and the digest
 of what was delivered for it is recorded. Before this release, capture's
 `protect()` kept such a file, so a person's edit survives the upgrade. The
-first install of a harness with files clears the mark. In any other box,
-such as a fresh box whose home already has the file, the agent writes the
-file at a path with no digest. A record that can't be read keeps nothing,
-and each file is written once more.
+mark applies to each harness until that harness's first install has run. In
+any other box, such as a fresh box whose home already has the file, the
+agent writes the file at a path with no digest. A record that can't be read
+keeps nothing, and each file is written once more.
 
 ### 6. Older pools, agents and boxes
 
@@ -579,8 +579,9 @@ config that was never split.
 - A create on a pool that hasn't upgraded waits, and fails once ADR
   26-11-05-143's wait runs out.
 - A box built before this release keeps the harness files it already has,
-  including any edits. It gets a file's new content from the config only
-  when the config changes that file again after the upgrade.
+  including any edits, at each harness's first install. It gets a file's
+  new content from the config only when the config changes that file again
+  after the upgrade.
 - A box built before this release is made again on a machine pool at its
   next build, even when nothing else about it changed.
 - A refusal of any bound secret, hand-bound ones included, shows on the boxes
