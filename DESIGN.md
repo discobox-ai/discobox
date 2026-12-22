@@ -397,6 +397,10 @@ flowchart TD
   with none too, and fails that job if it fails. Each driver's
   report is its job's summary. Artifacts are public, so the job uploads the
   report and the run's records, named one by one: no log or terminal capture.
+  A `FAIL` or `CHECK` row fails the job. A `GAP` row does not. `GAP` means
+  the probe saw a fault of the provider's own that an open issue tracks, and
+  the row links the issue. Today only `archil-edge-strips-port-token` can
+  report one, when Archil's edge forwards the port token to the guest (#1527).
   It never runs on a pull request.
 
 Release binaries are built on the platform they target — darwin has to be, since

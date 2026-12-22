@@ -171,7 +171,17 @@ case "$1 ${2:-}" in
 		while read -r n; do echo "abc  $n  -  linux  running  1m"; done <"$STUB/left-$scope"
 	fi ;;
 "exec pool-t1") echo true ;;
-"exec --user") echo ready; sleep 2 ;;
+"exec --user")
+	# The guest's systemd: while the agent's path unit is active, stopping the
+	# service alone starts it again, and the listener finds its port taken.
+	if ! printf '%s\n' "$*" | grep -q 'systemctl stop .*discobox-sandbox-agent\.path'; then
+		echo "Stopping 'discobox-sandbox-agent.service', but its triggering units are still active:" >&2
+		echo 'discobox-sandbox-agent.path' >&2
+		echo 'OSError: [Errno 98] Address already in use' >&2
+		exit 1
+	fi
+	[ ! -e "$STUB/listener-err" ] || { cat "$STUB/listener-err" >&2; exit 1; }
+	echo ready; sleep 2 ;;
 "url --scope") printf 'https://live-run.archil.app\nX-Archil-Token: fixture-port-credential\n2099-01-01T00:00:00Z\n' ;;
 "key ls")
 	# boxd refuses key management, the listing included, to an API key,
@@ -287,27 +297,53 @@ func liveRun(t *testing.T, setup func(stub string)) run {
 }
 
 func TestLiveRunArchilEdgeStripsPortToken(t *testing.T) {
+	const issue = "https://github.com/discobox-ai/discobox/issues/1527"
 	for _, tc := range []struct {
-		response, verdict string
+		name, response, listenerErr string
+		row                         string
+		exit                        int
 	}{
-		{"absent", "PASS"},
-		{"present", "FAIL"},
-		{"unreachable", "CHECK"},
+		{"stripped", "absent", "", "| PASS | archil-edge-strips-port-token |", 0},
+		// The provider's known fault is reported with its issue, and the run passes.
+		{"forwarded", "present", "", "| GAP | archil-edge-strips-port-token | the guest received X-Archil-Token, which Archil's edge should strip; known provider gap: " + issue + " |", 0},
+		// Nothing was observed, so it is not the known gap.
+		{"unreachable", "unreachable", "", "| CHECK | archil-edge-strips-port-token | no authenticated response", 1},
+		{"listener fails", "present", "Traceback (most recent call last):\nOSError: [Errno 98] Address already in use\n",
+			"| CHECK | archil-edge-strips-port-token | the guest listener did not start (exit 1): Traceback (most recent call last): OSError: [Errno 98] Address already in use |", 1},
+		// What disco-vm prints when it cannot dial Archil's signed process URL,
+		// long enough that the cut falls inside the URL.
+		{"dial fails", "present", `disco-vm: archil: start a process: failed to WebSocket dial: failed to send handshake request: Get "https://exec.archil.app/p?sig=fixture-signature` + strings.Repeat("x", 700) + `": connection refused` + "\n",
+			`| CHECK | archil-edge-strips-port-token | the guest listener did not start (exit 1): disco-vm: archil: start a process: failed to WebSocket dial: failed to send handshake request: Get "[URL removed]": connection refused |`, 1},
+		{"listener fails silently", "present", "\n", "| CHECK | archil-edge-strips-port-token | the guest listener did not start (exit 1): it printed no error |", 1},
 	} {
-		t.Run(tc.response, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			r := liveRun(t, func(stub string) {
 				write(t, filepath.Join(stub, "args"), "--driver archil", 0o644)
 				write(t, filepath.Join(stub, "archil-edge"), tc.response+"\n", 0o644)
+				if tc.listenerErr != "" {
+					write(t, filepath.Join(stub, "listener-err"), tc.listenerErr, 0o644)
+				}
 			})
-			if !strings.Contains(r.report, "| "+tc.verdict+" | archil-edge-strips-port-token |") {
-				t.Fatalf("expected %s for %s:\n%s", tc.verdict, tc.response, r.report)
+			if !strings.Contains(r.report, tc.row) {
+				t.Fatalf("expected %q:\n%s", tc.row, r.report)
 			}
-			if (r.exit == 0) != (tc.verdict == "PASS") {
-				t.Fatalf("unexpected exit %d for %s:\n%s", r.exit, tc.response, r.report)
+			if r.exit != tc.exit {
+				t.Fatalf("exit %d, want %d:\n%s", r.exit, tc.exit, r.report)
+			}
+			const verdict = "**No check failed, and nothing is left.** 1 step(s) found a known provider gap (GAP)"
+			if got, want := strings.Contains(r.report, verdict), strings.HasPrefix(tc.row, "| GAP |"); got != want {
+				t.Fatalf("report names a known gap: %v, want %v:\n%s", got, want, r.report)
+			}
+			// The guest gets its agent back whatever the listener did.
+			if !strings.Contains(strings.Join(r.calls, "\n"), `trap "systemctl start discobox-sandbox-agent.path" EXIT`) {
+				t.Fatal("the step does not start the agent's path unit again")
 			}
 			for _, output := range []string{r.report, r.out, strings.Join(r.calls, "\n")} {
 				if strings.Contains(output, "fixture-port-credential") {
 					t.Fatal("port credential appeared in output or command arguments")
+				}
+				if strings.Contains(output, "fixture-signature") || strings.Contains(output, "xxxx") {
+					t.Fatal("a signed process URL appeared in output")
 				}
 			}
 		})
