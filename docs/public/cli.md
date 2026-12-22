@@ -6686,6 +6686,7 @@ its handle. No argument or other run flag may be given beside it:
       {"secret": "github", "delegate": true}
     ],
     "discoboxApi": false,
+    "protected": false,
     "cpuVcpus": 4,
     "memory": "8g",
     "egress": {"denyByDefault": true, "allow": ["github.com", "*.pypi.org"]},
