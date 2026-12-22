@@ -150,7 +150,7 @@ func TestDeliverBeforeAttachLeavesADiscoboxThisMachineCannotDeliver(t *testing.T
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app, client, paths := parkedSourceServer(t, dir, tc.host, commit, tc.parkedReads)
-			if err := app.deliverBeforeAttach(t.Context(), client, "project-1", "sbx_1", nil, sandboxcreate.DeliveryOptions{}); err != nil {
+			if _, err := app.deliverBeforeAttach(t.Context(), client, "project-1", "sbx_1", nil, sandboxcreate.DeliveryOptions{}); err != nil {
 				t.Fatalf("deliverBeforeAttach: %v", err)
 			}
 			if got := paths.all(); len(got) != 1 {
@@ -167,7 +167,7 @@ func TestDeliverBeforeAttachRefusesADeliveryItCannotFinish(t *testing.T) {
 	const gone = "0123456789abcdef0123456789abcdef01234567"
 	app, client, paths := parkedSourceServer(t, dir, thisHost, gone, 100)
 	var steps []string
-	err := app.deliverBeforeAttach(t.Context(), client, "project-1", "sbx_1", func(step string) { steps = append(steps, step) }, sandboxcreate.DeliveryOptions{})
+	_, err := app.deliverBeforeAttach(t.Context(), client, "project-1", "sbx_1", func(step string) { steps = append(steps, step) }, sandboxcreate.DeliveryOptions{})
 	if err == nil {
 		t.Fatal("deliverBeforeAttach: got nil error, want the delivery refused")
 	}
@@ -195,7 +195,8 @@ func TestDeliverBeforeAttachJoinsADeliveryInFlight(t *testing.T) {
 
 	answer := make(chan error, 1)
 	go func() {
-		answer <- app.deliverBeforeAttach(t.Context(), client, "project-1", "sbx_1", nil, sandboxcreate.DeliveryOptions{})
+		_, err := app.deliverBeforeAttach(t.Context(), client, "project-1", "sbx_1", nil, sandboxcreate.DeliveryOptions{})
+		answer <- err
 	}()
 	running.err = errors.New("the first delivery failed")
 	close(running.done)

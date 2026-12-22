@@ -29,7 +29,7 @@ func lifecycleTestServer(t *testing.T, posted *[]string) *httptest.Server {
 			_, _ = w.Write([]byte(`{"sandboxes":[` + listing + `]}`))
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, collection+"/"):
 			// A start reads the discobox first, to deliver one still owed
-			// its source in place of the start (deliverInsteadOfStart). It
+			// its source before the start (deliverAndStart). It
 			// is a read, not a call this records.
 			sandboxID := strings.TrimPrefix(r.URL.Path, collection+"/")
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")

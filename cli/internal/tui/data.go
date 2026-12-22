@@ -404,7 +404,8 @@ type Sandbox struct {
 	// can deliver: its create stopped before the delivery was reported, it is
 	// parked for it or has failed waiting, and this machine is the one it was
 	// created on. Opening the workspace delivers it first, repairing a failed
-	// one (ADR 26-09-24-005, ADR 26-11-03-618 §3).
+	// one (ADR 26-09-24-005, ADR 26-11-03-618 §3), and so does starting it
+	// (startable).
 	AwaitsDelivery bool
 
 	// Git is where the work sits now, when the sandbox's agent has reported;
@@ -914,8 +915,15 @@ func (s Sandbox) attachable() bool {
 
 // startable reports whether start is offered for this box: powered off, or
 // frozen whole. Attaching to one starts it too (attachable).
+//
+// A box owed a source this machine can deliver takes a start as well, which
+// delivers the source first (ADR 26-12-22-301). Its State does not say that it
+// is down: a box waiting for its source reads starting, whatever its power is.
 func (s Sandbox) startable() bool {
-	return s.State == StateStopped || s.State == StatePaused
+	if s.State == StateArchived {
+		return false
+	}
+	return s.State == StateStopped || s.State == StatePaused || s.AwaitsDelivery
 }
 
 // pausable reports whether pause is offered for this box: only a running one

@@ -1301,6 +1301,10 @@ workspace opens instead (`Sandbox.AwaitsDelivery`, `deliverSource`), before
 anything attaches, and repairs a failed one first
 ([ADR 26-09-24-005](../../../docs/adr/26-09-24-005-attaching-to-a-discobox-awaiting-its-source-delivers-it.md),
 [ADR 26-11-03-618](../../../docs/adr/26-11-03-618-a-discobox-owed-its-delivery-is-never-started-and-attach-repairs-it-to-deliver.md)).
+Start (`T`) is offered on such a discobox too (`Sandbox.startable`), and it also
+delivers the source first. The discobox's state can't say whether it is down,
+because a discobox that waits for its source reads `starting` even when it is
+stopped.
 A repair (`R`) that leaves a discobox parked for its source reports it so
 (`DataSource.Do`'s note): it is not started, and opening it delivers it.
 A delivery that fails closes the workspace the way a primary that never came up

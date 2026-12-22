@@ -3288,7 +3288,8 @@ So when the discobox is **owed** its delivery — push-delivered sources and no
 of the rebase-time one: each source is pushed at
 the commit it was pinned to at create — not whatever the local branch points at
 now — along with the workspace snapshot the create captured, and the whole set
-is reported complete, which starts the discobox. `sandboxcreate.DeliverSource`
+is reported complete. That starts a discobox that has never run, and leaves
+one that ran and went down as it is. `sandboxcreate.DeliverSource`
 does the work in both directions; what a later delivery has to rebuild is the
 `LocalSources` a create carried in memory, which `NewLocalSources` files from
 each source's recorded `localDirectory` (or a `--dir` override, as a
@@ -3344,10 +3345,29 @@ reconciler acts on the report, which is exactly what `new --raw` attaches to. Th
 field ends `DeliverSource`'s wait early when somebody else's delivery was
 reported.
 
-`discobox start` and the console's start deliver in place of the start when
-the discobox is owed and this machine's to deliver (`deliverInsteadOfStart`):
-the server refuses a start for an owed discobox, and the delivery is what
-starts it.
+`discobox start` and the console's start deliver first when the discobox is
+owed and this machine's to deliver (`deliverAndStart`), because the server
+refuses to start a discobox that is owed its source. The delivery runs a
+discobox that has never run. A discobox that ran and went down stays down, so
+the client then starts it
+([ADR 26-12-22-301](../docs/adr/26-12-22-301-a-start-that-delivers-a-stopped-boxs-source-also-starts-the-box.md)):
+
+- **It decides from a read made after the delivery.** It starts a discobox
+  whose `runtimeState` is `stopping`, `stopped`, or `suspended`. It sends no
+  start for any other value, or when the value is absent.
+- **It waits for the create that the delivery caused**
+  (`sandboxcreate.AwaitCreateFinished`). A start sent earlier would queue
+  behind that create on the pool and run out of the server's time for a start.
+  The wait ends with an error if the create fails, or if the create reports
+  nothing new for five minutes.
+- **A stop made in the meantime wins.** The start carries the `powerRevision`
+  that the client read before the delivery (`ifPowerRevision`), or the one that
+  its own repair answered with (`deliveryOutcome.startRevision`). The server
+  answers 409 if the value has changed. The command then succeeds only if the
+  discobox comes up within ten seconds, because somebody else started it. A
+  pool reports a start a moment after it happens, so one read is too early.
+
+`discobox push` and an attach's delivery send no start.
 
 The console's workspace delivers when the row says `AwaitsDelivery`
 (`DataSource.DeliverSource`), and a raw attach delivers from

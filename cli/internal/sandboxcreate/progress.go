@@ -42,6 +42,12 @@ const (
 	// StepFetchingSource is a remote-URL source being fetched into this
 	// client's own cache when delivery needs a client-side fallback.
 	StepFetchingSource Step = "client fetching source"
+	// StepAwaitingCreate is a start's wait for the server to finish the create
+	// that a source delivery caused, in a discobox that was down when its
+	// source arrived. It gives way to the provisioning phases as they are
+	// recorded.
+	StepAwaitingCreate Step = "waiting for the discobox to be prepared before starting it"
+	StepStarting       Step = "starting the discobox"
 )
 
 // Report receives each step as it begins. A nil Report is valid and reports
