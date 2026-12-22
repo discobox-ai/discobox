@@ -1383,9 +1383,10 @@ func TestMachineCreateRetriedAfterItsFirstStartStalledStartsTheMachine(t *testin
 
 // A person stops a sandbox whose first start stalled, before the server's
 // retry of the create. The pool sees only the stop, and the retry still asks
-// for a start, so the retry starts the machine. This records the pool's side
-// as it is: #2734 moves the decision to the server, which knows about the
-// stop and would retry without asking for a start.
+// for a start, so the retry starts the machine. The server knows about the
+// stop: it retries without asking for a start, and a create it sent before the
+// stop is refused by its epoch
+// (TestACreateSentBeforeAStopDoesNotStartTheSandbox).
 func TestMachineCreateRetriedAfterAStopStartsTheMachine(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
