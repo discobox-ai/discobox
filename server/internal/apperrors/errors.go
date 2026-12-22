@@ -20,8 +20,14 @@ var (
 // match the sentinel with errors.Is while the API keeps the status and the
 // message it serves. It is optional: a status error that has nothing more
 // specific to say leaves it nil.
+//
+// Type is the problem type (api/model's ErrorType constants) the API serves with the error, for
+// a client that has to tell it from the others with its status. It is served
+// from the outermost status error alone: an error that wraps this one is a
+// different answer.
 type StatusError struct {
 	Status  int
+	Type    string
 	Message string
 	Cause   error
 }
@@ -32,6 +38,11 @@ func (e StatusError) Error() string {
 
 func (e StatusError) StatusCode() int {
 	return e.Status
+}
+
+// ProblemType is the problem type the API serves with the error, or empty.
+func (e StatusError) ProblemType() string {
+	return e.Type
 }
 
 func (e StatusError) Unwrap() error {

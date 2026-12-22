@@ -357,8 +357,8 @@ func awaitingSourcePush(sb *model.Sandbox) bool {
 // has let it through (acquireForAction holds a parked or converging one); a
 // start or restart instruction waits for nothing and asks at once, parked
 // included. A failed one is not repaired on use either: a repair only parks it
-// again, and nothing but its delivery then starts it. So the refusal names the
-// delivery as the way out.
+// again, and the source must still be delivered before it can start. So the
+// refusal names what delivers it.
 func owedSourceRefusal(sb *model.Sandbox) error {
 	if !awaitingSourcePush(sb) {
 		return nil
@@ -373,8 +373,8 @@ func owedSourceRefusal(sb *model.Sandbox) error {
 		reason = "is still owed its source and has never run"
 	}
 	return apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf(
-		"discobox %s %s; it starts once its source is delivered, by an attach or `discobox push %s` from where it was created, which repairs it first if it failed",
-		sb.ID, reason, sb.ID))
+		"discobox %s %s; its source must be delivered before it can start: from where it was created, run `discobox start %s` or attach to it, which delivers the source and starts it, or run `discobox push %s`, which only delivers the source; each repairs it first if it failed",
+		sb.ID, reason, sb.ID, sb.ID))
 }
 
 // clientDeliveredSources is every source of a sandbox a client delivers,

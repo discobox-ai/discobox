@@ -210,7 +210,12 @@ carry it back as `ifPowerRevision`
 Admission then compares and moves the epoch in one `UPDATE`
 (`CancelSandboxWakeTx` with `expected`), so an instruction taken by another
 server cannot land between the two. If the epoch has moved, the start is a 409
-and changes nothing. `GetSandbox` reads through `store.SandboxFromCurrentRead`, because a value
+and changes nothing. This 409 carries the problem type
+`apimodel.ErrorTypeStartSuperseded`, so a client can tell it from the 409 of a start
+that was accepted and is no longer waited for (`waitEnded`). The pool checks the epoch
+again before it runs a start, and gives one refusal for a stale start and for a
+check that failed (`ErrStartNotAuthorized`). The server then reads the row again,
+and answers with the type only if the epoch has moved. `GetSandbox` reads through `store.SandboxFromCurrentRead`, because a value
 from a lagging replica would have a valid start refused, and clients poll this
 read too often for SQLite's one write connection. A repair that leaves
 the sandbox waiting for its source answers with the epoch that the repair
@@ -485,10 +490,11 @@ from attach to every action).
 - **A sandbox owed its delivery and not parked for it** — failed, by the
   source-await timeout or a create that failed after it parked — **is refused,
   never started** (`owedSourceRefusal`, ADR 26-11-03-618 §2). A 409 names the
-  way out: an attach from its origin host, or `discobox push` there, which
-  repairs it and delivers. It is refused before the ensure, and before
+  way out: `discobox start` or an attach from its origin host, which repairs it,
+  delivers, and starts it, or `discobox push` there, which repairs it and
+  delivers but sends no start. It is refused before the ensure, and before
   `rebuildOnUse` would repair it automatically, since a repair only parks it
-  again and nothing but that delivery would then start it. An action reaches
+  again and its source would still be missing. An action reaches
   the refusal only once the wait above has let it through, so a parked or
   converging one is waited on. A start or restart instruction never waits for source delivery and is refused for any owed sandbox, parked included.
 - A caller's deadline also ends the wait, and is answered like the stall
@@ -713,7 +719,9 @@ else here, a clean converge is followed by the same start instruction an
 explicit start sends — still an instruction, never stored intent. The one
 exception is a sandbox the rebuild leaves owed its client's delivery: it is
 parked again at `awaiting_source`, with a fresh deadline, and no start is sent,
-since only its delivery may start it (ADR 26-11-03-618 §2).
+since its source must be delivered first (ADR 26-11-03-618 §2). The create that
+follows the delivery starts a container or machine that has never run. A sandbox
+that is still down after that create needs a start (ADR 26-12-22-301).
 
 That same intent carries the re-pin an upgrade would (ADR 0064): repair always
 rebuilds on the harness config's current bundle. `currentRepin` is the one

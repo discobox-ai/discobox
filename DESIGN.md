@@ -232,7 +232,7 @@ modules — or Go gives the location meaning (`internal`).
 | [`api/openapi`](api/openapi) | Canonical OpenAPI source contracts owned by the root module: the server REST API, plus sandbox-agent-only source and the generated sandbox contract. Pool-agent-owned contracts live under `pool-agent/api/openapi`. |
 | [`api/gen`](api/gen) | Generated client/server API scaffold from `api/openapi/server.yaml`, plus small handwritten helpers over generated types (list iterators). |
 | [`api/sandboxgen`](api/sandboxgen) | Generated client/server API scaffold from the generated sandbox agent contract `api/openapi/sandbox.yaml`. |
-| [`api/model`](api/model) | Generated stable aliases for server REST API schema types. |
+| [`api/model`](api/model) | Generated stable aliases for server REST API schema types, and the hand-written `type` values of the problems a client tells apart. |
 | [`api/internal`](api/internal) | The generators behind the `api/model` aliases and the `sandbox.yaml` contract, and `genogen`, which runs ogen into a temporary directory and syncs the result into `api/gen`, `api/sandboxgen` and `pool-agent/api/gen`. |
 | [`pkg/requestprogress`](pkg/requestprogress) | Transient request phases carried in HTTP 102 responses, repeated on a heartbeat while a phase lasts, with a context reporter for servers and an HTTP trace observer for clients; final JSON responses remain unchanged. |
 | [`pkg/gitprogress`](pkg/gitprogress) | Git clone/fetch progress meters shared by the sandbox agent and pool pulls; numeric stages, object counts and bytes, with bounded error messages. |

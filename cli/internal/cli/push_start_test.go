@@ -12,6 +12,7 @@ import (
 	"time"
 
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
+	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 	"github.com/discobox-ai/discobox/internal/hostid"
 )
@@ -33,6 +34,8 @@ type owedBox struct {
 	onRead      func(*owedBox, int)
 	// start answers a start with a status, and may change the discobox.
 	start func(*owedBox) (int, string)
+	// problemType is the type of the problem a refused start is answered with.
+	problemType string
 
 	reads    int
 	requests []string
@@ -104,7 +107,11 @@ func (b *owedBox) serve(t *testing.T) (*App, *apiclientgen.Client) {
 			}
 			w.Header().Set("Content-Type", "application/problem+json")
 			w.WriteHeader(status)
-			_ = json.NewEncoder(w).Encode(map[string]any{"status": status, "title": http.StatusText(status), "detail": detail})
+			problem := map[string]any{"status": status, "title": http.StatusText(status), "detail": detail}
+			if b.problemType != "" {
+				problem["type"] = b.problemType
+			}
+			_ = json.NewEncoder(w).Encode(problem)
 		case strings.Contains(r.URL.Path, "git-origins"):
 			if !b.delivered {
 				b.requests = append(b.requests, "deliver")
@@ -263,32 +270,40 @@ func TestAStartNamesNoRevisionToAServerThatGaveNone(t *testing.T) {
 	}
 }
 
-// A start the server refuses fails the command, unless the discobox is up
-// because somebody else's start is what replaced it (ADR 26-12-22-301 §3).
+// A start the server refuses fails the command, unless the discobox runs
+// because somebody else's start is what replaced it (ADR 26-12-22-301 §3). A
+// conflict that does not say so is this start's own: the server accepted the
+// start and stopped waiting, and what comes up is this start's doing.
 func TestAStartRefusedAfterItsDelivery(t *testing.T) {
-	const superseded = "start was superseded by a later instruction"
+	const refusal = "the server's refusal"
+	const superseded = apimodel.ErrorTypeStartSuperseded
 	old := otherStartWait
 	otherStartWait = 3 * time.Second
 	t.Cleanup(func() { otherStartWait = old })
 	for _, tc := range []struct {
 		name   string
 		status int
+		typ    string
 		power  string
 		// late has the pool report power only two reads after the refusal.
 		late bool
 		ok   bool
 	}{
-		{"somebody else stopped it", http.StatusConflict, "stopped", false, false},
-		{"somebody else started it", http.StatusConflict, "running", false, true},
-		{"somebody else started it, reported late", http.StatusConflict, "running", true, true},
-		{"the start itself failed", http.StatusInternalServerError, "running", false, false},
+		{"somebody else stopped it", http.StatusConflict, superseded, "stopped", false, false},
+		{"somebody else started it", http.StatusConflict, superseded, "running", false, true},
+		{"somebody else started it, reported late", http.StatusConflict, superseded, "running", true, true},
+		{"somebody else's start has not finished", http.StatusConflict, superseded, "starting", false, false},
+		{"the server stopped waiting for it", http.StatusConflict, "", "starting", false, false},
+		{"the server stopped waiting for it, and it came up", http.StatusConflict, "", "running", false, false},
+		{"the start itself failed", http.StatusInternalServerError, "", "running", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			box := parkedBox("stopped")
+			box.problemType = tc.typ
 			box.start = func(b *owedBox) (int, string) {
 				if !tc.late {
 					b.power = tc.power
-					return tc.status, superseded
+					return tc.status, refusal
 				}
 				refused := b.reads
 				b.onRead = func(b *owedBox, read int) {
@@ -296,7 +311,7 @@ func TestAStartRefusedAfterItsDelivery(t *testing.T) {
 						b.power = tc.power
 					}
 				}
-				return tc.status, superseded
+				return tc.status, refusal
 			}
 			_, err := startOwed(t, box)
 			if tc.ok {
@@ -305,7 +320,7 @@ func TestAStartRefusedAfterItsDelivery(t *testing.T) {
 				}
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), superseded) || !strings.Contains(err.Error(), "has its source") {
+			if err == nil || !strings.Contains(err.Error(), refusal) || !strings.Contains(err.Error(), "has its source") {
 				t.Fatalf("err = %v, want the server's refusal, and that the source is delivered", err)
 			}
 		})

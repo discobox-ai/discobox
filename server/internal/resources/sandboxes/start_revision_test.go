@@ -1,14 +1,18 @@
 package sandboxes
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"sync"
 	"testing"
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
+	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
+	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	services "github.com/discobox-ai/discobox/server/internal/services"
 )
 
@@ -21,6 +25,16 @@ func requireStatus(t *testing.T, err error, want int) {
 	var status apperrors.StatusError
 	if !errors.As(err, &status) || status.Status != want {
 		t.Fatalf("err = %v, want a %d", err, want)
+	}
+}
+
+// requireSuperseded is a conflict that a client can tell from a start's others.
+func requireSuperseded(t *testing.T, err error) {
+	t.Helper()
+	requireStatus(t, err, http.StatusConflict)
+	var refusal apperrors.StatusError
+	if !errors.As(err, &refusal) || refusal.Type != apimodel.ErrorTypeStartSuperseded {
+		t.Fatalf("err = %#v, want the superseded start's problem type", err)
 	}
 }
 
@@ -38,7 +52,7 @@ func TestAStartOnTheRevisionItsCallerReadIsTakenOnce(t *testing.T) {
 		t.Fatalf("epoch = %d, want the start to have moved it to %d", got, read+1)
 	}
 	_, err := svc.StartSandbox(useContext(t), "project-1", "sb-1", body)
-	requireStatus(t, err, http.StatusConflict)
+	requireSuperseded(t, err)
 	if n := p.starts.Load(); n != 1 {
 		t.Fatalf("starts = %d, want the second never sent", n)
 	}
@@ -54,7 +68,7 @@ func TestAStopSinceTheRevisionWasReadWinsOverTheStart(t *testing.T) {
 	}
 	stopped := storedSandbox(t, svc).WakeEpoch
 	_, err := svc.StartSandbox(useContext(t), "project-1", "sb-1", startIfRevision(strconv.FormatInt(read, 10)))
-	requireStatus(t, err, http.StatusConflict)
+	requireSuperseded(t, err)
 	if n := p.starts.Load(); n != 0 {
 		t.Fatalf("starts = %d, want none", n)
 	}
@@ -112,4 +126,33 @@ func TestAnOwedRepairAnswersWithItsOwnRevision(t *testing.T) {
 	if now := storedSandbox(t, svc).WakeEpoch; now == repair {
 		t.Fatal("the stop did not move the revision")
 	}
+}
+
+// The pool asks again before it runs a start, and refuses with one error both a
+// start that a newer instruction replaced and one it could not check. Only the
+// first is told to the client as superseded.
+func TestAStartThePoolRefusesAsStaleIsSupersededOnlyIfItWasReplaced(t *testing.T) {
+	refused := fmt.Errorf("%w: authorize start", sandbox.ErrStartNotAuthorized)
+	t.Run("replaced", func(t *testing.T) {
+		svc, p := readyStartFixture(t)
+		p.startCall = func(ctx context.Context, _ sandbox.SandboxRef) error {
+			// Another server on the same database takes a stop.
+			if _, err := svc.cancelSandboxWake(ctx, "project-1", "sb-1", nil); err != nil {
+				t.Error(err)
+			}
+			return refused
+		}
+		_, err := svc.StartSandbox(useContext(t), "project-1", "sb-1", services.StartSandboxBody{})
+		requireSuperseded(t, err)
+	})
+	t.Run("not checked", func(t *testing.T) {
+		svc, p := readyStartFixture(t)
+		p.startCall = func(context.Context, sandbox.SandboxRef) error { return refused }
+		_, err := svc.StartSandbox(useContext(t), "project-1", "sb-1", services.StartSandboxBody{})
+		requireStatus(t, err, http.StatusConflict)
+		var refusal apperrors.StatusError
+		if errors.As(err, &refusal) && refusal.Type != "" {
+			t.Fatalf("type = %q, want none: nothing replaced the start", refusal.Type)
+		}
+	})
 }

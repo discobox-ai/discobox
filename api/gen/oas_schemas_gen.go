@@ -41801,8 +41801,9 @@ type StartSandboxBody struct {
 	// Force start if the provider supports it.
 	Force OptBool `json:"force"`
 	// The powerRevision the caller read from the sandbox's runtime. The start is refused with
-	// a 409 when the sandbox's value is no longer this one, because a newer instruction
-	// replaced it. Absent, the start wins over every earlier instruction.
+	// a 409 of type https://discobox.ai/errors/start-superseded when the sandbox's value is no
+	// longer this one, because a newer instruction replaced it. Absent, the start wins over every
+	// earlier instruction.
 	IfPowerRevision OptString `json:"ifPowerRevision"`
 }
 

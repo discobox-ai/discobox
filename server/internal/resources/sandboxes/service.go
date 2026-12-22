@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 
@@ -1303,8 +1304,13 @@ func (s *Service) powerLock(projectID, sandboxID string) *semaphore.Weighted {
 	return gate
 }
 
-// errStartSuperseded refuses a start that a newer instruction replaced.
-var errStartSuperseded = apperrors.NewStatusError(http.StatusConflict, "start was superseded by a later instruction")
+// errStartSuperseded refuses a start that a newer instruction replaced. Its
+// type is what a client tells it from a start's other conflicts by.
+var errStartSuperseded error = apperrors.StatusError{
+	Status:  http.StatusConflict,
+	Type:    apimodel.ErrorTypeStartSuperseded,
+	Message: "start was superseded by a later instruction",
+}
 
 // instructSandbox sends one power instruction. epoch is the wake epoch of an
 // instruction admitted already (a repair's start), which is not admitted
@@ -1403,6 +1409,15 @@ func (s *Service) instructSandbox(ctx context.Context, projectID, sandboxID stri
 			startEpoch = epoch
 		}
 		if err := instructSandbox(ctx, s.store, provider, sb, instruction, startEpoch, nil, suspendID); err != nil {
+			// The pool asks again whether a start is still current just before
+			// it runs it. It gives one refusal for a start that is not and for
+			// a check that failed, so the row says which this was.
+			if instruction == sandboxStart && errors.Is(err, sandbox.ErrStartNotAuthorized) {
+				current, readErr := s.store.GetSandbox(ctx, projectID, sandboxID, store.SandboxFromPrimary())
+				if readErr == nil && current.WakeEpoch != *epoch {
+					return current, errStartSuperseded
+				}
+			}
 			return sb, runtimeRefusal(err, instruction.String(), sb)
 		}
 		if instruction == sandboxSuspend {
