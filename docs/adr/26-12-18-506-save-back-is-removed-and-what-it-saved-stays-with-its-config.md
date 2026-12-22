@@ -375,8 +375,9 @@ release:
   resumes its stored record while the spec fingerprint is unchanged. This
   release's agent reads the credential declaration from that file's
   `saveBack`, as above, so the box writes its credential documents with its
-  sign-ins on either pool type. The box gets the converted config when its
-  spec changes.
+  sign-ins on either pool type. The box gets the converted config when the
+  pool next builds its container or makes its machine, for example after a
+  spec change.
 
   The server never builds the box on its older sandbox agent. If the server
   can't resolve this release's sandbox agent, it refuses the build. A box that
@@ -596,7 +597,8 @@ config that was never split.
   `.claude/settings.json`, is overwritten that once. After that launch the
   file has a digest, and an edit lasts until the config changes the file.
 - A box whose `sandbox.json` an earlier release wrote keeps that file until
-  its spec changes. Its agent reads the credential declaration from the
+  the pool next builds its container or makes its machine, for example after
+  a spec change. Its agent reads the credential declaration from the
   file's `saveBack` meanwhile.
 - A refusal of any bound secret, hand-bound ones included, shows on the boxes
   of every config that binds it at a declared variable.
