@@ -1633,6 +1633,15 @@ tasks:
       - python3 -B test/ux-smoke/test_runner.py
       - UX_SMOKE_LIMIT={{.LIMIT}} timeout --signal=TERM --kill-after=60s {{.LIMIT}}s python3 test/ux-smoke/run.py
 
+  ci:rerun:
+    desc: "Re-run the failed jobs of a CI run on main whose runner failed before the first step (usage: go tool task ci:rerun RUN=<run id>)"
+    # scripts/ci-rerun.sh says which runs qualify (#2792).
+    platforms: [linux]
+    requires:
+      vars: [RUN]
+    cmds:
+      - scripts/ci-rerun.sh {{.RUN | shellQuote}}
+
   ci:live-run:
     desc: "Live run of one remote driver on this commit's own server, as the daily Live providers workflow runs it; skips when the driver's key is unset (usage: go tool task ci:live-run DRIVER=boxd|archil)"
     # scripts/live-run-ci.sh says what it builds, how its server is isolated,

@@ -385,6 +385,11 @@ flowchart TD
   retries a target once when the log shows a transport error on a Go module
   fetch, or the proxy answering one with a 502, 503 or 504. Any other status,
   a 404 or 410 above all, is a version that is really missing and fails.
+  A Depot runner can also fail a job before its first step, where no action can
+  retry it. When CI fails on a push to `main`, `ci-rerun.yml` runs `ci:rerun`
+  (`scripts/ci-rerun.sh`), which re-runs the failed jobs once if every one of
+  them has no steps and Depot's cache registration annotation, and the commit
+  is still the newest on `main`. A re-run that passes starts the main build.
 - **Live provider runs** (ADR 26-12-08-246): `live-providers.yml` runs
   `ci:live-run:build` then `ci:live-run:run` once a day, and by hand, for
   each remote driver known to work: boxd and archil. The second runs

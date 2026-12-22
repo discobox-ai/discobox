@@ -245,6 +245,10 @@ Global review expectations:
   branch as `github.ref`, so grouping by ref alone let a label event cancel
   main's push run (#1271). Ignored label events use a per-run group so they
   cannot cancel active or pending CI.
+- Anything that re-runs a CI run on `main` first checks that its commit is
+  still the newest there. A re-run joins `main`'s concurrency group, so
+  re-running an older commit cancels the newest one's run
+  (`scripts/ci-rerun.sh`).
 - A run that publishes is never cancelled: a cancelled one leaves a release
   half made. That takes two things. `cancel-in-progress` is `false` for it
   (or `${{ !startsWith(github.ref, 'refs/tags/') }}` when the workflow's
