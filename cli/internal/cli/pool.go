@@ -91,14 +91,7 @@ func (a *App) listPools(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	// A discobox reads its project's pools but not the project (ADR
-	// 26-11-23-743 §1): refused the project, it lists them with no pool
-	// marked the default rather than failing the listing it may read.
-	defaultPoolID, err := a.defaultPoolID(cmd.Context(), client, projectID)
-	var refused *plainStatusError
-	if errors.As(err, &refused) && refused.code == http.StatusForbidden {
-		defaultPoolID, err = "", nil
-	}
+	defaultPoolID, err := a.listedDefaultPoolID(cmd.Context(), client, projectID)
 	if err != nil {
 		return err
 	}
@@ -341,6 +334,24 @@ deleting that pool. With no default set, it changes nothing.`, Args: cobra.NoArg
 		_, err = cmd.OutOrStdout().Write([]byte("default pool cleared\n"))
 		return err
 	}}
+}
+
+// listedDefaultPoolID is the pool a listing marks the default. A discobox reads
+// its project's pools but not the project (ADR 26-11-23-743 §1): refused the
+// project, it lists them with no pool marked rather than failing the listing it
+// may read.
+func (a *App) listedDefaultPoolID(ctx context.Context, client *apiclientgen.Client, projectID string) (string, error) {
+	id, err := a.defaultPoolID(ctx, client, projectID)
+	if isForbidden(err) {
+		return "", nil
+	}
+	return id, err
+}
+
+// isForbidden reports whether the server refused the caller a request (403).
+func isForbidden(err error) bool {
+	var refused *plainStatusError
+	return errors.As(err, &refused) && refused.code == http.StatusForbidden
 }
 
 // defaultPoolID returns the project's configured default pool ID, or "" when
