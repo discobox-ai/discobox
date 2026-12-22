@@ -22,13 +22,12 @@ import (
 	"github.com/discobox-ai/discobox/pool-agent/githttp"
 )
 
-// slowRemote serves remote over HTTPS, holding each ref advertisement for
-// delay so pulls started together overlap, and counts the advertisements: one
-// per fetch.
+// slowRemote serves remote over HTTPS and counts the ref advertisements, one
+// per fetch. A test that calls holdFetches makes it hold each advertisement,
+// so that pulls started together overlap.
 type slowRemote struct {
 	url      string
 	fetches  atomic.Int32
-	delay    time.Duration
 	password string
 	// refsRead is closed once the first advertisement has been read from the
 	// remote. The advertisement lists the refs only under protocol v0, so a
@@ -38,7 +37,7 @@ type slowRemote struct {
 	refsRead     chan struct{}
 	refsReadOnce sync.Once
 	// hold, when a test sets it (holdFetches), holds each advertisement until
-	// it is closed, in place of delay.
+	// it is closed. When it is nil, each advertisement is answered at once.
 	hold chan struct{}
 }
 
@@ -51,14 +50,14 @@ func (r *slowRemote) holdFetches() (release func()) {
 	return sync.OnceFunc(func() { close(r.hold) })
 }
 
-func newSlowRemote(t *testing.T, remote string, delay time.Duration) (*slowRemote, *Store, string) {
+func newSlowRemote(t *testing.T, remote string) (*slowRemote, *Store, string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		// As every pull test here: the pool's HTTPS fetch is never made from
 		// Windows, and there it answers unreachable.
 		t.Skip("pool Git pull over HTTPS runs on a Linux pool only")
 	}
-	r := &slowRemote{delay: delay, refsRead: make(chan struct{})}
+	r := &slowRemote{refsRead: make(chan struct{})}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(out http.ResponseWriter, req *http.Request) {
 		if r.password != "" {
 			if _, p, ok := req.BasicAuth(); !ok || p != r.password {
@@ -81,8 +80,6 @@ func newSlowRemote(t *testing.T, remote string, delay time.Duration) (*slowRemot
 		r.refsReadOnce.Do(func() { close(r.refsRead) })
 		if r.hold != nil {
 			<-r.hold
-		} else {
-			time.Sleep(r.delay)
 		}
 		maps.Copy(out.Header(), advertised.Header())
 		out.WriteHeader(advertised.Code)
@@ -115,7 +112,7 @@ func TestConcurrentAnonymousPullsShareOneFetch(t *testing.T) {
 	commit := w.commit("one")
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	w.git("clone", "--bare", w.dir, remote)
-	r, store, path := newSlowRemote(t, remote, 0)
+	r, store, path := newSlowRemote(t, remote)
 	release := r.holdFetches()
 	defer release()
 	key := sourcecache.RemoteKey(r.url)
@@ -175,7 +172,7 @@ func TestAPullPacksTheCachesRefs(t *testing.T) {
 	commit := w.commit("one")
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	w.git("clone", "--bare", w.dir, remote)
-	r, store, path := newSlowRemote(t, remote, 0)
+	r, store, path := newSlowRemote(t, remote)
 	result, err := store.Pull(t.Context(), sourcecache.PullRequest{Key: sourcecache.RemoteKey(r.url), Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: commit, Branch: "main"}, nil)
 	if err != nil || result.Status != sourcecache.Delivered {
 		t.Fatalf("pull: %+v, %v", result, err)
@@ -201,7 +198,7 @@ func TestAPullThatJoinedAnOlderFetchFetchesAgain(t *testing.T) {
 	first := w.commit("one")
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	w.git("clone", "--bare", w.dir, remote)
-	r, store, path := newSlowRemote(t, remote, 0)
+	r, store, path := newSlowRemote(t, remote)
 	release := r.holdFetches()
 	defer release()
 	key := sourcecache.RemoteKey(r.url)
@@ -292,7 +289,7 @@ func TestACredentialedPullDoesNotShareItsFetch(t *testing.T) {
 	commit := w.commit("private")
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	w.git("clone", "--bare", w.dir, remote)
-	r, store, path := newSlowRemote(t, remote, 0)
+	r, store, path := newSlowRemote(t, remote)
 	r.password = "password"
 	release := r.holdFetches()
 	defer release()
@@ -406,7 +403,7 @@ func TestASharedFetchOutlivesThePullThatStartedIt(t *testing.T) {
 	commit := w.commit("one")
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	w.git("clone", "--bare", w.dir, remote)
-	r, store, path := newSlowRemote(t, remote, 0)
+	r, store, path := newSlowRemote(t, remote)
 	release := r.holdFetches()
 	defer release()
 	key := sourcecache.RemoteKey(r.url)
@@ -437,7 +434,7 @@ func TestASharedFetchNobodyWaitsForStillFillsTheCache(t *testing.T) {
 	commit := w.commit("one")
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	w.git("clone", "--bare", w.dir, remote)
-	r, store, path := newSlowRemote(t, remote, 0)
+	r, store, path := newSlowRemote(t, remote)
 	release := r.holdFetches()
 	defer release()
 	key := sourcecache.RemoteKey(r.url)
@@ -484,7 +481,7 @@ func TestStopFetchesStopsASharedFetchAndRefusesMore(t *testing.T) {
 	commit := w.commit("one")
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	w.git("clone", "--bare", w.dir, remote)
-	r, store, path := newSlowRemote(t, remote, 0)
+	r, store, path := newSlowRemote(t, remote)
 	// Held throughout: the fetch ends only if it is stopped.
 	defer r.holdFetches()()
 	request := sourcecache.PullRequest{Key: sourcecache.RemoteKey(r.url), Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: commit, Branch: "main"}
@@ -563,7 +560,7 @@ func TestDrainFetchesStopsAFetchNoPullWaitsFor(t *testing.T) {
 	commit := w.commit("one")
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	w.git("clone", "--bare", w.dir, remote)
-	r, store, path := newSlowRemote(t, remote, 0)
+	r, store, path := newSlowRemote(t, remote)
 	// Held throughout: the fetch ends only if it is stopped.
 	defer r.holdFetches()()
 	r.cutPull(t, store, sourcecache.PullRequest{Key: sourcecache.RemoteKey(r.url), Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: commit, Branch: "main"})
@@ -583,7 +580,7 @@ func TestTheSweepSkipsACacheAFetchRunsIn(t *testing.T) {
 	commit := w.commit("one")
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	w.git("clone", "--bare", w.dir, remote)
-	r, store, path := newSlowRemote(t, remote, 0)
+	r, store, path := newSlowRemote(t, remote)
 	release := r.holdFetches()
 	defer release()
 	request := sourcecache.PullRequest{Key: sourcecache.RemoteKey(r.url), Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: commit, Branch: "main"}
@@ -614,7 +611,7 @@ func TestACredentialedFetchStopsWithItsPull(t *testing.T) {
 	commit := w.commit("private")
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	w.git("clone", "--bare", w.dir, remote)
-	r, store, path := newSlowRemote(t, remote, 0)
+	r, store, path := newSlowRemote(t, remote)
 	// Held throughout: the fetch ends only if it is stopped.
 	defer r.holdFetches()()
 	r.password = "password"
@@ -633,7 +630,7 @@ func TestDrainFetchesStopsAFetchOnceItsLastPullLeaves(t *testing.T) {
 	commit := w.commit("one")
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	w.git("clone", "--bare", w.dir, remote)
-	r, store, path := newSlowRemote(t, remote, 0)
+	r, store, path := newSlowRemote(t, remote)
 	// Held throughout: the fetch ends only if it is stopped.
 	defer r.holdFetches()()
 	cut, cancel := context.WithCancel(t.Context())
@@ -658,16 +655,7 @@ func TestDrainFetchesStopsAFetchOnceItsLastPullLeaves(t *testing.T) {
 	if err := <-pulled; err == nil {
 		t.Fatal("a pull cut while it fetched succeeded")
 	}
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		waitForFetches(store, path)
-	}()
-	select {
-	case <-stopped:
-	case <-time.After(30 * time.Second):
-		t.Fatal("a fetch its last pull left ran on into the drain")
-	}
+	waitForStoppedFetches(t, store, path)
 	if got := resolve(t.Context(), path, RemoteRefPrefix+"heads/main"); got != "" {
 		t.Errorf("a fetch stopped at the drain recorded the remote at %q", got)
 	}
@@ -681,7 +669,7 @@ func TestAWaitingSweepDoesNotQueueBehindAFetch(t *testing.T) {
 	commit := w.commit("one")
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	w.git("clone", "--bare", w.dir, remote)
-	r, store, path := newSlowRemote(t, remote, 0)
+	r, store, path := newSlowRemote(t, remote)
 	release := r.holdFetches()
 	defer release()
 	request := sourcecache.PullRequest{Key: sourcecache.RemoteKey(r.url), Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: commit, Branch: "main"}
@@ -712,7 +700,7 @@ func TestAFetchBehindAQueuedSweepEndsWithItsPull(t *testing.T) {
 	commit := w.commit("one")
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	w.git("clone", "--bare", w.dir, remote)
-	r, store, path := newSlowRemote(t, remote, 0)
+	r, store, path := newSlowRemote(t, remote)
 	// Held throughout: the fetch ends only if it is stopped.
 	defer r.holdFetches()()
 	locks := store.lock(path)
