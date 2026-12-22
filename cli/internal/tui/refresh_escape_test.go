@@ -96,14 +96,20 @@ func TestAnOAuthSecretsHiddenCharacters(t *testing.T) {
 	t.Parallel()
 	m, ds := secretsFixture(t)
 	//nolint:gosec // G101: test fixtures, not credentials.
-	secret := Secret{ID: "sec_o", Name: "claude", Type: "oauth", OAuth: &SecretOAuth{TokenURL: "https://example.com/t", ClientID: "c\x1b[2K\u202e", Scopes: []string{"a\r"}, SubscriptionType: "p\x1b"}}
-	for _, s := range describeSecret(secret, time.Now()) {
+	raw := Secret{ID: "sec_o", Name: "claude", Type: "oauth", OAuth: &SecretOAuth{TokenURL: "https://example.com/t", ClientID: "c\x1b[2K\u202e", Scopes: []string{"a\r"}, SubscriptionType: "p\x1b"}}
+	for _, s := range describeSecret(raw, time.Now()) {
 		for _, f := range s.fields {
 			if strings.ContainsAny(f.value, "\x1b\r\u202e") {
 				t.Errorf("%s = %q, want its escapes visible", f.label, f.value)
 			}
 		}
 	}
+	// The data source hands the card escaped text, with the stored values
+	// beside it.
+	secret := Secret{ID: "sec_o", Name: "claude", Type: "oauth", OAuth: &SecretOAuth{
+		TokenURL: "https://example.com/t", ClientID: `c\x1b[2K\u202e`, Scopes: []string{`a\r`},
+		Stored: SecretRenewal{TokenURL: "https://example.com/t", ClientID: "c\x1b[2K\u202e", Scopes: []string{"a\r"}},
+	}}
 	drain(t, m, m.editSecretForm("", secret), 0)
 	m.dialog.form.set("name", "renamed")
 	send(t, m, keyPress("enter"))
