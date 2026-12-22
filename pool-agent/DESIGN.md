@@ -1528,7 +1528,12 @@ flowchart LR
   no repair, because a repair starts the same root, and it does not tell the
   user to delete the box, whose root may still hold the work. Every later
   start and restart is refused with `ErrRootLost` (`startRefusal`) without
-  asking the driver. The pool's API carries it as a 500 typed
+  asking the driver. Archil can leave such a machine running when the stop
+  after the failed start does not finish. Its state is still reported as
+  running, but a request into it is not answered as running
+  (`answersRunning`, `startUnlessRunning`): it goes to the start, which
+  refuses it with `ErrRootLost`, so a Git fetch or an exec says why instead of
+  reaching a guest where nothing answers. The pool's API carries it as a 500 typed
   `ErrorTypeSandboxRootLost`; the Git route here and the server's action path
   (`sandbox.ErrRootLost`) leave their repair advice off it. An archive
   clears the flag, as it clears `GuestRepairNeeded`, so a repair's create

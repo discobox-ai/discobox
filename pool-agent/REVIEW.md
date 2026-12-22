@@ -891,6 +891,15 @@ rule set per restart.
   report as the same verdict: disco-vm says the reason can be temporary
   while a machine is created or started. Why: advising a repair that
   restarts a blank root sent the user around the same repair again (#2613).
+- **A request into a machine with `RootLost` is never answered as running.**
+  Archil left one up after the stop that followed its failed start. The pool
+  answered `EnsureSandboxRunning` from its power state, so `discobox pull`
+  went straight into a guest with no init and the user saw "could not be
+  reached" instead of the lost root (#2613, found on Archil). A new path that
+  answers a request as running checks `RootLost` as `answersRunning` and
+  `startUnlessRunning` do. Leave the power state itself alone: `status`
+  reports what the provider reads, and the stop paths (`stopContradicted`,
+  `stopConfirmed`) must see the machine still running to try again.
 
 ## A provider's pause is not a sleep
 
