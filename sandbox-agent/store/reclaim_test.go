@@ -48,6 +48,37 @@ func TestDeletingATranscriptShrinksTheFileForItsOwner(t *testing.T) {
 	}
 }
 
+// The hourly prune's deletes of old transcript chunks give the file back its
+// pages too, without an exec being deleted.
+func TestPruningOldChunksShrinksTheFile(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "sandbox-agent.db")
+	agent := openStore(ctx, t, path)
+	agent.KeepReclaimed(ctx)
+
+	// An append trims its own exec's old chunks, so they are aged after.
+	fillTranscript(t, agent, "exec_kept")
+	old := time.Now().UTC().Add(-30 * 24 * time.Hour)
+	if err := agent.write.Exec("UPDATE exec_log_chunks SET bucket_start = ?", old).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.write.Exec("PRAGMA wal_checkpoint(TRUNCATE)").Error; err != nil {
+		t.Fatal(err)
+	}
+	before := fileSize(t, path)
+	if err := agent.DeleteExecLogsBefore(ctx, old.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for storePragma(t, agent, "freelist_count") != 0 || fileSize(t, path) > before/2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d pages still free after a prune, in a file of %d bytes that had %d",
+				storePragma(t, agent, "freelist_count"), fileSize(t, path), before)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // A store from before is converted as the agent starts, not as it is opened.
 func TestTheAgentConvertsAStoreFromBefore(t *testing.T) {
 	ctx := context.Background()

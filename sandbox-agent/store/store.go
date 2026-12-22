@@ -276,7 +276,8 @@ func (s *Store) purgeDeletedExecRecords(ctx context.Context) error {
 const reclaimStartBound = 2 * time.Minute
 
 // KeepReclaimed gives the store's file back the pages it has freed, now and
-// again after each transcript DeleteExecLog removes, until Close (ADR
+// again after each transcript DeleteExecLog removes and after a prune
+// (deleteBefore) deletes old rows, until Close (ADR
 // 26-12-21-349 §4). On a file from before gormdb created files in incremental
 // auto-vacuum mode, the first pass runs one VACUUM. If that fails, no pass
 // after it tries again: gormdb tries once for each open, so the VACUUM never
@@ -308,6 +309,16 @@ func (s *Store) KeepReclaimed(ctx context.Context) {
 			}
 		}
 	}()
+}
+
+// wakeReclaim asks KeepReclaimed's goroutine for a pass after a delete. It
+// never blocks: a wake already waiting covers this delete too, and on a store
+// that does not own the file the channel is nil.
+func (s *Store) wakeReclaim() {
+	select {
+	case s.reclaimWake <- struct{}{}:
+	default:
+	}
 }
 
 func (s *Store) reclaim(ctx context.Context) {
@@ -636,6 +647,14 @@ const pruneBatch = 500
 // by rowid, which every index holds: any index with column in it then answers
 // the search without reading a row, a transcript's bytes among them.
 func (s *Store) deleteBefore(ctx context.Context, model any, column string, before time.Time) error {
+	// One pass gives back what the whole prune freed, whether it ends or
+	// fails partway.
+	deleted := false
+	defer func() {
+		if deleted {
+			s.wakeReclaim()
+		}
+	}()
 	for {
 		var old []int64
 		if err := s.read.WithContext(ctx).Model(model).Where(column+" < ?", before.UTC()).Limit(pruneBatch).Pluck("rowid", &old).Error; err != nil {
@@ -646,9 +665,11 @@ func (s *Store) deleteBefore(ctx context.Context, model any, column string, befo
 		}
 		// The time is asked again: SQLite gives a deleted row's rowid to a new
 		// row, and an exec's shim deletes transcript chunks too.
-		if err := s.write.WithContext(ctx).Where("rowid IN ? AND "+column+" < ?", old, before.UTC()).Delete(model).Error; err != nil {
-			return err
+		result := s.write.WithContext(ctx).Where("rowid IN ? AND "+column+" < ?", old, before.UTC()).Delete(model)
+		if result.Error != nil {
+			return result.Error
 		}
+		deleted = deleted || result.RowsAffected > 0
 	}
 }
 
@@ -1255,12 +1276,7 @@ func (s *Store) DeleteExecLog(ctx context.Context, execID string) error {
 		return result.Error
 	}
 	if result.RowsAffected > 0 {
-		// Never blocks: a wake already waiting covers this delete too, and
-		// on a store that does not own the file the channel is nil.
-		select {
-		case s.reclaimWake <- struct{}{}:
-		default:
-		}
+		s.wakeReclaim()
 	}
 	return nil
 }
