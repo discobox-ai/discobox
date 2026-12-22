@@ -253,6 +253,14 @@ bound to the config, like one a person bound with `secret bind`:
   the boxes of each. This replaces membership in `ConfiguredSecretIDs`, and
   one owner per secret, in `harnessSecretOwners`. It applies to every bound
   secret, including one a person bound by hand.
+- **The remedy for a refused secret.** The console asks the person to sign
+  in again only when a sign-in can replace the refused secret. A sign-in can
+  replace it when a provider of the owning config takes a sign-in or a key,
+  has no routes that a person sets, and signs in at the variable the secret
+  is bound at, or at a variable that covers it. Any other refused secret,
+  such as a key a person bound for a provider with routes they set, keeps
+  the console's remedy that replaces the secret's value. The refusal still
+  shows on the boxes of every owner.
 
 Reset (`admin harness reset`, `POST .../reset`) signs out every sign-in on the
 config, as it does today. It no longer deletes saved files or saved secrets,
@@ -292,6 +300,14 @@ outside capture, and publishes it in `harness-sentinels.json` whenever it
 delivers a sentinel, for every harness. The launchers' `init` and `guard`
 read the credential declaration from `harness` (§2).
 
+A harness file that is not a credential document is written again only when
+its delivered content changes, or when the file is missing. The agent keeps
+a digest of what it last wrote at each path, in `harness-files.json` beside
+its database, where the box's user can't write. An edit a person makes in
+the box, such as to `.claude/settings.json`, then lasts until the config
+changes that file. Without save-back, writing every file at each launch
+would undo that edit at the next terminal.
+
 ### 6. Older pools, agents and boxes
 
 **The pool wire.** The server never sends `saveBack` or `captureBaseline`. An
@@ -314,7 +330,20 @@ release:
 
 - While it runs, it keeps the `sandbox.json` it was built with. Its agent may
   still capture inside the box, but nothing calls its capture routes, so what
-  it captures stays in the box.
+  it captures stays in the box. A machine pool writes the file again, at
+  every placement, from the record it stored when it placed the box, and
+  restarts the machine when the file's digest changes. So the sandbox
+  document carries `saveBack` and `captureBaseline` as the JSON an older
+  record holds, in their old positions, and reads neither. A record written
+  before this release then renders the same bytes.
+- This release's sandbox agent can boot on a `sandbox.json` that an older
+  release wrote. An older pool can build a box for a server that has already
+  pinned the box to this release's agent, and a machine pool can resume a
+  box on the record it stored before the upgrade. When `harness.credentialFiles`
+  is absent and `harness.saveBack` is present, the agent reads
+  `credentialFiles` and `credentialSettings` from `saveBack`, and nothing
+  else from it. Without them, it would write the box's credential documents
+  as literal files.
 - The next time the server builds the box, it rebuilds the box on the
   current pins with the converted config, in every project. These all build
   a box:
@@ -339,9 +368,11 @@ release:
   the account claims in the box's saved document (ADR 26-12-15-359 §5). So a
   running box like this gets a warning when its agent does not honor
   sign-ins, its harness declares credential files, and a sign-in applies to
-  it. The warning names the harness and says a restart rebuilds the box. The
-  restart is the rebuild. No box is restarted for it, as 359 rejected
-  restarting other people's running boxes.
+  it. The warning names the harness and says to stop the box and start it
+  again. A restart doesn't rebuild the box, because the pool restarts it in
+  place on its older agent. The start that follows a stop is a start the
+  server admits, which rebuilds the box. No box is stopped for the warning,
+  as 359 rejected restarting other people's running boxes.
 
 **Several servers.** During a rolling upgrade, an older server still serves
 save-back. Its saves land in the old columns, and §3's repeated move takes
@@ -349,8 +380,8 @@ them. An older server can also create a box with `saveBack` from the stored
 column, and that box counts as built before the upgrade. Once a new server
 has re-pinned a built-in to a bundle with no capture commands, such a box's
 export fails, and capture's `protect()` then skips its credential files. The
-box starts signed out until a restart rebuilds it. This lasts only while the
-roll does. Clearing `save_back` would not help: an older agent without it
+box starts signed out until it is stopped and started again, which rebuilds
+it. This lasts only while servers are upgraded one at a time. Clearing `save_back` would not help: an older agent without it
 writes the moved documents as literal files. Keeping `save_back` also lets a
 server rolled back to the older release send it again. That server delivers
 the moved files from `FileOverrides`, and its reset no longer deletes the
@@ -469,6 +500,15 @@ config that was never split.
   older agent's whole status would be refused.
 - **Rename `harness-capture.lock`.** An older bundle's launcher takes it at
   its current path, and the two would stop excluding each other.
+- **Rebuild a box built before this release when it restarts.** A restart
+  happens in place at the pool, with no build the server could pin to this
+  release's agent. Telling the person to stop and start the box uses the
+  start the server already admits.
+- **Have this release's agent ignore `saveBack`.** A box an older pool
+  builds for a server that has already pinned it to this agent would get its
+  credential documents written as literal files.
+- **Write every harness file at each launch.** Without save-back, an edit a
+  person makes in the box would be lost at the next terminal.
 - **Restore every credential file whose sentinel is gone**, as ADR 0059 was
   written. Without capture's `protect()`, the loop would erase a login made
   in the box within 30 seconds.
@@ -511,7 +551,7 @@ config that was never split.
 - A refusal of any bound secret, hand-bound ones included, shows on the boxes
   of every config that binds it at a declared variable.
 - During a rolling upgrade, a box an older server creates on a re-pinned
-  built-in starts signed out until a restart.
+  built-in starts signed out until it is stopped and started again.
 - A config whose pinned bundle can't be read by the next release has its
   bundle's files frozen as overrides.
 - Once no box built before this release runs, the control plane is again the
