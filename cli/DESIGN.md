@@ -3363,9 +3363,13 @@ the client then starts it
 - **A stop made in the meantime wins.** The start carries the `powerRevision`
   that the client read before the delivery (`ifPowerRevision`), or the one that
   its own repair answered with (`deliveryOutcome.startRevision`). The server
-  answers 409 if the value has changed. The command then succeeds only if the
-  discobox comes up within ten seconds, because somebody else started it. A
-  pool reports a start a moment after it happens, so one read is too early.
+  answers 409 if the value has changed, with the problem type
+  `apimodel.ErrorTypeStartSuperseded`. The command then succeeds only if the discobox
+  reads `running` within ten seconds, because somebody else started it. A pool
+  reports a start a moment after it happens, so one read is too early.
+- **Every other refusal fails the command**, even when the discobox then reads
+  `starting` or `running`. The server also answers 409 when it accepted this
+  start and stopped waiting for it, and that start can still fail.
 
 `discobox push` and an attach's delivery send no start.
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"time"
 
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
@@ -201,19 +200,23 @@ func (a *App) startDelivered(ctx context.Context, client *apiclientgen.Client, p
 	}
 	_, err = expectResponse[apimodel.Sandbox](res)
 	var problem *sandboxcreate.ProblemError
-	if !errors.As(err, &problem) || problem.Status != http.StatusConflict {
+	if !errors.As(err, &problem) || problem.Type != apimodel.ErrorTypeStartSuperseded {
+		// Any other conflict is this start's own failure. One of them is a
+		// start the server accepted and stopped waiting for, after which the
+		// discobox can read starting, or running, because of this start.
 		return err
 	}
 	// Somebody else's newer instruction may have been a start, which is what
-	// this one was for. Its pool reports the discobox up a moment after that
-	// start, so one read would come too early. Otherwise the server's refusal
-	// says what replaced this start.
+	// this one was for. Its pool reports the discobox running a moment after
+	// that start, so one read would come too early. A discobox that is still
+	// starting may yet fail to. Otherwise the server's refusal says what
+	// replaced this start.
 	for deadline := time.Now().Add(otherStartWait); ; {
 		current, readErr := getSandbox(ctx, client, projectID, sandboxID)
 		if readErr != nil {
 			return err
 		}
-		if sandboxUp(*current) {
+		if current.Runtime.RuntimeState.Or("") == apiclientgen.SandboxRuntimeRuntimeStateRunning {
 			return nil
 		}
 		if time.Now().After(deadline) {
@@ -228,7 +231,7 @@ func (a *App) startDelivered(ctx context.Context, client *apiclientgen.Client, p
 }
 
 // otherStartWait is how long a start that lost to a newer instruction waits to
-// see the discobox come up. A variable, so that a test can shorten it.
+// see the discobox running. A variable, so that a test can shorten it.
 var otherStartWait = 10 * time.Second
 
 // sandboxDown reports whether the discobox's pool last saw it stopped, frozen,
@@ -236,17 +239,6 @@ var otherStartWait = 10 * time.Second
 func sandboxDown(sandbox apimodel.Sandbox) bool {
 	switch sandbox.Runtime.RuntimeState.Or("") {
 	case apiclientgen.SandboxRuntimeRuntimeStateStopping, apiclientgen.SandboxRuntimeRuntimeStateStopped, apiclientgen.SandboxRuntimeRuntimeStateSuspended:
-		return true
-	}
-	return false
-}
-
-// sandboxUp reports whether the discobox's pool last saw it running or
-// starting. It is not the opposite of sandboxDown: a discobox no pool has
-// reported is neither.
-func sandboxUp(sandbox apimodel.Sandbox) bool {
-	switch sandbox.Runtime.RuntimeState.Or("") {
-	case apiclientgen.SandboxRuntimeRuntimeStateStarting, apiclientgen.SandboxRuntimeRuntimeStateRunning:
 		return true
 	}
 	return false

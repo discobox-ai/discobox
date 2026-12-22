@@ -1118,8 +1118,9 @@ repair is an upgrade as well: the teardown has already discarded everything a
 re-pin costs, and a stale image is itself a way for a discobox to be wedged.
 
 A discobox still owed its source — its create never delivered it — is rebuilt
-but not started: it is left waiting for its source, and attaching to it or
-"discobox push" from where it was created delivers it, which starts it.
+but not started: it is left waiting for its source. From where it was created,
+"discobox start" or attaching to it delivers the source and starts it, and
+"discobox push" only delivers the source.
 ~~~~
 
 ```text

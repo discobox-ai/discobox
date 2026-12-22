@@ -1113,9 +1113,11 @@ type Handler interface {
 	// Start the sandbox. Conflicts if it is archived, or if it is still owed its client's source
 	// delivery - parked waiting for it, or failed before it arrived - since the source must be delivered
 	// first. The delivery starts a sandbox whose container or machine has never run. It leaves one that
-	// ran and went down as it is, until it is started or used. Conflicts too if ifPowerRevision is given
-	// and is no longer the sandbox's powerRevision. While waiting for its pool to return, emits HTTP 102
-	// responses with X-Discobox-Progress naming the current phase. The final JSON response is unchanged.
+	// ran and went down as it is, until it is started or used. Conflicts too if a newer instruction
+	// replaced the start, or if ifPowerRevision is given and is no longer the sandbox's powerRevision.
+	// The problem's type is then https://discobox.ai/errors/start-superseded, which no other conflict
+	// carries. While waiting for its pool to return, emits HTTP 102 responses with X-Discobox-Progress
+	// naming the current phase. The final JSON response is unchanged.
 	//
 	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/start
 	StartSandbox(ctx context.Context, req *StartSandboxBody, params StartSandboxParams) (StartSandboxRes, error)
