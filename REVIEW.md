@@ -509,8 +509,11 @@ Global review expectations:
   `out`, and every later command, the cleanup's included, failed with
   "Argument list too long" (#2719).
 - A script that CI runs in `nix develop` never calls `compgen`. The Bash there
-  is built without it. List the environment with awk's `ENVIRON` instead, and
-  do not hide a failed listing behind `|| true`.
+  is built without it. List the environment with awk's `ENVIRON` instead.
+  Assign the list to a variable before a loop reads it, as
+  `scripts/live-run.sh` does. Under `set -e`, a failed assignment stops the
+  script. A loop that reads the listing from a `< <(...)` substitution, or a
+  listing that ends in `|| true`, carries on when the listing fails.
 
 - A watcher build deadline stops the whole process tree before cleanup and
   retry. Docker starts buildx as a child, and builder setup is go → task →
