@@ -266,12 +266,16 @@ discobox's own egress level.
 			for _, secret := range body.Config.Value.Secrets {
 				fmt.Fprintln(cmd.ErrOrStderr(), terminalSafe(sandboxcreate.InlineSecretLine(secret)))
 			}
-			writeWarnings(cmd, sandbox.Warnings)
 			if opts.wait {
+				// What the create left out is said before the wait, and not
+				// again with the box it waited for.
+				said := sandbox.Warnings
+				writeWarnings(cmd, said)
 				sandbox, err = a.waitForSandbox(cmd, client, projectID, sandbox.ID, opts.waitTimeout)
 				if err != nil {
 					return err
 				}
+				sandbox.Warnings = slices.DeleteFunc(slices.Clone(sandbox.Warnings), func(w string) bool { return slices.Contains(said, w) })
 			}
 			return a.writeSandbox(cmd, sandbox)
 		},

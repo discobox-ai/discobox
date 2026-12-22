@@ -801,7 +801,10 @@ type SandboxUpgradeBasis struct {
 // with the account claims in the box's saved credential document (ADR
 // 26-12-18-506 §6, ADR 26-12-15-359 §5): its agent does not honor sign-ins,
 // its harness declares credential files, and its config holds a sign-in.
-// Empty when any of those does not hold. No box is restarted for it.
+// Empty when any of those does not hold. No box is restarted for it. Its
+// advice is a stop and a start: the start rebuilds such a box on the current
+// release whatever its project's upgrade policy, and a restart, which the
+// pool makes in place, keeps its agent.
 func SandboxSignInWarning(sandbox *model.Sandbox, basis SandboxUpgradeBasis) string {
 	config := sandbox.HarnessConfig
 	if config == nil || sandbox.HarnessConfigID == nil || config.ID != *sandbox.HarnessConfigID ||
@@ -810,7 +813,7 @@ func SandboxSignInWarning(sandbox *model.Sandbox, basis SandboxUpgradeBasis) str
 		!slices.Contains(basis.SignedIn, config.ID) {
 		return ""
 	}
-	return fmt.Sprintf("the sign-in on harness %q may be used with the account a login saved in this discobox, whose agent does not honor sign-ins; a restart rebuilds the discobox on the current release", config.Name)
+	return fmt.Sprintf("the sign-in on harness %q may be used with the account of a login saved in this discobox, whose agent does not honor sign-ins; stop the discobox and start it again to rebuild it on the current release", config.Name)
 }
 
 // SandboxUpgrade renders the upgrade field of a sandbox API response, or nil

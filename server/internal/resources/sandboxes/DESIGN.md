@@ -759,14 +759,18 @@ A box pinned to no agent does not count as built before the removal.
   (`refuseOlderAgentRebuild`), and each automatic re-pin
   (`automaticRepinTrigger.admits`). If an older pool wrote the `sandbox.json`
   of a Docker pool's container, the create after the re-pin rebuilds that
-  container, because this release's agent does not read the `saveBack` in
-  that file
+  container, so it boots on a file this release writes, with the credential
+  declaration outside `saveBack`
   ([pool-agent DESIGN.md, Delivering the Agent](../../../../pool-agent/DESIGN.md#delivering-the-agent)).
 - Every read of a running box built before the removal carries a warning
   (`services.SandboxSignInWarning`, in `Sandbox.warnings`) when its agent's
   status does not report `signIns`, its config's credential declaration
   names files, and its config holds a sign-in. The warning names the harness
-  and says that a restart rebuilds the box. `UpgradeBasis` reads the
+  and says to stop the box and start it again. The start rebuilds the box
+  on the current release whatever its project's upgrade policy, and a
+  restart, which the pool makes in place, keeps its agent. The CLI prints a
+  box's warnings with the box, and the console shows them as a box's message
+  when the box has no error. `UpgradeBasis` reads the
   signed-in configs once per project.
 
 `PinUndeliveredSandboxes` runs on every start, each time the platform moves,

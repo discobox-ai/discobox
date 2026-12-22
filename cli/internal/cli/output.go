@@ -74,7 +74,13 @@ func (a *App) writeSandbox(cmd *cobra.Command, sandbox *apimodel.Sandbox) error 
 		truncateTableValue(message, 80),
 		formatTime(sandbox.UpdatedAt),
 	)
-	return tw.Flush()
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	// What the server warns of the box, such as a sign-in its agent may not
+	// honor, under the box it is about.
+	writeWarnings(cmd, sandbox.Warnings)
+	return nil
 }
 
 // writeSandboxes lists sandboxes newest-created first, the same order and
