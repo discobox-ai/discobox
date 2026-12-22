@@ -62,3 +62,24 @@ func TestRepairWaitingOnAnOlderPoolAgentSaysItWaitsForTheUpgrade(t *testing.T) {
 		t.Fatalf("repair answer %q, want it to name the older agent and not the pool coming back", err)
 	}
 }
+
+// A create whose start the pool did not find current is sent again by the
+// engine, so a repair that meets it answers 409 saying so, not a bare 500.
+func TestRepairWhoseCreateIsOvertakenAnswers409(t *testing.T) {
+	service, provider, _ := useFixture(t)
+	ctx := useContext(t)
+	overtaken := fmt.Errorf("%w: start was superseded by a later instruction", ErrStartNotAuthorized)
+	provider.createErr.Store(&overtaken)
+
+	_, err := service.RepairSandbox(ctx, "project-1", "sb-1")
+	var statusErr interface{ StatusCode() int }
+	if !errors.As(err, &statusErr) || statusErr.StatusCode() != http.StatusConflict {
+		t.Fatalf("repair err = %v, want a 409", err)
+	}
+	if !strings.Contains(err.Error(), "goes on in the background") || !strings.Contains(err.Error(), "overtook") {
+		t.Fatalf("repair answer %q, want it to say a later instruction overtook it and that it goes on", err)
+	}
+	if sb := storedSandbox(t, service); sb.Converged() || sb.ErrorMessage != nil {
+		t.Fatalf("after the repair: converged %t, error %v; want it left for the retry", sb.Converged(), sb.ErrorMessage)
+	}
+}

@@ -634,7 +634,7 @@ func TestTheWakeStartIsFencedOnItsEpoch(t *testing.T) {
 	if f.load(t).WakeAt == nil {
 		t.Fatal("the wake was spent on a start the pool never took")
 	}
-	if _, err := f.svc.cancelSandboxWake(context.Background(), "project-1", f.sandboxID, nil); err != nil {
+	if _, err := f.svc.cancelSandboxWake(context.Background(), "project-1", f.sandboxID, sandboxStop, nil); err != nil {
 		t.Fatal(err)
 	}
 	if moved := f.load(t).WakeEpoch; moved == epoch {

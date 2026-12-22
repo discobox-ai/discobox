@@ -137,7 +137,7 @@ func TestAStartThePoolRefusesAsStaleIsSupersededOnlyIfItWasReplaced(t *testing.T
 		svc, p := readyStartFixture(t)
 		p.startCall = func(ctx context.Context, _ sandbox.SandboxRef) error {
 			// Another server on the same database takes a stop.
-			if _, err := svc.cancelSandboxWake(ctx, "project-1", "sb-1", nil); err != nil {
+			if _, err := svc.cancelSandboxWake(ctx, "project-1", "sb-1", sandboxStop, nil); err != nil {
 				t.Error(err)
 			}
 			return refused
