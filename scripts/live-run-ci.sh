@@ -205,7 +205,12 @@ live() {
 	# as a project secret.
 	sock=$out/server.sock
 	: >"$out/empty.env"
-	while IFS= read -r var; do unset "$var"; done < <(compgen -e | grep -E '^(DISCOBOX_|DATABASE_|DISPATCHER_)' || true)
+	# awk lists the variables because the Bash in nix develop has no compgen.
+	# The list goes through a variable because a failed command in < <(...)
+	# does not stop the script.
+	inherited=$(LC_ALL=C awk 'BEGIN { for (v in ENVIRON) if (v ~ /^(DISCOBOX|DATABASE|DISPATCHER)_[A-Za-z0-9_]*$/) print v }') ||
+		{ echo "could not list the caller's server configuration to unset it" >&2; exit 1; }
+	for var in $inherited; do unset "$var"; done
 	export DISCOBOX_DATA_DIR=$out/data DISCOBOX_CONFIG_DIR=$out/config DISCOBOX_CACHE_DIR=$out/cache DISCOBOX_STATE_DIR=$out/state
 	export XDG_CONFIG_HOME=$out/xdg-config XDG_DATA_HOME=$out/xdg-data XDG_CACHE_HOME=$out/xdg-cache XDG_STATE_HOME=$out/xdg-state
 	export DISCOBOX_ENV_FILE=$out/empty.env DISCOBOX_CONFIG_FILE=
