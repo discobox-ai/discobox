@@ -240,8 +240,11 @@ Confirming uses up the box's request, so nobody would ask again. The record of
 The limit on a freeze stays at one minute. The server allows five minutes for
 the whole power-down (26-12-05-248), and the stop needs the rest.
 
-The implementation moves the disco-vm pin past `525aa4f`. The rule doesn't
-read the error's text, so it needs no new error type from disco-vm.
+The implementation needs a disco-vm pin past `525aa4f`, and past
+discobox-ai/vm#400 once that merges. It takes the pin from whichever change to
+it lands first. The work on #2613 is already moving the pin, and two PRs should
+not both change that line of `go.mod`. The rule doesn't read the error's text,
+so it needs no new error type from disco-vm.
 
 ### 5. Nothing in the pool connects to a box that has a target record
 
@@ -323,6 +326,27 @@ dialed while its box is down.
 - When the pool itself resumes a machine on Archil, the driver first waits up
   to two minutes for the guest to run a command. A silent guest can therefore
   take about four minutes to detect.
+- One operation can hold a box's power lock for about 73 minutes on Archil, if
+  every step runs to its limit:
+
+  | Step | Limit |
+  |---|---|
+  | Resume the machine, then kill it when that fails | 21 minutes |
+  | Wait for the agent | 2 minutes |
+  | Stop the machine, then force it off | 12 minutes |
+  | Ask for the stop once more | 12 minutes |
+  | Boot the machine, then kill it when that fails | 21 minutes |
+  | Wait for the agent after the boot | 5 minutes |
+
+  The forced stops take most of it, because Archil's limit for one is 11
+  minutes. Placing files in the machine adds to the total, and so does
+  restarting it onto them. When the state poll resumes a machine, no caller's
+  deadline cuts this short. When it finds a machine already running with a
+  record of `suspended`, it holds the lock for up to 26 minutes, because it
+  neither resumes nor boots.
+- A person's `exec`, start, or stop waits for that lock. The server gives up on
+  a start or an `exec` after 30 minutes and on a stop after 5 (26-12-05-248).
+  Other boxes are not affected, because each box has its own lock.
 - Stopping the machine loses what the pause kept in memory: the harness, its
   terminals, and `/run`. The disk is kept. This can happen to a box a person
   suspended, and to a box that was in use when its provider paused it.
@@ -384,7 +408,7 @@ dialed while its box is down.
   driver reads it as stopped today, so the start would treat it as a fresh boot
   and remove the record. discobox-ai/vm#400, a draft, makes the driver wait up
   to a minute for a pending sandbox and then return `machine.ErrUnavailable`.
-  The implementation should pin disco-vm past that change as well as `525aa4f`.
+  §4 says how the implementation gets that pin.
 - How a freeze closes connections held by an older pool agent that is still
   draining after a handover (26-11-26-536). The record is on disk, so that
   process can refuse new connections by the same check.
