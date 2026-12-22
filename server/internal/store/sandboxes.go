@@ -612,7 +612,7 @@ const sandboxModelUsageColumn = "model_usage"
 var sandboxDeleteErrorColumns = []string{"delete_error", "delete_error_at"}
 
 // sandboxOmittedColumns is what UpdateSandbox never writes.
-var sandboxOmittedColumns = append(append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxStallColumns...), sandboxDiscoboxAPIColumn, sandboxProtectedColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, sandboxModelUsageColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create", "provisioning_ended", "pin_refresh", "agent_probe_at", "agent_unreachable", "agent_status_earlier_run", "teardown_error", "teardown_error_generation", "pool_wait_since", "pool_wait_generation", clause.Associations)
+var sandboxOmittedColumns = append(append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxStallColumns...), sandboxDiscoboxAPIColumn, sandboxProtectedColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, sandboxModelUsageColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create", "provisioning_ended", "pin_refresh", "agent_probe_at", "agent_unreachable", "agent_status_earlier_run", "teardown_error", "teardown_error_generation", "pool_wait_since", "pool_wait_generation", "stopped_before_run", clause.Associations)
 
 // RecordSandboxDeleteError records why an attempt to remove a sandbox being
 // deleted failed, and when (ADR 26-12-05-146 §1). It is outside the
@@ -679,6 +679,21 @@ func (s *Store) CancelSandboxWakeTx(ctx context.Context, tx *gorm.DB, projectID,
 	}
 	s.sandboxChanged(sandboxID)
 	return true, nil
+}
+
+// SetSandboxStoppedBeforeRunTx records, or clears, that a sandbox which has
+// yet to run was stopped from outside (model.Sandbox.StoppedBeforeRun). A stop
+// is recorded only while the row itself says the sandbox has never run,
+// judged by the write, so a stop that a first create settles ahead of leaves
+// nothing behind. Like the wake's columns it is outside the generation
+// contract, and it records no event: nothing a sandbox event reports changes.
+func (s *Store) SetSandboxStoppedBeforeRunTx(ctx context.Context, tx *gorm.DB, projectID, sandboxID string, stopped bool) error {
+	query := tx.WithContext(ctx).Model(&model.Sandbox{}).
+		Where("project_id = ? AND id = ? AND stopped_before_run = ?", projectID, sandboxID, !stopped)
+	if stopped {
+		query = query.Where("state IN ?", []string{model.SandboxStatePending, model.SandboxStateAwaitingSource})
+	}
+	return query.UpdateColumn("stopped_before_run", stopped).Error
 }
 
 // RecordSandboxPowerDownIfEpoch records a confirmed power-down — why and when

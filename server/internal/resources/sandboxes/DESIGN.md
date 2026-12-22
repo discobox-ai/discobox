@@ -194,7 +194,10 @@ again — including through the window in which the repair's teardown has the
 pool calling the sandbox archived, which is read as the same answer. Restart waits for nothing else. Explicit start additionally waits for a
 pool-unreachable refusal (ADR 26-11-04-167); initial provisioning and owed
 source still refuse immediately. A `stop` is not a use. This is the one place an instruction leads to
-recorded intent, and what it records is existence, not power.
+recorded intent, and what it records is existence, not power. A stop of a
+sandbox that has yet to run is recorded too, but not as a power state to
+converge on: it only withholds the start that the first create would ask for
+([Existence is three-valued](#existence-is-three-valued)).
 
 An explicit start cancels the wake once at admission and retains that
 `WakeEpoch` for all retries. Typed repair admits in its intent transaction and
@@ -229,7 +232,8 @@ the unanswered-dispatch race even when a newer stop never reaches the pool.
 The callback reads primary state without taking the service admission lock;
 no database transaction spans network I/O. A scheduled wake's start is fenced
 the same way, on the wake epoch it was read with (see
-[the scheduled start](#sleep-idle-and-the-scheduled-start)). Action starts
+[the scheduled start](#sleep-idle-and-the-scheduled-start)). So is a create that
+asks for a start, on the epoch the server decided that start on. Action starts
 keep their existing single-send policy.
 
 Successful explicit suspend is completed at the execution boundary too: while
@@ -913,7 +917,7 @@ settles on it before its time.
 - **A create** (`ensure`, `retryStalled`) is retried with the engine's
   backoff, its generation unobserved (or a rebuild's unsettled) and its state
   and failure untouched, so a box that has never run is still started by the
-  create that lands. `store.RecordSandboxStall` keeps the generation's first
+  create that lands, unless it was stopped in the meantime. `store.RecordSandboxStall` keeps the generation's first
   stall and its latest message; a create that lands, or is settled, clears
   it in the write that converges the generation (`updateAfterCreate`), so no
   clock outlives it into a later rebuild of that generation.
@@ -1032,9 +1036,53 @@ backoff until the new agent takes it.
 
 `ensure` creates the container and does not start it. The exception is a
 sandbox that has never run — `pending`, or `awaiting_source` resuming after its
-push — because asking for a sandbox means asking for one that runs. A rebuild
-after the container was lost stays stopped until something uses it, and the
-pool agent starts it when that happens.
+push — because asking for a sandbox means asking for one that runs.
+
+A stop made before the first create converges cancels that start. The stop is
+written to the row (`StoppedBeforeRun`) in the transaction that admits it. The
+stop therefore counts even when the pool holds nothing to stop yet, and it
+succeeds then too.
+
+- **The create.** `startsOnCreate` reads the column and `WakeEpoch` from the
+  primary database shortly before each create is sent. If the column is set,
+  the create does not ask for a start, and the sandbox becomes `ready` and
+  stays stopped. Otherwise the create carries the epoch.
+- **A create that a stop overtakes.** The pool checks a create's epoch as it
+  checks a fenced start's (above). If a stop or a start has moved the epoch,
+  the pool refuses the create before it makes anything
+  (`ErrStartNotAuthorized`). `ensure` settles nothing, and the retry reads the
+  row again. One retry normally ends it. An attempt holds its reconcile slot
+  for one request to the pool and one question back to the server, because the
+  pool asks before it does any work. The pool gives the same answer when it
+  cannot ask the server. That needs no cap of its own: the pool asks over the
+  connection its status reports use, so a pool that cannot reach the server
+  stops reading as ready, and the create then waits under the cap for a pool
+  coming back. The log records each refusal.
+- **What clears the column.** A start, a restart, or a repair clears it when it
+  is admitted. An archive or a delete clears it, and so does the first create
+  when it lands or is settled as failed (`settleCreate`). The stop belongs to
+  the create it interrupted, so it must not hold down a sandbox that later goes
+  back to waiting for its source.
+- **A start before the pool holds the sandbox.** It succeeds when it clears the
+  column or follows the delivery of the sandbox's source, because the create
+  starts the sandbox. Any other start of a sandbox still being created is
+  refused with a 409, as above. A create sent without a start may be under way
+  when that start clears the column. `ensureSandboxCreated` reads the column
+  again after such a create and sends the create again if a start cleared it.
+- **A sandbox still owed its source.** The pool is not asked to run it, so a
+  start is refused. The refused start is admitted all the same, so it clears
+  the column. On the origin host, `discobox start` delivers the source and then
+  sends the start, which the server accepts because nothing is owed any more.
+- **A runtime that has already run.** The container of a sandbox waiting for its
+  source is usually running, and a stop leaves it stopped. A create does not
+  start a runtime that has run, whatever the column says
+  ([pool-agent](../../../../pool-agent/DESIGN.md)). Only a start instruction or
+  a use starts it, so a delivery alone does not.
+- **An action.** It does not clear the column. It waits for the create to land
+  and then has the pool start the sandbox, as it does for any stopped sandbox.
+
+A rebuild after the container was lost stays stopped until something uses it,
+and the pool agent starts it when that happens.
 
 See [ADR 0017](../../../../docs/adr/0017-resource-state-is-desired-and-observed-with-no-operations.md)
 §§9–13.

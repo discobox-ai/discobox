@@ -448,9 +448,17 @@ func (s *Service) SandboxAgentUnreachableReported(ctx context.Context, sb *model
 // (ADR 26-10-16-337 §6). The mark has the power reconcile drop its timer.
 //
 // With expected, it refuses with errStartSuperseded, and changes nothing, once
-// the epoch is no longer that value.
-func (s *Service) cancelSandboxWake(ctx context.Context, projectID, sandboxID string, expected *int64) (int64, error) {
-	var epoch int64
+// the epoch is no longer that value. That check comes first, so a superseded
+// start does not take back the stop that superseded it.
+//
+// A sandbox that has yet to run also records whether the instruction was a
+// stop, in the same transaction: the create still converging it starts it
+// unless it was (startsOnCreate).
+//
+// It returns the sandbox as the transaction left it, whose epoch admits the
+// instruction.
+func (s *Service) cancelSandboxWake(ctx context.Context, projectID, sandboxID string, instruction sandboxInstruction, expected *int64) (*model.Sandbox, error) {
+	var admitted *model.Sandbox
 	err := s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
 		moved, err := txStore.CancelSandboxWakeTx(ctx, txDB, projectID, sandboxID, expected)
 		if err != nil {
@@ -459,17 +467,18 @@ func (s *Service) cancelSandboxWake(ctx context.Context, projectID, sandboxID st
 		if !moved && expected != nil {
 			return errStartSuperseded
 		}
-		sb, err := txStore.GetSandbox(ctx, projectID, sandboxID)
-		if err != nil {
+		if err := txStore.SetSandboxStoppedBeforeRunTx(ctx, txDB, projectID, sandboxID, instruction == sandboxStop); err != nil {
 			return err
 		}
-		epoch = sb.WakeEpoch
+		if admitted, err = txStore.GetSandbox(ctx, projectID, sandboxID); err != nil {
+			return err
+		}
 		if s.engine == nil {
 			return nil
 		}
 		return s.engine.MarkDirtyTx(ctx, txDB, SandboxPowerResourceType, SandboxDirtyID(projectID, sandboxID))
 	})
-	return epoch, err
+	return admitted, err
 }
 
 // CompleteSandboxSuspend records successful freeze completion, never admission.

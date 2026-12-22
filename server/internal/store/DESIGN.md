@@ -325,6 +325,10 @@ save silently replays a stale value.
   once per generation and cleared when a create lands, and `UpdateSandbox`
   omits it: the reconcile retrying the create holds a copy read before it
   wrote, and a save of that copy would restart the wait's 30-minute cap.
+- A sandbox's `stopped_before_run`, a stop made before its first create
+  converged (#2734), is written by `SetSandboxStoppedBeforeRunTx` alone, and
+  `UpdateSandbox` omits it. The reconcile retrying the create may hold a copy
+  of the row read before the stop, and saving that copy would erase the stop.
 - A sandbox's `event_seq` is written by the event recorder alone, and
   `UpdateSandbox` omits it (`sandboxEventSeqColumn`): a row saved back from a
   copy read before an event would point it at an older one.

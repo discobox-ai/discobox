@@ -102,6 +102,19 @@
   the sandbox is frozen finds it not running and is refused. Do not move it
   back before the send.
 
+- **Never record a power instruction on the pool to decide a later create.** A
+  flag on the pool cannot tell a create sent before a stop from one sent after
+  a newer start, because a start the server admitted may never have reached
+  the pool. Send the `WakeEpoch` the decision was made on, and let the pool ask
+  whether it is still current. Why: the first version of the fix for #2734 kept
+  such a flag, and it would have held a box down after a `restart` the pool
+  never heard.
+- **`Start` on a create starts only a runtime that has never run.** Clearing
+  `StoppedBeforeRun` does not start a box whose container ran and was stopped,
+  which is usual for one stopped while it waited for its source. Send the pool a
+  start instruction. A test provider that only records `CreateOptions.Start`
+  does not show the difference.
+
 ## Settling a failure
 
 - **A teardown settles only on the pool's answer.** Archive and a repair's

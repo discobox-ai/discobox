@@ -141,6 +141,9 @@ func (p *poolAgentClient) Create(ctx context.Context, ref sandbox.SandboxRef, st
 		return nil, state, errDestinationsNotTaken
 	}
 	request := poolCreateRequestFromOptions(ref.SandboxID, opts, p.holdsGrants, p.holdsGenerations, p.takes, p.takesDefaultBranch, p.takesSecretMetadata, p.takesSignIns, p.takesUsage, p.takesSourceSSH)
+	if opts.Start && ref.StartEpoch != nil {
+		request.StartEpoch.SetTo(*ref.StartEpoch)
+	}
 	poolSandbox, err := client.PoolCreateSandbox(ctx, request, poolclient.PoolCreateSandboxParams{ProjectId: ref.ProjectID, PoolId: p.poolID})
 	if err != nil {
 		mapped := mapPoolClientError(err)
