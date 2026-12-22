@@ -774,7 +774,7 @@ A box pinned to no agent does not count as built before the removal.
   signed-in configs once per project.
 
 `PinUndeliveredSandboxes` runs on every start, each time the platform moves,
-and every ten minutes (`StartPinningUndelivered`), so one that was running
+and every ten minutes (`KeepPinningUndelivered`), so one that was running
 at the start is pinned soon after it stops. A sandbox created before bundles is pinned to the runnable harness image
 it ran and to no platform, and no release builds that image any more (ADR
 26-10-16-423 §10), so every such sandbox settled with no container running
