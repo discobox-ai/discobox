@@ -794,6 +794,40 @@ func TestAListThatTimesOutReportsNoSandboxGone(t *testing.T) {
 	}
 }
 
+// A list that takes longer than a caller with a deadline can wait, as the
+// resource report's does, fails that caller at half of its time. The state
+// poll has no deadline, so the same list still reports the pool's boxes.
+func TestASlowListFailsTheReportButNotTheStatePoll(t *testing.T) {
+	shortenMachineLists(t)
+	machineListTimeout = 10 * time.Second
+
+	f := newMachineFixture(t, nil)
+	r := f.runtime
+	if _, err := r.CreateSandbox(context.Background(), machineCreate("sbx_v")); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, "sbx_v", StatusRunning, "created")
+	f.driver.listTakes.Store(int64(2 * time.Second))
+
+	report, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if sandboxes, err := r.ListSandboxes(report); err == nil || sandboxes != nil {
+		t.Errorf("ListSandboxes with two seconds left = %v, %v; want no list and an error", sandboxes, err)
+	}
+	if report.Err() != nil {
+		t.Error("the list used all of its caller's time, want half of it left")
+	}
+
+	select {
+	case batch := <-watchStates(t, r, slog.Default()):
+		if state := reportedState(batch, "sbx_v"); !batch.Complete || state != StateRunning {
+			t.Errorf("the first batch = %+v, want a complete sync with sbx_v running", batch)
+		}
+	case <-time.After(8 * time.Second):
+		t.Error("the state poll published nothing from a list that took two seconds")
+	}
+}
+
 // shortenMachineLists has the state poll look, and give up on a list,
 // sooner, for the test.
 func shortenMachineLists(t *testing.T) {

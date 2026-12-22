@@ -1695,11 +1695,14 @@ flowchart LR
   pool at all publishes nothing. `ListSandboxes` itself still fails on an
   unreadable machine: its other readers take an absence as no machine. The
   poll and `ListSandboxes` first ask the driver to list the pool. The driver
-  has 15 seconds to answer (`machineListTimeout`). A list that takes longer
-  fails, so no machine is reported gone because of it, and the poll logs the
-  reason and tries again. The poll and `ListSandboxes` then read the machines'
-  states in parallel: 32 at once in each listing (`machineListReads`), each for at most 5 seconds
-  (`machineListReadTimeout`). Up to 32 machines whose state read gets no
+  has a minute to answer (`machineListTimeout`), or half of the time the caller
+  has left if that is shorter (`listLimit`). The resource report has 30 seconds
+  in all, so its list gets 15. The minute is for a large Archil pool, whose
+  driver makes one request per machine. A list that takes longer fails, so no
+  machine is reported gone because of it, and the poll logs the reason and
+  tries again. The poll and `ListSandboxes` then read the machines' states in
+  parallel: 32 at once in each listing (`machineListReads`), each for at most
+  5 seconds (`machineListReadTimeout`). Up to 32 machines whose state read gets no
   answer add 5 seconds in total, and each further 32 add 5 more. The resource
   report, which calls `ListSandboxes`, has 30 seconds for the whole report.
 - **A machine its provider paused** (Archil at a sandbox's session limit;

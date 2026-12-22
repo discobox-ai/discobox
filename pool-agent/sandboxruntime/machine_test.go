@@ -1711,6 +1711,8 @@ type agentDriver struct {
 	// listHangs has every list of the pool's machines wait until its caller
 	// gives up, as a driver with one request its provider never answers does.
 	listHangs atomic.Bool
+	// listTakes is how long, in nanoseconds, every list takes to answer.
+	listTakes atomic.Int64
 	// listsGivenUp is how many such lists their callers gave up on, and
 	// listsAnswered how many lists were answered.
 	listsGivenUp, listsAnswered atomic.Int32
@@ -2114,6 +2116,14 @@ func (d *agentDriver) Instances(ctx context.Context) ([]machine.Instance, error)
 		<-ctx.Done()
 		d.listsGivenUp.Add(1)
 		return nil, ctx.Err()
+	}
+	if takes := time.Duration(d.listTakes.Load()); takes > 0 {
+		select {
+		case <-ctx.Done():
+			d.listsGivenUp.Add(1)
+			return nil, ctx.Err()
+		case <-time.After(takes):
+		}
 	}
 	defer d.listsAnswered.Add(1)
 	return d.Driver.Instances(ctx)
