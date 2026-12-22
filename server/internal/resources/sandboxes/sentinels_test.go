@@ -10,6 +10,8 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/server/internal/model"
+	"github.com/discobox-ai/discobox/server/internal/reconcile"
+	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
@@ -401,4 +403,102 @@ func TestASendThatCarriedOlderSSHIdentitiesMarksTheDeliveryAgain(t *testing.T) {
 	if dirty, _ := svc.engine.ListDirty(ctx, SentinelsResourceType); len(dirty) != 1 {
 		t.Fatalf("dirty = %v, want the delivery marked again for the changed SSH identities", dirty)
 	}
+}
+
+// A binding that changes while the sentinel reconciler's own push is on its
+// way is delivered by a requeue. The delivery is the resource being
+// reconciled, so marking it is refused and would fail the run into a backoff.
+func TestSentinelDeliveryRequeuesWhenABindingChangesDuringItsPush(t *testing.T) {
+	ctx, svc, st, _ := createIntentFixture(t)
+	rec := &recordingProvider{}
+	manager := sandbox.NewProviderManager(st)
+	manager.RegisterProvider("test", rec)
+	manager.SetDefault("test")
+	svc.sandboxProviders = manager
+	if err := st.CreateSandbox(ctx, &model.Sandbox{ID: "sb-1", ProjectID: "project-1", CreatedByUserID: "user-1", Name: "sb-1", PoolID: "pool-1"}); err != nil {
+		t.Fatal(err)
+	}
+	sec := bearerSecret(t, st, "github", "github.com")
+	deliver(t, st, "sb-1", sec.ID, "GH_TOKEN", "SENT-1")
+	hour := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+	pushes := 0
+	var changeErr error
+	rec.onUpdate = func() {
+		pushes++
+		if pushes > 1 {
+			return
+		}
+		changeErr = st.CreateSecretBinding(ctx, &model.SecretBinding{
+			ProjectID: "project-1", SecretID: sec.ID, TargetKind: model.SecretBindingTargetSandbox, TargetID: "sb-1",
+			Use: true, Adds: true, EnvName: "GH_TOKEN", Routes: []model.SecretRoute{{Hosts: []string{"github.com"}, Methods: []string{"POST"}}}, ExpiresAt: &hour,
+		}, store.BindingChange{Actor: "user-1"})
+	}
+	results := make(chan error, 10)
+	r := svc.NewSentinelReconciler()
+	if err := svc.engine.Register(SentinelsResourceType, reconcileFunc(func(ctx context.Context, id string) (reconcile.Result, error) {
+		result, err := r.Reconcile(ctx, id)
+		results <- err
+		return result, err
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.engine.MarkDirty(ctx, SentinelsResourceType, SandboxDirtyID("project-1", "sb-1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.engine.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.engine.Stop(context.Background()) })
+
+	for run := 1; run <= 2; run++ {
+		select {
+		case err := <-results:
+			if err != nil {
+				t.Fatalf("reconcile %d = %v, want a requeue for the binding changed during the push", run, err)
+			}
+		case <-time.After(15 * time.Second):
+			t.Fatalf("reconcile %d never ran, want the changed binding redelivered", run)
+		}
+	}
+	if err := svc.engine.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if changeErr != nil {
+		t.Fatal(changeErr)
+	}
+	if len(rec.routes) != 2 || len(rec.routes[0]["SENT-1"]) != 1 || len(rec.routes[1]["SENT-1"]) != 2 {
+		t.Fatalf("delivered grants = %+v, want the base's, then the base's and the addition's", rec.routes)
+	}
+}
+
+// A delivery and its check read the primary. With a read replica that has not
+// seen the sandbox yet, the set is still sent, once, and is not found stale.
+func TestSentinelDeliveryReadsThePrimary(t *testing.T) {
+	ctx, svc, st, db := createIntentFixture(t)
+	_, _, _, lagging := createIntentFixture(t)
+	rec := &recordingProvider{}
+	manager := sandbox.NewProviderManager(st)
+	manager.RegisterProvider("test", rec)
+	manager.SetDefault("test")
+	svc.sandboxProviders = manager
+	if err := st.CreateSandbox(ctx, &model.Sandbox{ID: "sb-1", ProjectID: "project-1", CreatedByUserID: "user-1", Name: "sb-1", PoolID: "pool-1"}); err != nil {
+		t.Fatal(err)
+	}
+	deliver(t, st, "sb-1", bearerSecret(t, st, "github", "github.com").ID, "GH_TOKEN", "SENT-1")
+	svc.store = store.New(db.Write, lagging.Write)
+
+	result, err := svc.NewSentinelReconciler().Reconcile(ctx, SandboxDirtyID("project-1", "sb-1"))
+	if err != nil || !result.RequeueAt.IsZero() {
+		t.Fatalf("result = %+v, err = %v, want settled", result, err)
+	}
+	if len(rec.routes) != 1 || len(rec.routes[0]["SENT-1"]) != 1 {
+		t.Fatalf("delivered grants = %+v, want one delivery of the sentinel", rec.routes)
+	}
+}
+
+// reconcileFunc is a reconciler made of its Reconcile alone.
+type reconcileFunc func(context.Context, string) (reconcile.Result, error)
+
+func (f reconcileFunc) Reconcile(ctx context.Context, id string) (reconcile.Result, error) {
+	return f(ctx, id)
 }

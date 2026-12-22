@@ -253,20 +253,29 @@ func (s *Service) AssignSandboxHarnessSecrets(ctx context.Context, projectID, sa
 	var rows []model.SandboxSecret
 	var effective store.EffectiveBindings
 	changed := false
-	if err := s.store.Transaction(ctx, func(txStore *store.Store, _ *gorm.DB) error {
+	if err := s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+		attached := false
 		if !alreadyCovered {
-			if _, err := txStore.AttachSandboxHarnessConfig(ctx, projectID, sandboxID, config.ID); err != nil {
+			if attached, err = txStore.AttachSandboxHarnessConfig(ctx, projectID, sandboxID, config.ID); err != nil {
 				return err
 			}
 		}
-		current, err := txStore.GetSandbox(ctx, projectID, sandboxID)
-		if err != nil {
+		// Read again after the attach: which bindings apply, and so what the
+		// push below sends, depends on the harness configs on this copy.
+		if sandboxModel, err = txStore.GetSandbox(ctx, projectID, sandboxID); err != nil {
 			return err
 		}
-		if changed, err = materializeSandboxSecrets(ctx, txStore, current); err != nil {
+		if changed, err = materializeSandboxSecrets(ctx, txStore, sandboxModel); err != nil {
 			return err
 		}
-		if effective, err = txStore.ResolveSandboxBindings(ctx, current, now); err != nil {
+		// Marked as well as pushed below, so a push that fails is made again
+		// (#2799).
+		if attached || changed {
+			if err := markSentinelsTx(ctx, s.engine, txDB, projectID, []string{sandboxID}); err != nil {
+				return err
+			}
+		}
+		if effective, err = txStore.ResolveSandboxBindings(ctx, sandboxModel, now); err != nil {
 			return err
 		}
 		rows, err = txStore.ListSandboxSecrets(ctx, projectID, sandboxID)
@@ -294,7 +303,11 @@ func (s *Service) AssignSandboxHarnessSecrets(ctx context.Context, projectID, sa
 		}
 	}
 	if changed {
-		if err := s.pushSandboxSentinels(ctx, sandboxModel); err != nil {
+		sent, err := s.pushSandboxSentinels(ctx, sandboxModel)
+		if err != nil {
+			return nil, err
+		}
+		if err := markSentinelsIfStale(ctx, s.store, s.engine, sandboxModel, sent); err != nil {
 			return nil, err
 		}
 	}
@@ -308,13 +321,20 @@ func (s *Service) AssignSandboxHarnessSecrets(ctx context.Context, projectID, sa
 // Push even when every sentinel was kept: the proxy caches a resolved value
 // per sentinel, and applying a sentinel set rebuilds the swapper, which drops
 // that cache.
-func (s *Service) pushSandboxSentinels(ctx context.Context, sandboxModel *model.Sandbox) error {
+//
+// It returns what it sent. The bindings can change while the push is on its
+// way, so the caller checks the send against them once it has landed: the
+// sentinel reconciler with sentinelsStale, any other caller with
+// markSentinelsIfStale.
+func (s *Service) pushSandboxSentinels(ctx context.Context, sandboxModel *model.Sandbox) (sentinelSend, error) {
 	if s.sandboxProviders == nil {
-		return fmt.Errorf("sandbox provider manager is required")
+		return sentinelSend{}, fmt.Errorf("sandbox provider manager is required")
 	}
-	send, err := readSentinelSend(ctx, s.store, sandboxModel)
+	// From the primary, as sentinelsStale reads: a lagging replica would give
+	// an older set than the one the change that asked for this push made.
+	send, err := readSentinelSend(ctx, s.store.WithPrimaryRead(), sandboxModel)
 	if err != nil {
-		return err
+		return sentinelSend{}, err
 	}
 	sentinels := send.Sentinels
 	if sentinels == nil {
@@ -331,12 +351,12 @@ func (s *Service) pushSandboxSentinels(ctx context.Context, sandboxModel *model.
 	}
 	provider, err := s.sandboxProviders.ResolveForSandbox(ctx, sandboxModel)
 	if err != nil {
-		return err
+		return sentinelSend{}, err
 	}
 	if _, _, err := provider.Update(ctx, sandboxRefFromSandbox(sandboxModel), sandboxModel.ProviderState, UpdateOptions{Sentinels: sentinels, SentinelGrants: send.Grants, SentinelGenerations: send.Generations, RawSecrets: send.RawSecrets, SecretEnv: secretEnv, SecretMetadata: send.Metadata, SSHIdentities: send.SSHIdentities}); err != nil {
-		return err
+		return sentinelSend{}, err
 	}
-	return markSentinelsIfStale(ctx, s.store, s.engine, sandboxModel, send)
+	return send, nil
 }
 
 // sentinelDelivery splits a sandbox's rows into what its pool is sent: the

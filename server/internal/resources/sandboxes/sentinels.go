@@ -52,7 +52,10 @@ func (r *SentinelReconciler) Reconcile(ctx context.Context, id string) (reconcil
 	if err != nil {
 		return reconcile.Result{}, err
 	}
-	sb, err := r.service.store.GetSandbox(ctx, projectID, sandboxID)
+	// From the primary, as sentinelsStale reads: a read replica that lags
+	// would have this send the old set, find it stale, and send it again
+	// until the replica caught up.
+	sb, err := r.service.store.WithPrimaryRead().GetSandbox(ctx, projectID, sandboxID)
 	if errors.Is(err, store.ErrNotFound) {
 		return reconcile.Result{}, nil
 	}
@@ -74,19 +77,32 @@ func (r *SentinelReconciler) Reconcile(ctx context.Context, id string) (reconcil
 	// carried out but whose answer was lost records none, with the sandbox
 	// running on the row's pool, and skipping it on the empty state left a
 	// rotated or revoked secret never reaching it (#2251).
-	err = r.service.pushSandboxSentinels(ctx, sb)
+	sent, err := r.service.pushSandboxSentinels(ctx, sb)
 	if errors.Is(err, ErrNotFound) {
 		// No container at its pool, so nothing there holds its sentinels: the
 		// create that builds one carries them, then checks what it sent
 		// against the routes as they are by then (markSentinelsIfStale).
 		return reconcile.Result{}, nil
 	}
-	return reconcile.Result{}, err
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+	stale, err := sentinelsStale(ctx, r.service.store, sb, sent)
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+	if stale {
+		// This delivery is the resource being reconciled, so it is run again
+		// by a requeue. The engine refuses a mark here (reconcile.ErrSelfMark),
+		// and the failed run would wait out a backoff (#2797).
+		return reconcile.RequeueAt(time.Now()), nil
+	}
+	return reconcile.Result{}, nil
 }
 
 // sentinelSend is everything one send of a sandbox's sentinels carries to its
 // pool, read from its bindings at one moment (readSentinelSend): what a create
-// and a push both send, and what markSentinelsIfStale compares with the
+// and a push both send, and what sentinelsStale compares with the
 // bindings as they are once the send has landed.
 type sentinelSend struct {
 	Sentinels   []string
@@ -155,8 +171,8 @@ func (a sentinelSend) same(b sentinelSend) bool {
 		})
 }
 
-// markSentinelsIfStale marks a sandbox's sentinel delivery when what a send
-// carried to its pool is no longer what its bindings give. A send reads them
+// sentinelsStale reports whether what a send carried to a sandbox's pool is
+// no longer what the sandbox's bindings give. A send reads them
 // when it starts and lands when its pool answers — for a create that rebuilds
 // a container, minutes later — so a change committed in between can be
 // delivered first and then overwritten by the send: a route change, an
@@ -164,17 +180,49 @@ func (a sentinelSend) same(b sentinelSend) bool {
 // or a change to the secret environment, a raw binding or the metadata, which
 // a pool takes from a push while a replacing create is still on its way (ADR
 // 26-12-10-861). Every send checks after it lands, so the last delivery
-// always follows the last send that read the bindings.
+// always follows the last send that read the bindings. The sentinel reconciler
+// requeues itself when its own push is stale. Every other sender calls
+// markSentinelsIfStale.
+//
+// sb is the copy of the sandbox the send was read with. The sandbox is loaded
+// again here, because its harness configs decide which bindings apply and can
+// change while the send is on its way. A send read with other harness configs
+// is stale even when it matches the rows: a create that materialized with the
+// old ones has removed the rows of a config attached since (#2799).
+//
+// Everything is read from the primary. A read replica can lag behind the very
+// change this looks for, and the delivery would then not be made again.
+func sentinelsStale(ctx context.Context, st *store.Store, sb *model.Sandbox, sent sentinelSend) (bool, error) {
+	st = st.WithPrimaryRead()
+	latest, err := st.GetSandbox(ctx, sb.ProjectID, sb.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		// Deleted since: nothing is left to deliver to.
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !slices.Equal(store.SandboxBindingTargets(sb), store.SandboxBindingTargets(latest)) {
+		return true, nil
+	}
+	current, err := readSentinelSend(ctx, st, latest)
+	if err != nil {
+		return false, err
+	}
+	return !sent.same(current), nil
+}
+
+// markSentinelsIfStale marks a sandbox's sentinel delivery when a send that
+// has landed is stale (sentinelsStale). The sentinel reconciler can't call it,
+// because the engine refuses a reconciler's mark on the resource it is
+// reconciling.
 func markSentinelsIfStale(ctx context.Context, st *store.Store, engine *reconcile.Engine, sb *model.Sandbox, sent sentinelSend) error {
 	if engine == nil {
 		return nil
 	}
-	current, err := readSentinelSend(ctx, st, sb)
-	if err != nil {
+	stale, err := sentinelsStale(ctx, st, sb, sent)
+	if err != nil || !stale {
 		return err
-	}
-	if sent.same(current) {
-		return nil
 	}
 	return engine.MarkDirty(ctx, SentinelsResourceType, SandboxDirtyID(sb.ProjectID, sb.ID))
 }
