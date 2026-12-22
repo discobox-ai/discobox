@@ -554,3 +554,41 @@ func TestABoxBuiltBeforeSaveBackRemovalAwaitingItsSourceGivesUpAtItsDeadline(t *
 		})
 	}
 }
+
+// The sign-in warning's advice holds: a restart of a running box built before
+// save-back was removed is the pool's, in place, and keeps the box's older
+// agent, while the start after a stop rebuilds it on the current release
+// (TestAStartRepinsABoxBuiltBeforeSaveBackRemovalInAManualProject).
+func TestARestartKeepsTheAgentOfABoxBuiltBeforeSaveBackRemoval(t *testing.T) {
+	ctx := context.Background()
+	svc, st := newUpgradeEngineFixture(t)
+	manualProject(t, svc)
+	config := bundledConfig(t, st, codexBundle, codexBundleV1)
+	sb := eligibleSandbox(t, st, config.ID, codexBundle, codexBundleV1, func(sb *model.Sandbox) {
+		sb.RuntimeState = model.SandboxRuntimeStateRunning
+		sb.AgentBundle, sb.AgentBundleDigest = agentRef, agentOld
+	})
+	if _, err := svc.RestartSandbox(ctx, "project-1", sb.ID, services.RestartSandboxBody{}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetSandbox(ctx, "project-1", sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.AgentBundleDigest != agentOld || got.Generation != sb.Generation || !got.BuiltBeforeSaveBackRemoval() {
+		t.Fatalf("after a restart: agent %q at generation %d, want the older agent kept at %d", got.AgentBundleDigest, got.Generation, sb.Generation)
+	}
+	got.HarnessConfig = config
+	config.Credentials = &harnesscred.Declaration{CredentialFiles: []string{".codex/auth.json"}}
+	if err := st.CreateSecret(ctx, &model.Secret{ID: "signin", ProjectID: "project-1", Name: "signin", Type: model.SecretTypeToken,
+		SignInHarnessConfigID: config.ID, SignInProvider: "openai", EncryptedValue: []byte(`{"token":"t"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	basis, err := svc.UpgradeBasis(ctx, "project-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if warning := services.SandboxSignInWarning(got, basis); !strings.Contains(warning, "stop the discobox and start it again") {
+		t.Fatalf("warning = %q, want the stop and start it needs", warning)
+	}
+}

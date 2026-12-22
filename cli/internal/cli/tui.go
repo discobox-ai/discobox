@@ -1234,6 +1234,12 @@ func toTUISandbox(sb apimodel.Sandbox, hostID string) tui.Sandbox {
 		Down:       downSentence(sb),
 		Created:    sb.CreatedAt,
 	}
+	// A box with nothing wrong may still carry a warning that holds while it
+	// runs, such as a sign-in its agent may not honor, and the row says it
+	// where it says an error.
+	if row.Message == "" && len(sb.Warnings) > 0 {
+		row.Message = terminalSafeMultiline(strings.Join(sb.Warnings, "\n"))
+	}
 	row.PoolID = sb.PoolId.Or("")
 	if pool, ok := sb.Pool.Get(); ok {
 		row.Pool = terminalSafe(pool.Name)
