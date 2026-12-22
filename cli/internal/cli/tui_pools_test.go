@@ -8,7 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
+	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/cli/internal/tui"
 )
 
@@ -32,7 +35,7 @@ func poolsTestSource(t *testing.T, handler http.HandlerFunc) *apiDataSource {
 	t.Helper()
 	server := httptest.NewServer(ignoringPortProbe(handler))
 	t.Cleanup(server.Close)
-	client, err := apiclientgen.NewClient(server.URL)
+	client, err := apiclientgen.NewClient(server.URL, apiclientgen.WithClient(&http.Client{Transport: textPlainErrorTransport{}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,11 +48,11 @@ func TestPoolsCarryStateReadinessProviderAndSizes(t *testing.T) {
 	ds := poolsTestSource(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
-		case "/projects/project-1/pools":
+		case "/api/projects/project-1/pools":
 			_, _ = w.Write([]byte(`{"pools":[` + poolJSON("pool-1", `evil\u001b[2J`) + `]}`))
-		case "/projects/project-1":
+		case "/api/projects/project-1":
 			_, _ = w.Write([]byte(poolsTestProject))
-		case "/projects/project-1/providers":
+		case "/api/projects/project-1/providers":
 			_, _ = w.Write([]byte(poolsTestProviders))
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -76,7 +79,7 @@ func TestPoolsCarryStateReadinessProviderAndSizes(t *testing.T) {
 // The create form's provider rows are `admin provider ls`'s listing.
 func TestProviderInstancesListsTheProjectsInstances(t *testing.T) {
 	ds := poolsTestSource(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/projects/project-1/providers" {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/projects/project-1/providers" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -95,7 +98,7 @@ func TestProviderInstancesListsTheProjectsInstances(t *testing.T) {
 // OS, and nothing for the sizes the page leaves to the provider.
 func TestCreatePoolSendsNameProviderAndOS(t *testing.T) {
 	ds := poolsTestSource(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/projects/project-1/pools" {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/projects/project-1/pools" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
 		var body map[string]any
@@ -121,7 +124,7 @@ func TestCreatePoolSendsNameProviderAndOS(t *testing.T) {
 // given.
 func TestUpdatePoolSendsOnlyTheName(t *testing.T) {
 	ds := poolsTestSource(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPatch || r.URL.Path != "/projects/project-1/pools/pool-1" {
+		if r.Method != http.MethodPatch || r.URL.Path != "/api/projects/project-1/pools/pool-1" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
 		var body map[string]any
@@ -201,35 +204,90 @@ func TestPoolActionsCallTheirRoutes(t *testing.T) {
 		t.Fatalf("delete: %v", err)
 	}
 	want := []string{
-		"PUT /projects/project-1/pools/pool-2/default",
-		"DELETE /projects/project-1/pools/pool-2/default",
-		"DELETE /projects/project-1/pools/pool-2",
+		"PUT /api/projects/project-1/pools/pool-2/default",
+		"DELETE /api/projects/project-1/pools/pool-2/default",
+		"DELETE /api/projects/project-1/pools/pool-2",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("requests = %v, want %v", got, want)
 	}
 }
 
-// A caller the server will not list provider instances to still gets its
-// pools: the provider is then shown by its ID (ProviderID), with no name.
-func TestPoolsListWhenProviderNamesAreRefused(t *testing.T) {
+// A discobox reads its project's pools but neither the project nor its provider
+// instances (ADR 26-11-23-743 §1): the page lists them all the same, with none
+// marked the default and each provider shown by its ID (ProviderID). Any other
+// failure is the read's, not a column quietly turned into IDs.
+func TestPoolsListWhenTheProjectAndProviderNamesAreRefused(t *testing.T) {
+	status := http.StatusForbidden
 	ds := poolsTestSource(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/projects/project-1/pools":
+		if r.URL.Path == "/api/projects/project-1/pools" {
+			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"pools":[` + poolJSON("pool-1", "work") + `]}`))
-		case "/projects/project-1":
-			_, _ = w.Write([]byte(poolsTestProject))
-		default:
-			w.WriteHeader(http.StatusForbidden)
-			_, _ = w.Write([]byte(`{"message":"forbidden"}`))
+			return
 		}
+		code := http.StatusForbidden
+		if r.URL.Path == "/api/projects/project-1/providers" {
+			code = status
+		}
+		// The server's role check answers in plain text.
+		http.Error(w, "sandbox role permission required", code)
 	})
 	pools, err := ds.Pools(context.Background(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pools) != 1 || pools[0].ProviderID != "provider-1" || pools[0].Provider != "" {
-		t.Fatalf("pools = %+v, want the pool with its provider by ID only", pools)
+	if len(pools) != 1 || pools[0].ProviderID != "provider-1" || pools[0].Provider != "" || pools[0].Default {
+		t.Fatalf("pools = %+v, want the pool unmarked, with its provider by ID only", pools)
+	}
+	status = http.StatusInternalServerError
+	if _, err := ds.Pools(context.Background(), ""); err == nil {
+		t.Fatal("a provider listing that failed, not refused, should fail the read")
+	}
+}
+
+// A pool the server has been told to delete is listed until it is torn down,
+// and carries that.
+func TestPoolsCarryRemoval(t *testing.T) {
+	pool := apimodel.Pool{ID: "pool-1", DesiredState: apiclientgen.PoolDesiredStateDeleted, Ready: true}
+	if !toTUIPool(pool, "").Removing {
+		t.Fatal("a pool whose desired state is deleted should be Removing")
+	}
+	pool.DesiredState = apiclientgen.PoolDesiredStatePresent
+	if toTUIPool(pool, "").Removing {
+		t.Fatal("a pool meant to be present should not be Removing")
+	}
+}
+
+// An instance with no name is offered by its ID, made safe to draw, while the
+// ID a create sends stays as the server wrote it.
+func TestProviderInstanceWithNoNameIsShownByItsID(t *testing.T) {
+	ds := poolsTestSource(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"providers":[` + providerJSON(`p\u001b[2J`, "") + `]}`))
+	})
+	providers, err := ds.ProviderInstances(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(providers) != 1 || providers[0].Name != `p\x1b[2J` || providers[0].ID != "p\x1b[2J" {
+		t.Fatalf("providers = %+v, want the escaped ID as the name and the raw ID kept", providers)
+	}
+}
+
+// Every text a pool's own agent or server writes is made inert in the single
+// pool's table, as it is in the listing.
+func TestWritePoolEscapesServerText(t *testing.T) {
+	const evil = "x\x1b[2J"
+	pool := &apimodel.Pool{ID: evil, Name: evil, ProviderInstanceId: evil, State: apiclientgen.PoolState(evil), ErrorMessage: apiclientgen.NewOptString(evil),
+		LastRestart:  apiclientgen.NewOptPoolRestart(apimodel.PoolRestart{Reason: evil}),
+		ApplyFailure: apiclientgen.NewOptPoolApplyFailure(apimodel.PoolApplyFailure{Reason: evil})}
+	var out strings.Builder
+	cmd := &cobra.Command{}
+	cmd.SetOut(&out)
+	if err := (&App{output: "table"}).writePool(cmd, pool); err != nil {
+		t.Fatal(err)
+	}
+	if strings.ContainsRune(out.String(), 0x1b) {
+		t.Fatalf("output holds a raw escape: %q", out.String())
 	}
 }

@@ -27,7 +27,10 @@ func (d *apiDataSource) Pools(ctx context.Context, server string) ([]tui.Pool, e
 	// (store.ListPools preloads nothing), so the names come from the
 	// project's instance listing, the one the create form reads. A caller
 	// refused that listing still gets its pools, with the IDs.
-	names := d.providerNames(ctx)
+	names, err := d.providerNames(ctx)
+	if err != nil {
+		return nil, err
+	}
 	pools := make([]tui.Pool, 0, len(sorted))
 	for _, pool := range sorted {
 		out := toTUIPool(pool, defaultID)
@@ -40,19 +43,20 @@ func (d *apiDataSource) Pools(ctx context.Context, server string) ([]tui.Pool, e
 }
 
 // providerNames is the project's provider instances' names by ID, already
-// made safe to draw, or nil when they cannot be read.
-func (d *apiDataSource) providerNames(ctx context.Context) map[string]string {
+// made safe to draw, or none for a caller refused the listing.
+func (d *apiDataSource) providerNames(ctx context.Context) (map[string]string, error) {
 	providers, err := d.listProviderInstances(ctx)
+	if isForbidden(err) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	names := make(map[string]string, len(providers))
 	for _, p := range providers {
-		if p.Name != "" {
-			names[p.ID] = p.Name
-		}
+		names[p.ID] = p.Name
 	}
-	return names
+	return names, nil
 }
 
 // toTUIPool is a pool as the console draws it. Every text in it came from the
@@ -66,6 +70,7 @@ func toTUIPool(pool apimodel.Pool, defaultID string) tui.Pool {
 		Default:      pool.ID == defaultID,
 		State:        terminalSafe(string(pool.State)),
 		Ready:        pool.Ready,
+		Removing:     pool.DesiredState == apiclientgen.PoolDesiredStateDeleted,
 		ProviderID:   terminalSafe(pool.ProviderInstanceId),
 		CPUVCPUs:     pool.CpuVcpus,
 		MemoryBytes:  pool.MemoryBytes,
@@ -101,9 +106,13 @@ func (d *apiDataSource) listProviderInstances(ctx context.Context) ([]tui.Provid
 	}
 	providers := make([]tui.ProviderInstance, 0, len(body.GetProviders()))
 	for _, provider := range body.GetProviders() {
+		name := strings.TrimSpace(provider.Name)
+		if name == "" {
+			name = provider.ID
+		}
 		providers = append(providers, tui.ProviderInstance{
 			ID:       provider.ID,
-			Name:     terminalSafe(strings.TrimSpace(provider.Name)),
+			Name:     terminalSafe(name),
 			Type:     terminalSafe(provider.Type),
 			Disabled: provider.Disabled,
 		})
@@ -283,7 +292,7 @@ func (d *apiDataSource) projectPools(ctx context.Context) ([]apimodel.Pool, stri
 	if err != nil {
 		return nil, "", err
 	}
-	defaultID, err := d.app.defaultPoolID(ctx, d.client, d.projectID)
+	defaultID, err := d.app.listedDefaultPoolID(ctx, d.client, d.projectID)
 	if err != nil {
 		return nil, "", err
 	}
