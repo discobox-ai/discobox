@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/discobox-ai/vm/pkg/machine"
+	"github.com/discobox-ai/vm/pkg/machine/fake"
 )
 
 // A start whose placement reaches the guest while its init is down for a
@@ -129,8 +132,8 @@ func TestAMachineLeftRunningWithALostRootIsRefusedOnUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.driver.initMissing.Store(true)
+	f.driver.initMissingLeavesRunning.Store(true)
 	requireRootLostError(t, r.StartSandbox(ctx, "sbx_44", nil), "sbx_44")
-	f.driver.initMissingLeftRunning.Store(true)
 	sb, err := r.GetSandbox(ctx, "sbx_44")
 	if err != nil {
 		t.Fatal(err)
@@ -143,6 +146,80 @@ func TestAMachineLeftRunningWithALostRootIsRefusedOnUse(t *testing.T) {
 	if events := f.driver.takeEvents(inst.Name); len(events) != 0 {
 		t.Fatalf("a request into a lost root reached the driver: %v", events)
 	}
+}
+
+// A paused machine, frozen by the pool or paused by its provider, whose resume
+// finds no service to run its init is a lost root, as a stopped one's start
+// is. The resume records it whether the provider stopped the machine after
+// the check or left it running, and nothing boots the same root again in the
+// same start, which would also write back the record from before the resume
+// and clear RootLost (#2613).
+func TestAResumeOfALostRootRecordsItAndBootsNothingMore(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		pause       func(*machineFixture, machine.Instance) error
+		leftRunning bool
+	}{
+		{name: "the pool's freeze", pause: func(f *machineFixture, _ machine.Instance) error {
+			return f.runtime.SuspendSandbox(context.Background(), "sbx_43", nil)
+		}},
+		{name: "a provider's pause", pause: func(f *machineFixture, inst machine.Instance) error {
+			return fake.Pause(context.Background(), f.owner, inst)
+		}},
+		{name: "the pool's freeze, left running", pause: func(f *machineFixture, _ machine.Instance) error {
+			return f.runtime.SuspendSandbox(context.Background(), "sbx_43", nil)
+		}, leftRunning: true},
+		{name: "a provider's pause, left running", pause: func(f *machineFixture, inst machine.Instance) error {
+			return fake.Pause(context.Background(), f.owner, inst)
+		}, leftRunning: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, inst := freezeFixture(t, nil, "sbx_43")
+			ctx := context.Background()
+			r := f.runtime
+			if err := tc.pause(f, inst); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.GetSandbox(ctx, "sbx_43"); err != nil {
+				t.Fatal(err)
+			}
+			f.driver.takeEvents(inst.Name)
+			f.driver.initMissing.Store(true)
+			f.driver.initMissingLeavesRunning.Store(tc.leftRunning)
+			requireRootLostError(t, r.EnsureSandboxRunning(ctx, "sbx_43"), "sbx_43")
+			requireRootLost(t, r, "sbx_43", true)
+			requireFrozenRecord(t, r, "sbx_43", false, "resumed onto a lost root")
+			if events := f.driver.takeEvents(inst.Name); !slices.Equal(events, []string{"start without an init service"}) {
+				t.Fatalf("driver events of the resume = %v, want the one start that failed", events)
+			}
+			requireRootLostError(t, r.EnsureSandboxRunning(ctx, "sbx_43"), "sbx_43")
+			if events := f.driver.takeEvents(inst.Name); len(events) != 0 {
+				t.Fatalf("a request after the lost root reached the driver: %v", events)
+			}
+		})
+	}
+}
+
+// A running machine whose placement cannot be applied in place is restarted
+// onto it, and a restart that finds no service to run its init records the
+// root lost, as a stopped machine's start does (#2613).
+func TestARestartOntoAPlacementThatFindsTheRootLostRecordsIt(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_42")); err != nil {
+		t.Fatal(err)
+	}
+	f.driver.takeEvents("sbx-42")
+	f.driver.cannotMountInPlace = true
+	f.driver.initMissing.Store(true)
+	r.agentLayers = &fakeAgentLayers{digest: "sha256:" + strings.Repeat("e", 64), layer: gzippedAgentLayer(t, "agent-v2")}
+	err := r.EnsureSandboxRunning(ctx, "sbx_42")
+	if err == nil || !strings.Contains(err.Error(), "restart sandbox sbx_42's machine") {
+		t.Fatalf("EnsureSandboxRunning = %v, want the restart onto the placement to fail", err)
+	}
+	requireRootLostError(t, err, "sbx_42")
+	requireRootLost(t, r, "sbx_42", true)
 }
 
 // A repair is an archive and a create, and the create starts the machine on

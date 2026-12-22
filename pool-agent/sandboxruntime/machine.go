@@ -1922,11 +1922,17 @@ func (e *rootLostError) Is(target error) bool { return target == ErrRootLost }
 // answer. The driver cannot tell a disk its provider lost from a service
 // removed in the guest, and neither says the box's work is gone, so the
 // message names both causes and leaves the root alone.
+//
+// A machine the pool froze whose resume found the root lost is frozen no
+// longer: the resume ran the driver's check, which leaves it stopped or, on
+// archil, running. Left Frozen, the state poll would settle a running one as
+// thawed outside the pool and run its after-thaw steps into a guest with no
+// init (settleFrozen).
 func (r *MachineSandboxRuntime) recordRootLost(ctx context.Context, sandboxID string, cause error) error {
 	slog.ErrorContext(ctx, "a sandbox machine boots without the service that runs its init; its provider may have lost its disk", "sandboxId", sandboxID, "error", cause)
 	record, ok, err := r.readMachineRecord(sandboxID)
 	if err == nil && ok {
-		record.RootLost = true
+		record.RootLost, record.Frozen = true, false
 		err = r.writeMachineRecord(sandboxID, record)
 	}
 	return &rootLostError{err: fmt.Errorf("%s: %w", rootLostMessage(sandboxID), errors.Join(cause, err))}

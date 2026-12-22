@@ -1662,12 +1662,13 @@ type agentDriver struct {
 	initGone atomic.Bool
 	// initMissing has every start fail with machine.ErrGuestInitMissing and
 	// leave the machine stopped, as archil's does for a guest whose root no
-	// longer has the service that runs systemd.
+	// longer has the service that runs systemd. A paused machine is resumed
+	// for the check, and stopped after it.
 	initMissing atomic.Bool
-	// initMissingLeftRunning has the machine's state read running whatever
-	// it is, as archil's does for a guest with no init that a stop after the
-	// failed start did not finish stopping.
-	initMissingLeftRunning atomic.Bool
+	// initMissingLeavesRunning has a start that fails with initMissing leave
+	// the machine reading running from then on (leftRunning), as archil's
+	// does when the stop after its failed check does not finish.
+	initMissingLeavesRunning, leftRunning atomic.Bool
 	// guestSilent has the guest's liveness check (true, run by
 	// awaitGuestInit) fail with machine.ErrUnreachable, as a guest that has
 	// stopped answering does.
@@ -1847,6 +1848,18 @@ func (d *agentDriver) Start(ctx context.Context, inst machine.Instance, opts mac
 	}
 	if d.initMissing.Load() {
 		d.record(inst.Name, "start without an init service")
+		if d.initMissingLeavesRunning.Load() {
+			d.leftRunning.Store(true)
+		} else if state, err := d.Driver.State(ctx, inst); err == nil && state == machine.StatePaused {
+			m, err := d.Driver.Start(ctx, inst, opts)
+			if err != nil {
+				return nil, err
+			}
+			d.agents.stop(inst.Name)
+			if err := m.Kill(ctx); err != nil {
+				return nil, err
+			}
+		}
 		return nil, fmt.Errorf("archil: systemd was not launched in %s: %w", inst.Name, machine.ErrGuestInitMissing)
 	}
 	// A paused machine is resumed, booting nothing: its guest, its /run and
@@ -2131,7 +2144,7 @@ func (d *agentDriver) State(ctx context.Context, inst machine.Instance) (machine
 	if d.readsPaused.Load() {
 		return machine.StatePaused, nil
 	}
-	if d.initMissingLeftRunning.Load() {
+	if d.leftRunning.Load() {
 		return machine.StateRunning, nil
 	}
 	if d.pending.Load() {
