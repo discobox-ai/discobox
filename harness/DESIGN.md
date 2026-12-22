@@ -142,8 +142,8 @@ Codex's trust writer (`codex-cli/trust.cjs`) uses it to read Codex's TOML.
 `go tool task generate:harness-settings` builds it from `settings-source.cjs`.
 Only the codex-cli bundle ships `capture/settings.cjs` and
 `settings-LICENSE.txt`. `capture/runtime.test.cjs` and
-`capture/signin.test.cjs` test the writers, and `TestCaptureRuntime` runs
-those tests.
+`capture/signin.test.cjs` test the writers. `TestCaptureRuntime` runs the
+first, and `TestSignInWriters` runs the second.
 
 ## Image Contract
 
