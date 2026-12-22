@@ -642,6 +642,14 @@ func (h *httpProxy) setupHandlers() {
 
 		meta.upgradeOffers = dropHopByHopHeaders(req)
 
+		// Go's HTTP/2 server gives a request with no body a Body that is not
+		// http.NoBody, and Go's client sends such a Body as a chunked one of
+		// unknown length. goproxy corrects this only for a request it forwards
+		// itself, and the gate and the pool hosts are answered from here (#2763).
+		if req.ContentLength == 0 {
+			req.Body = http.NoBody
+		}
+
 		if tunnel != nil {
 			// A request with no Host (HTTP/1.0) is for the tunnel's host; say
 			// so, or policy would judge it by an empty name.

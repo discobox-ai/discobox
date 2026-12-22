@@ -468,6 +468,14 @@
   HTTP/2 every body is a stream, and a bidirectional gRPC call waits on the
   response before it sends more; anything that needs the body whole copies it
   as it passes, as the retry does.
+- goproxy replaces the empty `Body` of an HTTP/2 request with `http.NoBody`
+  only when it forwards the request itself. The request handler answers the
+  gate host and the pool hosts, so the handler has to make the same
+  replacement before it calls either one. Without the replacement, Go's client
+  forwards the request as a chunked body with no `Content-Type`, and the
+  control plane answers 400 on every route whose body is optional (#2763).
+  Any other code that sends a request without returning it to goproxy, such as
+  the retry after a 401, needs the same replacement (#2766 tracks the retry).
 - Whatever reads a request body before it is sent — the route body
   (`routeBody`) — puts back exactly what it read in front of the rest, and is
   bounded before and after decoding. A body a protocol route cannot read
