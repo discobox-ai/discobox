@@ -686,12 +686,12 @@ is an error rather than a lost convenience.
     waits for the one answer there is, and it is the window that declines to
     send a second while the first is out. Every one of the window's polls —
     the listing, the machine readout, the credential inbox, the refused
-    credentials, and an open workspace's exec and service listings — goes
+    credentials, the pools, and an open workspace's exec and service listings — goes
     through a `poll` (`cli/internal/tui/model.go`), which holds when the
     request still out was sent and whether another was asked for meanwhile.
-    The listing and the inbox send that follow-up when the answer lands, since
-    an action asks for both by itself — an archive, an approval — and the
-    answer in flight was taken before the action happened. The others do not:
+    The listing, the inbox and the pools send that follow-up when the answer
+    lands, since an action asks for each by itself — an archive, an approval, a
+    pool edited — and the answer in flight was taken before the action happened. The others do not:
     only the beat asks for them.
   - **A server that has not answered yet is not a server that failed.** It is
     reported in `Listing.Waiting` and the window says `still listing` where its
@@ -747,7 +747,7 @@ is an error rather than a lost convenience.
     One that fails is reported as not answering (`Listing.Unreachable`), the
     other servers are still the listing, and the window reports *that* server
     as an error rather than a note, since it is still where a create goes
-    from `all servers`, whose harnesses and secrets the screens show there,
+    from `all servers`, whose harnesses, secrets and pools the screens show there,
     and whose machine the readout measures. A window with one server keeps §4's rule: there is no listing
     without it, so its failure is the listing's failure. A server that failed
     is asked again after `unreachableServerRetry`.

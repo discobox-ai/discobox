@@ -28,8 +28,8 @@ import (
 // on is the one to lead with, and this is where the window opens.
 const allServers = "all servers"
 
-// serverChoices are what ← → step through on the harnesses and secrets
-// screens: every server the window lists, the primary first. Every server at
+// serverChoices are what ← → step through on the harnesses, secrets and
+// pools screens: every server the window lists, the primary first. Every server at
 // once is not among them: what those screens show is one server's, and a
 // harness enabled or a secret added has to go to one (ADR 0131 §2). Nil when
 // there is only the primary.
@@ -44,8 +44,8 @@ func (m *Model) serverChoices() []string {
 // page is the one the header is drawn over.
 func (m *Model) onConfigScreen() bool { return m.harnessesOpen || m.secretsOpen || m.poolsOpen }
 
-// configServer is the server the harnesses and secrets screens show and change,
-// and the one whose harnesses a create is checked against (ADR 0131 §2): the
+// configServer is the server the harnesses, secrets and pools screens show and
+// change, and the one whose harnesses a create is checked against (ADR 0131 §2): the
 // server the header names, or the primary when it names every server. It is
 // always the server the next create goes to, which is why one list of
 // harnesses serves the screen, the run options and the questions a run asks.
@@ -71,7 +71,7 @@ func (s Session) serverName(name string) string {
 func (m *Model) manyServers() bool { return len(m.session.Servers) > 1 }
 
 // cycleServer steps to the next or previous choice, which is what ← → do on
-// the harnesses and secrets screens.
+// the harnesses, secrets and pools screens.
 func (m *Model) cycleServer(delta int) tea.Cmd {
 	choices := m.serverChoices()
 	if len(choices) < 2 {
@@ -86,15 +86,15 @@ func (m *Model) serverIndex(choices []string) int {
 	return max(slices.Index(choices, m.configServer()), 0)
 }
 
-// configServerChanged re-reads what is kept for the server the harnesses and
-// secrets screens show, when a change of filter has moved it off was. The
+// configServerChanged re-reads what is kept for the server the harnesses,
+// secrets and pools screens show, when a change of filter has moved it off was. The
 // rows another server listed are dropped rather than left under the new
 // server's name while its own are read: a secret listed under "server beta"
 // that is alpha's is the one mistake this screen exists to prevent.
 //
 // The harnesses are read whichever screen is up, because they are also what
-// a create is checked against and what the run options offer; the secrets
-// only while their screen is, which is the only place they are drawn.
+// a create is checked against and what the run options offer, and so
+// are the pools, for the options' Pool row; the secrets only while their screen is, which is the only place they are drawn.
 func (m *Model) configServerChanged(was string) tea.Cmd {
 	if m.configServer() == was {
 		return nil
@@ -145,8 +145,8 @@ func (m *Model) followServer() tea.Cmd {
 	return tea.Batch(reload, status("creating on %s · showing its discoboxes", name))
 }
 
-// serverStep is which way an arrow moves the server: the harnesses and secrets
-// screens change it with the arrows the control itself answers to.
+// serverStep is which way an arrow moves the server: the harnesses, secrets
+// and pools screens change it with the arrows the control itself answers to.
 func serverStep(msg tea.KeyPressMsg) int {
 	if keyName(msg) == "left" {
 		return -1

@@ -705,6 +705,9 @@ type Pool struct {
 	// and healthy, which an active pool can still not be.
 	State string
 	Ready bool
+	// Removing is a pool the server has been told to delete and is still
+	// tearing down. State and Ready say what they last did until it is gone.
+	Removing bool
 	// ProviderID is the provider instance the pool was made on, which never
 	// changes; Provider is that instance's name where the listing carried it.
 	ProviderID string
@@ -720,7 +723,9 @@ type Pool struct {
 // page's create form offers it: the listing `discobox admin provider ls`
 // prints.
 type ProviderInstance struct {
-	ID   string
+	ID string
+	// Name is what to call it on screen: its name, or its ID made safe to draw
+	// where it has none. ID is what a create sends, and is never drawn.
 	Name string
 	// Type is the provider it is an instance of, such as docker.
 	Type string

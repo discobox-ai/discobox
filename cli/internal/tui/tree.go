@@ -23,7 +23,7 @@ import (
 // instant. Only the live one is drawn, and only the live one polls; a parked
 // workspace picks its poll back up when it is shown again.
 //
-// Under the list are the window's own pages — the harnesses and the secrets —
+// Under the list are the window's own pages — the harnesses, the secrets and the pools —
 // drawn right of the tree in place of the workspace, and the new
 // discobox card. Beside the tree there is nothing to detach to: a box is left
 // by switching to another, and the window by quitting (detaches).

@@ -167,6 +167,16 @@ func (l *poolList) view(st *styles, z *zones) string {
 	return lipgloss.JoinVertical(lipgloss.Left, block...)
 }
 
+// rereadPools is the beat's and Ctrl-L's read of the pools, sent only while the
+// page is up: a pool's readiness is its agent's to change, not anybody's
+// action. It is reread's because it is a poll, unlike the harnesses' read.
+func (m *Model) rereadPools() tea.Cmd {
+	if !m.poolsOpen {
+		return nil
+	}
+	return m.loadPools()
+}
+
 // row draws one pool, budgeted the way a harness row is: the columns are
 // added in the order they matter and drop off the right end as the terminal
 // narrows. The name never goes.
@@ -188,10 +198,10 @@ func (l *poolList) row(st *styles, p Pool, i int) string {
 	addCol("  "+def, 13)
 	state, stateStyle := poolStateText(p), st.statusWA
 	switch {
-	case p.Ready:
-		stateStyle = st.statusOK
 	case p.State == "failed" || p.State == "offline":
 		stateStyle = st.statusER
+	case p.Ready && !p.Removing:
+		stateStyle = st.statusOK
 	}
 	addCol(stateStyle.Render(pad(state, 12)), 13)
 	// The provider instance is what tells two pools apart after their names:
@@ -199,7 +209,12 @@ func (l *poolList) row(st *styles, p Pool, i int) string {
 	addCol(st.dimText.Render(pad(truncate(poolProvider(p), 16), 16)), 17)
 	addCol(st.dimText.Render(pad(p.Platform, 14)), 15)
 	// The sizes go last: the first column a narrow terminal gives up.
-	addCol(st.dimText.Render(pad(poolSizes(p), 14)), 15)
+	// All three fit a wide one, and a narrower one cuts them with an ellipsis.
+	sizesW := 24
+	if l.width-lipgloss.Width(tail)-sizesW-1 < 20 {
+		sizesW = 14
+	}
+	addCol(st.dimText.Render(pad(truncate(poolSizes(p), sizesW), sizesW)), sizesW+1)
 
 	marker := "  "
 	if atCursor {
@@ -219,9 +234,14 @@ func (l *poolList) row(st *styles, p Pool, i int) string {
 
 // poolStateText is the state column: "ready" for a pool that takes discoboxes,
 // and otherwise the server's word for where it is, so an active pool whose
-// host is not answering does not read as a working one.
+// host is not answering does not read as a working one. A pool keeps its last
+// readiness while it is removed and after it fails, so both are said first.
 func poolStateText(p Pool) string {
 	switch {
+	case p.State == "failed":
+		return "failed"
+	case p.Removing:
+		return "removing"
 	case p.Ready:
 		return "ready"
 	case p.State == "active":
@@ -250,6 +270,9 @@ func poolSizes(p Pool) string {
 	}
 	if p.MemoryBytes > 0 {
 		parts = append(parts, shortBytes(p.MemoryBytes))
+	}
+	if p.StorageBytes > 0 {
+		parts = append(parts, shortBytes(p.StorageBytes)+" disk")
 	}
 	if len(parts) == 0 {
 		return "default size"
@@ -412,18 +435,29 @@ func (m *Model) poolMenu() tea.Cmd {
 
 // poolActions is what can be done to one pool, filtered against what it can
 // take. An action that does not apply stays on the menu with the reason.
+//
+// A pool being removed takes none of them: the server still lists it, and
+// would still make it the default, until what its provider runs is gone.
 func poolActions(p Pool) []action {
+	const going = "it is being removed"
+	why := func(reason string) string {
+		if p.Removing {
+			return going
+		}
+		return reason
+	}
 	return []action{
 		{key: "n", press: "n", label: "new pool", detail: "create a pool on one of the project's provider instances", enabled: true},
-		{key: "e", press: "e", label: "edit", detail: "rename or resize it", enabled: true},
-		{key: "s", press: "s", label: "default", detail: "where a discobox that names no pool is created", enabled: !p.Default,
-			why: "already the default"},
-		{key: "c", press: "c", label: "clear default", detail: "leave the project with no default pool", enabled: p.Default,
-			why: "not the default"},
+		{key: "e", press: "e", label: "edit", detail: "rename or resize it", enabled: !p.Removing,
+			why: going},
+		{key: "s", press: "s", label: "default", detail: "where a discobox that names no pool is created", enabled: !p.Default && !p.Removing,
+			why: why("already the default")},
+		{key: "c", press: "c", label: "clear default", detail: "leave the project with no default pool", enabled: p.Default && !p.Removing,
+			why: why("not the default")},
 		// The server refuses to delete the project's default pool, so the
 		// page says so before asking rather than after.
-		{key: "d", press: "d", label: "remove", detail: "delete it, and what its provider runs for it", enabled: !p.Default,
-			why: "it is the project's default pool; clear the default first (c)"},
+		{key: "d", press: "d", label: "remove", detail: "delete it, and what its provider runs for it", enabled: !p.Default && !p.Removing,
+			why: why("it is the project's default pool; clear the default first (c)")},
 	}
 }
 
@@ -563,11 +597,7 @@ func (m *Model) newPoolForm(server string, providers []ProviderInstance) tea.Cmd
 	name.required = "give the pool a name"
 	choices := make([]choice, 0, len(providers))
 	for _, p := range providers {
-		label := p.Name
-		if label == "" {
-			label = p.ID
-		}
-		choices = append(choices, choice{key: p.ID, label: label, hint: p.Type})
+		choices = append(choices, choice{key: p.ID, label: p.Name, hint: p.Type})
 	}
 	provider := pickRow("provider", "Provider", choices...)
 	osRow := pickRow("os", "Sandbox OS",
@@ -620,8 +650,8 @@ func (m *Model) poolCreated(msg poolCreatedMsg) tea.Cmd {
 			return nil
 		}
 		// The header has moved to another server, so the form is not
-		// reopened over it; its wait card goes all the same, since a status
-		// card answers no key and would otherwise stay up for good.
+		// reopened over it; its wait card goes all the same, since what it
+		// says is being waited for is over.
 		if waiting {
 			m.dialog = nil
 		}
@@ -680,8 +710,8 @@ func (m *Model) editPoolForm(server string, pool Pool) tea.Cmd {
 
 // confirmResizePool asks before a size change (ADR 26-12-15-029 §3): a
 // provider that cannot resize a machine in place replaces it, which stops the
-// boxes on it. A rename asks nothing, and is only sent with the sizes once
-// they are agreed to.
+// boxes on it. A rename asks nothing, so one typed with the sizes is saved
+// whatever the answer: with the sizes on yes, and alone on no.
 func (m *Model) confirmResizePool(server string, pool Pool, update PoolUpdate) tea.Cmd {
 	what := section{label: "what changes", fields: []field{
 		{label: "pool", value: pool.Name, tone: toneAccent},
@@ -742,7 +772,7 @@ func poolSizeRows(pool Pool) []formRow {
 	memory := textRow("memory", "Memory", "provider default", sizeField(pool.MemoryBytes))
 	memory.hint = "a size such as 512m or 8g; blank is the provider's default"
 	storage := textRow("storage", "Storage", "provider default", sizeField(pool.StorageBytes))
-	storage.hint = "a size such as 20g; blank is the provider's default"
+	storage.hint = "a size such as 20g; no provider takes one today, so leave it blank"
 	return []formRow{cpus, memory, storage}
 }
 
@@ -798,7 +828,9 @@ func (m *Model) confirmRemovePool(server string, pool Pool) tea.Cmd {
 	}}
 	goes.lines = []line{{text: "what its provider runs for it is removed with it", tone: toneAlert}}
 	d := confirmDialog("Remove pool", "", func(string) tea.Cmd {
-		return m.runPoolAction("removed "+pool.Name, "removing "+pool.Name+"…", func() error {
+		// The server takes the delete and tears the pool down after it, so
+		// the row stays, as removing, until that is done.
+		return m.runPoolAction("removing "+pool.Name+"; it leaves the list once what its provider runs is gone", "removing "+pool.Name+"…", func() error {
 			return m.ds.DeletePool(m.ctx, server, pool.ID)
 		})
 	})

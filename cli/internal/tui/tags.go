@@ -17,7 +17,7 @@ import (
 //
 // They are only offered once there is a tag to pick: a project nobody tags has
 // no use for a choice that can only say "all tags". They are not offered over
-// the harnesses and secrets screens, which list no discoboxes.
+// the harnesses, secrets and pools screens, which list no discoboxes.
 
 // allTags is the choice that is not a tag: every discobox, tagged or not.
 const allTags = "all tags"
