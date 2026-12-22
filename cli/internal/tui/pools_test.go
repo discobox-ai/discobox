@@ -346,10 +346,11 @@ func TestPoolsPageDropsAnOldServersListing(t *testing.T) {
 	t.Parallel()
 	m, ds := poolsFixture(t)
 	m.list.server = "alpha"
+	_ = m.syncConfigServer()
+	m.abandonPoolsRead()
 	read := m.loadPools()
 	m.list.server = "beta"
-	m.poolRows.clear()
-	send(t, m, run(t, read))
+	_ = m.poolsLoaded(run(t, read).(poolsLoadedMsg))
 	if m.poolRows.loaded || len(m.poolRows.all) != 0 {
 		t.Fatalf("rows = %+v, want alpha's listing dropped under beta", m.poolRows.all)
 	}
@@ -513,18 +514,172 @@ func TestPoolsPageServerMoveForgetsTheLastServersErrorAndSelection(t *testing.T)
 	t.Parallel()
 	m, _ := poolsFixture(t)
 	m.list.server = "alpha"
+	_ = m.syncConfigServer()
 	m.poolRows.err = "cannot list the pools: connection refused"
 	m.poolRows.selectID = "pool-made-on-alpha"
-	// A read of alpha still out holds the poll, so beta's waits behind it.
-	held := m.loadPools()
 	m.list.server = "beta"
-	_ = m.configServerChanged("alpha")
-	_ = held
+	_ = m.syncConfigServer()
 	if m.poolRows.err != "" || m.poolRows.selectID != "" {
 		t.Fatalf("err %q, selectID %q; want both forgotten", m.poolRows.err, m.poolRows.selectID)
 	}
 	if strings.Contains(plainFrame(m), "cannot list the pools") {
 		t.Fatal("the old server's failure is still drawn")
+	}
+}
+
+// A change of server does not wait for the old server's read: that one is
+// canceled, the new server's goes out at once, and the old answer, landing
+// late, neither ends the new read nor touches the page.
+func TestPoolsPageServerMoveAbandonsTheOldRead(t *testing.T) {
+	t.Parallel()
+	m, ds := poolsFixture(t)
+	m.list.server = "alpha"
+	if m.syncConfigServer() == nil || m.poolPoll.since.IsZero() {
+		t.Fatal("alpha's read did not go out")
+	}
+	alpha := poolsLoadedMsg{server: "alpha", read: m.poolPoll.sent, err: errors.New("context canceled")}
+	canceled := false
+	end := m.poolReadCancel
+	m.poolReadCancel = func() { canceled = true; end() }
+	_ = m.loadPools() // owed behind alpha's, and dropped with it
+
+	m.list.server = "beta"
+	_ = m.syncConfigServer()
+	if !canceled {
+		t.Error("alpha's read was left running")
+	}
+	if m.poolPoll.since.IsZero() || m.poolPoll.sent != alpha.read+1 || m.poolPoll.again {
+		t.Fatalf("poll = %+v, want beta's read out at once", m.poolPoll)
+	}
+	if cmd := m.poolsLoaded(alpha); cmd != nil {
+		t.Error("the abandoned read's answer sent another")
+	}
+	if m.poolPoll.since.IsZero() || m.poolRows.err != "" {
+		t.Fatalf("poll %+v, err %q; want the late answer to change nothing", m.poolPoll, m.poolRows.err)
+	}
+	m.poolsLoaded(poolsLoadedMsg{server: "beta", read: m.poolPoll.sent, pools: ds.pools[:1]})
+	if !m.poolPoll.since.IsZero() || len(m.pools) != 1 {
+		t.Fatalf("poll %+v, pools %d; want beta's answer taken", m.poolPoll, len(m.pools))
+	}
+	if cmd := m.poolsLoaded(alpha); cmd != nil || len(m.pools) != 1 {
+		t.Error("the abandoned answer was taken after beta's landed")
+	}
+}
+
+// A window whose saved view is on another server than the primary reads that
+// server's pools and harnesses, without waiting for the reads that went to the
+// primary before the view was known.
+func TestSavedViewOnAnotherServerReadsItsConfig(t *testing.T) {
+	t.Parallel()
+	ds := newFakeSource()
+	ds.session.Servers = []string{"alpha", "beta"}
+	ds.session.View = ListView{Server: "beta"}
+	ds.pools = []Pool{{ID: "pool_b", Name: "beta pool"}}
+	m := New(t.Context(), ds)
+	_ = m.loadHarnesses()
+	if m.loadPools() == nil {
+		t.Fatal("the startup read did not go out")
+	}
+	_, cmd := m.Update(sessionLoadedMsg{session: ds.session})
+	drain(t, m, cmd, 0)
+	if m.configServer() != "beta" || !slices.Contains(ds.onServer, "Pools@beta") || !slices.Contains(ds.onServer, "Harnesses@beta") {
+		t.Fatalf("config server %q, asked %v; want beta's pools and harnesses read", m.configServer(), ds.onServer)
+	}
+	if len(m.pools) != 1 || len(m.opts.pools) != 1 {
+		t.Fatalf("pools = %+v, options = %+v; want beta's on both", m.pools, m.opts.pools)
+	}
+}
+
+// `discobox run` with its source given creates on the primary, so its window
+// opens there whatever server the last one was left on, and the harness
+// question is asked of the primary's harnesses.
+func TestARunWithItsSourceOpensOnThePrimary(t *testing.T) {
+	t.Parallel()
+	ds := newFakeSource()
+	ds.session.Servers = []string{"alpha", "beta"}
+	ds.session.View = ListView{Server: "beta"}
+	ds.harnessesOn = map[string][]Harness{
+		"":      {{ID: "har_a", Name: "alpha harness"}},
+		"alpha": {{ID: "har_a", Name: "alpha harness"}},
+		"beta":  {{ID: "har_b", Name: "beta harness", Default: true}},
+	}
+	m := New(t.Context(), ds, WithRun(RunRequest{NoSource: true}, false))
+	_, cmd := m.Update(sessionLoadedMsg{session: ds.session})
+	drain(t, m, cmd, 0)
+	if m.configServer() != "alpha" {
+		t.Fatalf("header = %q, want the primary the run creates on", m.configServer())
+	}
+	drain(t, m, m.loadHarnesses(), 0)
+	if m.dialog == nil || !slices.ContainsFunc(m.dialog.items, func(a action) bool { return a.label == "alpha harness" }) {
+		t.Fatalf("dialog = %s, want alpha's harnesses asked about", describe(m.dialog))
+	}
+}
+
+// The card a run asks its source on opens on the saved server, and waits for
+// that server's harnesses: filled in before them, it would drop the harness
+// the command named.
+func TestARunCardWaitsForTheSavedServersHarnesses(t *testing.T) {
+	t.Parallel()
+	ds := newFakeSource()
+	ds.session.Servers = []string{"alpha", "beta"}
+	ds.session.View = ListView{Server: "beta"}
+	ds.harnessesOn = map[string][]Harness{
+		"":     {{ID: "har_a", Name: "alpha harness", Default: true}},
+		"beta": {{ID: "har_b", Name: "beta harness", Default: true}},
+	}
+	m := New(t.Context(), ds, WithRun(RunRequest{Harness: "typo"}, true))
+	drain(t, m, m.loadHarnesses(), 0)
+	_, cmd := m.Update(sessionLoadedMsg{session: ds.session})
+	if m.pendingRun == nil {
+		t.Fatal("the card was filled in before beta's harnesses were read")
+	}
+	drain(t, m, cmd, 0)
+	if m.pendingRun != nil || m.dialog == nil || m.dialog.kind != dlgCreate {
+		t.Fatalf("dialog = %s, want the create card", describe(m.dialog))
+	}
+	if row := m.opts.opts[optHarness]; row.choices[row.idx] != "typo" {
+		t.Fatalf("harness = %q of %v, want the one the command named", row.choices[row.idx], row.choices)
+	}
+}
+
+// The resize card says a rename typed with the size is saved either way, so
+// yes saves it even when the server refuses the size, and the failure says
+// which half did not happen.
+func TestPoolsPageRefusedResizeStillRenames(t *testing.T) {
+	t.Parallel()
+	m, ds := poolsFixture(t)
+	ds.poolSizeErr = errors.New("this provider does not take a storage size")
+	send(t, m, keyPress("e"))
+	m.dialog.form.set("name", "home")
+	m.dialog.form.set("storage", "100g")
+	send(t, m, keyPress("enter"), keyPress("y"))
+	u := ds.poolUpdates
+	if len(u) != 2 || u[0].Name == nil || *u[0].Name != "home" || u[0].StorageBytes != nil || u[1].Name != nil || u[1].StorageBytes == nil {
+		t.Fatalf("updates = %+v, want the rename and then the size", u)
+	}
+	if ds.pools[0].Name != "home" {
+		t.Fatalf("pool = %q, want the rename kept", ds.pools[0].Name)
+	}
+	if m.dialog == nil || !m.dialog.err || !strings.Contains(m.dialog.body, "to home, but did not resize it: this provider does not take") {
+		t.Fatalf("dialog = %s, want what was saved and what was refused", describe(m.dialog))
+	}
+}
+
+// A refused rename stops the edit: the size is not sent, and the failure says
+// neither was saved.
+func TestPoolsPageRefusedRenameSendsNoSize(t *testing.T) {
+	t.Parallel()
+	m, ds := poolsFixture(t)
+	ds.poolErr = errors.New("a pool with that name exists")
+	send(t, m, keyPress("e"))
+	m.dialog.form.set("name", "home")
+	m.dialog.form.set("memory", "16g")
+	send(t, m, keyPress("enter"), keyPress("y"))
+	if len(ds.poolUpdates) != 1 || ds.poolUpdates[0].MemoryBytes != nil {
+		t.Fatalf("updates = %+v, want the rename alone", ds.poolUpdates)
+	}
+	if m.dialog == nil || !m.dialog.err || !strings.Contains(m.dialog.body, "neither renamed nor resized") {
+		t.Fatalf("dialog = %s, want it to say neither was saved", describe(m.dialog))
 	}
 }
 

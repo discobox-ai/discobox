@@ -1256,7 +1256,10 @@ one server's, the server the header names (ADR 0131 §2). See `pools.go`.
   beat, and by Ctrl-L, while the page is up, because a pool's readiness changes without
   anybody acting. Every read of it is one poll (`poolPoll`): one at a time,
   each on `poolsTimeout`, a read asked for while one is out sent once it
-  lands. A failed read is said under the title until a read lands, with the
+  lands. A change of server cancels the read that is out and sends the new
+  server's at once (`abandonPoolsRead`), so a server that has stopped answering
+  does not hold up the next one's pools. A late answer to the canceled read is
+  dropped by its number (`poolsLoadedMsg.read`). A failed read is said under the title until a read lands, with the
   last listing kept below it, never on the status line, which the beat would
   overwrite every few seconds. Every text in it is escaped by the data source.
 - **Why a pool is not well.** The error the server recorded on a pool
@@ -1292,7 +1295,11 @@ one server's, the server the header names (ADR 0131 §2). See `pools.go`.
   that cannot resize a machine in place replaces it, which stops the boxes on
   it. A rename asks nothing, so No to that question (Enter, `n`, `q` or Esc,
   its default) is no to the resize alone: a rename typed beside it is still
-  saved, and the card says so, naming the new name.
+  saved, and the card says so, naming the new name. Yes sends the rename and
+  the sizes as two requests, the rename first (`savePool`), because the server
+  refuses a whole update over one size it does not take. When the size is
+  refused, the card says the pool was renamed and not resized. When the rename
+  is refused, no size is sent.
 - **After every action** the listing is re-read rather than guessed at, a
   refusal is shown in a card, and the wait card is replaced only while it is
   still up.
@@ -1591,11 +1598,20 @@ servers`. The filter stays drawn over them as `server <name>`, and its card
 there offers the servers alone, without `all servers`, which nothing can be
 added to; ←→ on any of them moves it (`cycleServer`). It is the same control, so a server chosen there is the list's
 after Esc, and opening one from `all servers` and leaving leaves it there.
-Since the configured server is always where the next create goes, one list of
-harnesses serves the screen, the run options and the questions a run asks
-before it creates. A change of server drops the rows kept for the last one
-(`configServerChanged`) and a load that lands for a server the header has left
-is not drawn (`harnessesLoadedMsg.server`, `secretsLoadedListMsg.server`): a
+The configured server is where the next create goes, so one list of harnesses
+serves the screen, the run options and the questions a run asks before it
+creates. One state parts the two. A palette result outside the filter moves the
+header to every server, and the pages follow it, while the run options keep the
+pools and harnesses of their own Server row (`optionsServer`), so a pool chosen
+there is not lost. Opening the composer or the run options puts the filter back
+first, so nothing is created in that state. A server chosen on purpose in it is
+kept when the filter comes back (`keepServerPastReveal`).
+A change of server drops the rows kept for the last one
+(`syncConfigServer`, which `Update` runs after every message, so a palette
+result outside the filter and a saved view drop them too), and a load that
+lands for a server the header has left is not drawn
+(`harnessesLoadedMsg.server`, `secretsLoadedListMsg.server`,
+`poolsLoadedMsg.server`): a
 secret listed under `server beta` that is alpha's is the mistake this screen
 exists to prevent. The secrets screen's request table is its server's
 (`syncRequestRows`), and a binding's discobox choices are too.
@@ -3109,7 +3125,9 @@ console has no independent prepull subscription or reserved setup row.
 left on, whatever directory it is opened in — or, with nothing saved, every
 server, every folder and every tag, the zero `ListView`. What the command line
 named outranks it (`Session.ServerChosen`): `--server` opens on the primary it
-made. The console takes no source from the command line; its own folder is the
+made. A `discobox run` whose source is given opens on the primary too, because
+it creates there without a card, and the harness question it asks has to be
+about that server (`restoreView`). The console takes no source from the command line; its own folder is the
 directory it runs in. That narrowing is taken as what
 the store has, so it is saved only once the filters move off it. They are
 written through `DataSource.SaveView` exactly when a draft is, on the listing's

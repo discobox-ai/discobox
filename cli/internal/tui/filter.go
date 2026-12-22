@@ -420,7 +420,6 @@ func (m *Model) applyFilter(server string, f folder, tags []string) tea.Cmd {
 	if !serverMoved && !folderMoved && slices.Equal(tags, m.list.tags) {
 		return nil
 	}
-	was := m.configServer()
 	m.list.server, m.list.folder, m.list.tags = server, f, tags
 	// Where the window is listing from is where it creates from. Every server
 	// at once is no answer to which server, so a create from there falls back
@@ -431,10 +430,11 @@ func (m *Model) applyFilter(server string, f folder, tags []string) tea.Cmd {
 	}
 	if serverMoved {
 		m.opts.setServer(server)
+		m.keepServerPastReveal(server)
 	}
 	m.list.resetCursor()
 	m.layout()
-	reload := m.configServerChanged(was)
+	reload := m.syncConfigServer()
 	switch {
 	case !serverMoved:
 		return tea.Batch(reload, status("showing %s", m.filterLabel()))

@@ -47,8 +47,11 @@ func (m *Model) onConfigScreen() bool { return m.harnessesOpen || m.secretsOpen 
 // configServer is the server the harnesses, secrets and pools screens show and
 // change, and the one whose harnesses a create is checked against (ADR 0131 §2): the
 // server the header names, or the primary when it names every server. It is
-// always the server the next create goes to, which is why one list of
+// also the server the next create goes to, which is why one list of
 // harnesses serves the screen, the run options and the questions a run asks.
+// Only a palette result shown outside the filter parts the two: the pages
+// follow the header to it, and the run options stay on their own Server row
+// (optionsServer). The filter is put back before anything can be created.
 // Empty with one server, where the data source needs no name.
 func (m *Model) configServer() string { return m.session.serverName(m.list.server) }
 
@@ -86,24 +89,48 @@ func (m *Model) serverIndex(choices []string) int {
 	return max(slices.Index(choices, m.configServer()), 0)
 }
 
-// configServerChanged re-reads what is kept for the server the harnesses,
-// secrets and pools screens show, when a change of filter has moved it off was. The
-// rows another server listed are dropped rather than left under the new
-// server's name while its own are read: a secret listed under "server beta"
-// that is alpha's is the one mistake this screen exists to prevent.
+// syncConfigServer re-reads what is kept for the server the harnesses, secrets
+// and pools screens show, when the header has moved off the one it was read
+// from. The rows another server listed are dropped rather than left under the
+// new server's name while its own are read: a secret listed under "server
+// beta" that is alpha's is the one mistake this screen exists to prevent.
+//
+// Update calls it after every message, because the header's server moves in
+// more ways than the filter: a palette result outside the filter, the filter
+// put back after it, the view a window opens on. The filter and the Server
+// row call it themselves too, for what they do next with the new rows.
 //
 // The harnesses are read whichever screen is up, because they are also what
-// a create is checked against and what the run options offer, and so
-// are the pools, for the options' Pool row; the secrets only while their screen is, which is the only place they are drawn.
-func (m *Model) configServerChanged(was string) tea.Cmd {
-	if m.configServer() == was {
+// a create is checked against and what the run options offer, and so are the
+// pools, for the options' Pool row. The secrets are read only while their
+// screen is up, which is the only place they are drawn.
+func (m *Model) syncConfigServer() tea.Cmd {
+	on := m.configServer()
+	// The run options offer their own Server row's pools and harnesses, and a
+	// palette result moves the header without moving that row. The pool chosen
+	// there goes only when the row itself moves. A row that moves onto the
+	// server the header is already on takes what was read for it.
+	if row := m.optionsServer(); m.session.serverName(m.optionsFor) != row {
+		m.optionsFor = row
+		m.opts.clearPools()
+		if row == on && m.session.serverName(m.configFor) == on {
+			if m.harnesses.loaded {
+				m.opts.setHarnesses(m.harnesses.all)
+			}
+			m.opts.setPools(m.pools)
+		}
+	}
+	if m.session.serverName(m.configFor) == on {
 		return nil
 	}
+	m.configFor = on
 	m.harnesses.clear()
+	// A run waiting to ask about its harness waits for this server's.
+	m.harnessesAnswered = false
 	m.secrets.clear()
 	m.poolRows.clear()
 	m.pools = nil
-	m.opts.clearPools()
+	m.abandonPoolsRead()
 	m.syncRequestRows()
 	cmds := []tea.Cmd{m.loadHarnesses(), m.loadPools()}
 	if m.secretsOpen {
@@ -111,6 +138,19 @@ func (m *Model) configServerChanged(was string) tea.Cmd {
 	}
 	return tea.Batch(cmds...)
 }
+
+// optionsServer is the server the run options create on: their Server row's,
+// or the configured one when there is no row to choose it.
+func (m *Model) optionsServer() string {
+	if row := m.opts.server(); row != nil {
+		return m.session.serverName(row.selected())
+	}
+	return m.configServer()
+}
+
+// optionsFollow reports whether the configured server is the run options' own,
+// so that what is read for it is what they offer.
+func (m *Model) optionsFollow() bool { return m.optionsServer() == m.configServer() }
 
 // primaryServer is the server a create goes to when the filter names none,
 // which is what the window opens on. It is the session's first, which is the
@@ -136,11 +176,11 @@ func (m *Model) followServer() tea.Cmd {
 	name := row.selected()
 	var reload tea.Cmd
 	if name != m.list.server {
-		was := m.configServer()
 		m.list.server = name
+		m.keepServerPastReveal(name)
 		m.list.resetCursor()
 		m.layout()
-		reload = m.configServerChanged(was)
+		reload = m.syncConfigServer()
 	}
 	return tea.Batch(reload, status("creating on %s · showing its discoboxes", name))
 }

@@ -730,7 +730,7 @@ func (a *App) writePool(cmd *cobra.Command, pool *apimodel.Pool) error {
 		fmt.Fprintf(tw, "CONDITION\t%s\n", truncateTableValue(formatPoolHealthCondition(condition), 120))
 	}
 	if message := poolStateMessage(*pool); message != "" {
-		fmt.Fprintf(tw, "MESSAGE\t%s\n", truncateTableValue(terminalSafe(message), 120))
+		fmt.Fprintf(tw, "MESSAGE\t%s\n", truncateTableValue(sandboxcreate.OneLine(message), 120))
 	}
 	summary, snapshots := poolSnapshotsSummary(*pool)
 	fmt.Fprintf(tw, "SNAPSHOTS\t%s\n", summary)
@@ -774,7 +774,7 @@ func (a *App) writePools(cmd *cobra.Command, pools []apimodel.Pool, defaultPoolI
 			formatPoolBytes(pool.MemoryBytes),
 			formatPoolBytes(pool.StorageBytes),
 			formatTime(pool.UpdatedAt),
-			truncateTableValue(terminalSafe(poolMessage(pool)), 80),
+			truncateTableValue(sandboxcreate.OneLine(poolMessage(pool)), 80),
 		)
 	}
 	return tw.Flush()

@@ -21,8 +21,12 @@ import (
 // primary. That is where the window opens, not a choice made in it, so the
 // store is taken to have it — it is saved only once the filters move off it,
 // and a window opened without the flag goes back to what was saved before.
+// `discobox run` with its source given names the primary the same way: it
+// creates there with no card to say otherwise, so the harness it is asked
+// about has to be that server's.
 func (m *Model) restoreView(view ListView) {
-	if m.session.ServerChosen && len(m.session.Servers) > 0 {
+	runsOnPrimary := m.oneRun && !m.askSource
+	if (m.session.ServerChosen || runsOnPrimary) && len(m.session.Servers) > 0 {
 		view.Server = m.session.Servers[0]
 	}
 	m.savedView = view

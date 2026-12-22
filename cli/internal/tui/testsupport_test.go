@@ -155,6 +155,9 @@ type fakeSource struct {
 	poolUpdates  []PoolUpdate
 	poolCalls    []string
 	poolErr      error
+	// poolSizeErr refuses an update that carries a size, whole, as the server
+	// does.
+	poolSizeErr  error
 	poolsListErr error
 	// poolSnapshots is the text both pool cards are read as, and
 	// poolSnapshotsErr their failure.
@@ -1577,6 +1580,9 @@ func (f *fakeSource) UpdatePool(_ context.Context, server, poolID string, update
 	f.poolUpdates = append(f.poolUpdates, update)
 	if f.poolErr != nil {
 		return f.poolErr
+	}
+	if f.poolSizeErr != nil && (update.CPUVCPUs != nil || update.MemoryBytes != nil || update.StorageBytes != nil) {
+		return f.poolSizeErr
 	}
 	for i := range f.pools {
 		if f.pools[i].ID == poolID && update.Name != nil {
