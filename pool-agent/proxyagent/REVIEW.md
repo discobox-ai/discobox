@@ -35,7 +35,12 @@
 - A bound source pull's loopback proxy (`GitProxy`) carries a CONNECT to the
   remote's host and port only, and only from a caller holding its token. Any
   wider forward would let anything on the pool host reach any host as the
-  box. Keep its token out of process arguments.
+  box. Keep its token out of process arguments. The bound pull reports a 403
+  to its CONNECT as blocked by the pool proxy, so only a CONNECT the pool
+  proxy refused goes out as a 403. Its own refusals are a 405 for a request
+  that is not a CONNECT and a 421 for another host, such as a redirect's,
+  and a failure to reach the pool proxy is a 502. A 403 for any of those
+  would send a person to the box's egress rules, which are not the cause.
 - A bound pull waits for the proxy unit to take up the box's policy
   (`AwaitSecretsApplied`), or the pull fails for a reason the binding does
   not have. Every write of `SecretsFile` goes through `updateSecretsDoc`,

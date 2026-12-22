@@ -1988,9 +1988,9 @@ type CreateSandboxCredentialRequestBody struct {
 	// a route to that exact host and no host beneath it.
 	Hosts []string `json:"hosts"`
 	// Routes the use part will send the credential on, each in the typed form `[METHODS ]HOSTS[PATHS][
-	// graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]` (ADR 26-10-27-880 §4), such as `GET
-	// api.github.com/repos/o/r/**` or `api.github.com/graphql graphql=query`. A route that does not
-	// parse refuses the request.
+	// graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ git=fetch,push]` (ADR 26-10-27-880
+	// §4), such as `GET api.github.com/repos/o/r/**` or `api.github.com/graphql graphql=query`. A route
+	// that does not parse refuses the request.
 	Routes []string `json:"routes"`
 	// Credential policy files naming the use part's routes (ADR 26-11-02-022 §2), exclusive with hosts
 	// and routes. The server resolves each document; a request over its limits, or with a document that
@@ -41750,9 +41750,15 @@ type SourceDelivery struct {
 	Path     OptString `json:"path"`
 	// Set for a source the pool pulled through its proxy with the box's git route binding, a binding
 	// with a git=fetch route for the remote: that binding. With status binding_conflict, every binding
-	// that was one. A source with bindings that did not deliver gets no client's credential: fix the
-	// binding, then ask for the source again.
+	// that was one. A source with bindings that did not deliver gets no client's credential: fix what
+	// status and answer name, then ask for the source again.
 	Bindings []SourceBinding `json:"bindings"`
+	// Set only on a source with bindings that did not deliver, when the remote or the pool's proxy said
+	// more than status does. not_found: the remote answered 404, so the repository does not exist or the
+	// binding's credential cannot see it. forbidden: the remote answered 403 without asking for a
+	// credential. blocked: the pool's proxy refused the fetch, under the box's egress rules or the
+	// binding's routes. A pool may add values, so a client reads one it does not know as no answer.
+	Answer OptString `json:"answer"`
 }
 
 // GetStatus returns the value of Status.
@@ -41780,6 +41786,11 @@ func (s *SourceDelivery) GetBindings() []SourceBinding {
 	return s.Bindings
 }
 
+// GetAnswer returns the value of Answer.
+func (s *SourceDelivery) GetAnswer() OptString {
+	return s.Answer
+}
+
 // SetStatus sets the value of Status.
 func (s *SourceDelivery) SetStatus(val string) {
 	s.Status = val
@@ -41803,6 +41814,11 @@ func (s *SourceDelivery) SetPath(val OptString) {
 // SetBindings sets the value of Bindings.
 func (s *SourceDelivery) SetBindings(val []SourceBinding) {
 	s.Bindings = val
+}
+
+// SetAnswer sets the value of Answer.
+func (s *SourceDelivery) SetAnswer(val OptString) {
+	s.Answer = val
 }
 
 // Ref: #/components/schemas/SourceRefUpdate
@@ -41862,9 +41878,15 @@ type SourceRefresh struct {
 	Path     OptString           `json:"path"`
 	// Set for a source the pool pulled through its proxy with the box's git route binding, a binding
 	// with a git=fetch route for the remote: that binding. With status binding_conflict, every binding
-	// that was one. A source with bindings that did not deliver gets no client's credential: fix the
-	// binding, then ask for the source again.
+	// that was one. A source with bindings that did not deliver gets no client's credential: fix what
+	// status and answer name, then ask for the source again.
 	Bindings []SourceBinding `json:"bindings"`
+	// Set only on a source with bindings that did not deliver, when the remote or the pool's proxy said
+	// more than status does. not_found: the remote answered 404, so the repository does not exist or the
+	// binding's credential cannot see it. forbidden: the remote answered 403 without asking for a
+	// credential. blocked: the pool's proxy refused the fetch, under the box's egress rules or the
+	// binding's routes. A pool may add values, so a client reads one it does not know as no answer.
+	Answer OptString `json:"answer"`
 	// The refs the refresh moved, by their names in the source's Git namespace.
 	Updates []SourceRefUpdate `json:"updates"`
 }
@@ -41892,6 +41914,11 @@ func (s *SourceRefresh) GetPath() OptString {
 // GetBindings returns the value of Bindings.
 func (s *SourceRefresh) GetBindings() []SourceBinding {
 	return s.Bindings
+}
+
+// GetAnswer returns the value of Answer.
+func (s *SourceRefresh) GetAnswer() OptString {
+	return s.Answer
 }
 
 // GetUpdates returns the value of Updates.
@@ -41922,6 +41949,11 @@ func (s *SourceRefresh) SetPath(val OptString) {
 // SetBindings sets the value of Bindings.
 func (s *SourceRefresh) SetBindings(val []SourceBinding) {
 	s.Bindings = val
+}
+
+// SetAnswer sets the value of Answer.
+func (s *SourceRefresh) SetAnswer(val OptString) {
+	s.Answer = val
 }
 
 // SetUpdates sets the value of Updates.

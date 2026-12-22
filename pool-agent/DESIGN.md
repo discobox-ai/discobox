@@ -2435,7 +2435,18 @@ the source through the pool proxy as the box
   the sentinel as it would for the box.
 - **Outcome.** The delivery or refresh names the binding (`bindings`). A
   bound pull never joins a shared fetch, since it has a credential. A
-  refresh is decided the same way (§5).
+  refresh is decided the same way (§5). A bound fetch that fails also says
+  what was answered beyond its status (`answer`, from gitcache's
+  `boundAnswer`): `blocked` when the pool proxy refused it, `not_found` for
+  the remote's 404, and `forbidden` for a 403 that asked for no credential.
+  The proxy's refusals reach Git's message as `blocked by proxy:`, and a
+  CONNECT it refused reaches Git as a 403, which `GitProxy` passes on in
+  place of its 502. `GitProxy` answers its own refusals with other codes
+  than 403, so they never read as blocked. A bound fetch of an unadvertised
+  commit is `missing_commit` only when Git says the remote has no such
+  object, and otherwise reports what failed.
+  `BoundFailure` words its advice from the answer, and sends a person to the
+  binding only when the binding is the likely cause.
 - **Older readers.** A route with a Git block is kept under the
   `gitRoutes` key of `SecretsFile`, so a proxy that does not know Git
   routes never reads one as a plain path route. The agent declares

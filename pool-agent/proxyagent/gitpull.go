@@ -206,6 +206,12 @@ type GitProxy struct {
 // OpenGitProxy opens a GitProxy for a fetch of remote as sandboxID. Close
 // ends it and removes its CA file.
 func OpenGitProxy(ctx context.Context, root layout.Root, projectID, poolID, sandboxID string, remote *url.URL) (*GitProxy, error) {
+	return openGitProxy(ctx, root, projectID, poolID, sandboxID, remote, engineProxyURL)
+}
+
+// openGitProxy is OpenGitProxy reaching the pool's proxy at proxyURL, as
+// newEngineSentinel is NewEngineSentinel.
+func openGitProxy(ctx context.Context, root layout.Root, projectID, poolID, sandboxID string, remote *url.URL, proxyURL string) (*GitProxy, error) {
 	if err := validateMaterialScope(projectID, poolID, sandboxID); err != nil {
 		return nil, err
 	}
@@ -218,7 +224,7 @@ func OpenGitProxy(ctx context.Context, root layout.Root, projectID, poolID, sand
 		return nil, fmt.Errorf("ensure sandbox proxy certificate: %w", err)
 	}
 	dialer, err := bridge.NewDialer(bridge.DialConfig{
-		URL:            engineProxyURL,
+		URL:            proxyURL,
 		ServerName:     ServerName,
 		MTLSCAPath:     material.MTLSCAPath,
 		ClientCertPath: material.ClientCertPath,
@@ -305,7 +311,9 @@ func (g *GitProxy) serve(ctx context.Context, dialer *bridge.Dialer, target, aut
 
 // carry answers one connection: a CONNECT to target with the token, carried
 // through the pool's proxy. Anything else is refused: 407 without the token,
-// which Git answers by sending it, and 403 for any other request or host.
+// which Git answers by sending it, 405 for a request that is not a CONNECT,
+// and 421 for a CONNECT to another host, such as a redirect's. Neither is a
+// 403, which the bound pull reports as blocked by the pool's proxy.
 func (g *GitProxy) carry(ctx context.Context, conn net.Conn, dialer *bridge.Dialer, target, authorization string) error {
 	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 	reader := bufio.NewReader(conn)
@@ -322,7 +330,11 @@ func (g *GitProxy) carry(ctx context.Context, conn net.Conn, dialer *bridge.Dial
 			continue
 		}
 		if req.Method != http.MethodConnect || !strings.EqualFold(req.Host, target) {
-			_, _ = io.WriteString(conn, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+			status := "421 Misdirected Request"
+			if req.Method != http.MethodConnect {
+				status = "405 Method Not Allowed"
+			}
+			_, _ = io.WriteString(conn, "HTTP/1.1 "+status+"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
 			return fmt.Errorf("refused %s %s: a bound pull's proxy carries a CONNECT to %s alone", req.Method, req.Host, target)
 		}
 		break
@@ -336,7 +348,14 @@ func (g *GitProxy) carry(ctx context.Context, conn net.Conn, dialer *bridge.Dial
 	defer upstream.Close()
 	tunnel, err := connectThrough(ctx, upstream, target)
 	if err != nil {
-		_, _ = io.WriteString(conn, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+		// A CONNECT the pool's proxy refused is passed on as its 403, so Git
+		// reports a refused CONNECT and the pull is answered as blocked by the
+		// proxy (gitcache's boundAnswer), not as an unreachable remote.
+		status := "502 Bad Gateway"
+		if refused := (*connectRefusedError)(nil); errors.As(err, &refused) && refused.code == http.StatusForbidden {
+			status = "403 Forbidden"
+		}
+		_, _ = io.WriteString(conn, "HTTP/1.1 "+status+"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
 		return err
 	}
 	if _, err := io.WriteString(conn, "HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {

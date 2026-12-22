@@ -1900,7 +1900,7 @@ func (p *poolAgentClient) PullSource(ctx context.Context, ref sandbox.SandboxRef
 // deliveryFromPool is a pool's answer for one source, as the control plane
 // records it.
 func deliveryFromPool(d poolapimodel.SourceDelivery) sourcecache.Delivery {
-	return sourcecache.Delivery{Status: d.Status, Protocol: d.Protocol.Or(""), Host: d.Host.Or(""), Path: d.Path.Or(""), Bindings: bindingsFromPool(d.Bindings)}
+	return sourcecache.Delivery{Status: d.Status, Protocol: d.Protocol.Or(""), Host: d.Host.Or(""), Path: d.Path.Or(""), Bindings: bindingsFromPool(d.Bindings), Answer: d.Answer.Or("")}
 }
 
 func bindingsFromPool(in []poolapimodel.SourceBinding) []sourcecache.Binding {
@@ -1928,7 +1928,7 @@ func (p *poolAgentClient) RefreshSource(ctx context.Context, ref sandbox.Sandbox
 	if err != nil {
 		return sourcecache.Refresh{}, mapPoolClientError(err)
 	}
-	out := sourcecache.Refresh{Delivery: sourcecache.Delivery{Status: result.Status, Protocol: result.Protocol.Or(""), Host: result.Host.Or(""), Path: result.Path.Or(""), Bindings: bindingsFromPool(result.Bindings)}}
+	out := sourcecache.Refresh{Delivery: sourcecache.Delivery{Status: result.Status, Protocol: result.Protocol.Or(""), Host: result.Host.Or(""), Path: result.Path.Or(""), Bindings: bindingsFromPool(result.Bindings), Answer: result.Answer.Or("")}}
 	for _, update := range result.Updates {
 		out.Updates = append(out.Updates, sourcecache.RefUpdate{Ref: update.Ref, Old: update.Old.Or(""), New: update.New.Or("")})
 	}

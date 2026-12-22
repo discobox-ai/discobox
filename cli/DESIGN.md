@@ -1689,7 +1689,7 @@ One spelling per meaning across the tree ([ADR 26-10-23-600](../docs/adr/26-10-2
   `@ROUTE,…` stays a list, being one argument, so each route in it is
   hosts-only.
 - **A route is typed one way** (ADR 26-10-27-880 §4):
-  `[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]`, read
+  `[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ git=fetch,push]`, read
   by `secretroute.Parse` and printed by `secretroute.Format`, so a route reads
   back as it was typed. A host is exact; `*.h` is the hosts beneath h and `*`
   any host (ADR 26-10-27-939). A comma belongs to the route — between its
@@ -3171,7 +3171,8 @@ A source with `bindings` in its delivery record is bound: the pool pulled
 it with one of the box's git route bindings, or did not because two
 qualified (ADR 26-12-21-520 §4). A bound source that did not deliver gets no
 lend and no local fetch, whatever the policy. The client reports it with the
-binding and the remote's answer (`sourcecache.Delivery.BoundFailure`), as a
+binding, the remote's answer and, from the pool's `answer`, what to check
+(`sourcecache.Delivery.BoundFailure`), as a
 `sandboxcreate.BoundSourceError`. The retry command the client prints after
 that error is a plain `attach`, with no `--git-credentials`, since this
 machine's credential is never used for the source. A
@@ -3182,7 +3183,11 @@ more with no credential before it lends or fetches, since a person may have
 fixed or given a binding. The server answers a bound pull that failed with
 `424`, which the client reports. It never falls back to a local fetch for
 that answer, including when it answers a lend. A `401` sends the source to
-the policy, and a `409` to a fetch here, as for any unbound source.
+the policy, and a `409` to a fetch here, as for any unbound source. A bound
+refresh that answers `missing_branch` gets the ordinary missing-branch error,
+which names the branch: the binding worked. A lent credential is approved to
+the credential helper only when the answer has no bindings, since with
+bindings the pool fetched with a binding and never tried the credential.
 
 Noninteractive invocations carry a shared execution policy through ref resolution,
 credential fill and local transfers. `sandboxgit.Command` suppresses terminal,

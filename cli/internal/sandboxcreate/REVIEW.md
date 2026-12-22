@@ -72,3 +72,8 @@
   resolved source root; anything else is named as left out, never pushed
   from. A shallow submodule cannot go into a cache (`refuseShallowRepository`),
   so it is named, not pushed.
+- Never approve a lent credential to the credential helper
+  (`credential.settle(ctx, true)`) when the pool's answer names bindings.
+  With bindings, the pool fetched with a binding and never tried the
+  credential, whatever the status. The first fix for this covered
+  `missing_branch` and missed `refreshed`.

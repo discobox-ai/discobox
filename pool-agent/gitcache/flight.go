@@ -45,10 +45,10 @@ type fetchFlight struct {
 	// prefix holds what the fetch brought, until the last pull reading it
 	// leaves.
 	prefix string
-	// challenged and fetchErr are why the remote refused or failed the
-	// fetch, which a pull answers with a status.
-	challenged bool
-	fetchErr   error
+	// traced and fetchErr are why the remote refused or failed the fetch,
+	// which a pull answers with a status.
+	traced   fetchTrace
+	fetchErr error
 	// err is a failure of the pool's own, or the fetch's context ending: a
 	// pull that waited on it fetches again for itself.
 	err error
@@ -275,7 +275,7 @@ func (f *fetchFlight) run(ctx context.Context, locks *cacheLocks, path string, u
 	// Negotiate from the remote's own refs alone: every namespace holds a
 	// copy of them, and offering each copy again says nothing new.
 	args = append(args, "--negotiation-tip="+RemoteRefPrefix+"*", "+refs/heads/*:"+prefix+"heads/*", "+refs/tags/*:"+prefix+"tags/*")
-	challenged, fetchErr := fetch(ctx, path, env, t.progress(f.progress), args...)
+	traced, fetchErr := fetch(ctx, path, env, t.progress(f.progress), args...)
 	t.step("fetch")
 	if fetchErr != nil {
 		if ctx.Err() != nil {
@@ -283,7 +283,7 @@ func (f *fetchFlight) run(ctx context.Context, locks *cacheLocks, path string, u
 			return
 		}
 		t.fetchFailed(fetchErr)
-		f.challenged, f.fetchErr = challenged, fetchErr
+		f.traced, f.fetchErr = traced, fetchErr
 		return
 	}
 	if err := s.recordFetched(ctx, path, prefix, t); err != nil {

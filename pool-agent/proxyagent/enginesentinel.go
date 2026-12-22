@@ -18,8 +18,9 @@ import (
 	"github.com/discobox-ai/discobox/proxy/bridge"
 )
 
-// engineProxyURL is where the engine reaches the pool's proxy: on this
-// machine, at ListenAddress's port, verified as ServerName.
+// engineProxyURL is where the engine, and a bound source pull's GitProxy,
+// reach the pool's proxy: on this machine, at ListenAddress's port, verified
+// as ServerName.
 const engineProxyURL = "https://127.0.0.1:17080"
 
 // EngineSentinel is how a machine pool's engine calls its driver's service when

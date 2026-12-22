@@ -968,9 +968,12 @@ components:
                     type: string
                 bindings:
                     type: array
-                    description: "Set for a source the pool pulled through its proxy with the box's git route binding, a binding with a git=fetch route for the remote: that binding. With status binding_conflict, every binding that was one. A source with bindings that did not deliver gets no client's credential: fix the binding, then ask for the source again."
+                    description: "Set for a source the pool pulled through its proxy with the box's git route binding, a binding with a git=fetch route for the remote: that binding. With status binding_conflict, every binding that was one. A source with bindings that did not deliver gets no client's credential: fix what status and answer name, then ask for the source again."
                     items:
                         $ref: '#/components/schemas/SourceBinding'
+                answer:
+                    type: string
+                    description: "Set only on a source with bindings that did not deliver, when the remote or the pool's proxy said more than status does. not_found: the remote answered 404, so the repository does not exist or the binding's credential cannot see it. forbidden: the remote answered 403 without asking for a credential. blocked: the pool's proxy refused the fetch, under the box's egress rules or the binding's routes. A pool may add values, so a client reads one it does not know as no answer."
                 updates:
                     type: array
                     description: The refs the refresh moved, by their names in the source's Git namespace.
@@ -5492,7 +5495,7 @@ components:
                         type: string
                     type: array
                 routes:
-                    description: "Routes the use part will send the credential on, each in the typed form `[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]` (ADR 26-10-27-880 §4), such as `GET api.github.com/repos/o/r/**` or `api.github.com/graphql graphql=query`. A route that does not parse refuses the request."
+                    description: "Routes the use part will send the credential on, each in the typed form `[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ git=fetch,push]` (ADR 26-10-27-880 §4), such as `GET api.github.com/repos/o/r/**` or `api.github.com/graphql graphql=query`. A route that does not parse refuses the request."
                     items:
                         type: string
                     type: array
@@ -6413,9 +6416,12 @@ components:
                     type: string
                 bindings:
                     type: array
-                    description: "Set for a source the pool pulled through its proxy with the box's git route binding, a binding with a git=fetch route for the remote: that binding. With status binding_conflict, every binding that was one. A source with bindings that did not deliver gets no client's credential: fix the binding, then ask for the source again."
+                    description: "Set for a source the pool pulled through its proxy with the box's git route binding, a binding with a git=fetch route for the remote: that binding. With status binding_conflict, every binding that was one. A source with bindings that did not deliver gets no client's credential: fix what status and answer name, then ask for the source again."
                     items:
                         $ref: '#/components/schemas/SourceBinding'
+                answer:
+                    type: string
+                    description: "Set only on a source with bindings that did not deliver, when the remote or the pool's proxy said more than status does. not_found: the remote answered 404, so the repository does not exist or the binding's credential cannot see it. forbidden: the remote answered 403 without asking for a credential. blocked: the pool's proxy refused the fetch, under the box's egress rules or the binding's routes. A pool may add values, so a client reads one it does not know as no answer."
         SandboxAgentSummary:
             additionalProperties: false
             description: |-

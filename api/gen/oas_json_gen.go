@@ -70096,14 +70096,21 @@ func (s *SourceDelivery) encodeFields(e *jx.Encoder) {
 			e.ArrEnd()
 		}
 	}
+	{
+		if s.Answer.Set {
+			e.FieldStart("answer")
+			s.Answer.Encode(e)
+		}
+	}
 }
 
-var jsonFieldsNameOfSourceDelivery = [5]string{
+var jsonFieldsNameOfSourceDelivery = [6]string{
 	0: "status",
 	1: "protocol",
 	2: "host",
 	3: "path",
 	4: "bindings",
+	5: "answer",
 }
 
 // Decode decodes SourceDelivery from json.
@@ -70173,6 +70180,16 @@ func (s *SourceDelivery) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"bindings\"")
+			}
+		case "answer":
+			if err := func() error {
+				s.Answer.Reset()
+				if err := s.Answer.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"answer\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)
@@ -70402,6 +70419,12 @@ func (s *SourceRefresh) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.Answer.Set {
+			e.FieldStart("answer")
+			s.Answer.Encode(e)
+		}
+	}
+	{
 		if s.Updates != nil {
 			e.FieldStart("updates")
 			e.ArrStart()
@@ -70413,13 +70436,14 @@ func (s *SourceRefresh) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSourceRefresh = [6]string{
+var jsonFieldsNameOfSourceRefresh = [7]string{
 	0: "status",
 	1: "protocol",
 	2: "host",
 	3: "path",
 	4: "bindings",
-	5: "updates",
+	5: "answer",
+	6: "updates",
 }
 
 // Decode decodes SourceRefresh from json.
@@ -70487,6 +70511,16 @@ func (s *SourceRefresh) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"bindings\"")
+			}
+		case "answer":
+			if err := func() error {
+				s.Answer.Reset()
+				if err := s.Answer.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"answer\"")
 			}
 		case "updates":
 			if err := func() error {

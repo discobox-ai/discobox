@@ -177,3 +177,13 @@ func isBoundSourceError(err error, want string) bool {
 	var bound *BoundSourceError
 	return errors.As(err, &bound) && strings.Contains(err.Error(), want)
 }
+
+// The pool's answer to a bound pull reaches the message the person reads,
+// which then points at what the answer names, not at the binding.
+func TestABoundSourcesAnswerWordsItsFailure(t *testing.T) {
+	state := apimodel.SourceDelivery{Status: "unreachable", Host: apiclientgen.NewOptString("forge.example"), Path: apiclientgen.NewOptString("acme/repo.git"), Bindings: []apiclientgen.SourceBinding{{ID: "sbd_1"}}, Answer: apiclientgen.NewOptString("blocked")}
+	got := deliveryOf(state).BoundFailure()
+	if !strings.Contains(got, "the pool's proxy blocked the fetch") || strings.Contains(got, "fix the binding") {
+		t.Fatalf("bound failure = %q, want the proxy's block, with no advice to fix the binding", got)
+	}
+}
