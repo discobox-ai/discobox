@@ -419,6 +419,17 @@ Global review expectations:
   does not catch it, and nothing checks a schema that no operation references,
   such as an event stream's data. Pin the copy to its base with a test instead
   (`WatchedExec`, beside the sandbox agent's watch).
+- A response field that a reader can do without, such as advice beside a
+  status, is a plain string in `api/openapi/server.yaml` when another
+  component chooses its values, such as a pool agent that may run newer than
+  the server. List its values in the description. A generated client checks
+  every enum it decodes, so a value added later fails every current CLI's
+  read of the whole response, though the CLI could act without the field. A
+  status the client must act on stays an enum: an older CLI cannot act on a
+  status it does not know, and a newer server explains the failure
+  (`cli/DESIGN.md`). A bound pull's source `answer` was first written as an
+  enum. The same trap is noted for the sandbox agent's responses in
+  `sandbox-agent/REVIEW.md`.
 
 - Required real-box smoke tests retain each command's output even on timeout,
   and collect sandbox container logs before purging boxes. Cleanup must not

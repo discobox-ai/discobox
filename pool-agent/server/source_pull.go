@@ -156,7 +156,16 @@ func boundConflict(u *url.URL, bindings []sourcecache.Binding) sourcecache.Deliv
 
 // sourceDeliveryOutput is a pull's outcome as the pool's API answers it.
 func sourceDeliveryOutput(d sourcecache.Delivery) workerapimodel.SourceDelivery {
-	return workerapimodel.SourceDelivery{Status: d.Status, Protocol: workerapi.NewOptString(d.Protocol), Host: workerapi.NewOptString(d.Host), Path: workerapi.NewOptString(d.Path), Bindings: sourceBindingsOutput(d.Bindings)}
+	return workerapimodel.SourceDelivery{Status: d.Status, Protocol: workerapi.NewOptString(d.Protocol), Host: workerapi.NewOptString(d.Host), Path: workerapi.NewOptString(d.Path), Bindings: sourceBindingsOutput(d.Bindings), Answer: sourceAnswerOutput(d.Answer)}
+}
+
+// sourceAnswerOutput is a bound pull's answer, unset when it has none: an
+// older server, which never asks for a bound pull, never reads the field.
+func sourceAnswerOutput(answer string) workerapi.OptString {
+	if answer == "" {
+		return workerapi.OptString{}
+	}
+	return workerapi.NewOptString(answer)
 }
 
 // sourceBindingsOutput is a source's bindings as the pool's API names them.
@@ -188,7 +197,7 @@ func (s *sandboxService) PoolRefreshSandboxSource(ctx context.Context, body *wor
 	case err != nil:
 		return nil, mapRuntimeError(err)
 	}
-	out := &workerapimodel.SourceRefresh{Status: result.Status, Protocol: workerapi.NewOptString(result.Protocol), Host: workerapi.NewOptString(result.Host), Path: workerapi.NewOptString(result.Path), Bindings: sourceBindingsOutput(result.Bindings)}
+	out := &workerapimodel.SourceRefresh{Status: result.Status, Protocol: workerapi.NewOptString(result.Protocol), Host: workerapi.NewOptString(result.Host), Path: workerapi.NewOptString(result.Path), Bindings: sourceBindingsOutput(result.Bindings), Answer: sourceAnswerOutput(result.Answer)}
 	for _, update := range result.Updates {
 		out.Updates = append(out.Updates, workerapimodel.SourceRefUpdate{Ref: update.Ref, Old: optString(update.Old), New: optString(update.New)})
 	}

@@ -174,16 +174,16 @@ func TestGitProxyCarriesOnlyAnAuthorizedConnectToTheRemote(t *testing.T) {
 	if got := exchange(t, connect(target, wrong)); !reflect.DeepEqual(got, []int{http.StatusProxyAuthRequired}) {
 		t.Fatalf("CONNECT with another token = %v, want 407", got)
 	}
-	if got := exchange(t, connect("gitlab.com:443", authorization)); !reflect.DeepEqual(got, []int{http.StatusForbidden}) {
-		t.Fatalf("CONNECT to another host = %v, want 403", got)
+	if got := exchange(t, connect("gitlab.com:443", authorization)); !reflect.DeepEqual(got, []int{http.StatusMisdirectedRequest}) {
+		t.Fatalf("CONNECT to another host = %v, want 421", got)
 	}
 	get := "GET http://github.com/acme/web HTTP/1.1\r\nHost: github.com\r\nProxy-Authorization: " + authorization + "\r\n\r\n"
-	if got := exchange(t, get); !reflect.DeepEqual(got, []int{http.StatusForbidden}) {
-		t.Fatalf("a plain GET = %v, want 403", got)
+	if got := exchange(t, get); !reflect.DeepEqual(got, []int{http.StatusMethodNotAllowed}) {
+		t.Fatalf("a plain GET = %v, want 405", got)
 	}
 	// Git asks without the token first, and again with it once told to.
-	if got := exchange(t, connect("gitlab.com:443", ""), connect("gitlab.com:443", authorization)); !reflect.DeepEqual(got, []int{http.StatusProxyAuthRequired, http.StatusForbidden}) {
-		t.Fatalf("a 407 then a CONNECT to another host = %v, want 407 then 403", got)
+	if got := exchange(t, connect("gitlab.com:443", ""), connect("gitlab.com:443", authorization)); !reflect.DeepEqual(got, []int{http.StatusProxyAuthRequired, http.StatusMisdirectedRequest}) {
+		t.Fatalf("a 407 then a CONNECT to another host = %v, want 407 then 421", got)
 	}
 }
 

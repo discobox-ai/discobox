@@ -163,12 +163,20 @@ func (r refresher) lend(ctx context.Context, target credentialTarget) (result Re
 			// credential was never judged.
 			return RefreshResult{}, false, fmt.Errorf("refresh %s: %s", displaySafe(r.remote), displaySafe(failure))
 		}
+		// With bindings, the pool fetched with a binding rather than the
+		// credential, so the credential was never judged and is not approved
+		// to its helper.
+		judged := len(answer.Bindings) == 0
 		switch answer.Status {
 		case apiclientgen.SourceRefreshStatusRefreshed:
-			credential.settle(ctx, true)
+			if judged {
+				credential.settle(ctx, true)
+			}
 			return RefreshResult{By: RefreshedByPoolLent, Updates: refUpdates(answer)}, true, nil
 		case apiclientgen.SourceRefreshStatusMissingBranch:
-			credential.settle(ctx, true)
+			if judged {
+				credential.settle(ctx, true)
+			}
 			return RefreshResult{}, false, fmt.Errorf("%s has no branch %q", displaySafe(r.remote), r.options.Branch)
 		case apiclientgen.SourceRefreshStatusNeedsCredential:
 			credential.settle(ctx, false)
@@ -287,9 +295,10 @@ func refUpdates(answer *apiclientgen.SourceRefresh) []sourcecache.RefUpdate {
 }
 
 // refreshBoundFailure is why a refresh the pool made with a git route
-// binding failed, or empty when it did not use one or refreshed.
+// binding failed, or empty when it did not use one, refreshed, or found no
+// such branch, which the ordinary missing-branch error names.
 func refreshBoundFailure(answer *apiclientgen.SourceRefresh) string {
-	return sourcecache.Delivery{Status: string(answer.Status), Host: answer.Host.Or(""), Path: answer.Path.Or(""), Bindings: sourceBindings(answer.Bindings)}.BoundFailure()
+	return sourcecache.Delivery{Status: string(answer.Status), Host: answer.Host.Or(""), Path: answer.Path.Or(""), Bindings: sourceBindings(answer.Bindings), Answer: answer.Answer.Or("")}.BoundFailure()
 }
 
 // sourceBindings is the API's account of the bindings a pool pulled with.

@@ -183,7 +183,7 @@ func (d cacheDelivery) pullAgain(ctx context.Context, slug string) (pullAgainOut
 // deliveryOf is the API's account of a source's delivery, as sourcecache
 // states it.
 func deliveryOf(state apimodel.SourceDelivery) sourcecache.Delivery {
-	return sourcecache.Delivery{Status: state.Status, Protocol: state.Protocol.Or(""), Host: state.Host.Or(""), Path: state.Path.Or(""), Bindings: sourceBindings(state.Bindings)}
+	return sourcecache.Delivery{Status: state.Status, Protocol: state.Protocol.Or(""), Host: state.Host.Or(""), Path: state.Path.Or(""), Bindings: sourceBindings(state.Bindings), Answer: state.Answer.Or("")}
 }
 
 func (d cacheDelivery) lend(ctx context.Context, slug string, state apimodel.SourceDelivery) (bool, error) {

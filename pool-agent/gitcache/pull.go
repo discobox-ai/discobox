@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -97,7 +98,10 @@ func (s *Store) Pull(ctx context.Context, request sourcecache.PullRequest, via *
 	defer leave()
 	if flight.fetchErr != nil {
 		trace.fetchFailed(flight.fetchErr)
-		if needsCredential(flight.challenged, flight.fetchErr) {
+		if via != nil {
+			result.Answer = boundAnswer(flight.traced, flight.fetchErr)
+		}
+		if result.Answer == "" && needsCredential(flight.traced.challenged, flight.fetchErr) {
 			result.Status = sourcecache.NeedsCredential
 		}
 		return result, nil
@@ -129,10 +133,13 @@ func (s *Store) Pull(ctx context.Context, request sourcecache.PullRequest, via *
 				return result, err
 			}
 		}
-		if _, err = fetch(ctx, probe, env, trace.progress(report), append(args, commit+":refs/heads/checkout")...); err != nil {
+		if probed, err := fetch(ctx, probe, env, trace.progress(report), append(args, commit+":refs/heads/checkout")...); err != nil {
 			trace.step("fetchCommit")
 			trace.fetchFailed(err)
 			result.Status = sourcecache.MissingCommit
+			if via != nil {
+				result.Status, result.Answer = boundProbeStatus(probed, err)
+			}
 			return result, nil
 		}
 		if _, err = git(ctx, path, nil, nil, "-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", probe, commit+":"+probePrefix+"checkout"); err != nil {
@@ -379,7 +386,7 @@ func (s *Store) recordFetched(ctx context.Context, path, prefix string, trace *p
 }
 
 // fetch reports Git's numeric meters without retaining remote-controlled prose.
-func fetch(ctx context.Context, path string, env []string, report func(gitprogress.Progress), args ...string) (bool, error) {
+func fetch(ctx context.Context, path string, env []string, report func(gitprogress.Progress), args ...string) (fetchTrace, error) {
 	//nolint:gosec // Fixed executable; HTTPS URL and refspecs are validated by Pull.
 	cmd := exec.CommandContext(ctx, "git", args...)
 	stopGently(cmd)
@@ -393,27 +400,41 @@ func fetch(ctx context.Context, path string, env []string, report func(gitprogre
 	// the challenge bit survives, and request headers/data are never retained.
 	reader, writer, err := os.Pipe()
 	if err != nil {
-		return false, err
+		return fetchTrace{}, err
 	}
 	defer reader.Close()
 	cmd.ExtraFiles = []*os.File{writer}
 	cmd.Env = append(cmd.Env, "GIT_TRACE_CURL=3", "GIT_TRACE_CURL_NO_DATA=1", "GIT_TRACE_REDACT=1")
-	challenge := make(chan bool, 1)
-	go func() { challenge <- authChallenge(reader) }()
+	traced := make(chan fetchTrace, 1)
+	go func() { traced <- readFetchTrace(reader) }()
 	err = childproc.Run(cmd)
 	_ = writer.Close()
-	challenged := <-challenge
+	answer := <-traced
 	if err != nil {
-		return challenged, fmt.Errorf("fetch: %w: %s", err, stderr.String())
+		return answer, fmt.Errorf("fetch: %w: %s", err, stderr.String())
 	}
-	return false, nil
+	return fetchTrace{}, nil
 }
 
-// authChallenge consumes the bounded header trace without logging any of it.
-func authChallenge(reader io.Reader) bool {
+// refusedConnect reports whether Git's message says a proxy answered its
+// CONNECT with a 403, in either curl's older words or its newer ones.
+func refusedConnect(message string) bool {
+	return strings.Contains(message, "Received HTTP code 403 from proxy after CONNECT") || strings.Contains(message, "CONNECT tunnel failed, response 403")
+}
+
+// fetchTrace is what a failed fetch's header trace says: whether a 403 came
+// with an authentication challenge, and the status of the last response.
+type fetchTrace struct {
+	challenged bool
+	status     int
+}
+
+// readFetchTrace consumes the bounded header trace without logging any of it.
+func readFetchTrace(reader io.Reader) fetchTrace {
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 4096), 16<<10)
-	forbidden, challenged := false, false
+	var out fetchTrace
+	forbidden := false
 	for scanner.Scan() {
 		_, header, ok := strings.Cut(scanner.Text(), "<= Recv header: ")
 		if !ok {
@@ -422,16 +443,78 @@ func authChallenge(reader io.Reader) bool {
 		lower := strings.ToLower(header)
 		if strings.HasPrefix(lower, "http/") {
 			parts := strings.Fields(lower)
-			forbidden = len(parts) > 1 && parts[1] == "403"
+			out.status = 0
+			if len(parts) > 1 {
+				out.status, _ = strconv.Atoi(parts[1])
+			}
+			forbidden = out.status == 403
 		}
 		if forbidden && strings.HasPrefix(lower, "www-authenticate:") && strings.TrimSpace(strings.TrimPrefix(lower, "www-authenticate:")) != "" {
-			challenged = true
+			out.challenged = true
 		}
 	}
 	if scanner.Err() != nil {
-		challenged = false
+		out = fetchTrace{}
 	}
 	// A malicious overlong line must neither grow memory nor block Git's pipe.
 	_, _ = io.Copy(io.Discard, reader)
-	return challenged
+	return out
+}
+
+// boundProbeStatus is the status and answer of a bound pull whose fetch of an
+// unadvertised commit failed. The fetch can fail for the reasons the pull's
+// first fetch can, so it is MissingCommit only when Git says the remote has
+// no such object, and otherwise says what failed rather than blame the
+// commit: NeedsCredential for a refused credential, and Unreachable, with
+// boundAnswer's answer, for anything else.
+func boundProbeStatus(trace fetchTrace, err error) (status, answer string) {
+	if answer = boundAnswer(trace, err); answer != "" {
+		return sourcecache.Unreachable, answer
+	}
+	if needsCredential(trace.challenged, err) {
+		return sourcecache.NeedsCredential, ""
+	}
+	if missingObject(err.Error()) {
+		return sourcecache.MissingCommit, ""
+	}
+	return sourcecache.Unreachable, ""
+}
+
+// missingObject reports whether Git's message says the remote refused a want
+// because it has no such object, or will not serve one it does not advertise.
+func missingObject(message string) bool {
+	for _, words := range []string{"not our ref", "unadvertised object", "couldn't find remote ref"} {
+		if strings.Contains(message, words) {
+			return true
+		}
+	}
+	return false
+}
+
+// boundAnswer is what a bound pull's failed fetch says beyond its status
+// (ADR 26-12-21-520 §4): a refusal by the pool's proxy, or the remote's 404
+// or unchallenged 403. A refusal by the proxy is checked first, since the
+// proxy refuses a CONNECT with a 403 of its own. The proxy's refusals reach
+// Git's message as "blocked by proxy:" (an advertisement's text/plain body,
+// or an RPC's ERR packet), and a refused CONNECT as Git's own words. A remote
+// could print the same words, but only to word its own refusal of this fetch.
+// It is empty for a refusal of the credential, which NeedsCredential names.
+//
+// A bound pull's CONNECT goes to the pool agent's loopback proxy, which
+// passes a CONNECT the pool's proxy refused on as a 403 and answers with a
+// 403 nothing else: its own refusal of another host, such as a redirect's,
+// is a 421, and a failure to reach the pool's proxy a 502.
+func boundAnswer(trace fetchTrace, err error) string {
+	message := err.Error()
+	switch {
+	case strings.Contains(message, "blocked by proxy:") || refusedConnect(message):
+		return sourcecache.AnswerBlocked
+	case needsCredential(trace.challenged, err):
+		return ""
+	case trace.status == 404:
+		return sourcecache.AnswerNotFound
+	case trace.status == 403:
+		return sourcecache.AnswerForbidden
+	}
+	return ""
 }

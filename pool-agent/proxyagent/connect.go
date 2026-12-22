@@ -30,12 +30,23 @@ func connectThrough(ctx context.Context, conn net.Conn, address string) (net.Con
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("CONNECT %s through the pool's proxy: %s", address, resp.Status)
+		return nil, &connectRefusedError{address: address, status: resp.Status, code: resp.StatusCode}
 	}
 	if reader.Buffered() == 0 {
 		return conn, nil
 	}
 	return &bufferedConn{Conn: conn, reader: reader}, nil
+}
+
+// connectRefusedError is the pool proxy's answer to a CONNECT it did not
+// open: code is its HTTP status, which a caller may pass on.
+type connectRefusedError struct {
+	address, status string
+	code            int
+}
+
+func (e *connectRefusedError) Error() string {
+	return fmt.Sprintf("CONNECT %s through the pool's proxy: %s", e.address, e.status)
 }
 
 // bufferedConn is a connection whose first bytes were read into reader.

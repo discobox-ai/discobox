@@ -263,7 +263,7 @@ func TestAuthChallengeTraceIsBoundedAndRequires403(t *testing.T) {
 		{"<= Recv header: HTTP/2 500\n<= Recv header: WWW-Authenticate: Basic realm=git\n", false},
 		{strings.Repeat("x", 1<<20), false},
 	} {
-		if got := authChallenge(strings.NewReader(test.trace)); got != test.challenge {
+		if got := readFetchTrace(strings.NewReader(test.trace)).challenged; got != test.challenge {
 			t.Fatalf("challenge=%v want%v", got, test.challenge)
 		}
 	}
@@ -347,5 +347,137 @@ func TestBoundPullGoesThroughItsProxy(t *testing.T) {
 	}
 	if connects.Load() == 0 {
 		t.Fatal("the bound pull did not go through its proxy")
+	}
+	// A commit the remote does not have is a missing commit in Git's own
+	// words, through the proxy as without it.
+	unpushed := w.commit("unpushed")
+	result, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: sourcecache.RemoteKey(url), Remote: url, SandboxID: "sbx-bound-2", Slug: "primary", Commit: unpushed, Branch: "main", Credential: &sourcecache.Credential{Username: "x-access-token", Password: "sentinel"}}, via, nil)
+	if err != nil || result.Status != sourcecache.MissingCommit || result.Answer != "" {
+		t.Fatalf("bound pull of an unpushed commit: %+v, %v", result, err)
+	}
+}
+
+// A bound pull's failed fetch of an unadvertised commit is a missing commit
+// only when Git says so: any other failure says what failed.
+func TestABoundProbeBlamesTheCommitOnlyWhenGitDoes(t *testing.T) {
+	for _, test := range []struct {
+		trace          fetchTrace
+		message        string
+		status, answer string
+	}{
+		{fetchTrace{status: 200}, "fatal: remote error: upload-pack: not our ref 0123", sourcecache.MissingCommit, ""},
+		{fetchTrace{status: 200}, "error: Server does not allow request for unadvertised object 0123", sourcecache.MissingCommit, ""},
+		{fetchTrace{status: 404}, "The requested URL returned error: 404", sourcecache.Unreachable, sourcecache.AnswerNotFound},
+		{fetchTrace{status: 403}, "CONNECT tunnel failed, response 403", sourcecache.Unreachable, sourcecache.AnswerBlocked},
+		{fetchTrace{status: 403, challenged: true}, "The requested URL returned error: 403", sourcecache.NeedsCredential, ""},
+		{fetchTrace{status: 500}, "The requested URL returned error: 500", sourcecache.Unreachable, ""},
+		{fetchTrace{status: 429}, "The requested URL returned error: 429", sourcecache.Unreachable, ""},
+		{fetchTrace{}, "CONNECT tunnel failed, response 502", sourcecache.Unreachable, ""},
+		{fetchTrace{}, "Operation timed out after 30000 milliseconds", sourcecache.Unreachable, ""},
+	} {
+		if status, answer := boundProbeStatus(test.trace, errors.New(test.message)); status != test.status || answer != test.answer {
+			t.Errorf("%q: %s %q, want %s %q", test.message, status, answer, test.status, test.answer)
+		}
+	}
+}
+
+// A bound pull that fails says what the remote, or the pool's proxy, answered
+// (ADR 26-12-21-520 §4): a 404, an unchallenged 403 and a proxy refusal each
+// have their own answer, and a refused credential stays NeedsCredential.
+func TestABoundPullSaysWhatTheRemoteAnswered(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("pool Git credential helper requires POSIX shell")
+	}
+	w := newWork(t)
+	commit := w.commit("private")
+	server := httptest.NewTLSServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/missing.git/"):
+			out.WriteHeader(http.StatusNotFound)
+		case strings.HasPrefix(r.URL.Path, "/forbidden.git/"):
+			out.WriteHeader(http.StatusForbidden)
+		case strings.HasPrefix(r.URL.Path, "/blocked.git/"):
+			// The pool proxy's refusal of an advertisement.
+			out.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			out.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(out, "blocked by proxy: route example does not allow this request\n")
+		default:
+			out.Header().Set("WWW-Authenticate", `Basic realm="git"`)
+			out.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer server.Close()
+	connect := func(refuse bool) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodConnect || refuse {
+				out.WriteHeader(http.StatusForbidden)
+				return
+			}
+			upstream, err := (&net.Dialer{}).DialContext(r.Context(), "tcp", r.Host)
+			if err != nil {
+				out.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			defer upstream.Close()
+			out.WriteHeader(http.StatusOK)
+			conn, buffered, err := http.NewResponseController(out).Hijack()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			go func() { _, _ = io.Copy(upstream, buffered) }()
+			_, _ = io.Copy(conn, upstream)
+		}))
+	}
+	open, refusing := connect(false), connect(true)
+	defer open.Close()
+	defer refusing.Close()
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		repo         string
+		proxy        *httptest.Server
+		status, want string
+	}{
+		{"missing", open, sourcecache.Unreachable, sourcecache.AnswerNotFound},
+		{"forbidden", open, sourcecache.Unreachable, sourcecache.AnswerForbidden},
+		{"blocked", open, sourcecache.Unreachable, sourcecache.AnswerBlocked},
+		{"refused", open, sourcecache.NeedsCredential, ""},
+		{"elsewhere", refusing, sourcecache.Unreachable, sourcecache.AnswerBlocked},
+	} {
+		url := server.URL + "/" + test.repo + ".git"
+		via := &ProxyRoute{URL: strings.Replace(test.proxy.URL, "http://", "http://pull:token@", 1), CAFile: ca}
+		result, err := New(t.TempDir()).Pull(t.Context(), sourcecache.PullRequest{Key: sourcecache.RemoteKey(url), Remote: url, SandboxID: "sbx-bound", Slug: "primary", Commit: commit, Branch: "main", Credential: &sourcecache.Credential{Username: "x-access-token", Password: "sentinel"}}, via, nil)
+		if err != nil || result.Status != test.status || result.Answer != test.want {
+			t.Errorf("%s: %+v, %v; want status %s, answer %q", test.repo, result, err, test.status, test.want)
+		}
+	}
+}
+
+func TestBoundAnswerChecksTheProxyFirst(t *testing.T) {
+	for _, test := range []struct {
+		trace   fetchTrace
+		message string
+		want    string
+	}{
+		{fetchTrace{status: 403}, "fatal: unable to access 'https://h/r.git/': Received HTTP code 403 from proxy after CONNECT", sourcecache.AnswerBlocked},
+		{fetchTrace{status: 403}, "fatal: unable to access 'https://h/r.git/': CONNECT tunnel failed, response 403", sourcecache.AnswerBlocked},
+		{fetchTrace{status: 502}, "fatal: unable to access 'https://h/r.git/': CONNECT tunnel failed, response 502", ""},
+		{fetchTrace{status: 403}, "remote: blocked by proxy: host denied\nfatal: unable to access 'https://h/r.git/': The requested URL returned error: 403", sourcecache.AnswerBlocked},
+		{fetchTrace{status: 200}, "fatal: remote error: blocked by proxy: route r does not allow this request", sourcecache.AnswerBlocked},
+		{fetchTrace{status: 403, challenged: true}, "The requested URL returned error: 403", ""},
+		{fetchTrace{status: 403}, "The requested URL returned error: 403", sourcecache.AnswerForbidden},
+		{fetchTrace{status: 404}, "The requested URL returned error: 404", sourcecache.AnswerNotFound},
+		{fetchTrace{status: 401}, "The requested URL returned error: 401", ""},
+		{fetchTrace{}, "Could not resolve host: h", ""},
+	} {
+		if got := boundAnswer(test.trace, errors.New(test.message)); got != test.want {
+			t.Errorf("%+v %q: %q, want %q", test.trace, test.message, got, test.want)
+		}
+	}
+	if got := readFetchTrace(strings.NewReader("<= Recv header: HTTP/1.1 200 Connection established\n<= Recv header: HTTP/2 404\n")); got.status != 404 {
+		t.Errorf("the last response's status = %d, want 404", got.status)
 	}
 }

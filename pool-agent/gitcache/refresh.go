@@ -86,12 +86,16 @@ func (s *Store) Refresh(ctx context.Context, request sourcecache.RefreshRequest,
 		heads = "+refs/heads/" + branch + ":" + prefix + "heads/" + branch
 	}
 	trace.step("scratch")
-	challenged, err := fetch(ctx, path, env, trace.progress(report), append(args, heads, "+refs/tags/*:"+prefix+"tags/*")...)
+	traced, err := fetch(ctx, path, env, trace.progress(report), append(args, heads, "+refs/tags/*:"+prefix+"tags/*")...)
 	trace.step("fetch")
 	if err != nil {
 		trace.fetchFailed(err)
+		if via != nil {
+			result.Answer = boundAnswer(traced, err)
+		}
 		switch {
-		case needsCredential(challenged, err):
+		case result.Answer != "":
+		case needsCredential(traced.challenged, err):
 			result.Status = sourcecache.NeedsCredential
 		case branch != "" && strings.Contains(err.Error(), "couldn't find remote ref"):
 			result.Status = sourcecache.MissingBranch

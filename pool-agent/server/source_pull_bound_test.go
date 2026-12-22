@@ -155,3 +155,15 @@ func TestACreateWithoutAGitRouteDoesNotBindItsPull(t *testing.T) {
 		t.Fatal("a create with a Git route in sentinelRoutes does not bind its pull")
 	}
 }
+
+// A bound pull's answer reaches the pool's API, and an empty one is left
+// unset, so a delivery with no answer reads as it did before the field.
+func TestASourcesAnswerReachesThePoolsAPI(t *testing.T) {
+	out := sourceDeliveryOutput(sourcecache.Delivery{Status: sourcecache.Unreachable, Bindings: []sourcecache.Binding{{ID: "sbd_1"}}, Answer: sourcecache.AnswerNotFound})
+	if got, ok := out.Answer.Get(); !ok || got != sourcecache.AnswerNotFound {
+		t.Fatalf("answer = %q, %v; want %q", got, ok, sourcecache.AnswerNotFound)
+	}
+	if out := sourceDeliveryOutput(sourcecache.Delivery{Status: sourcecache.Unreachable}); out.Answer.IsSet() {
+		t.Fatalf("a delivery with no answer set one: %+v", out.Answer)
+	}
+}
