@@ -239,22 +239,6 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 	}
 	localStore := cfg.Store
 	execAudit := cfg.ExecAuditRecorder
-	// The installed harness files' record is first written before the
-	// database is opened: an agent database already there was made by an
-	// earlier agent in the box, and the record decides once whether it keeps
-	// the files that agent left (terminal.InstalledFiles). Asked after the
-	// open, a fresh box whose first start failed would read as an older one.
-	// A runtime with no database of its own (a test's) keeps the record in
-	// memory.
-	installedPath, olderAgentRan := "", false
-	if cfg.DatabasePath != "" {
-		_, statErr := os.Stat(cfg.DatabasePath)
-		installedPath, olderAgentRan = config.InstalledFilesPath(cfg.DatabasePath), statErr == nil
-	}
-	installedFiles, err := terminal.LoadInstalledFiles(installedPath, olderAgentRan)
-	if err != nil {
-		return agentRuntime{}, err
-	}
 	if localStore == nil && execAudit == nil {
 		st, err := agentstore.Open(context.Background(), cfg.DatabasePath)
 		if err != nil {
@@ -333,14 +317,15 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		}
 	}
 	// A runtime with no database of its own (a test's) keeps the sentinel
-	// history in memory.
-	var sentinelHistory string
+	// history and the installed files' digests in memory.
+	var sentinelHistory, installedFiles string
 	if cfg.DatabasePath != "" {
 		sentinelHistory = config.SentinelHistoryPath(cfg.DatabasePath)
+		installedFiles = config.InstalledFilesPath(cfg.DatabasePath)
 	}
 	manager, err := terminal.NewService(terminal.ServiceConfig{
 		SentinelHistoryPath:   sentinelHistory,
-		InstalledFiles:        installedFiles,
+		InstalledFilesPath:    installedFiles,
 		ManagedSkillsStateDir: filepath.Dir(cfg.DatabasePath),
 		ManagedSkillsOwner:    cfg.Identity.ProjectID + "/" + cfg.Identity.SandboxID,
 		Execs:                 execManager,

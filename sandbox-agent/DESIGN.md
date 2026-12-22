@@ -1382,26 +1382,24 @@ flowchart LR
   box's data volume, so a repair keeps it. An edit made in the box, such as
   to `.claude/settings.json`, lasts through every terminal and every restart
   of the agent, until the harness config changes the file.
-- **A box an earlier agent ran keeps the harness files it already has.**
-  Such a box was built before the agent kept `harness-files.json`. The
-  agent of that release wrote its harness files, and the person may have
-  edited them since. The agent writes the record at its first start, before
-  it opens its database, and marks it to keep existing files when the
-  database was already there, which means an earlier agent ran in the box.
-  A start that can't write the record fails, so the next start doesn't
-  decide again on a database this one made. With the mark, a path with no
-  digest whose file exists is kept, and the digest of what it was delivered
-  is recorded, so the file is written again only when the harness config
-  changes it. The record names each harness whose first install has run,
-  and the mark applies only to a harness it doesn't name yet. So every
-  harness keeps the files already at its paths at its own first install
-  after the upgrade. That includes a harness no terminal ran before the
-  upgrade, whose files the earlier agent never wrote: the agent can't tell
-  which harnesses ran before, because the exec records name a config, not a
-  harness. A file the box makes later, at a path that harness's config then
-  adds, gets the config's content. Without the mark, as in a fresh box whose home already
-  has the file, the install writes it. A record that does not read keeps
-  nothing, so each file is written once more.
+- **A box an earlier agent ran starts its record from what that agent
+  delivered.** Such a box was built before the agent kept
+  `harness-files.json`, and has its harness files, maybe edited since. An
+  agent from before save-back removal kept a checkpoint beside its
+  database, whose baseline holds every harness file it last delivered. At
+  its first start, before it removes that checkpoint, this release's agent
+  seeds the record with the digest of each (`SeedInstalledFiles`). A file
+  whose content the config hasn't changed since is then kept, edits
+  included, and a file the config changed is written, as in any box. A
+  harness with no save-back left no checkpoint, and its older agent wrote
+  every file at each launch, so nothing is seeded and each file is written
+  once. A checkpoint that doesn't parse seeds nothing either. Any other
+  failure fails the agent's start, which a later start retries, so no launch
+  writes the files unseeded. An existing record is never seeded. A save the
+  box made under a person's override is the one edit that doesn't last: the
+  checkpoint holds the saved content, the config delivers the override, and
+  the first launch writes the override, as every other box of that config
+  already had.
 - **A box owns an untyped document once the document exists.** An untyped
   document is a credential document whose `credentialSettings` types no
   field, like Copilot's `config.json`. The install writes an untyped document

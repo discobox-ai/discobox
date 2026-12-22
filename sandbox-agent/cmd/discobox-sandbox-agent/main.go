@@ -278,13 +278,24 @@ func run(name string, args []string) int {
 	// Save-back is gone (ADR 26-12-18-506 §1): what an older agent kept for
 	// it is removed, and nothing here reads it again. The sentinels it
 	// recorded join the history first, so a file still holding one is
-	// repaired (§5); a failed import keeps the state for the next start to
-	// try again.
+	// repaired (§5), and the files it delivered seed the installed files'
+	// record; a failed import keeps the state for the next start to try
+	// again.
 	imported := true
 	if cfg.DatabasePath != "" {
-		if err := terminal.ImportCaptureSentinels(config.SentinelHistoryPath(cfg.DatabasePath), filepath.Join(config.CaptureRecoveryDir(cfg.DatabasePath), "checkpoint.json")); err != nil {
+		checkpoint := filepath.Join(config.CaptureRecoveryDir(cfg.DatabasePath), "checkpoint.json")
+		if err := terminal.ImportCaptureSentinels(config.SentinelHistoryPath(cfg.DatabasePath), checkpoint); err != nil {
 			slog.Warn("import an older agent's delivered sentinels; keeping its capture state", "error", err)
 			imported = false
+		}
+		// What it last delivered of the harness's other files seeds their
+		// record, so an edit made in the box under it lasts (§5). A start
+		// that went on unseeded would write every file over those edits at
+		// its first launch, and leave a record the next start never seeds,
+		// so a failed seed fails the start, which a later one retries.
+		if err := terminal.SeedInstalledFiles(config.InstalledFilesPath(cfg.DatabasePath), checkpoint); err != nil {
+			slog.Error("seed the installed harness files from an older agent's checkpoint", "error", err)
+			return 1
 		}
 	}
 	if imported {

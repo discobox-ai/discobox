@@ -5,111 +5,67 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
 )
 
-// InstalledFiles is the digest of the content the agent last delivered at
-// each path of a harness's files that is not a credential document. The
-// installer writes such a file again only when it is missing or its delivered
-// content differs from what it last delivered there, so an edit made in the
-// box lasts until the file changes on the harness config (the sponsor's
-// decision on PR #2639). The record is kept beside the database, on the box's
-// data volume, which the run user cannot write, so it outlives the agent's
-// restarts and a repair.
+// InstalledFiles is the digest of the content last delivered at each path of
+// a harness's files that is not a credential document. The installer writes
+// such a file again only when it is missing or its delivered content differs
+// from what was last delivered there, so an edit made in the box lasts until
+// the file changes on the harness config (the sponsor's decision on PR
+// #2639). It is kept beside the database, on the box's data volume, which the
+// run user cannot write, so it outlives the agent's restarts and a repair.
 //
-// A box an earlier agent ran, before the record existed, already has the
-// files of each harness a terminal ran with, and the person may have edited
-// them since. The record of such a box keeps existing files at every
-// harness's first install after the upgrade, since nothing tells which
-// harnesses ran before: a path with no digest whose file is there is kept,
-// and the content delivered for it is recorded. Any other box's record,
-// and any later install, writes a path with no digest, so a file already in a
-// fresh box's home still gets the harness config's content.
+// A box an earlier agent ran has its files but no record. Its first record
+// is seeded from what that agent last delivered (SeedInstalledFiles), so the
+// box keeps each file whose content the config has not changed since.
 type InstalledFiles struct {
 	mu      sync.Mutex
 	path    string
 	digests map[string]string
-	// keepExisting is that an earlier agent ran in the box before the record
-	// was first written (installedFilesRecord.KeepExisting).
-	keepExisting bool
-	// settled is each harness whose first install has run since
-	// (installedFilesRecord.Settled).
-	settled map[string]bool
-}
-
-// installedFilesRecord is the record as it is kept on disk.
-type installedFilesRecord struct {
-	Digests map[string]string `json:"digests"`
-	// KeepExisting is set when the record is first written, before the
-	// agent opens its database, in a box whose database an earlier agent had
-	// already made. It never changes after, so a restart of the agent before
-	// the first launch decides the same way.
-	KeepExisting bool `json:"keepExisting,omitempty"`
-	// Settled names each harness whose first install has run (Settle). A
-	// file of a settled harness with no digest is one the box made, not one
-	// the earlier agent left, so it gets the config's content.
-	Settled []string `json:"settled,omitempty"`
 }
 
 // LoadInstalledFiles reads the record at path; an empty path keeps it in
-// memory only. With no record at path, it writes one at once, keeping
-// existing files when olderAgentRan says an earlier agent ran in the box, and
-// fails when it cannot: a record not written would leave the next start to
-// decide again, after this one's database made the box look older. A record
-// that does not read starts empty and keeps nothing, so every file is written
-// once more.
-func LoadInstalledFiles(path string, olderAgentRan bool) (*InstalledFiles, error) {
-	f := &InstalledFiles{path: path, digests: map[string]string{}, settled: map[string]bool{}}
+// memory only. A record that does not read starts empty, so every file is
+// written once more.
+func LoadInstalledFiles(path string) *InstalledFiles {
+	f := &InstalledFiles{path: path, digests: map[string]string{}}
 	if path == "" {
-		return f, nil
+		return f
 	}
 	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		f.keepExisting = olderAgentRan
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		if err := f.writeLocked(); err != nil {
-			return nil, fmt.Errorf("write the installed harness files' record: %w", err)
-		}
-		return f, nil
-	}
 	if err != nil {
-		slog.Warn("read the installed harness files; writing each again", "error", err)
-		return f, nil
+		if !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("read the installed harness files; writing each again", "error", err)
+		}
+		return f
 	}
-	var stored installedFilesRecord
+	var stored struct {
+		Digests map[string]string `json:"digests"`
+	}
 	if err := json.Unmarshal(data, &stored); err != nil {
 		slog.Warn("read the installed harness files; writing each again", "error", err)
-		return f, nil
+		return f
 	}
 	maps.Copy(f.digests, stored.Digests)
-	f.keepExisting = stored.KeepExisting
-	for _, id := range stored.Settled {
-		f.settled[id] = true
-	}
-	return f, nil
+	return f
 }
 
-// Delivered reports whether content is what was last delivered at path, and
-// whether a file already at path is kept: the record holds no digest for it,
-// keeps existing files, and harness's first install has not run. A nil
-// record remembers nothing and keeps nothing, so every file is written.
-func (f *InstalledFiles) Delivered(harness, path, content string) (current, keep bool) {
+// Current reports whether content is what was last delivered at path.
+func (f *InstalledFiles) Current(path, content string) bool {
 	if f == nil {
-		return false, false
+		return false
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	digest, ok := f.digests[path]
-	return ok && digest == contentDigest(content), !ok && f.keepExisting && !f.settled[harness]
+	return ok && digest == contentDigest(content)
 }
 
 // Record notes that content was delivered at path, and writes the record down
@@ -125,37 +81,64 @@ func (f *InstalledFiles) Record(path, content string) error {
 		return nil
 	}
 	f.digests[path] = digest
-	return f.writeLocked()
-}
-
-// Settle notes that harness's first install has run in a record that keeps
-// existing files, and writes the record down when that changed it.
-func (f *InstalledFiles) Settle(harness string) error {
-	if f == nil {
-		return nil
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if !f.keepExisting || f.settled[harness] {
-		return nil
-	}
-	f.settled[harness] = true
-	return f.writeLocked()
-}
-
-func (f *InstalledFiles) writeLocked() error {
 	if f.path == "" {
 		return nil
 	}
-	settled := slices.Sorted(maps.Keys(f.settled))
-	data, err := json.Marshal(installedFilesRecord{Digests: f.digests, KeepExisting: f.keepExisting, Settled: settled})
+	return writeInstalledFiles(f.path, f.digests)
+}
+
+// SeedInstalledFiles writes the first record at path for a box an agent from
+// before ADR 26-12-18-506 ran, from that agent's save-back checkpoint, the
+// file checkpoint. Its baseline holds every harness file it last delivered,
+// and the record takes the digest of each. A file the box edited then lasts
+// while the config delivers the same content, and a file the config changed
+// since is written, as for any box. An existing record, or a missing
+// checkpoint, seeds nothing: a harness that had no save-back left no
+// checkpoint, and that agent rewrote its files at each launch. A checkpoint
+// that does not parse never will, so it seeds nothing either. Any other
+// failure is returned, and the caller fails its start rather than let a
+// launch write the files unseeded; it removes the checkpoint only after.
+func SeedInstalledFiles(path, checkpoint string) error {
+	if _, err := os.Lstat(path); err == nil || !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	data, err := os.ReadFile(checkpoint)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(f.path), 0o700); err != nil {
+	var older struct {
+		Baseline struct {
+			Files []struct {
+				Path    string `json:"path"`
+				Content string `json:"content"`
+			} `json:"files"`
+		} `json:"baseline"`
+	}
+	if err := json.Unmarshal(data, &older); err != nil {
+		slog.Warn("read an older agent's checkpoint; seeding nothing", "error", err)
+		return nil
+	}
+	digests := map[string]string{}
+	for _, file := range older.Baseline.Files {
+		digests[file.Path] = contentDigest(file.Content)
+	}
+	return writeInstalledFiles(path, digests)
+}
+
+func writeInstalledFiles(path string, digests map[string]string) error {
+	data, err := json.Marshal(struct {
+		Digests map[string]string `json:"digests"`
+	}{digests})
+	if err != nil {
 		return err
 	}
-	return fsdurable.WriteFile(f.path, data, 0o600)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return fsdurable.WriteFile(path, data, 0o600)
 }
 
 func contentDigest(content string) string {
