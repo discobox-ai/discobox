@@ -345,3 +345,21 @@ func TestTheCreateCardSendsTheEgressItsRowsSay(t *testing.T) {
 		t.Fatalf("Egress = %+v, want none once the rows are cleared", req.Egress)
 	}
 }
+
+// A box "discobox run --protect" asks for is created protected when the run
+// goes through the create card: the card has no row for it, so it carries the
+// run's own request.
+func TestTheCreateCardKeepsTheRunsProtection(t *testing.T) {
+	t.Parallel()
+	opts := newOptions(Session{Directory: "/src/disco2"})
+	base := RunRequest{Protected: true}
+	opts.prefill(base)
+	card := opts.newCreateCard("fix", &base)
+	if req := card.requestFrom("/src/disco2"); !req.Protected {
+		t.Fatalf("Protected = false, want the run's --protect carried through the card")
+	}
+	unprotected := RunRequest{}
+	if req := opts.newCreateCard("fix", &unprotected).requestFrom("/src/disco2"); req.Protected {
+		t.Fatalf("Protected = true, want a run without --protect to create an unprotected box")
+	}
+}
