@@ -57065,6 +57065,12 @@ func (s *SandboxRuntime) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.PowerRevision.Set {
+			e.FieldStart("powerRevision")
+			s.PowerRevision.Encode(e)
+		}
+	}
+	{
 		if s.PoolRestart.Set {
 			e.FieldStart("poolRestart")
 			s.PoolRestart.Encode(e)
@@ -57078,7 +57084,7 @@ func (s *SandboxRuntime) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSandboxRuntime = [29]string{
+var jsonFieldsNameOfSandboxRuntime = [30]string{
 	0:  "sourceDeliveries",
 	1:  "agentStatus",
 	2:  "agentStatusObservedAt",
@@ -57106,8 +57112,9 @@ var jsonFieldsNameOfSandboxRuntime = [29]string{
 	24: "upgrade",
 	25: "automaticRepair",
 	26: "powerDown",
-	27: "poolRestart",
-	28: "oomKill",
+	27: "powerRevision",
+	28: "poolRestart",
+	29: "oomKill",
 }
 
 // Decode decodes SandboxRuntime from json.
@@ -57392,6 +57399,16 @@ func (s *SandboxRuntime) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"powerDown\"")
+			}
+		case "powerRevision":
+			if err := func() error {
+				s.PowerRevision.Reset()
+				if err := s.PowerRevision.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"powerRevision\"")
 			}
 		case "poolRestart":
 			if err := func() error {
@@ -70212,11 +70229,18 @@ func (s *StartSandboxBody) encodeFields(e *jx.Encoder) {
 			s.Force.Encode(e)
 		}
 	}
+	{
+		if s.IfPowerRevision.Set {
+			e.FieldStart("ifPowerRevision")
+			s.IfPowerRevision.Encode(e)
+		}
+	}
 }
 
-var jsonFieldsNameOfStartSandboxBody = [2]string{
+var jsonFieldsNameOfStartSandboxBody = [3]string{
 	0: "$schema",
 	1: "force",
+	2: "ifPowerRevision",
 }
 
 // Decode decodes StartSandboxBody from json.
@@ -70246,6 +70270,16 @@ func (s *StartSandboxBody) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"force\"")
+			}
+		case "ifPowerRevision":
+			if err := func() error {
+				s.IfPowerRevision.Reset()
+				if err := s.IfPowerRevision.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"ifPowerRevision\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)

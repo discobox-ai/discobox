@@ -21515,10 +21515,11 @@ func (s *Server) handleRemoveSandboxFileRequest(args [2]string, argsEscaped bool
 // intent also clears a settled failure, so this is the way out of an error state. The rebuild is
 // driven in the request; a request that dies leaves the intent recorded and the rebuild converging
 // in the background, stopped, starting on first use. A sandbox still owed its client's source
-// delivery is rebuilt but not started - it is left in awaiting_source, and its delivery starts it.
-// Conflicts if the sandbox is archived or being deleted, if the rebuild failed, or if the rebuild is
-// waiting for its pool to come back after a restart or handover, which it goes on doing in the
-// background.
+// delivery is rebuilt but not started - it is left in awaiting_source. The delivery starts a sandbox
+// whose container or machine has never run. It leaves one that ran and went down as it is, until it
+// is started or used. Conflicts if the sandbox is archived or being deleted, if the rebuild failed,
+// or if the rebuild is waiting for its pool to come back after a restart or handover, which it goes
+// on doing in the background.
 //
 // POST /api/projects/{projectId}/sandboxes/{sandboxId}/repair
 func (s *Server) handleRepairSandboxRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -23557,7 +23558,9 @@ func (s *Server) handleResolveSandboxSecretRequest(args [1]string, argsEscaped b
 // handleRestartSandboxRequest handles restart-sandbox operation.
 //
 // Restart the sandbox. Conflicts if it is archived, or if it is still owed its client's source
-// delivery - parked waiting for it, or failed before it arrived - since only that delivery starts it.
+// delivery - parked waiting for it, or failed before it arrived - since the source must be delivered
+// first. The delivery starts a sandbox whose container or machine has never run. It leaves one that
+// ran and went down as it is, until it is started or used.
 //
 // POST /api/projects/{projectId}/sandboxes/{sandboxId}/restart
 func (s *Server) handleRestartSandboxRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -25126,11 +25129,11 @@ func (s *Server) handleSignOutHarnessConfigRequest(args [3]string, argsEscaped b
 // handleStartSandboxRequest handles start-sandbox operation.
 //
 // Start the sandbox. Conflicts if it is archived, or if it is still owed its client's source
-// delivery - parked waiting for it, or failed before it arrived - since only that delivery starts it.
-//
-//	While waiting for its pool to return, emits HTTP 102 responses with X-Discobox-Progress naming
-//
-// the current phase. The final JSON response is unchanged.
+// delivery - parked waiting for it, or failed before it arrived - since the source must be delivered
+// first. The delivery starts a sandbox whose container or machine has never run. It leaves one that
+// ran and went down as it is, until it is started or used. Conflicts too if ifPowerRevision is given
+// and is no longer the sandbox's powerRevision. While waiting for its pool to return, emits HTTP 102
+// responses with X-Discobox-Progress naming the current phase. The final JSON response is unchanged.
 //
 // POST /api/projects/{projectId}/sandboxes/{sandboxId}/start
 func (s *Server) handleStartSandboxRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {

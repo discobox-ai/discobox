@@ -34811,7 +34811,13 @@ type SandboxRuntime struct {
 	Upgrade         OptSandboxUpgrade         `json:"upgrade"`
 	AutomaticRepair OptSandboxAutomaticRepair `json:"automaticRepair"`
 	PowerDown       OptSandboxPowerDown       `json:"powerDown"`
-	PoolRestart     OptSandboxPoolRestart     `json:"poolRestart"`
+	// An opaque value that changes with every start, stop, restart, repair, archive, delete,
+	// and successful suspend somebody asks for. Delivering the sandbox's source does not
+	// change it. Send it back as ifPowerRevision to start the sandbox only if nobody has
+	// asked for anything else since this was read. A repair answers with the value the repair
+	// itself set. The answer to a suspend carries the value from before that suspend.
+	PowerRevision OptString             `json:"powerRevision"`
+	PoolRestart   OptSandboxPoolRestart `json:"poolRestart"`
 	// The last process the kernel's out-of-memory killer killed in the sandbox, in its current or last
 	// boot, as its sandbox agent last reported it. Present whether or not the sandbox is running.
 	OomKill OptSandboxOOMKill `json:"oomKill"`
@@ -34950,6 +34956,11 @@ func (s *SandboxRuntime) GetAutomaticRepair() OptSandboxAutomaticRepair {
 // GetPowerDown returns the value of PowerDown.
 func (s *SandboxRuntime) GetPowerDown() OptSandboxPowerDown {
 	return s.PowerDown
+}
+
+// GetPowerRevision returns the value of PowerRevision.
+func (s *SandboxRuntime) GetPowerRevision() OptString {
+	return s.PowerRevision
 }
 
 // GetPoolRestart returns the value of PoolRestart.
@@ -35095,6 +35106,11 @@ func (s *SandboxRuntime) SetAutomaticRepair(val OptSandboxAutomaticRepair) {
 // SetPowerDown sets the value of PowerDown.
 func (s *SandboxRuntime) SetPowerDown(val OptSandboxPowerDown) {
 	s.PowerDown = val
+}
+
+// SetPowerRevision sets the value of PowerRevision.
+func (s *SandboxRuntime) SetPowerRevision(val OptString) {
+	s.PowerRevision = val
 }
 
 // SetPoolRestart sets the value of PoolRestart.
@@ -41784,6 +41800,10 @@ type StartSandboxBody struct {
 	Schema OptURI `json:"$schema"`
 	// Force start if the provider supports it.
 	Force OptBool `json:"force"`
+	// The powerRevision the caller read from the sandbox's runtime. The start is refused with
+	// a 409 when the sandbox's value is no longer this one, because a newer instruction
+	// replaced it. Absent, the start wins over every earlier instruction.
+	IfPowerRevision OptString `json:"ifPowerRevision"`
 }
 
 // GetSchema returns the value of Schema.
@@ -41796,6 +41816,11 @@ func (s *StartSandboxBody) GetForce() OptBool {
 	return s.Force
 }
 
+// GetIfPowerRevision returns the value of IfPowerRevision.
+func (s *StartSandboxBody) GetIfPowerRevision() OptString {
+	return s.IfPowerRevision
+}
+
 // SetSchema sets the value of Schema.
 func (s *StartSandboxBody) SetSchema(val OptURI) {
 	s.Schema = val
@@ -41804,6 +41829,11 @@ func (s *StartSandboxBody) SetSchema(val OptURI) {
 // SetForce sets the value of Force.
 func (s *StartSandboxBody) SetForce(val OptBool) {
 	s.Force = val
+}
+
+// SetIfPowerRevision sets the value of IfPowerRevision.
+func (s *StartSandboxBody) SetIfPowerRevision(val OptString) {
+	s.IfPowerRevision = val
 }
 
 // Ref: #/components/schemas/StopSandboxBody

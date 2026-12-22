@@ -1194,7 +1194,10 @@ func TestStartAuthorizationUsesCurrentEpochAndPoolOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Whole-row saves must not put back a superseded token.
-	if err := svc.store.Transaction(ctx, func(st *store.Store, tx *gorm.DB) error { return st.CancelSandboxWakeTx(ctx, tx, "project-1", sb.ID) }); err != nil {
+	if err := svc.store.Transaction(ctx, func(st *store.Store, tx *gorm.DB) error {
+		_, err := st.CancelSandboxWakeTx(ctx, tx, "project-1", sb.ID, nil)
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.store.UpdateSandbox(ctx, sb); err != nil {

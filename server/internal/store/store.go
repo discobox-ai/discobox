@@ -21,10 +21,14 @@ var (
 
 // Store owns GORM handles for application persistence.
 type Store struct {
-	write   *gorm.DB
-	read    *gorm.DB
-	txWrite *gorm.DB
-	txRead  *gorm.DB
+	write *gorm.DB
+	read  *gorm.DB
+	// currentRead is database.DB.CurrentRead: it sees every committed write
+	// without queueing behind SQLite's one write connection. Nil reads the
+	// write handle instead, which is as current and slower.
+	currentRead *gorm.DB
+	txWrite     *gorm.DB
+	txRead      *gorm.DB
 
 	// keyring seals what the store keeps encrypted. Nil stores it unsealed.
 	keyring *encryption.Keyring
@@ -56,6 +60,14 @@ func WithReclaim(reclaim func(context.Context) error) Option {
 	}
 }
 
+// WithCurrentRead gives the store the handle SandboxFromCurrentRead reads
+// (database.DB.CurrentRead).
+func WithCurrentRead(read *gorm.DB) Option {
+	return func(s *Store) {
+		s.currentRead = read
+	}
+}
+
 func New(write, read *gorm.DB, options ...Option) *Store {
 	if read == nil {
 		read = write
@@ -81,6 +93,14 @@ func (s *Store) getRead(ctx context.Context) (*gorm.DB, error) {
 		read = write
 	}
 	return read.WithContext(ctx), nil
+}
+
+// getCurrentRead is a read that sees every committed write.
+func (s *Store) getCurrentRead(ctx context.Context) (*gorm.DB, error) {
+	if s != nil && s.txWrite == nil && s.currentRead != nil {
+		return s.currentRead.WithContext(ctx), nil
+	}
+	return s.getWrite(ctx)
 }
 
 func (s *Store) getWrite(ctx context.Context) (*gorm.DB, error) {
