@@ -203,9 +203,14 @@ func TestAPrivateRemotesRefreshFollowsTheCredentialPolicy(t *testing.T) {
 func TestALentCredentialIsApprovedOnlyWhenThePoolTriedIt(t *testing.T) {
 	pool, _, source := refreshFixture(t)
 	log := filepath.Join(t.TempDir(), "helper.log")
-	t.Setenv("GIT_CONFIG_COUNT", "2")
+	// An empty helper first clears the helpers system and global config name,
+	// such as Git for Windows's credential manager, so this one is the only
+	// helper approve reaches.
+	t.Setenv("GIT_CONFIG_COUNT", "3")
 	t.Setenv("GIT_CONFIG_KEY_1", "credential.helper")
-	t.Setenv("GIT_CONFIG_VALUE_1", "!f() { echo \"$1\" >> '"+log+"'; echo username=reader; echo password=secret; }; f")
+	t.Setenv("GIT_CONFIG_VALUE_1", "")
+	t.Setenv("GIT_CONFIG_KEY_2", "credential.helper")
+	t.Setenv("GIT_CONFIG_VALUE_2", "!f() { echo \"$1\" >> '"+filepath.ToSlash(log)+"'; echo username=reader; echo password=secret; }; f")
 	bound := []apiclientgen.SourceBinding{{ID: "sbd_1"}}
 	for _, test := range []struct {
 		name     string
