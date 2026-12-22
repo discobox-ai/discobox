@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"testing"
+	"time"
 
 	"golang.org/x/net/http/httpproxy"
 )
@@ -274,5 +275,61 @@ func TestStandaloneProxyKeepsRecognizedForwarderHostReachable(t *testing.T) {
 	via, err := server.http.proxy.Tr.Proxy(&http.Request{URL: mustURL(t, "https://public.example/")})
 	if err != nil || proxyURLString(via) != endpoint {
 		t.Fatalf("standalone inherited proxy=%v error=%v, want host endpoint %s", via, err, endpoint)
+	}
+}
+
+// A passthrough tunnel through an upstream proxy carries the client's
+// half-close to the remote, as the SOCKS path does: a client that sends its
+// request and shuts its write side down is answered only once the remote
+// reads that end, so a tunnel that dropped CloseWrite would hang it.
+func TestPassthroughThroughAnUpstreamCarriesAHalfClose(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodConnect {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		conn, rw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		if _, err := rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+			return
+		}
+		if err := rw.Flush(); err != nil {
+			return
+		}
+		got, err := io.ReadAll(rw)
+		if err != nil {
+			return
+		}
+		_, _ = conn.Write(append([]byte("answer to "), got...))
+	}))
+	defer upstream.Close()
+	h := newHTTPProxy(nil, nil, nil, nil, nil, nil, nil)
+	applyUpstreamProxy(h, nil, mustURL(t, upstream.URL), "")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, err := h.dialTunnel(ctx, "tcp", "public.example:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Write([]byte("question")); err != nil {
+		t.Fatal(err)
+	}
+	half, ok := conn.(interface{ CloseWrite() error })
+	if !ok {
+		t.Fatalf("the tunnel through the upstream is a %T, which cannot half-close", conn)
+	}
+	if err := half.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(conn)
+	if err != nil || string(got) != "answer to question" {
+		t.Fatalf("answer = %q, %v", got, err)
 	}
 }

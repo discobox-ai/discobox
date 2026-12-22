@@ -220,8 +220,8 @@ func (r *sandboxCore) refreshOriginTokens(sandboxID string, doc *sandboxconfig.R
 // start (settleConverged), since only a running sandbox can answer.
 func (r *sandboxCore) settleSources(ctx context.Context, sb *Sandbox, req *workerapimodel.PoolSandboxCreateRequest) (bool, error) {
 	sandboxID := sb.SandboxID
-	doc, ok, err := r.readRuntimeConfig(sandboxID)
-	if err != nil || !ok || doc.SourcesDelivered() || sb.Status != StatusRunning {
+	record, ok, err := r.readRuntimeConfig(sandboxID)
+	if err != nil || !ok || record.Document.SourcesDelivered() || sb.Status != StatusRunning {
 		return false, err
 	}
 	// Only a sandbox with a source left to settle reports checking one out: a
@@ -249,7 +249,7 @@ func (r *sandboxCore) settleSources(ctx context.Context, sb *Sandbox, req *worke
 	for _, source := range sources {
 		labels[source.slug] = sourceLabel(source)
 	}
-	if err := r.awaitSourcesMaterialized(ctx, dial, sandboxID, doc.Sources, labels); err != nil {
+	if err := r.awaitSourcesMaterialized(ctx, dial, sandboxID, record.Document.Sources, labels); err != nil {
 		return false, err
 	}
 	built, err := r.boxes.builtProjectLayer(ctx, sb)
@@ -281,8 +281,8 @@ func (r *sandboxCore) settleSources(ctx context.Context, sb *Sandbox, req *worke
 // it; a machine pool makes the machine again in place from the bootstrap it
 // kept.
 func (r *sandboxCore) settleConverged(ctx context.Context, sb *Sandbox) error {
-	doc, ok, err := r.readRuntimeConfig(sb.SandboxID)
-	if err != nil || !ok || doc.SourcesDelivered() {
+	held, ok, err := r.readRuntimeConfig(sb.SandboxID)
+	if err != nil || !ok || held.Document.SourcesDelivered() {
 		return err
 	}
 	dial, err := r.boxes.SandboxDialer(ctx, sb.SandboxID, SandboxAgentPort)
@@ -298,7 +298,7 @@ func (r *sandboxCore) settleConverged(ctx context.Context, sb *Sandbox) error {
 	if err != nil {
 		return err
 	}
-	for _, source := range doc.Sources {
+	for _, source := range held.Document.Sources {
 		if states[source.Slug].State != sourceStateMaterialized {
 			return nil
 		}
@@ -306,7 +306,7 @@ func (r *sandboxCore) settleConverged(ctx context.Context, sb *Sandbox) error {
 	// The sandbox may have cloned a pushed source the moment the push landed,
 	// before the create that resumes it: its origin's HEAD has to name what
 	// arrived before the source is settled, as the resume would have made it.
-	if err := r.headPushedOrigins(ctx, sb.SandboxID, doc.Sources); err != nil {
+	if err := r.headPushedOrigins(ctx, sb.SandboxID, held.Document.Sources); err != nil {
 		return err
 	}
 	built, err := r.boxes.builtProjectLayer(ctx, sb)

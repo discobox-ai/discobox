@@ -254,8 +254,8 @@ func run(name string, args []string) int {
 	// rendered from (ADR 26-10-08-127). A restore that fails is not fatal: the
 	// pool's next delivery repairs it.
 	layout := intake.DefaultLayout()
-	// The key of the box's SSH certificate is its user's alone, as its raw
-	// secrets are (ADR 26-12-12-398 §5).
+	// The box's SOCKS credential is its user's alone, as its raw secrets
+	// are (ADR 26-12-12-398 §5).
 	var sshUser *intake.FileOwner
 	if uid, gid := cfg.ExecDefaults.UID, cfg.ExecDefaults.GID; uid != nil && gid != nil {
 		sshUser = &intake.FileOwner{UID: int(*uid), GID: int(*gid)}

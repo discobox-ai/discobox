@@ -177,3 +177,12 @@ func TestHostsWithinWritesTheOverlapAsRouteHosts(t *testing.T) {
 		t.Errorf("narrowed = %v", got)
 	}
 }
+
+func TestSSHKeyRequestNamesAPortOtherThan22(t *testing.T) {
+	if got, want := SSHKeyRequest("git.example", SSHPort), "discobox-access request --ssh --name git.example --hosts git.example"; got != want {
+		t.Fatalf("port 22: %q, want %q", got, want)
+	}
+	if got, want := SSHKeyRequest("git.example", 2222), "discobox-access request --ssh --name git.example --route 'git.example ssh=auth:2222'"; got != want {
+		t.Fatalf("port 2222: %q, want %q", got, want)
+	}
+}

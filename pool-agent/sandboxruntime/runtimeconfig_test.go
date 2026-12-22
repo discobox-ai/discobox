@@ -375,8 +375,8 @@ func TestPutRuntimeConfigAdvancesPastWhatTheSandboxHolds(t *testing.T) {
 		t.Fatalf("the sandbox holds revision %d after %d deliveries, want 8 after 2", intake.held.Revision, intake.puts)
 	}
 	recorded, _, err := r.readRuntimeConfig("sbx_1")
-	if err != nil || recorded.Revision != 8 {
-		t.Fatalf("the pool's record = revision %d, err %v; want 8", recorded.Revision, err)
+	if err != nil || recorded.Document.Revision != 8 {
+		t.Fatalf("the pool's record = revision %d, err %v; want 8", recorded.Document.Revision, err)
 	}
 }
 

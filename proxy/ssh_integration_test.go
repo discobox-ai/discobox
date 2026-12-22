@@ -431,7 +431,10 @@ func TestSSHTerminatedSessionWithoutAKeyIsRefusedWithWhy(t *testing.T) {
 	host, address := sshRemoteName(t, remote)
 
 	_, err := f.sandboxSSH(f.dial(t, "sandbox-1", address), address, "git")
-	if err == nil || !strings.Contains(err.Error(), "holds no SSH key for "+host) || !strings.Contains(err.Error(), "discobox-access request --ssh") {
+	// The remote listens on a port other than 22, which the request it
+	// suggests names, as --hosts would ask for port 22 alone.
+	_, port, _ := net.SplitHostPort(address)
+	if err == nil || !strings.Contains(err.Error(), "holds no SSH key for "+host) || !strings.Contains(err.Error(), "discobox-access request --ssh --name "+host+" --route '"+host+" ssh=auth:"+port+"'") {
 		t.Fatalf("no key: %v", err)
 	}
 	_, err = f.sandboxSSH(f.dial(t, "sandbox-2", address), address, "git")

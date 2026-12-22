@@ -3657,7 +3657,10 @@ flowchart LR
   sandbox's SOCKS credential (`RuntimeProxy.SOCKSCredential`,
   `proxy.SOCKSCredential` in `EnsureSandboxMaterial`, derived for the sandbox
   under the bundle's key): the proxy spends a key of the sandbox's only on a
-  SOCKS connect that presented it. An SSH key is resolved for the host and port the sandbox
+  SOCKS connect that presented it. The runtime-config record leaves the
+  credential out and keeps a digest of it (`SOCKSCredentialDigest`), so a
+  credential that changed alone, the bundle's key replaced, is a new revision
+  the next poll delivers. An SSH key is resolved for the host and port the sandbox
   dialed (`resolveRequestBody.Port`), which its routes must open. The policy
   file keeps SSH routes under `sshRoutes`, apart from the HTTP routes, so
   older proxies do not read them as HTTP grants. The proxy records SSH

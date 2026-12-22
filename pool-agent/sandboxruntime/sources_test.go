@@ -125,8 +125,8 @@ func TestOriginTokensAreIssuedKeptAndRenewed(t *testing.T) {
 
 func (r *DockerSandboxRuntime) readRuntimeConfigRecord(t *testing.T) (sandboxconfig.RuntimeConfig, error) {
 	t.Helper()
-	doc, _, err := r.readRuntimeConfig("sbx_1")
-	return doc, err
+	record, _, err := r.readRuntimeConfig("sbx_1")
+	return record.Document, err
 }
 
 // fakeSourcesAgent is the sandbox agent's two source routes: it checks the
