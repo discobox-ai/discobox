@@ -111,3 +111,18 @@
   missed Turso's insert refusal, which writes the columns as
   `pools.(project_id, name)`, so a taken pool name or sandbox handle answered
   500 on Turso, and no test ran there (#2649 review).
+- Every transaction that locks more than one project row locks them in
+  project ID order, before it writes any of them. An `UPDATE` of a project
+  row locks it too. The configuration file's startup applies lock projects in
+  ID order. The default-project move once updated the old and new default
+  first and then let its applies lock the rest, and on PostgreSQL that
+  deadlocked with another server's startup apply, so the move or the start
+  failed. `SetDefaultProjectForUser` now locks every project the move's
+  applies touch, with both defaults, in ID order, and
+  `TestADefaultProjectMoveAndAPeersApplyDoNotDeadlock` (`task test:postgres`)
+  holds it there (#2720 review). The projects the move locks and the
+  projects the apply resolves come from one function in each service
+  (`configuredProjects` in the gateways and providers services). A change
+  to what an apply resolves from goes there, or the move stops locking a
+  project the apply then locks, and the deadlock is back with nothing but
+  that PostgreSQL test to catch it.

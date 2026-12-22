@@ -41,6 +41,9 @@ type ProviderInstances interface {
 	// move when they conflict with what the new default holds (ADR
 	// 26-12-21-261 §7).
 	ApplyConfiguredProvidersTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB) error
+	// ConfiguredProjectsTx lists the projects that apply locks besides the
+	// default project, for the move to lock first, in ID order.
+	ConfiguredProjectsTx(ctx context.Context, txStore *store.Store) ([]string, error)
 }
 
 type Pools interface {
@@ -62,6 +65,9 @@ type Sandboxes interface {
 // transaction that moves it (ADR 26-10-17-271 §4).
 type Gateways interface {
 	ApplyConfiguredGatewaysTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB) error
+	// ConfiguredProjectsTx lists the projects that apply locks besides the
+	// default project, for the move to lock first, in ID order.
+	ConfiguredProjectsTx(ctx context.Context, txStore *store.Store) ([]string, error)
 }
 
 type Service struct {
@@ -305,8 +311,19 @@ func (s *Service) SetDefaultProject(ctx context.Context, projectID string) (*mod
 	}
 	var project *model.Project
 	err = s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
-		var err error
-		if project, err = txStore.SetDefaultProjectForUser(ctx, userID, projectID); err != nil {
+		// Every project the two applies lock is locked with the old and new
+		// default, in ID order, before the move writes either: a startup
+		// apply on another server takes them in that order, and any other
+		// order deadlocks with it on PostgreSQL.
+		gatewayProjects, err := s.gateways.ConfiguredProjectsTx(ctx, txStore)
+		if err != nil {
+			return err
+		}
+		providerProjects, err := s.providers.ConfiguredProjectsTx(ctx, txStore)
+		if err != nil {
+			return err
+		}
+		if project, err = txStore.SetDefaultProjectForUser(ctx, userID, projectID, append(gatewayProjects, providerProjects...)); err != nil {
 			return apperrors.NotFound(err, "project not found")
 		}
 		if err := s.gateways.ApplyConfiguredGatewaysTx(ctx, txStore, txDB); err != nil {

@@ -43,6 +43,10 @@ func (s stubProviders) ApplyConfiguredProvidersTx(context.Context, *store.Store,
 	return nil
 }
 
+func (s stubProviders) ConfiguredProjectsTx(context.Context, *store.Store) ([]string, error) {
+	return nil, nil
+}
+
 func (s stubProviders) CreateSandboxProviderInstance(ctx context.Context, projectID string, input services.CreateSandboxProviderInstanceBody) (*model.SandboxProviderInstance, error) {
 	provider := &model.SandboxProviderInstance{
 		ProjectID: projectID,
@@ -104,6 +108,10 @@ type stubGateways struct{ applied *int }
 func (s stubGateways) ApplyConfiguredGatewaysTx(context.Context, *store.Store, *gorm.DB) error {
 	*s.applied++
 	return nil
+}
+
+func (s stubGateways) ConfiguredProjectsTx(context.Context, *store.Store) ([]string, error) {
+	return nil, nil
 }
 
 func newService(t *testing.T) (*projects.Service, *store.Store, context.Context) {
