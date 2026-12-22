@@ -463,6 +463,21 @@ Global review expectations:
   origin (the allowed host) cannot tell the fence from a fence that forwards
   every connection; and any other failure after a connection (a certificate,
   an empty reply, a reset, a timeout) may be an origin's, never a pass.
+- A live-run step reports `GAP` only for the exact provider fault that an open
+  issue describes, after its probe has seen that fault. A probe that did not
+  start or got no answer is `CHECK`, which fails the run. A setup failure
+  prints the error of the command that failed. The port token step once threw
+  that error away, so its broken listener went unexplained (#2762). When the
+  issue closes, the step's `GAP` becomes `FAIL` again.
+- A live-run step removes every URL from `disco-vm exec`'s error output before
+  it reports that output. On archil, a failed connection's error quotes the
+  signed URL that runs a process in the guest, and the job log and the report
+  are public.
+- A script that takes port 7302 from a sandbox's agent stops
+  `discobox-sandbox-agent.path` together with `discobox-sandbox-agent.service`.
+  The path unit starts a stopped agent again at once, because
+  `/etc/discobox/sandbox.json` is still there. Starting the path unit brings
+  the agent back.
 - A live check of an inbound path probes where the path is, not only the
   URL the driver reports. A driver stops reporting a URL it has closed, but
   what it closed can still answer there: boxd keeps a sandbox machine's
