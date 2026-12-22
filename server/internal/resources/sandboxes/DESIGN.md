@@ -1637,12 +1637,12 @@ update, an answered refresh request, a sign-in over the login it replaces —
 marks the secret's holders, and the pool drops the value its proxy holds of
 the old generation, which would otherwise be what the next request spends
 until its cache lapsed. A renewal in place keeps the generation and marks
-nothing. `markSentinelsIfStale` compares the generations a send carried as it
+nothing. `sentinelsStale` compares the generations a send carried as it
 does the grants. Each grant carries its mark, its binding and that binding's revision
 (`model.SecretBinding.Revision`, a counter every update advances), to a pool whose agent
 declared it takes them (`Pool.SentinelGrantMarks`): what its credentials
 broker looks for in what its proxy applied before it reports a granted
-credential as delivered (ADR 26-12-04-514 §2). `markSentinelsIfStale`
+credential as delivered (ADR 26-12-04-514 §2). `sentinelsStale`
 compares marks too, so a binding written again with nothing else changed is
 still resent. A route with a body block (a credential swapped at a place
 in a JSON request body, #1012) goes only to a pool whose agent declared it
@@ -1671,7 +1671,10 @@ under its delegate bindings (`store.OnBindingsDeleted`).
 Running a second harness in a sandbox (`AssignSandboxHarnessSecrets`, `POST
 .../harness-secrets`) attaches that harness config to it
 (`store.AttachSandboxHarnessConfig`, its own setter) rather than copying its
-bindings: they apply after the sandbox's own harness config's and before the
+bindings. The attach marks the sandbox's sentinel delivery in its transaction,
+and the request then pushes the set itself, so the harness can start as soon
+as the request returns. The mark redelivers the set if that push fails.
+The attached config's bindings apply after the sandbox's own harness config's and before the
 project's, so a binding removed or narrowed at the harness config reaches the
 sandbox as it reaches every sandbox running the config, and marking covers it
 (`ListSandboxIDsCoveredBy`). It binds for use only: its delegate bindings do
@@ -1692,8 +1695,13 @@ none; one its pool does not hold yet answers not found, as above. Every send of 
 sentinel set — `ensure`'s create, a live push, this delivery — re-reads
 everything a send carries (`readSentinelSend`: the sentinels, the secret
 environment, the raw bindings, the grants, the value generations and the
-metadata) once its pool has answered, failed or not, and marks the delivery
-again if any of it moved (`markSentinelsIfStale`). So a create that read the
+metadata) once its pool has answered, and compares it with what the send
+carried (`sentinelsStale`). It loads the sandbox again first, so a harness
+config attached while the send was on its way counts as a change. A create makes the comparison even when it failed.
+If anything changed, a create and a live push mark the delivery again
+(`markSentinelsIfStale`), and the delivery's own reconciler returns
+`RequeueAt` with the current time, because the engine refuses a reconciler's
+mark on its own resource. So a create that read the
 bindings before a change and landed after its delivery cannot leave the old
 ones in place: a pool takes a push while a replacing create holds the
 sandbox's power lock, and the create's staging writes over it, even when a

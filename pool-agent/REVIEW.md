@@ -545,7 +545,7 @@ Docker then shows.
   it.** The pool does not order them: a Docker create holds the power lock
   through its image pull with the old container still there, and a machine
   create throughout. The control plane does, by checking everything a send
-  carried against the bindings once it lands (`markSentinelsIfStale`) and
+  carried against the bindings once it lands (`sentinelsStale`) and
   pushing egress and gateways again after every create. A new part of a
   sandbox's record that a create sends and a push replaces needs the same
   check on the server, or a create can put back an older value for good.

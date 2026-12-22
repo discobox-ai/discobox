@@ -329,7 +329,7 @@
 
 - **Every field a sentinel send carries is read by `readSentinelSend` and
   compared by `sentinelSend.same`.** A create, a live push and
-  `markSentinelsIfStale` all go through that one read. A field added to what
+  `sentinelsStale` all go through that one read. A field added to what
   a create or push sends its pool, but left out of the comparison, is one a
   replacing create can put back to an older value for good. A pool takes a
   push while a create holds the sandbox's power lock, and the create's
@@ -344,6 +344,32 @@
   and the box's state doesn't change, so `cameUp` doesn't fire either. A
   check skipped on the error leaves an unbound credential swapping at the
   proxy (#2330's second review).
+- **Code that `SentinelReconciler` runs never calls `markSentinelsIfStale`.**
+  The reconciler checks its own push with `sentinelsStale` and returns
+  `RequeueAt`. A new caller of `pushSandboxSentinels` outside that reconciler
+  must call `markSentinelsIfStale` with the send it returns. Why: the push
+  once made the mark itself, the engine refused it under the reconciler
+  (`reconcile.ErrSelfMark`), and the changed binding waited out a failure
+  backoff (#2797).
+- **`sentinelsStale` loads the sandbox itself, and compares its harness
+  configs with those on the copy the send was read with.** Why: the harness
+  configs decide which bindings apply. A check that reuses the sender's copy
+  can't notice a config attached during the send.
+  `AssignSandboxHarnessSecrets` once pushed with the copy from before its
+  attach. That push left out the new sign-in and sent the box a raw secret the
+  sign-in displaces, and the check found nothing wrong (#2799).
+- **A push of sentinels and its check both read from the primary
+  (`WithPrimaryRead`).** Why: a read replica can lag behind the change the
+  check looks for. If only the check reads the primary, a push read from a
+  lagging replica is found stale and sent again until the replica catches up
+  (#2799's review).
+- **Attaching a harness config to a sandbox, or detaching one, marks its
+  sentinel delivery in the same transaction.** Why: a push made after the
+  commit can fail, and the next call finds nothing changed and doesn't push
+  (#2799). A change of the sandbox's own harness config
+  (`applyHarnessChange`, `sandboxRepin.apply`) needs no mark: it replaces the
+  container, that create carries the new set, and the next start marks the
+  delivery (`cameUp`).
 
 ## The account a create defaults
 
