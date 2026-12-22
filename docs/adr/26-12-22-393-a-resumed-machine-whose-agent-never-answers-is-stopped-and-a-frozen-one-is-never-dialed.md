@@ -11,8 +11,14 @@
 - **Amends**: [26-11-21-395](26-11-21-395-a-machine-pool-freezes-a-sleeping-sandbox-where-its-driver-can-and-stops-it-where-it-cannot.md)
   §§3 to 5, on when a freeze has succeeded, how a frozen machine that runs
   again is reported, and what happens when its agent is silent.
-- **Preserves**: [26-12-09-943](26-12-09-943-a-box-that-asked-to-power-down-is-put-down-without-its-agent.md)
-  and [26-12-19-095](26-12-19-095-a-start-for-a-machine-the-pool-powered-down-hands-over-its-wakes-whatever-state-it-finds.md).
+  [26-12-19-095](26-12-19-095-a-start-for-a-machine-the-pool-powered-down-hands-over-its-wakes-whatever-state-it-finds.md)
+  §§1 and 3: the state poll no longer resumes a paused machine that the pool
+  powered down, and a confirmed power-down no longer returns an error.
+  [26-12-12-853](26-12-12-853-a-power-operation-fails-on-silence-not-elapsed-time-and-an-unknown-outcome-is-stalled-not-failed.md)
+  §1: a confirmed power-down whose stop has an unknown outcome is not answered
+  as stalled, because the pool finishes it.
+- **Preserves**: [26-12-09-943](26-12-09-943-a-box-that-asked-to-power-down-is-put-down-without-its-agent.md),
+  and the rest of 26-12-19-095, which decides what a start hands over.
 
 ## Context
 
@@ -23,7 +29,7 @@ paused, and recorded the machine as frozen. Seventy-four seconds later the
 machine was running again, and its sandbox agent never answered. The box read
 `degraded` from then on, and `discobox exec` into it hung.
 
-The code at `8355821e9` allows this in three places.
+The code at `8355821e9` allows this in four places.
 
 **Nothing acts on a silent agent after a resume.** The state poll finds the
 machine running and calls `settleFrozen`
@@ -58,88 +64,131 @@ any request that carries its port token. `SandboxDialer`
 never reads the freeze record. The triage tests on #2777 connect to a frozen
 machine with a dialer taken before the freeze and with one taken after it.
 
-We don't know which of these woke the box. An abandoned pause fits the log
-best, and no caller was found that would dial 74 seconds after a freeze. This
-ADR closes both paths. It also covers a resume by Archil for a reason the pool
+**The freeze record can be gone when the machine runs again.** `settleFrozen`
+clears it when the machine reads stopped, and archil reads a pending or
+resuming sandbox as stopped. A provider's own pause never writes one.
+
+We don't know what woke the box. An abandoned pause fits the log best, and no
+caller was found that would dial 74 seconds after a freeze. This ADR closes
+both of those paths. It also covers a resume by Archil for a reason the pool
 never learns.
 
 ## Decision
 
-### 1. A resumed machine has two minutes to answer
+### 1. The pool records where a paused or resumed box should end up
 
-After a machine resumes, the pool asks its sandbox agent for a response until
-one arrives or two minutes pass. Any HTTP response from the agent counts,
-including an error status. The pool holds the sandbox's power lock while it
-waits. The two minutes start when the pool first sees the machine running.
+The pool keeps a record on disk for each box whose machine it is pausing,
+resuming, or taking down. This ADR calls it the target record. It holds one
+value, `down` or `up`, and it stays until the pool knows the outcome. It does
+not depend on what a state read says in between.
 
-The wait applies in these cases:
-
-- The state poll finds a machine running that the pool froze.
-- A start resumes a paused machine, whether the pool or the provider paused
-  it. The state poll's own resume of a provider's pause is included.
-- A start finds a machine running that still has its freeze record, or its
-  record that the pool powered it down (26-12-19-095 §1).
-
-If the agent answers, the pool does what it does today: it sends the
-runtime-config document, and the news that the box resumed where that is owed.
-It clears the freeze record only after the agent has answered. A pool agent
-that restarts during the wait therefore finds the record and waits again.
-
-If the agent doesn't answer, the pool stops the machine with the ordinary
-stop, which forces the machine off when the guest doesn't shut down. What
-happens next depends on whether anything wants the box up:
-
-| What led to the wait | After the stop |
+| When | The pool writes |
 |---|---|
-| The state poll found a machine running that the pool froze | The box stays stopped |
-| The state poll resumed a paused machine that the pool had powered down | The box stays stopped |
-| The state poll resumed any other machine its provider paused | The same operation boots it, because the box was in use |
-| A person's start, a wake's start, or a use such as `exec` | The same operation boots it |
+| Before a power-down or a suspend asks for the pause or the stop | `down` |
+| Before any start resumes or boots a machine that has a target record, or resumes one its provider paused | `up` |
+| Before the state poll resumes a machine its provider paused, with no target record | `up`, because the box was in use |
+| After a suspend whose pause failed | `up`, because a failed suspend changes nothing |
 
-A box that stays stopped keeps its scheduled wake, which the control plane
-holds. The wake's start, or the next use, boots the machine. That boot hands
-over the wakes that are due, as every boot does.
+Only three things remove the record:
 
-The pool does this once per operation. If the agent doesn't answer after the
-fresh boot either, the start fails as a failed boot does today. The pool never
-pauses or resumes the silent guest again.
+- The box's agent answers, as §2 defines.
+- A state read proves the machine is off. The pool already lists the drivers
+  whose reads prove it (`stoppedReadProves`), and archil is not one of them.
+  Archil reads as stopped while a sandbox is pending or resuming. The record
+  therefore stays on a stopped Archil machine, where it changes nothing unless
+  the machine runs again.
+- A fresh boot ends, whether or not its agent came up. A failed boot is
+  handled as it is today, so a box that can't boot is not booted in a loop.
 
-A box whose agent has answered since its last resume is outside this rule. If
-that agent stops answering later, 26-12-07-469 and 26-12-09-943 apply.
+A freeze record written by an older pool agent counts as `down`.
 
-### 2. What the box reports during the wait
+The state poll acts on what it finds:
 
-The box is not reported `running` until its agent has answered.
+| Machine | Record `down` | Record `up` |
+|---|---|---|
+| Running | Waits for the agent (§2) | Waits for the agent (§2) |
+| Paused | Leaves it paused. The next start resumes it | Resumes it |
+| Stopped | Leaves it stopped | Boots it, because an operation ended before its boot |
 
-- **When the state poll found the machine running,** the box stays
-  `suspended`. Reads that never start a box are refused, as for any suspended
-  box. A use waits for the power lock, and then starts the box. If the pool
-  has just stopped the machine, that start boots it.
-- **When a start is resuming the machine,** the box reads `starting`.
-- **After the wait,** the box reads `running` or `stopped`, or `starting`
-  while it boots.
+A paused machine marked `down` is no longer resumed by the state poll, even
+if the pool's pause request failed. That is the case #2585 reports.
 
-If the stop fails, the pool keeps its records and reports the box `running`
-with its agent unreachable, which displays as `degraded` with the reason. The
-machine may still be up and billed, so the box must not look asleep. The state
-poll tries again, no more often than every five minutes, which is the interval
-it already uses for a failed resume.
+### 2. A resumed machine has two minutes to answer
 
-The pool logs a warning when a machine it froze runs again without a start
-from the pool. It logs another when it stops a machine under §1. Each names
-the sandbox. The first says that the pool did not ask for the resume.
+When a machine with a target record runs, the pool asks its agent's
+`/healthz` until it answers with a 2xx status or two minutes pass. A boot
+already requires the same answer. Any other status doesn't count, because
+Archil's edge can answer 502, 503, or 504 itself when the agent is gone. The
+pool holds the box's power lock while it waits. Starts, uses, and the state
+poll all follow this rule.
 
-### 3. A freeze is done only when the driver's pause succeeds
+If the agent answers, the pool does what it does today. It sends the
+runtime-config document, and the news that the box resumed where that is owed.
+It then removes the record.
+
+If the agent doesn't answer, the pool reads the machine's state from the
+provider. If that read fails, the pool can't tell a silent guest from a network
+fault. It then stops nothing and keeps the record, a start returns an error,
+and the state poll tries again. If the machine reads running, the pool stops
+it. The record then decides what follows:
+
+- **`down`.** The box stays stopped. Its wake's start or its next use boots it.
+- **`up`.** The same operation boots the machine. If the pool agent restarts
+  between the stop and the boot, the state poll boots it from the record.
+
+The pool stops and boots a box this way once per operation. It never pauses or
+resumes the silent guest again.
+
+**When the stop fails,** the record stays. A stop of a paused machine resumes
+it first, and on Archil that resume can fail and leave the machine running.
+The pool then asks for the stop once more, because a stop of a running machine
+can force it off. If the machine still isn't off, the state poll repeats this
+section no more often than every five minutes, which is the interval it
+already uses for a failed resume.
+
+A box with no target record is outside this rule. If its agent stops answering,
+26-12-07-469 and 26-12-09-943 apply.
+
+### 3. What the box reports
+
+A box with a target record is never reported `running`.
+
+- **`down`.** The box reads `suspended` while the machine is paused and during
+  the two minutes, and `stopped` once the machine is off. After a stop fails,
+  it reads `stopping`, because the machine may still be up and billed.
+- **`up`.** The box reads `starting`. If a stop or start had an unknown
+  outcome, it also shows the message that 26-12-12-853 §5 already reports.
+
+Reads that never start a box are refused in these states, as they are today. A
+use such as `exec` waits for the power lock and then starts the box, so it ends
+with a working box or an error.
+
+These states also keep the control plane's record of why the box went down. It
+drops that record when a box is reported `starting` or `running`, and an answer
+to a blocked box's request then no longer wakes it.
+
+The pool logs a warning when a machine marked `down` runs again, saying that
+the pool did not ask for the resume. It logs another when it stops a machine
+under §2. Each names the box.
+
+### 4. A freeze is done only when the driver's pause succeeds
 
 The pool treats a freeze as done only when `engine.Pause` returns no error.
-After an error, the pool clears the freeze record, whatever a state read says.
+After an error, the pool doesn't accept a state read of paused as success.
 
-- **A sleep or blocked power-down** then stops the machine, as it does today
-  after other failed freezes. With the new disco-vm pin, a stop waits for a
-  pause in progress to finish or be abandoned, and then stops the machine.
+- **A sleep or blocked power-down** stops the machine. If the stop fails, §2
+  retries it. If the provider finishes the pause instead, the machine stays
+  paused, because the record says `down`.
 - **A suspend** returns the error and never becomes a stop, as 26-11-21-395 §3
-  says. If the provider finishes the pause later, it is a pause the pool did
-  not make, and the state poll resumes the machine.
+  says. If the provider finishes the pause later, the state poll resumes the
+  machine, because the record says `up`.
+
+**A confirmed power-down always returns its wake.** Today a failed stop makes
+the call fail, and the control plane then never learns the wake that the agent
+named. Once the agent has confirmed, or the pool goes ahead without
+confirmation under 26-12-09-943, the pool answers with success and the wake
+before the call's time runs out. It does so even if the machine is not off yet.
+The target record makes the pool responsible for finishing.
 
 The limit on a freeze stays at one minute. The server allows five minutes for
 the whole power-down (26-12-05-248), and the stop needs the rest.
@@ -147,82 +196,96 @@ the whole power-down (26-12-05-248), and the stop needs the rest.
 The implementation moves the disco-vm pin past `525aa4f`. The rule doesn't
 read the error's text, so it needs no new error type from disco-vm.
 
-### 4. Nothing in the pool connects to a machine it froze
+### 5. Nothing in the pool connects to a box that has a target record
 
-While the freeze record is set, `SandboxDialer` refuses to connect.
+While the record is set, `SandboxDialer` refuses to connect.
 
 - **The check runs for every connection.** Checking only when a caller asks
   for a dialer would miss callers that already hold one, such as the status
   wait.
-- **A freeze closes what is already open.** After writing the freeze record
-  and before asking for the pause, the pool cancels connection attempts in
+- **A freeze closes what is already open.** After writing the record and
+  before asking for the pause, the pool cancels connection attempts in
   progress and closes its open connections to that agent. No request can then
   reach the provider after the pause.
 - **One caller is allowed through.** The operation that holds the power lock
-  and has just read the machine as running may connect, for the wait in §1 and
-  the calls that follow it. Everything else waits until the record is cleared.
+  and has just read the machine as running may connect, for the wait in §2 and
+  the calls that follow it.
 - **A refusal is not evidence that the agent is unreachable.** It doesn't
-  count toward the three failed probes of 26-12-07-469. A request that starts
-  a box on use is unaffected, because it resumes the machine first.
+  count toward the three failed probes of 26-12-07-469.
 
 The rule applies to every driver the machine runtime uses. Archil is the one
 known to resume a machine for a request, but no driver has a reason to be
-dialed while frozen.
+dialed while its box is down.
 
 ## Alternatives rejected
 
 - **Leave the repair to a person, as 26-12-07-469 does.** That ADR's reason is
   that a failed probe can be a network partition, and a restart would then
-  interrupt a healthy box. After a resume the risk is smaller. The pool has
-  just read the machine's state from the provider, nothing has run in the box
-  since it was paused, and only a partition that covers the whole two minutes
-  causes a mistake. The cost of waiting for a person is a box that is billed,
-  can't be used, and can't sleep.
+  interrupt a healthy box. The same risk exists here, for the two minutes after
+  a resume. The pool accepts it because the other outcome is a box that is
+  billed, can't be used, and can't sleep until someone notices.
 - **Restart any box whose agent is unreachable for long enough.** This would
   also cover agents that die in normal use. A partition would then restart
-  every box on the pool, including boxes with work in progress.
+  every box on the pool, not only those that resumed during it.
 - **Use the status poll's rule of three failures over 30 seconds.** That rule
   decides what to display, and a wrong answer costs little. Here a wrong
   answer discards the box's memory, so the pool waits longer. The five minutes
   a boot gets is too long, because a resumed guest has nothing to boot and a
   person's `exec` may be waiting.
+- **Skip the stop when other boxes on the pool are unreachable too.** This
+  would recognize some network faults. A pool with one running box has nothing
+  to compare with, and several boxes can fail at once for a reason a restart
+  does fix.
 - **Always restart the machine.** The issue asks for a restart. A box that
   asked to sleep, and that nobody has started, would come back up with a newly
   launched harness and be billed until it went idle. Its intended state is
   down.
+- **Rely on the freeze record that exists today.** A provider's pause never
+  writes it. A stopped read clears it while Archil is still resuming the
+  sandbox. A failed freeze clears it before the stop has worked. In each case
+  the machine can run again with nothing left to say it needs checking.
 - **Report `degraded` or a new state during the wait.** `degraded` means a
   running box, so requests would be proxied to the silent agent and hang. A
-  new state would need every client to learn it for a wait of two minutes.
-- **Keep trusting a state read after a failed pause.** This keeps the memory
-  of a box whose pause finishes just after the limit. Until disco-vm tells
-  `pausing` from paused, it also records abandoned pauses as freezes.
+  new state would need every client to learn it.
+- **Keep trusting a state read after a failed pause.** Until disco-vm tells
+  `pausing` from paused, this records abandoned pauses as freezes.
 - **Match the driver's message that the pause was abandoned.** It would miss a
   pause that is abandoned after the limit, and it would break when the message
   changes.
-- **Check the freeze record only in the callers.** The dialer has callers in
-  the status poll, the status wait, the inventory poll, the proxy, source
-  delivery, and runtime config. One missed caller wakes the box.
+- **Check the record only in the callers.** The dialer has callers in the
+  status poll, the status wait, the inventory poll, the proxy, source delivery,
+  and runtime config. One missed caller wakes the box.
 
 ## Consequences
 
 - A box in the state #2777 describes is stopped about two minutes after the
-  pool sees it running, plus the time the stop takes. An `exec` into it waits
-  for a fresh boot, or returns that boot's error.
+  pool sees it running, plus the time the stop takes. A stop that fails is
+  retried until the machine is off. An `exec` into the box waits for a fresh
+  boot, or returns an error.
+- When the pool itself resumes a machine on Archil, the driver first waits up
+  to two minutes for the guest to run a command. A silent guest can therefore
+  take about four minutes to detect.
 - Stopping the machine loses what the pause kept in memory: the harness, its
-  terminals, and `/run`. The disk is kept. A box a person suspended can lose
-  its memory this way too, and then reads `stopped`.
-- A network partition that lasts the whole two minutes after a resume stops or
-  restarts a healthy box.
-- A sleep whose pause takes longer than a minute now ends in a stop, even if
-  the pause would have finished. The box boots at its next start instead of
-  continuing where it was.
-- A suspend that fails after §4 closes the connections has disconnected any
+  terminals, and `/run`. The disk is kept. This can happen to a box a person
+  suspended, and to a box that was in use when its provider paused it.
+- A network fault that lasts the whole two minutes stops or restarts every
+  healthy box that resumed during it, if the pool can still read their state
+  from the provider. After an abandoned pause, such a box may have done work
+  since the pause was asked for, and that work's memory is lost too.
+- A sleep whose pause takes longer than a minute usually ends in a stop. The
+  box then boots at its next start instead of continuing where it was.
+- A power-down can return success while the machine is still up. The box reads
+  `stopping` until it is off.
+- If the connection to the server is lost before a power-down's answer
+  arrives, the server still doesn't learn the wake. The box stays down until
+  its next use, and that boot hands over the wakes that are due.
+- A suspend that fails after §5 closes the connections has disconnected any
   attached client. The client can attach again.
 - The machine may still resume without the pool asking, if Archil does it for
   a reason of its own. The pool then logs it. If the agent answers, the box
   stays up until it goes idle, as today.
-- A box that was already stuck when this ships has no freeze record left, so
-  this rule doesn't reach it. A person restarts it.
+- A box that was already stuck when this ships has no record left, so this rule
+  doesn't reach it. A person restarts it.
 - The server and its API don't change. Docker pools don't change.
 - The rules can be tested on the fake driver, which shows that the pool behaves
   as decided. Only a live Archil pool can show that an Archil machine stays
@@ -230,25 +293,29 @@ dialed while frozen.
 
 ## Deferred
 
-- **Keeping a freeze that finishes after the limit.** Revisit when disco-vm's
-  state read tells a pause in progress from a finished one. `engine.Pause` has
-  the same gap: it returns success when the state read says paused, so a pause
-  the provider already had in progress is accepted. If that pause is
-  abandoned, §1 handles the machine that runs again.
-- **Freezing a healthy box again after a resume nobody asked for.** Revisit if
-  the warning in §2 shows that Archil still resumes machines once §§3 and 4
-  are in place.
-- **The wake dropped after such a resume.** #2618 decides what a guest that
-  answers is told when its wake is not due yet. #2585 covers the state poll
-  resuming a machine the pool powered down.
+- **Putting a healthy box back to sleep after a resume nobody asked for.** The
+  sponsor's rule is that a box should not wake by itself. §§4 and 5 remove the
+  two suspected causes inside the pool. Freezing the box again could repeat
+  without end if Archil keeps resuming it. Revisit if the warning in §3 shows
+  that machines still resume.
+- **Accepting a pause that finishes after the limit as a freeze.** Revisit when
+  disco-vm's state read tells a pause in progress from a finished one.
+  `engine.Pause` has the same gap: it returns success when the state read says
+  paused. If such a pause is abandoned, §2 handles the machine that runs again.
+- **The wake dropped after a resume nobody asked for.** #2618 decides what a
+  guest that answers is told when its wake is not due yet.
 
 ## Open, for implementation
 
-- How the operation that holds the power lock is let through §4's check.
+- The record's name and form, and whether it replaces the freeze record or sits
+  beside it.
+- How the operation that holds the power lock is let through §5's check.
 - How a freeze closes connections held by an older pool agent that is still
-  draining after a handover (26-11-26-536). The freeze record is on disk, so
-  that process can refuse new connections by the same check.
-- Whether a box stopped under §1 also shows the reason to its user, beyond the
+  draining after a handover (26-11-26-536). The record is on disk, so that
+  process can refuse new connections by the same check.
+- The time limit on a stop that the state poll makes, which has no caller to
+  end it.
+- Whether a box stopped under §2 also shows the reason to its user, beyond the
   pool's log.
 - Why the guest was silent after it ran again. This needs a live Archil
   machine in that state, and nothing here depends on the answer.
