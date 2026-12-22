@@ -601,6 +601,12 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	thawed := false
 	if sb.Status == StatusPaused || sb.Status == StatusSuspended {
 		if err := r.resumeLocked(stepCtx, sandboxID, record); err != nil {
+			// A resume that found the root lost has recorded it: booting the
+			// same root again would wait out another launch, and writing back
+			// the record read before the resume would clear RootLost (#2613).
+			if errors.Is(err, ErrRootLost) {
+				return err
+			}
 			// A resume that left the machine stopped (its host restarted,
 			// its provider expired the pause, or the engine stopped what it
 			// could not finish resuming) has lost what the pause kept: it
@@ -865,10 +871,15 @@ func (r *MachineSandboxRuntime) resumeLocked(ctx context.Context, sandboxID stri
 	// caller leaving (a request's context on use) is stopped by the engine,
 	// losing the memory the pause kept.
 	if err := r.engine.Start(context.WithoutCancel(ctx), inst, engine.StartOptions{Timeout: machineStartTimeout}); err != nil {
+		// A guest with no service to run its init is a lost root whatever
+		// the machine reads after: archil can leave it running when the stop
+		// after its failed check does not finish, and read as resumed by
+		// something else, nothing would record it (#2613).
+		initMissing := errors.Is(err, machine.ErrGuestInitMissing)
 		statusCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), machineStateReadTimeout)
 		status, statusErr := r.status(statusCtx, sandboxID, inst, record)
 		cancel()
-		if statusErr == nil && status == StatusRunning {
+		if !initMissing && statusErr == nil && status == StatusRunning {
 			slog.InfoContext(ctx, "a paused sandbox machine was resumed by something else as the pool resumed it", "sandboxId", sandboxID, "error", err)
 			r.publishSandboxState(ctx, sandboxID, StateRunning, record.startedFrom())
 			return nil

@@ -1523,7 +1523,12 @@ flowchart LR
   in the guest removing the service; the driver cannot tell which, and
   neither says the box's work is gone. Only a start of a machine whose
   create finished gives that answer, and the start and resume paths go
-  through `machineStartFailed`. It records `machineRecord.RootLost`, logs
+  through `machineStartFailed`. A resume that fails with it records the root
+  lost even when the machine reads running after, since archil can leave it
+  so, and its caller returns `ErrRootLost` at once rather than boot the
+  same root again. Recording the root lost clears `Frozen`, so the state
+  poll never settles such a machine as a thaw and runs its after-thaw steps
+  into a guest with no init. It records `machineRecord.RootLost`, logs
   the cause, and fails with `ErrRootLost`. The error names both causes and
   no repair, because a repair starts the same root, and it does not tell the
   user to delete the box, whose root may still hold the work. Every later

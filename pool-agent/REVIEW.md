@@ -882,7 +882,10 @@ rule set per restart.
   `machineStartFailed`, and nothing that reports it names a repair.** That
   error means the guest's root lost the service its create set up, and a
   repair starts the same root. A new path that starts or resumes a machine
-  through the engine records the lost root the same way. A layer that adds
+  through the engine records the lost root the same way, whatever state the
+  machine reads after: `resumeLocked` once read a machine archil left
+  running as "resumed by something else" and returned success. A caller that falls back to a fresh boot returns `ErrRootLost`
+  first. A layer that adds
   repair advice to a failed start (`startOnUse`, the server's `ensureRunning`)
   checks `ErrRootLost` first, so check the outermost message a person reads,
   not only where the error is built. Don't tell the user the work is gone or
