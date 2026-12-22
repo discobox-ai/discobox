@@ -881,6 +881,16 @@ func (UnimplementedHandler) ListHarnessHooks(ctx context.Context, params ListHar
 	return r, ht.ErrNotImplemented
 }
 
+// ListHarnessSignInStates implements list-harness-sign-in-states operation.
+//
+// Whether each harness config has the login its harness needs. A client about to create a discobox
+// reads it first, to offer a sign-in. A discobox cannot read it.
+//
+// GET /api/projects/{projectId}/harness-sign-in-states
+func (UnimplementedHandler) ListHarnessSignInStates(ctx context.Context, params ListHarnessSignInStatesParams) (r ListHarnessSignInStatesRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
 // ListJobs implements list-jobs operation.
 //
 // List jobs for a project.

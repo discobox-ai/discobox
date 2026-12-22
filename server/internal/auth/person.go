@@ -85,6 +85,7 @@ var PersonRoutes = []PersonRoute{
 
 	{Method: "GET", Path: "harness-configs", Need: view},
 	{Method: "POST", Path: "harness-configs", Need: admin},
+	{Method: "GET", Path: "harness-sign-in-states", Need: view},
 	{Method: "GET", Path: "harness-configs/*", Need: view},
 	{Method: "PATCH", Path: "harness-configs/*", Need: admin},
 	{Method: "DELETE", Path: "harness-configs/*", Need: admin},

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -86,6 +87,50 @@ func refuseIndirectCaller(ctx context.Context) error {
 		return apperrors.NewStatusError(http.StatusForbidden, "only a person signed in to this server directly signs in to a harness")
 	}
 	return nil
+}
+
+// maySignIn is whether the caller may sign a harness config in: what the
+// sign-in route's role and refuseIndirectCaller ask of them together.
+func maySignIn(ctx context.Context) bool {
+	principal, _ := auth.PrincipalFromContext(ctx)
+	return refuseIndirectCaller(ctx) == nil && !principal.Lacks(model.ProjectRoleAdmin)
+}
+
+// ListHarnessSignInStates answers, for each of the project's harness configs
+// or the one query names, whether a discobox the caller creates on it would
+// have the login its harness needs (ADR 26-12-22-640 §3). It reads the
+// primary: a client reads it again right after a sign-in.
+func (s *Service) ListHarnessSignInStates(ctx context.Context, projectID string, query services.HarnessSignInStatesQuery) ([]services.HarnessSignIn, bool, error) {
+	primary := s.store.WithPrimaryRead()
+	if _, err := primary.GetProject(ctx, projectID); err != nil {
+		return nil, false, apperrors.NotFound(err, "project not found")
+	}
+	var configs []model.HarnessConfig
+	if selector := strings.TrimSpace(query.Harness); selector != "" {
+		config, err := primary.GetHarnessConfigBySelector(ctx, projectID, selector)
+		if err != nil {
+			return nil, false, apperrors.NotFound(err, "harness config not found")
+		}
+		configs = append(configs, *config)
+	} else {
+		var err error
+		if configs, err = primary.ListHarnessConfigs(ctx, projectID); err != nil {
+			return nil, false, err
+		}
+	}
+	principal, _ := auth.PrincipalFromContext(ctx)
+	mayHoldRaw := !principal.Lacks(model.ProjectRoleAdmin)
+	now := time.Now()
+	states := make([]services.HarnessSignIn, 0, len(configs))
+	for i := range configs {
+		bindings, err := primary.ResolveBindings(ctx, projectID, store.BindingTargetsAt(projectID, model.SecretBindingTargetHarnessConfig, configs[i].ID), now)
+		if err != nil {
+			return nil, false, err
+		}
+		delivered := append(services.DeliveredVariables(bindings, mayHoldRaw), query.Variables...)
+		states = append(states, services.JudgeHarnessSignIn(&configs[i], delivered))
+	}
+	return states, maySignIn(ctx), nil
 }
 
 func (s *Service) signIn(ctx context.Context, projectID, configID string, input services.HarnessSignInBody) (*model.HarnessConfig, error) {

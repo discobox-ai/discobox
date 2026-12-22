@@ -109,6 +109,16 @@ type ProjectService interface {
 	RemoveProjectMember(ctx context.Context, projectID, userID string) error
 }
 
+// HarnessSignInStatesQuery is which harness configs' sign-in states are asked
+// for, and for what launch.
+type HarnessSignInStatesQuery struct {
+	// Harness selects one config, by slug, name or ID; empty is every one.
+	Harness string
+	// Variables are the names, never the values, of the variables the launch
+	// itself sets, which count as delivered.
+	Variables []string
+}
+
 // HarnessConfigService manages project-scoped harness configurations.
 type HarnessConfigService interface {
 	ListHarnessConfigs(ctx context.Context, projectID string) ([]model.HarnessConfig, error)
@@ -123,6 +133,10 @@ type HarnessConfigService interface {
 	// removes the files and secrets saved harness changes created
 	// (ADR 26-11-02-152 §3).
 	ResetHarnessConfig(ctx context.Context, projectID, configID string, includeOverrides bool) (*model.HarnessConfig, error)
+	// ListHarnessSignInStates answers whether each of the project's harness
+	// configs, or the one query names, has the login its harness needs, and
+	// whether the caller may sign one in (ADR 26-12-22-640 §3).
+	ListHarnessSignInStates(ctx context.Context, projectID string, query HarnessSignInStatesQuery) (states []HarnessSignIn, maySignIn bool, err error)
 	// SignInHarnessConfig stores a login a person made from a client for
 	// one of the config's providers, bound to the config at its variable
 	// (ADR 26-12-15-359 §2).

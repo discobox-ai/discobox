@@ -211,6 +211,17 @@ func TestLayerCredentialDeclaration(t *testing.T) {
 	}
 }
 
+// A layer that says nothing of signInOptional keeps the image's beneath, and
+// one that declares it adds it.
+func TestLayerSignInOptional(t *testing.T) {
+	if merged := mergeHarness(&Image{ID: "vendor", SignInOptional: true}, &Image{Name: "Vendor"}); !merged.SignInOptional {
+		t.Error("a layer declaring nothing dropped signInOptional")
+	}
+	if merged := mergeHarness(&Image{ID: "vendor"}, &Image{SignInOptional: true}); !merged.SignInOptional {
+		t.Error("a layer's signInOptional was not taken")
+	}
+}
+
 func TestResolveImageLabelsIgnoresUnrelatedLabels(t *testing.T) {
 	labels := baseLayerLabel(t)
 	labels[ReclaimLabel] = ReclaimLabelValue

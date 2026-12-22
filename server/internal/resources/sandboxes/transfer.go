@@ -445,6 +445,7 @@ func (s *Service) ImportSandbox(ctx context.Context, projectID string, archive i
 		}
 		bound = append(bound, binding.EnvName+": "+binding.SecretName)
 	}
+	warnings = append(warnings, s.signedOutWarnings(ctx, created, harnessConfig)...)
 	return &services.SandboxImportResult{Sandbox: created, Bound: bound, Warnings: warnings}, nil
 }
 
@@ -471,7 +472,7 @@ func importedAt(manifest *sandboxexport.Manifest) *time.Time {
 //
 // The archive names it by slug, the only handle that means the same thing on
 // two servers. --harness names another, as a `--harness` selector does
-// everywhere (harnessConfigBySelector). A destination that has neither is told
+// everywhere (store.GetHarnessConfigBySelector). A destination that has neither is told
 // so by name rather than given a substitute: the harness is what the sandbox
 // runs, and a different one is a different sandbox.
 func (s *Service) importHarnessConfig(ctx context.Context, projectID string, harness sandboxexport.Harness, override string) (*model.HarnessConfig, error) {
@@ -480,7 +481,7 @@ func (s *Service) importHarnessConfig(ctx context.Context, projectID string, har
 	wanted := strings.TrimSpace(override)
 	switch slug := strings.TrimSpace(harness.Slug); {
 	case wanted != "":
-		config, err = s.harnessConfigBySelector(ctx, projectID, wanted)
+		config, err = s.store.GetHarnessConfigBySelector(ctx, projectID, wanted)
 	case slug != "":
 		config, err = s.store.GetHarnessConfigBySlug(ctx, projectID, slug)
 		wanted = slug

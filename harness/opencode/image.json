@@ -9,6 +9,7 @@
     "name": "OpenCode",
     "description": "An open-source coding agent that works with any model provider.",
     "homepage": "https://opencode.ai",
+    "signInOptional": true,
     "files": [
       {
         "path": ".config/discobox/opencode-harness.json",

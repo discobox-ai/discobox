@@ -328,6 +328,9 @@ func mergeHarness(base, over *Image) *Image {
 	if over.Providers != nil {
 		merged.Providers = over.Providers
 	}
+	// A layer can say the harness works with no login, and can't take that
+	// back from the layer beneath it.
+	merged.SignInOptional = merged.SignInOptional || over.SignInOptional
 	merged.Files = mergeFiles(merged.Files, over.Files)
 	merged.Secrets = mergeSecrets(merged.Secrets, over.Secrets)
 	// A host is its own identity, so egress hosts accumulate: a layer adds the

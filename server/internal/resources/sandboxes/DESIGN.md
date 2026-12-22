@@ -904,6 +904,24 @@ replaces any progress; the next retry stamps it again. This is
 unlike `ErrPoolAgentUnsupported`, which records an error and retries with the
 engine's backoff.
 
+## A create on a signed-out harness warns
+
+`CreateSandbox` and `ImportSandbox` add one warning to their answer when the new
+box's harness needs a login that nothing delivers (`signedOutWarnings`, ADR
+26-12-22-640 §5). A transfer imports, so it warns too. The warning names the
+command that signs the harness in. It counts the box's own bindings and
+environment, as well as its harness config's and its project's bindings.
+
+- **It never refuses.** Every harness runs signed out, and the box exists before
+  the check. A check that fails is logged and adds nothing.
+- **It is not stored.** A later read of the box doesn't carry it, because a
+  sign-in made since would make it false.
+- **A harness change doesn't warn.** The console's settings card marks a
+  signed-out harness in its harness row instead.
+
+The rule itself is in
+[harness configs](../harnessconfigs/DESIGN.md#whether-a-harness-is-signed-in).
+
 ## A stall is not a failure
 
 A pool answers a power operation it lost sight of `ErrPoolOperationStalled`

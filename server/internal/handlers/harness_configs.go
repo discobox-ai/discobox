@@ -22,6 +22,39 @@ func (h *Handler) ResetHarnessConfig(ctx context.Context, params serverapi.Reset
 	return &body, nil
 }
 
+// ListHarnessSignInStates says whether each harness config has the login its
+// harness needs (ADR 26-12-22-640 §3).
+func (h *Handler) ListHarnessSignInStates(ctx context.Context, params serverapi.ListHarnessSignInStatesParams) (serverapi.ListHarnessSignInStatesRes, error) {
+	states, maySignIn, err := h.services.HarnessConfigs.ListHarnessSignInStates(ctx, params.ProjectId, services.HarnessSignInStatesQuery{
+		Harness: params.Harness.Or(""), Variables: params.Variable,
+	})
+	if err != nil {
+		return apiError(err), nil
+	}
+	body := &serverapi.ListHarnessSignInStatesBody{States: make([]serverapi.HarnessSignInState, 0, len(states))}
+	for _, state := range states {
+		out := serverapi.HarnessSignInState{
+			HarnessConfigId: state.Config.ID,
+			State:           serverapi.HarnessSignInStateStateNotNeeded,
+			Unmet:           make([]serverapi.HarnessSignInNeed, 0, len(state.Unmet)),
+			ClientSignIn:    state.ClientSignIn,
+			MaySignIn:       maySignIn,
+		}
+		switch {
+		case state.SignedOut():
+			out.State = serverapi.HarnessSignInStateStateSignedOut
+			out.Warning = serverapi.NewOptString(state.Warning())
+		case state.Needed:
+			out.State = serverapi.HarnessSignInStateStateSignedIn
+		}
+		for _, need := range state.Unmet {
+			out.Unmet = append(out.Unmet, serverapi.HarnessSignInNeed{Variables: need})
+		}
+		body.States = append(body.States, out)
+	}
+	return body, nil
+}
+
 // SignInHarnessConfig stores a login a person made from a client for one of
 // a harness config's providers (ADR 26-12-15-359 §2).
 func (h *Handler) SignInHarnessConfig(ctx context.Context, req *serverapi.HarnessSignInBody, params serverapi.SignInHarnessConfigParams) (serverapi.SignInHarnessConfigRes, error) {
