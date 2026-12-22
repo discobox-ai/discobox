@@ -1708,6 +1708,12 @@ type agentDriver struct {
 	// stopped, as a host restart or a provider that expired the pause, or
 	// the engine stopping a resume it could not finish, leaves it.
 	resumeLost atomic.Bool
+	// listHangs has every list of the pool's machines wait until its caller
+	// gives up, as a driver with one request its provider never answers does.
+	listHangs atomic.Bool
+	// listsGivenUp is how many such lists their callers gave up on, and
+	// listsAnswered how many lists were answered.
+	listsGivenUp, listsAnswered atomic.Int32
 	// stateHangs has every power-state read wait until its caller gives up,
 	// as a driver whose provider stops answering does.
 	stateHangs atomic.Bool
@@ -2101,6 +2107,16 @@ func (m *agentMachine) Pause(ctx context.Context) error {
 		return fmt.Errorf("pause %s: %w", m.inst.Name, context.DeadlineExceeded)
 	}
 	return nil
+}
+
+func (d *agentDriver) Instances(ctx context.Context) ([]machine.Instance, error) {
+	if d.listHangs.Load() {
+		<-ctx.Done()
+		d.listsGivenUp.Add(1)
+		return nil, ctx.Err()
+	}
+	defer d.listsAnswered.Add(1)
+	return d.Driver.Instances(ctx)
 }
 
 func (d *agentDriver) State(ctx context.Context, inst machine.Instance) (machine.State, error) {

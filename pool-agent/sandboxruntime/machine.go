@@ -584,6 +584,15 @@ type unreadSandbox struct {
 // Reading every machine of a pool (readSandboxes). Variables so tests can
 // shorten them.
 var (
+	// machineListTimeout bounds the driver's own list of the pool's machines,
+	// which comes before the state reads. It is half of resourceReportTimeout.
+	// The other half is for the state reads, the report's model usage reads
+	// (modelUsageReadTimeout, at most 10 seconds), and the send. A report
+	// where all of them are slow at once can still run out of time. A shorter
+	// limit would fail every list of a large Archil pool: that driver makes
+	// one request per machine, one after another. If each request takes 300
+	// milliseconds, 15 seconds covers 50 machines.
+	machineListTimeout = 15 * time.Second
 	// machineListReadTimeout bounds each machine's state read. A read that
 	// times out is the state unknown, as any failed read is (status). It is
 	// shorter than machineStateReadTimeout because the resource report lists
@@ -603,17 +612,23 @@ var (
 // With failUnread it also fails on the first sandbox it cannot read, and
 // ends the other reads, for a caller that fails on one anyway.
 //
-// Once the driver has listed the pool, the machines' states are read in
-// parallel, each for machineListReadTimeout at most, so one whose state read
-// gets no answer does not hold up the others. The driver's own listing is not
-// bounded here.
+// The driver has machineListTimeout to list the pool. A list that times out is
+// an error, never an empty list, which would report every machine gone. The
+// machines' states are then read in parallel, each
+// for machineListReadTimeout at most, so one whose state read gets no answer
+// does not hold up the others.
 func (r *MachineSandboxRuntime) readSandboxes(ctx context.Context, failUnread bool) ([]*Sandbox, []unreadSandbox, error) {
 	ids, err := r.StoredSandboxIDs(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	instances, err := r.engine.List(ctx)
+	listCtx, cancel := context.WithTimeout(ctx, machineListTimeout)
+	defer cancel()
+	instances, err := r.engine.List(listCtx)
 	if err != nil {
+		if listCtx.Err() != nil && ctx.Err() == nil {
+			return nil, nil, fmt.Errorf("the %s driver did not list the pool's machines within %s: %w", r.engine.Driver.Name(), machineListTimeout, err)
+		}
 		return nil, nil, err
 	}
 	byName := make(map[string]machine.Instance, len(instances))
@@ -2652,8 +2667,9 @@ func (r *MachineSandboxRuntime) resumePaused(ctx context.Context, sandboxID stri
 
 // machineStatePollInterval paces the state channel's look at the pool's
 // machines: the driver has no event stream, so a transition nothing here
-// made — a machine that powered itself off — is seen by looking.
-const machineStatePollInterval = 10 * time.Second
+// made — a machine that powered itself off — is seen by looking. A variable so
+// tests can shorten it.
+var machineStatePollInterval = 10 * time.Second
 
 // WatchSandboxStates runs the state channel until ctx ends: each poll
 // publishes what changed since the last, and every sandboxStateSyncInterval
