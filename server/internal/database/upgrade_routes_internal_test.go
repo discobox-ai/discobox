@@ -10,13 +10,13 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
-// The route scan runs on every start, so a pattern it looks for that matches
-// a current document reads every row of its column on every start: the first
-// filter's "use" matched every binding snapshot, whose own use is a bool. The
+// A pattern the route scan looks for that matches a current document makes
+// every scan of its column read every row. The first filter's "use" matched
+// every binding snapshot, whose own use is a bool. The
 // large columns hold bindings, binding snapshots and request parts; written
 // as the server writes them, with every route attribute, none matches.
 // (A harness config's declared credentials and save-back providers carry a
-// "host" of their own, and are read every start: there are a handful.)
+// "host" of their own, and a scan reads them: there are a handful.)
 func TestRetiredRouteMembersMatchNoCurrentDocument(t *testing.T) {
 	routes := []model.SecretRoute{
 		{Hosts: []string{"api.github.com"}, Methods: []string{"GET", "POST"}, Paths: []string{"/repos/**"}},
@@ -52,7 +52,7 @@ func TestRetiredRouteMembersMatchNoCurrentDocument(t *testing.T) {
 		for _, member := range retiredRouteMembers {
 			// SQLite's LIKE ignores ASCII case, so match as it does.
 			if strings.Contains(text, strings.ToLower(member)) {
-				t.Errorf("%s %s matches %s, so the scan would read it on every start", name, encoded, member)
+				t.Errorf("%s %s matches %s, so every scan of its column would read it", name, encoded, member)
 			}
 		}
 	}

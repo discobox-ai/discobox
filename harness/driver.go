@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/harnesscred"
 	"github.com/discobox-ai/discobox/pkg/hostscope"
 	"github.com/discobox-ai/discobox/pkg/modelusage"
 )
@@ -57,9 +59,8 @@ const (
 // downloading its filesystem layers. There is no separate baked-in file —
 // image.json is only the build-time authoring source for the label.
 type Image struct {
-	SaveBack *harnesscapture.Definition `json:"saveBack,omitempty"`
-	ID       string                     `json:"id"`
-	Name     string                     `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
 	// Presentation is how a client shows the harness: its description,
 	// vendor, icon, accent color and homepage, inline beside name.
 	Presentation
@@ -67,6 +68,11 @@ type Image struct {
 	RelaunchCommand []string `json:"relaunchCommand,omitempty"`
 	Files           []File   `json:"files,omitempty"`
 	Secrets         []Secret `json:"secrets,omitempty"`
+	// Declaration is the files the harness reads a login from
+	// (credentialFiles, credentialSettings): the documents of Files whose
+	// {"$secret": NAME} leaves a box resolves to its sentinels (ADR
+	// 26-12-18-506 §2). Every other file is literal.
+	harnesscred.Declaration
 	// Providers are the credential providers the harness signs in to (ADR
 	// 26-12-15-359 §1): what a client outside any box signs in with, and
 	// where each login may be sent. Never sent to a pool.
@@ -100,24 +106,27 @@ type ImageHooks struct {
 	Events []string `json:"events"`
 }
 
-// retiredImageKeys are harness keys a bundle once declared for the configure
-// flow, which is removed (ADR 26-11-02-152 §2). A bundle still declaring one
-// is refused rather than having it silently ignored: its author expects a
-// setup step that no longer runs.
+// retiredImageKeys are harness keys a bundle once declared for a flow that
+// is removed, each with why. A bundle still declaring one is refused rather
+// than having it silently ignored: its author expects something that no
+// longer happens.
 var retiredImageKeys = map[string]string{
-	"config": "the configure command and its ports",
+	// The configure command and its ports (ADR 26-11-02-152 §2).
+	"config": "the configure command is retired: a harness is set up by signing in from a client, or by setting its files and environment",
+	// Save-back (ADR 26-12-18-506 §2).
+	"saveBack": "save-back is retired: nothing reads a harness's files out of a box. Declare its credentialFiles and credentialSettings in harness itself, and its providers in harness.providers",
 }
 
 // UnmarshalJSON refuses a harness declaration that still carries a retired
-// configure key (retiredImageKeys).
+// key (retiredImageKeys).
 func (i *Image) UnmarshalJSON(data []byte) error {
 	var keys map[string]json.RawMessage
 	if err := json.Unmarshal(data, &keys); err != nil {
 		return err
 	}
-	for key, what := range retiredImageKeys {
+	for _, key := range slices.Sorted(maps.Keys(retiredImageKeys)) {
 		if _, ok := keys[key]; ok {
-			return fmt.Errorf("harness declares %q (%s), which is retired: a harness is set up by signing in inside the box it runs in, and save-back shares it (ADR 26-11-02-152)", key, what)
+			return fmt.Errorf("harness declares %q, which is retired: %s", key, retiredImageKeys[key])
 		}
 	}
 	type plain Image
@@ -176,7 +185,7 @@ func (f *File) UnmarshalJSON(data []byte) error {
 // Routes are where the harness itself sends this credential (ADR
 // 26-10-02-924, ADR 26-10-27-880 §4): a request carrying it must fall on
 // one; routes only allow (ADR 26-12-08-015). A route declared in
-// the shape before host patterns reads as it was meant (harnesscapture.Route).
+// the shape before host patterns reads as it was meant (Route).
 // Saving a harness change writes them onto the secret it creates; they are the
 // image's alone, and a save cannot add to them or change them.
 type Secret struct {
@@ -185,7 +194,7 @@ type Secret struct {
 	OneOfGroup     string
 	Delivery       string
 	RejectionScope []RejectionRule
-	Routes         []harnesscapture.Route `json:",omitempty"`
+	Routes         []Route `json:",omitempty"`
 }
 
 // RejectionRule is one host of a Secret's RejectionScope, and the paths on it.

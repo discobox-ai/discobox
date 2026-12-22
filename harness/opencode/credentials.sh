@@ -25,6 +25,7 @@ set -eu
 # Home-relative, as harness files are.
 CREDENTIALS_PATH=.config/discobox/opencode-credentials.json
 LEGACY_AUTH_PATH=.local/share/opencode/auth.json
+SIGNINS_PATH=.config/discobox/opencode-signins.json
 
 # own stamps each entry as the image's: a fixed id per provider, active, so a
 # credential it delivers takes over from whatever its provider used before.
@@ -74,8 +75,8 @@ from_auth_json() {
 	' | own
 }
 
-# delivered prints the import entries the configuration delivered into this home.
-delivered() {
+# configured prints the import entries the configuration delivered into this home.
+configured() {
 	if [ -f "$HOME/$CREDENTIALS_PATH" ]; then
 		jq -c 'if type == "array" then . else [] end' "$HOME/$CREDENTIALS_PATH"
 	elif [ -f "$HOME/$LEGACY_AUTH_PATH" ]; then
@@ -85,11 +86,30 @@ delivered() {
 	fi
 }
 
+# delivered prints the import entries to hold: the configured ones, with a
+# client sign-in's entry in place of its provider's (ADR 26-12-15-359 §3). The
+# launcher's sign-in writer (opencode-signin.cjs) keeps the sign-ins, by
+# provider, in their own file.
+delivered() {
+	signins='{}'
+	if [ -f "$HOME/$SIGNINS_PATH" ]; then
+		signins=$(jq -c 'if type == "object" then . else {} end' "$HOME/$SIGNINS_PATH")
+	fi
+	own_signins=$(printf '%s' "$signins" | jq -c '[.[]]' | own | jq -c .)
+	configured | jq -c --argjson signins "$signins" --argjson own "$own_signins" '
+		[.[] | select(.integrationID as $i | $signins | has($i) | not)] + $own
+	'
+}
+
 # sync makes opencode's store hold exactly the delivered credentials among the
 # ones the image owns. Every opencode command here starts a standalone server
 # of its own, which took 10 to 40 seconds each in a busy sandbox, so it runs
 # only the ones that change something:
 #
+#   - Which of the store's credentials are the image's own is kept beside it
+#     too, after every sync, one that failed included: the launcher's guard
+#     checks the store against it, since a client sign-in's entry is not in
+#     the delivered document (ADR 26-12-15-359 §3).
 #   - What it last synced is kept beside the store. While that is still what
 #     is delivered and the database is still there, a launch runs nothing. A
 #     credential removed by hand in the sandbox therefore stays removed until
@@ -107,6 +127,7 @@ delivered() {
 sync_locked() {
 	data="${XDG_DATA_HOME:-$HOME/.local/share}/opencode"
 	synced="${XDG_STATE_HOME:-$HOME/.local/state}/discobox/opencode-credentials.synced"
+	held="${XDG_STATE_HOME:-$HOME/.local/state}/discobox/opencode-credentials.held"
 	want=$(delivered)
 	if [ -f "$data/opencode.db" ] && [ -f "$synced" ] && [ "$(cat "$synced")" = "$want" ]; then
 		return 0
@@ -166,13 +187,27 @@ sync_locked() {
 	fi
 	if [ "$failed" -ne 0 ]; then
 		rm -f "$synced"
+		# What failed left the store part way, so read what it holds now. If
+		# that fails too, the last record stands.
+		if now=$(opencode auth export --standalone </dev/null 2>/dev/null); then
+			now=$(printf '%s' "$now" | jq -c '[.[] | select(.id | startswith("cred_discobox_"))]' 2>/dev/null) &&
+				record "$held" "$now"
+		fi
 		return 1
 	fi
-	mkdir -p "$(dirname "$synced")"
-	printf '%s' "$want" >"$synced"
+	record "$held" "$want"
+	record "$synced" "$want"
 }
 
-# The agent uses this same advisory lock around export, repair and handoff.
+# record writes content to path whole, so a reader never sees half of it.
+record() {
+	mkdir -p "$(dirname "$1")"
+	printf '%s' "$2" >"$1.tmp" && mv "$1.tmp" "$1"
+}
+
+# The agent takes this same advisory lock to install and restore the delivered
+# document. The guard keeps a login made in the box: the sync runs only while
+# the store holds nothing but what Discobox delivered.
 sync() {
 	mkdir -p "$HOME/.config/discobox"
 	(

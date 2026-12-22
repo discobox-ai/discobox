@@ -15,14 +15,14 @@ var _ Handler = UnimplementedHandler{}
 
 // ApproveAPIAccessRequest implements approve-api-access-request operation.
 //
-// POST /projects/{projectId}/api-access-requests/{requestId}/approve
+// POST /api/projects/{projectId}/api-access-requests/{requestId}/approve
 func (UnimplementedHandler) ApproveAPIAccessRequest(ctx context.Context, params ApproveAPIAccessRequestParams) (r ApproveAPIAccessRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
 // ApproveAdoptionRequest implements approve-adoption-request operation.
 //
-// POST /projects/{projectId}/adoption-requests/{requestId}/approve
+// POST /api/projects/{projectId}/adoption-requests/{requestId}/approve
 func (UnimplementedHandler) ApproveAdoptionRequest(ctx context.Context, params ApproveAdoptionRequestParams) (r ApproveAdoptionRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -31,7 +31,7 @@ func (UnimplementedHandler) ApproveAdoptionRequest(ctx context.Context, params A
 //
 // Approve a secret request.
 //
-// POST /projects/{projectId}/secret-requests/{requestId}/approve
+// POST /api/projects/{projectId}/secret-requests/{requestId}/approve
 func (UnimplementedHandler) ApproveSecretRequest(ctx context.Context, req *ApproveSecretRequestBody, params ApproveSecretRequestParams) (r ApproveSecretRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -40,7 +40,7 @@ func (UnimplementedHandler) ApproveSecretRequest(ctx context.Context, req *Appro
 //
 // Approve a host trust request.
 //
-// POST /projects/{projectId}/trust-requests/{requestId}/approve
+// POST /api/projects/{projectId}/trust-requests/{requestId}/approve
 func (UnimplementedHandler) ApproveTrustRequest(ctx context.Context, req *ApproveTrustRequestBody, params ApproveTrustRequestParams) (r ApproveTrustRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -49,7 +49,7 @@ func (UnimplementedHandler) ApproveTrustRequest(ctx context.Context, req *Approv
 //
 // Assign a harness config's bound secrets to a running sandbox and return their sentinel env.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/harness-secrets
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-secrets
 func (UnimplementedHandler) AssignSandboxHarnessSecrets(ctx context.Context, req *AssignSandboxHarnessSecretsBody, params AssignSandboxHarnessSecretsParams) (r AssignSandboxHarnessSecretsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -58,9 +58,20 @@ func (UnimplementedHandler) AssignSandboxHarnessSecrets(ctx context.Context, req
 //
 // Opens a websocket carrying the framed bidirectional stream for a running sandbox exec. Input
 // frames write to exec stdin, output frames stream process output, and close-input frames close
-// stdin without detaching output.
+// stdin without detaching output. A client may ask for the websocket subprotocol
+// discobox-exec-keepalive. When the response agrees it, the keepalive travels in the stream itself,
+// queued behind the data like any frame, and neither end sends or answers websocket pings: frame
+// type 15 is a keepalive ping and 16 a keepalive pong, each carrying an 8-byte big-endian counter.
+// Each end sends a ping at least every 30 seconds, and answers a ping with a pong echoing its
+// counter; a pong answers every ping up to its counter. Each end takes the other for gone only when
+// a read has waited 40 seconds with nothing at all arriving, or longer just after its reads were
+// stopped for a while. Once the server has sent the exit frame it sends nothing more but keepalive
+// frames and waits for the client to close the websocket, which the client does once it has read the
+// exit frame. A stream that ends without an exit frame is closed by the server, and the client
+// reconnects. Without the subprotocol the server keeps the websocket alive with pings, which the
+// client answers.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach
 func (UnimplementedHandler) AttachSandboxExec(ctx context.Context, params AttachSandboxExecParams) (r AttachSandboxExecRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -77,7 +88,7 @@ func (UnimplementedHandler) AttachSandboxExec(ctx context.Context, params Attach
 // produced before an attach exists is lost. The exit status is not encoded in the response: read it
 // from the exec record, which is authoritative.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach
 func (UnimplementedHandler) AttachSandboxExecOnce(ctx context.Context, req AttachSandboxExecOnceReq, params AttachSandboxExecOnceParams) (r AttachSandboxExecOnceRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -87,7 +98,7 @@ func (UnimplementedHandler) AttachSandboxExecOnce(ctx context.Context, req Attac
 // Check that an explicit start is still current, immediately before execution under the pool's power
 // lock.
 //
-// GET /pool-agent/{poolId}/sandbox-start-authorization
+// GET /api/pool-agent/{poolId}/sandbox-start-authorization
 func (UnimplementedHandler) AuthorizePoolSandboxStart(ctx context.Context, params AuthorizePoolSandboxStartParams) (r AuthorizePoolSandboxStartRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -100,7 +111,7 @@ func (UnimplementedHandler) AuthorizePoolSandboxStart(ctx context.Context, param
 // instance is checked like any other. A failed check is answered 200 with its outcome; an error
 // response means the check could not be run.
 //
-// POST /projects/{projectId}/providers/{providerId}/check
+// POST /api/projects/{projectId}/providers/{providerId}/check
 func (UnimplementedHandler) CheckSandboxProviderInstance(ctx context.Context, params CheckSandboxProviderInstanceParams) (r CheckSandboxProviderInstanceRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -109,7 +120,7 @@ func (UnimplementedHandler) CheckSandboxProviderInstance(ctx context.Context, pa
 //
 // Stop every sandbox on a pool and empty its caches.
 //
-// POST /projects/{projectId}/pools/{poolId}/clear-cache
+// POST /api/projects/{projectId}/pools/{poolId}/clear-cache
 func (UnimplementedHandler) ClearPoolCache(ctx context.Context, params ClearPoolCacheParams) (r ClearPoolCacheRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -118,7 +129,7 @@ func (UnimplementedHandler) ClearPoolCache(ctx context.Context, params ClearPool
 //
 // Record a successful suspend once, before releasing the pool's power lock.
 //
-// POST /pool-agent/{poolId}/sandbox-suspend-completion
+// POST /api/pool-agent/{poolId}/sandbox-suspend-completion
 func (UnimplementedHandler) CompletePoolSandboxSuspend(ctx context.Context, params CompletePoolSandboxSuspendParams) (r CompletePoolSandboxSuspendRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -129,7 +140,7 @@ func (UnimplementedHandler) CompletePoolSandboxSuspend(ctx context.Context, para
 // naming the commit it pushed. The sandbox leaves the awaiting_source phase and starts. Only valid
 // while the sandbox is awaiting its source.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/complete-source-push
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/complete-source-push
 func (UnimplementedHandler) CompleteSandboxSourcePush(ctx context.Context, req *CompleteSandboxSourcePushBody, params CompleteSandboxSourcePushParams) (r CompleteSandboxSourcePushRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -140,21 +151,21 @@ func (UnimplementedHandler) CompleteSandboxSourcePush(ctx context.Context, req *
 //
 //	404 for a source that does not exist, 409 for a destination that does unless replace is set.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/copy
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/copy
 func (UnimplementedHandler) CopySandboxFile(ctx context.Context, req *SandboxFileTransferRequest, params CopySandboxFileParams) (r CopySandboxFileRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
 // CreateAPIAccessRequest implements create-api-access-request operation.
 //
-// POST /projects/{projectId}/api-access-requests
+// POST /api/projects/{projectId}/api-access-requests
 func (UnimplementedHandler) CreateAPIAccessRequest(ctx context.Context, req *CreateAPIAccessRequestBody, params CreateAPIAccessRequestParams) (r CreateAPIAccessRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
 // CreateAdoptionRequest implements create-adoption-request operation.
 //
-// POST /projects/{projectId}/adoption-requests
+// POST /api/projects/{projectId}/adoption-requests
 func (UnimplementedHandler) CreateAdoptionRequest(ctx context.Context, req *CreateAdoptionRequestBody, params CreateAdoptionRequestParams) (r CreateAdoptionRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -163,7 +174,7 @@ func (UnimplementedHandler) CreateAdoptionRequest(ctx context.Context, req *Crea
 //
 // Create a harness config.
 //
-// POST /projects/{projectId}/harness-configs
+// POST /api/projects/{projectId}/harness-configs
 func (UnimplementedHandler) CreateHarnessConfig(ctx context.Context, req *CreateHarnessConfigBody, params CreateHarnessConfigParams) (r CreateHarnessConfigRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -172,7 +183,7 @@ func (UnimplementedHandler) CreateHarnessConfig(ctx context.Context, req *Create
 //
 // Create an OIDCIssuer.
 //
-// POST /oidc-issuers
+// POST /api/oidc-issuers
 func (UnimplementedHandler) CreateOidcIssuer(ctx context.Context, req *CreateOIDCIssuerBody) (r CreateOidcIssuerRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -181,7 +192,7 @@ func (UnimplementedHandler) CreateOidcIssuer(ctx context.Context, req *CreateOID
 //
 // Create an OIDCRule.
 //
-// POST /oidc-rules
+// POST /api/oidc-rules
 func (UnimplementedHandler) CreateOidcRule(ctx context.Context, req *CreateOIDCRuleBody) (r CreateOidcRuleRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -190,7 +201,7 @@ func (UnimplementedHandler) CreateOidcRule(ctx context.Context, req *CreateOIDCR
 //
 // Enroll a peer.
 //
-// POST /peers
+// POST /api/peers
 func (UnimplementedHandler) CreatePeer(ctx context.Context, req *CreatePeerBody) (r CreatePeerRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -199,7 +210,7 @@ func (UnimplementedHandler) CreatePeer(ctx context.Context, req *CreatePeerBody)
 //
 // Create a pool.
 //
-// POST /projects/{projectId}/pools
+// POST /api/projects/{projectId}/pools
 func (UnimplementedHandler) CreatePool(ctx context.Context, req *CreatePoolBody, params CreatePoolParams) (r CreatePoolRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -208,7 +219,7 @@ func (UnimplementedHandler) CreatePool(ctx context.Context, req *CreatePoolBody,
 //
 // Create a project.
 //
-// POST /projects
+// POST /api/projects
 func (UnimplementedHandler) CreateProject(ctx context.Context, req *CreateProjectBody) (r CreateProjectRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -217,7 +228,7 @@ func (UnimplementedHandler) CreateProject(ctx context.Context, req *CreateProjec
 //
 // Add a skills repository to the end of the project's list.
 //
-// POST /projects/{projectId}/skills-sources
+// POST /api/projects/{projectId}/skills-sources
 func (UnimplementedHandler) CreateProjectSkillsSource(ctx context.Context, req *CreateProjectSkillsSourceBody, params CreateProjectSkillsSourceParams) (r CreateProjectSkillsSourceRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -226,7 +237,7 @@ func (UnimplementedHandler) CreateProjectSkillsSource(ctx context.Context, req *
 //
 // Enroll a project-scoped SSH key.
 //
-// POST /projects/{projectId}/ssh-keys
+// POST /api/projects/{projectId}/ssh-keys
 func (UnimplementedHandler) CreateSSHKey(ctx context.Context, req *CreateSSHKeyBody, params CreateSSHKeyParams) (r CreateSSHKeyRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -235,7 +246,7 @@ func (UnimplementedHandler) CreateSSHKey(ctx context.Context, req *CreateSSHKeyB
 //
 // Create a sandbox.
 //
-// POST /projects/{projectId}/sandboxes
+// POST /api/projects/{projectId}/sandboxes
 func (UnimplementedHandler) CreateSandbox(ctx context.Context, req *CreateSandboxBody, params CreateSandboxParams) (r CreateSandboxRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -244,7 +255,7 @@ func (UnimplementedHandler) CreateSandbox(ctx context.Context, req *CreateSandbo
 //
 // Record an agent's credential request.
 //
-// POST /pool-agent/{poolId}/sandbox-credential-requests
+// POST /api/pool-agent/{poolId}/sandbox-credential-requests
 func (UnimplementedHandler) CreateSandboxCredentialRequest(ctx context.Context, req *CreateSandboxCredentialRequestBody, params CreateSandboxCredentialRequestParams) (r CreateSandboxCredentialRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -253,7 +264,7 @@ func (UnimplementedHandler) CreateSandboxCredentialRequest(ctx context.Context, 
 //
 // Create an exec runtime in a sandbox.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs
 func (UnimplementedHandler) CreateSandboxExec(ctx context.Context, req *CreateSandboxExecRequest, params CreateSandboxExecParams) (r CreateSandboxExecRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -262,7 +273,7 @@ func (UnimplementedHandler) CreateSandboxExec(ctx context.Context, req *CreateSa
 //
 // Create a sandbox provider instance.
 //
-// POST /projects/{projectId}/providers
+// POST /api/projects/{projectId}/providers
 func (UnimplementedHandler) CreateSandboxProviderInstance(ctx context.Context, req *CreateSandboxProviderInstanceBody, params CreateSandboxProviderInstanceParams) (r CreateSandboxProviderInstanceRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -271,7 +282,7 @@ func (UnimplementedHandler) CreateSandboxProviderInstance(ctx context.Context, r
 //
 // Grant use of a secret to a led discobox.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/secret-bindings
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/secret-bindings
 func (UnimplementedHandler) CreateSandboxSecretBinding(ctx context.Context, req *CreateSandboxSecretBindingBody, params CreateSandboxSecretBindingParams) (r CreateSandboxSecretBindingRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -280,7 +291,7 @@ func (UnimplementedHandler) CreateSandboxSecretBinding(ctx context.Context, req 
 //
 // Record an agent's host trust request.
 //
-// POST /pool-agent/{poolId}/sandbox-trust-requests
+// POST /api/pool-agent/{poolId}/sandbox-trust-requests
 func (UnimplementedHandler) CreateSandboxTrustRequest(ctx context.Context, req *CreateSandboxTrustRequestBody, params CreateSandboxTrustRequestParams) (r CreateSandboxTrustRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -289,7 +300,7 @@ func (UnimplementedHandler) CreateSandboxTrustRequest(ctx context.Context, req *
 //
 // Create a secret.
 //
-// POST /projects/{projectId}/secrets
+// POST /api/projects/{projectId}/secrets
 func (UnimplementedHandler) CreateSecret(ctx context.Context, req *CreateSecretBody, params CreateSecretParams) (r CreateSecretRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -298,7 +309,7 @@ func (UnimplementedHandler) CreateSecret(ctx context.Context, req *CreateSecretB
 //
 // Bind a secret to a project, harness config or discobox.
 //
-// POST /projects/{projectId}/secret-bindings
+// POST /api/projects/{projectId}/secret-bindings
 func (UnimplementedHandler) CreateSecretBinding(ctx context.Context, req *CreateSecretBindingBody, params CreateSecretBindingParams) (r CreateSecretBindingRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -307,7 +318,7 @@ func (UnimplementedHandler) CreateSecretBinding(ctx context.Context, req *Create
 //
 // Delete a harness config.
 //
-// DELETE /projects/{projectId}/harness-configs/{harnessConfigId}
+// DELETE /api/projects/{projectId}/harness-configs/{harnessConfigId}
 func (UnimplementedHandler) DeleteHarnessConfig(ctx context.Context, params DeleteHarnessConfigParams) (r DeleteHarnessConfigRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -316,7 +327,7 @@ func (UnimplementedHandler) DeleteHarnessConfig(ctx context.Context, params Dele
 //
 // Remove an OIDCIssuer.
 //
-// DELETE /oidc-issuers/{issuerId}
+// DELETE /api/oidc-issuers/{issuerId}
 func (UnimplementedHandler) DeleteOidcIssuer(ctx context.Context, params DeleteOidcIssuerParams) (r DeleteOidcIssuerRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -325,7 +336,7 @@ func (UnimplementedHandler) DeleteOidcIssuer(ctx context.Context, params DeleteO
 //
 // Remove an OIDCRule.
 //
-// DELETE /oidc-rules/{ruleId}
+// DELETE /api/oidc-rules/{ruleId}
 func (UnimplementedHandler) DeleteOidcRule(ctx context.Context, params DeleteOidcRuleParams) (r DeleteOidcRuleRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -334,7 +345,7 @@ func (UnimplementedHandler) DeleteOidcRule(ctx context.Context, params DeleteOid
 //
 // Revoke an enrolled peer.
 //
-// DELETE /peers/{peerId}
+// DELETE /api/peers/{peerId}
 func (UnimplementedHandler) DeletePeer(ctx context.Context, params DeletePeerParams) (r DeletePeerRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -343,7 +354,7 @@ func (UnimplementedHandler) DeletePeer(ctx context.Context, params DeletePeerPar
 //
 // Delete a pool.
 //
-// DELETE /projects/{projectId}/pools/{poolId}
+// DELETE /api/projects/{projectId}/pools/{poolId}
 func (UnimplementedHandler) DeletePool(ctx context.Context, params DeletePoolParams) (r DeletePoolRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -352,7 +363,7 @@ func (UnimplementedHandler) DeletePool(ctx context.Context, params DeletePoolPar
 //
 // Delete a project.
 //
-// DELETE /projects/{projectId}
+// DELETE /api/projects/{projectId}
 func (UnimplementedHandler) DeleteProject(ctx context.Context, params DeleteProjectParams) (r DeleteProjectRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -361,7 +372,7 @@ func (UnimplementedHandler) DeleteProject(ctx context.Context, params DeleteProj
 //
 // Remove a gateway.
 //
-// DELETE /projects/{projectId}/gateways/{gatewayName}
+// DELETE /api/projects/{projectId}/gateways/{gatewayName}
 func (UnimplementedHandler) DeleteProjectGateway(ctx context.Context, params DeleteProjectGatewayParams) (r DeleteProjectGatewayRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -370,7 +381,7 @@ func (UnimplementedHandler) DeleteProjectGateway(ctx context.Context, params Del
 //
 // Remove a skills repository from the project's list.
 //
-// DELETE /projects/{projectId}/skills-sources/{skillsSourceId}
+// DELETE /api/projects/{projectId}/skills-sources/{skillsSourceId}
 func (UnimplementedHandler) DeleteProjectSkillsSource(ctx context.Context, params DeleteProjectSkillsSourceParams) (r DeleteProjectSkillsSourceRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -379,7 +390,7 @@ func (UnimplementedHandler) DeleteProjectSkillsSource(ctx context.Context, param
 //
 // Revoke an SSH key.
 //
-// DELETE /projects/{projectId}/ssh-keys/{sshKeyId}
+// DELETE /api/projects/{projectId}/ssh-keys/{sshKeyId}
 func (UnimplementedHandler) DeleteSSHKey(ctx context.Context, params DeleteSSHKeyParams) (r DeleteSSHKeyRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -390,7 +401,7 @@ func (UnimplementedHandler) DeleteSSHKey(ctx context.Context, params DeleteSSHKe
 // can be restored with unarchive until its project's archive retention runs out, after which it is
 // purged automatically. To destroy a sandbox and its data now, use purge.
 //
-// DELETE /projects/{projectId}/sandboxes/{sandboxId}
+// DELETE /api/projects/{projectId}/sandboxes/{sandboxId}
 func (UnimplementedHandler) DeleteSandbox(ctx context.Context, params DeleteSandboxParams) (r DeleteSandboxRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -399,7 +410,7 @@ func (UnimplementedHandler) DeleteSandbox(ctx context.Context, params DeleteSand
 //
 // Destroy an exec runtime in a sandbox.
 //
-// DELETE /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}
+// DELETE /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}
 func (UnimplementedHandler) DeleteSandboxExec(ctx context.Context, params DeleteSandboxExecParams) (r DeleteSandboxExecRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -408,7 +419,7 @@ func (UnimplementedHandler) DeleteSandboxExec(ctx context.Context, params Delete
 //
 // Revoke a sandbox's trust of a host.
 //
-// DELETE /projects/{projectId}/sandboxes/{sandboxId}/host-trusts/{trustId}
+// DELETE /api/projects/{projectId}/sandboxes/{sandboxId}/host-trusts/{trustId}
 func (UnimplementedHandler) DeleteSandboxHostTrust(ctx context.Context, params DeleteSandboxHostTrustParams) (r DeleteSandboxHostTrustRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -417,7 +428,7 @@ func (UnimplementedHandler) DeleteSandboxHostTrust(ctx context.Context, params D
 //
 // Delete a sandbox provider instance.
 //
-// DELETE /projects/{projectId}/providers/{providerId}
+// DELETE /api/projects/{projectId}/providers/{providerId}
 func (UnimplementedHandler) DeleteSandboxProviderInstance(ctx context.Context, params DeleteSandboxProviderInstanceParams) (r DeleteSandboxProviderInstanceRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -426,7 +437,7 @@ func (UnimplementedHandler) DeleteSandboxProviderInstance(ctx context.Context, p
 //
 // Delete a secret.
 //
-// DELETE /projects/{projectId}/secrets/{secretId}
+// DELETE /api/projects/{projectId}/secrets/{secretId}
 func (UnimplementedHandler) DeleteSecret(ctx context.Context, params DeleteSecretParams) (r DeleteSecretRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -435,21 +446,21 @@ func (UnimplementedHandler) DeleteSecret(ctx context.Context, params DeleteSecre
 //
 // Remove a secret binding and every binding handed on under it.
 //
-// DELETE /projects/{projectId}/secret-bindings/{bindingId}
+// DELETE /api/projects/{projectId}/secret-bindings/{bindingId}
 func (UnimplementedHandler) DeleteSecretBinding(ctx context.Context, params DeleteSecretBindingParams) (r DeleteSecretBindingRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
 // DenyAPIAccessRequest implements deny-api-access-request operation.
 //
-// POST /projects/{projectId}/api-access-requests/{requestId}/deny
+// POST /api/projects/{projectId}/api-access-requests/{requestId}/deny
 func (UnimplementedHandler) DenyAPIAccessRequest(ctx context.Context, req OptDenyRequestBody, params DenyAPIAccessRequestParams) (r DenyAPIAccessRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
 // DenyAdoptionRequest implements deny-adoption-request operation.
 //
-// POST /projects/{projectId}/adoption-requests/{requestId}/deny
+// POST /api/projects/{projectId}/adoption-requests/{requestId}/deny
 func (UnimplementedHandler) DenyAdoptionRequest(ctx context.Context, req OptDenyRequestBody, params DenyAdoptionRequestParams) (r DenyAdoptionRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -458,7 +469,7 @@ func (UnimplementedHandler) DenyAdoptionRequest(ctx context.Context, req OptDeny
 //
 // Deny a secret request.
 //
-// POST /projects/{projectId}/secret-requests/{requestId}/deny
+// POST /api/projects/{projectId}/secret-requests/{requestId}/deny
 func (UnimplementedHandler) DenySecretRequest(ctx context.Context, req OptDenyRequestBody, params DenySecretRequestParams) (r DenySecretRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -467,17 +478,8 @@ func (UnimplementedHandler) DenySecretRequest(ctx context.Context, req OptDenyRe
 //
 // Deny a host trust request.
 //
-// POST /projects/{projectId}/trust-requests/{requestId}/deny
+// POST /api/projects/{projectId}/trust-requests/{requestId}/deny
 func (UnimplementedHandler) DenyTrustRequest(ctx context.Context, req OptDenyRequestBody, params DenyTrustRequestParams) (r DenyTrustRequestRes, _ error) {
-	return r, ht.ErrNotImplemented
-}
-
-// DiscardSandboxHarnessConfigChanges implements discard-sandbox-harness-config-changes operation.
-//
-// Discard sandbox harness config changes.
-//
-// POST /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard
-func (UnimplementedHandler) DiscardSandboxHarnessConfigChanges(ctx context.Context, req *HarnessConfigCandidateRequest, params DiscardSandboxHarnessConfigChangesParams) (r DiscardSandboxHarnessConfigChangesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
@@ -485,7 +487,7 @@ func (UnimplementedHandler) DiscardSandboxHarnessConfigChanges(ctx context.Conte
 //
 // Dismiss a refresh request without writing a value.
 //
-// POST /projects/{projectId}/secret-refresh-requests/{requestId}/dismiss
+// POST /api/projects/{projectId}/secret-refresh-requests/{requestId}/dismiss
 func (UnimplementedHandler) DismissSecretRefreshRequest(ctx context.Context, params DismissSecretRefreshRequestParams) (r DismissSecretRefreshRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -497,7 +499,7 @@ func (UnimplementedHandler) DismissSecretRefreshRequest(ctx context.Context, par
 // symbolic and hard links, and reports skipped special files. A legacy reader must upgrade to copy a
 // linked tree.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
 func (UnimplementedHandler) ExportSandboxFiles(ctx context.Context, params ExportSandboxFilesParams) (r ExportSandboxFilesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -506,21 +508,21 @@ func (UnimplementedHandler) ExportSandboxFiles(ctx context.Context, params Expor
 //
 // Force a pending, scheduled, or backoff job to run immediately.
 //
-// POST /projects/{projectId}/jobs/{jobId}/force
+// POST /api/projects/{projectId}/jobs/{jobId}/force
 func (UnimplementedHandler) ForceJob(ctx context.Context, params ForceJobParams) (r ForceJobRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
 // GetAPIAccessRequest implements get-api-access-request operation.
 //
-// GET /projects/{projectId}/api-access-requests/{requestId}
+// GET /api/projects/{projectId}/api-access-requests/{requestId}
 func (UnimplementedHandler) GetAPIAccessRequest(ctx context.Context, params GetAPIAccessRequestParams) (r GetAPIAccessRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
 // GetAdoptionRequest implements get-adoption-request operation.
 //
-// GET /projects/{projectId}/adoption-requests/{requestId}
+// GET /api/projects/{projectId}/adoption-requests/{requestId}
 func (UnimplementedHandler) GetAdoptionRequest(ctx context.Context, params GetAdoptionRequestParams) (r GetAdoptionRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -531,7 +533,7 @@ func (UnimplementedHandler) GetAdoptionRequest(ctx context.Context, params GetAd
 // because an audit record ID is only unique within it. The bodies and any upgraded stream are read
 // separately, through the recording route beside this one.
 //
-// GET /projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}
+// GET /api/projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}
 func (UnimplementedHandler) GetHTTPAudit(ctx context.Context, params GetHTTPAuditParams) (r GetHTTPAuditRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -540,7 +542,7 @@ func (UnimplementedHandler) GetHTTPAudit(ctx context.Context, params GetHTTPAudi
 //
 // Get a harness config.
 //
-// GET /projects/{projectId}/harness-configs/{harnessConfigId}
+// GET /api/projects/{projectId}/harness-configs/{harnessConfigId}
 func (UnimplementedHandler) GetHarnessConfig(ctx context.Context, params GetHarnessConfigParams) (r GetHarnessConfigRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -549,7 +551,7 @@ func (UnimplementedHandler) GetHarnessConfig(ctx context.Context, params GetHarn
 //
 // Get a job.
 //
-// GET /projects/{projectId}/jobs/{jobId}
+// GET /api/projects/{projectId}/jobs/{jobId}
 func (UnimplementedHandler) GetJob(ctx context.Context, params GetJobParams) (r GetJobRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -558,7 +560,7 @@ func (UnimplementedHandler) GetJob(ctx context.Context, params GetJobParams) (r 
 //
 // Get a pool.
 //
-// GET /projects/{projectId}/pools/{poolId}
+// GET /api/projects/{projectId}/pools/{poolId}
 func (UnimplementedHandler) GetPool(ctx context.Context, params GetPoolParams) (r GetPoolRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -570,7 +572,7 @@ func (UnimplementedHandler) GetPool(ctx context.Context, params GetPoolParams) (
 // digest as they are sent, and a blob that does not match is cut off rather than completed.
 // Immutable and cacheable forever.
 //
-// GET /pool-agent/{poolId}/assets/blobs/{digest}
+// GET /api/pool-agent/{poolId}/assets/blobs/{digest}
 func (UnimplementedHandler) GetPoolAssetBlob(ctx context.Context, params GetPoolAssetBlobParams) (r GetPoolAssetBlobRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -581,7 +583,7 @@ func (UnimplementedHandler) GetPoolAssetBlob(ctx context.Context, params GetPool
 // by the release or by a harness config of the pool's project, or one such an index lists, under the
 // name its pin carries; anything else is a 404. Immutable.
 //
-// GET /pool-agent/{poolId}/assets/{name}/manifests/{digest}
+// GET /api/pool-agent/{poolId}/assets/{name}/manifests/{digest}
 func (UnimplementedHandler) GetPoolAssetManifest(ctx context.Context, params GetPoolAssetManifestParams) (r GetPoolAssetManifestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -590,7 +592,7 @@ func (UnimplementedHandler) GetPoolAssetManifest(ctx context.Context, params Get
 //
 // Read pending runtime changes for a hosted sandbox.
 //
-// GET /pool-agent/{poolId}/runtime-intent
+// GET /api/pool-agent/{poolId}/runtime-intent
 func (UnimplementedHandler) GetPoolSandboxRuntimeIntent(ctx context.Context, params GetPoolSandboxRuntimeIntentParams) (r GetPoolSandboxRuntimeIntentRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -599,7 +601,7 @@ func (UnimplementedHandler) GetPoolSandboxRuntimeIntent(ctx context.Context, par
 //
 // Get a project.
 //
-// GET /projects/{projectId}
+// GET /api/projects/{projectId}
 func (UnimplementedHandler) GetProject(ctx context.Context, params GetProjectParams) (r GetProjectRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -608,7 +610,7 @@ func (UnimplementedHandler) GetProject(ctx context.Context, params GetProjectPar
 //
 // Get a gateway.
 //
-// GET /projects/{projectId}/gateways/{gatewayName}
+// GET /api/projects/{projectId}/gateways/{gatewayName}
 func (UnimplementedHandler) GetProjectGateway(ctx context.Context, params GetProjectGatewayParams) (r GetProjectGatewayRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -617,7 +619,7 @@ func (UnimplementedHandler) GetProjectGateway(ctx context.Context, params GetPro
 //
 // Discover this server's SSH ingress endpoint and host key.
 //
-// GET /ssh
+// GET /api/ssh
 func (UnimplementedHandler) GetSSHIngress(ctx context.Context) (r GetSSHIngressRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -626,7 +628,7 @@ func (UnimplementedHandler) GetSSHIngress(ctx context.Context) (r GetSSHIngressR
 //
 // Get a sandbox.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}
 func (UnimplementedHandler) GetSandbox(ctx context.Context, params GetSandboxParams) (r GetSandboxRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -635,7 +637,7 @@ func (UnimplementedHandler) GetSandbox(ctx context.Context, params GetSandboxPar
 //
 // Poll an agent credential request.
 //
-// GET /pool-agent/{poolId}/sandbox-credential-requests/{requestId}
+// GET /api/pool-agent/{poolId}/sandbox-credential-requests/{requestId}
 func (UnimplementedHandler) GetSandboxCredentialRequest(ctx context.Context, params GetSandboxCredentialRequestParams) (r GetSandboxCredentialRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -644,7 +646,7 @@ func (UnimplementedHandler) GetSandboxCredentialRequest(ctx context.Context, par
 //
 // Get an exec runtime in a sandbox.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}
 func (UnimplementedHandler) GetSandboxExec(ctx context.Context, params GetSandboxExecParams) (r GetSandboxExecRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -653,7 +655,7 @@ func (UnimplementedHandler) GetSandboxExec(ctx context.Context, params GetSandbo
 //
 // Get the latest opaque resource snapshot for a sandbox exec.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources
 func (UnimplementedHandler) GetSandboxExecResources(ctx context.Context, params GetSandboxExecResourcesParams) (r GetSandboxExecResourcesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -665,17 +667,8 @@ func (UnimplementedHandler) GetSandboxExecResources(ctx context.Context, params 
 // for an exec with no terminal. A discobox that is not running is answered from the screen it last
 // posted, which has no scrollback.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/screen
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/screen
 func (UnimplementedHandler) GetSandboxExecScreen(ctx context.Context, params GetSandboxExecScreenParams) (r GetSandboxExecScreenRes, _ error) {
-	return r, ht.ErrNotImplemented
-}
-
-// GetSandboxHarnessConfigChanges implements get-sandbox-harness-config-changes operation.
-//
-// Get sandbox harness config changes.
-//
-// GET /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes
-func (UnimplementedHandler) GetSandboxHarnessConfigChanges(ctx context.Context, params GetSandboxHarnessConfigChangesParams) (r GetSandboxHarnessConfigChangesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
@@ -683,7 +676,7 @@ func (UnimplementedHandler) GetSandboxHarnessConfigChanges(ctx context.Context, 
 //
 // Get a sandbox provider instance.
 //
-// GET /projects/{projectId}/providers/{providerId}
+// GET /api/projects/{projectId}/providers/{providerId}
 func (UnimplementedHandler) GetSandboxProviderInstance(ctx context.Context, params GetSandboxProviderInstanceParams) (r GetSandboxProviderInstanceRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -692,7 +685,7 @@ func (UnimplementedHandler) GetSandboxProviderInstance(ctx context.Context, para
 //
 // Get a declared service in a sandbox.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}
 func (UnimplementedHandler) GetSandboxService(ctx context.Context, params GetSandboxServiceParams) (r GetSandboxServiceRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -701,7 +694,7 @@ func (UnimplementedHandler) GetSandboxService(ctx context.Context, params GetSan
 //
 // List a sandbox's skills.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/skills
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/skills
 func (UnimplementedHandler) GetSandboxSkills(ctx context.Context, params GetSandboxSkillsParams) (r GetSandboxSkillsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -710,7 +703,7 @@ func (UnimplementedHandler) GetSandboxSkills(ctx context.Context, params GetSand
 //
 // Read a sandbox source's reset state.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
 func (UnimplementedHandler) GetSandboxSourceReset(ctx context.Context, params GetSandboxSourceResetParams) (r GetSandboxSourceResetRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -719,7 +712,7 @@ func (UnimplementedHandler) GetSandboxSourceReset(ctx context.Context, params Ge
 //
 // Poll an agent host trust request.
 //
-// GET /pool-agent/{poolId}/sandbox-trust-requests/{requestId}
+// GET /api/pool-agent/{poolId}/sandbox-trust-requests/{requestId}
 func (UnimplementedHandler) GetSandboxTrustRequest(ctx context.Context, params GetSandboxTrustRequestParams) (r GetSandboxTrustRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -728,7 +721,7 @@ func (UnimplementedHandler) GetSandboxTrustRequest(ctx context.Context, params G
 //
 // Get a secret.
 //
-// GET /projects/{projectId}/secrets/{secretId}
+// GET /api/projects/{projectId}/secrets/{secretId}
 func (UnimplementedHandler) GetSecret(ctx context.Context, params GetSecretParams) (r GetSecretRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -737,7 +730,7 @@ func (UnimplementedHandler) GetSecret(ctx context.Context, params GetSecretParam
 //
 // Show a secret binding.
 //
-// GET /projects/{projectId}/secret-bindings/{bindingId}
+// GET /api/projects/{projectId}/secret-bindings/{bindingId}
 func (UnimplementedHandler) GetSecretBinding(ctx context.Context, params GetSecretBindingParams) (r GetSecretBindingRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -746,7 +739,7 @@ func (UnimplementedHandler) GetSecretBinding(ctx context.Context, params GetSecr
 //
 // Get a secret request; includes decrypted value when approved and not expired.
 //
-// GET /projects/{projectId}/secret-requests/{requestId}
+// GET /api/projects/{projectId}/secret-requests/{requestId}
 func (UnimplementedHandler) GetSecretRequest(ctx context.Context, params GetSecretRequestParams) (r GetSecretRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -755,7 +748,7 @@ func (UnimplementedHandler) GetSecretRequest(ctx context.Context, params GetSecr
 //
 // Describe this server.
 //
-// GET /server
+// GET /api/server
 func (UnimplementedHandler) GetServerInfo(ctx context.Context) (r GetServerInfoRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -764,7 +757,7 @@ func (UnimplementedHandler) GetServerInfo(ctx context.Context) (r GetServerInfoR
 //
 // Discover this server's own peer ID.
 //
-// GET /server/peer
+// GET /api/server/peer
 func (UnimplementedHandler) GetServerPeer(ctx context.Context) (r GetServerPeerRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -773,7 +766,7 @@ func (UnimplementedHandler) GetServerPeer(ctx context.Context) (r GetServerPeerR
 //
 // Get a host trust request.
 //
-// GET /projects/{projectId}/trust-requests/{requestId}
+// GET /api/projects/{projectId}/trust-requests/{requestId}
 func (UnimplementedHandler) GetTrustRequest(ctx context.Context, params GetTrustRequestParams) (r GetTrustRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -782,7 +775,7 @@ func (UnimplementedHandler) GetTrustRequest(ctx context.Context, params GetTrust
 //
 // Who this server takes the caller to be, with the ID a project admin adds them by.
 //
-// GET /whoami
+// GET /api/whoami
 func (UnimplementedHandler) GetWhoAmI(ctx context.Context) (r GetWhoAmIRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -796,21 +789,21 @@ func (UnimplementedHandler) GetWhoAmI(ctx context.Context) (r GetWhoAmIRes, _ er
 // after children. preserve applies ordinary permissions and access and modification times, never
 // ownership or privileged bits.
 //
-// PUT /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
+// PUT /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
 func (UnimplementedHandler) ImportSandboxFiles(ctx context.Context, req ImportSandboxFilesReq, params ImportSandboxFilesParams) (r ImportSandboxFilesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
 // ListAPIAccessRequests implements list-api-access-requests operation.
 //
-// GET /projects/{projectId}/api-access-requests
+// GET /api/projects/{projectId}/api-access-requests
 func (UnimplementedHandler) ListAPIAccessRequests(ctx context.Context, params ListAPIAccessRequestsParams) (r ListAPIAccessRequestsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
 // ListAdoptionRequests implements list-adoption-requests operation.
 //
-// GET /projects/{projectId}/adoption-requests
+// GET /api/projects/{projectId}/adoption-requests
 func (UnimplementedHandler) ListAdoptionRequests(ctx context.Context, params ListAdoptionRequestsParams) (r ListAdoptionRequestsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -819,7 +812,7 @@ func (UnimplementedHandler) ListAdoptionRequests(ctx context.Context, params Lis
 //
 // List the project's credential and trust requests as one inbox.
 //
-// GET /projects/{projectId}/approval-requests
+// GET /api/projects/{projectId}/approval-requests
 func (UnimplementedHandler) ListApprovalRequests(ctx context.Context, params ListApprovalRequestsParams) (r ListApprovalRequestsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -828,7 +821,7 @@ func (UnimplementedHandler) ListApprovalRequests(ctx context.Context, params Lis
 //
 // What a project, harness config or discobox holds, resolved.
 //
-// GET /projects/{projectId}/bound-secrets
+// GET /api/projects/{projectId}/bound-secrets
 func (UnimplementedHandler) ListBoundSecrets(ctx context.Context, params ListBoundSecretsParams) (r ListBoundSecretsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -839,7 +832,7 @@ func (UnimplementedHandler) ListBoundSecrets(ctx context.Context, params ListBou
 // pool through its agent and merged the way the HTTP audit is (ADR 0130 §§1, 4; ADR 0148). A pool
 // that does not answer is listed in unavailablePools rather than dropped.
 //
-// GET /projects/{projectId}/audit/dns
+// GET /api/projects/{projectId}/audit/dns
 func (UnimplementedHandler) ListDNSAudit(ctx context.Context, params ListDNSAuditParams) (r ListDNSAuditRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -852,7 +845,7 @@ func (UnimplementedHandler) ListDNSAudit(ctx context.Context, params ListDNSAudi
 //
 // running sandbox; the read never starts one.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/exec-events
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/exec-events
 func (UnimplementedHandler) ListExecEvents(ctx context.Context, params ListExecEventsParams) (r ListExecEventsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -864,7 +857,7 @@ func (UnimplementedHandler) ListExecEvents(ctx context.Context, params ListExecE
 // audit retention window after the record of which pool that was is gone. A pool that does not
 // answer is listed in unavailablePools rather than dropped.
 //
-// GET /projects/{projectId}/audit/http
+// GET /api/projects/{projectId}/audit/http
 func (UnimplementedHandler) ListHTTPAudit(ctx context.Context, params ListHTTPAuditParams) (r ListHTTPAuditRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -873,7 +866,7 @@ func (UnimplementedHandler) ListHTTPAudit(ctx context.Context, params ListHTTPAu
 //
 // List harness configs.
 //
-// GET /projects/{projectId}/harness-configs
+// GET /api/projects/{projectId}/harness-configs
 func (UnimplementedHandler) ListHarnessConfigs(ctx context.Context, params ListHarnessConfigsParams) (r ListHarnessConfigsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -882,7 +875,7 @@ func (UnimplementedHandler) ListHarnessConfigs(ctx context.Context, params ListH
 //
 // List recent sandbox harness hook payload logs.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/harness-hooks
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/harness-hooks
 func (UnimplementedHandler) ListHarnessHooks(ctx context.Context, params ListHarnessHooksParams) (r ListHarnessHooksRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -891,7 +884,7 @@ func (UnimplementedHandler) ListHarnessHooks(ctx context.Context, params ListHar
 //
 // List jobs for a project.
 //
-// GET /projects/{projectId}/jobs
+// GET /api/projects/{projectId}/jobs
 func (UnimplementedHandler) ListJobs(ctx context.Context, params ListJobsParams) (r ListJobsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -900,7 +893,7 @@ func (UnimplementedHandler) ListJobs(ctx context.Context, params ListJobsParams)
 //
 // List trusted OIDCIssuers.
 //
-// GET /oidc-issuers
+// GET /api/oidc-issuers
 func (UnimplementedHandler) ListOidcIssuers(ctx context.Context) (r ListOidcIssuersRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -909,7 +902,7 @@ func (UnimplementedHandler) ListOidcIssuers(ctx context.Context) (r ListOidcIssu
 //
 // List trusted OIDCRules.
 //
-// GET /oidc-rules
+// GET /api/oidc-rules
 func (UnimplementedHandler) ListOidcRules(ctx context.Context) (r ListOidcRulesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -918,7 +911,7 @@ func (UnimplementedHandler) ListOidcRules(ctx context.Context) (r ListOidcRulesR
 //
 // List the peers enrolled on this server.
 //
-// GET /peers
+// GET /api/peers
 func (UnimplementedHandler) ListPeers(ctx context.Context) (r ListPeersRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -928,7 +921,7 @@ func (UnimplementedHandler) ListPeers(ctx context.Context) (r ListPeersRes, _ er
 // List every sandbox the control plane holds on this pool, the set the pool agent may not reap the
 // trees of.
 //
-// GET /pool-agent/{poolId}/sandboxes
+// GET /api/pool-agent/{poolId}/sandboxes
 func (UnimplementedHandler) ListPoolHeldSandboxes(ctx context.Context, params ListPoolHeldSandboxesParams) (r ListPoolHeldSandboxesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -937,7 +930,7 @@ func (UnimplementedHandler) ListPoolHeldSandboxes(ctx context.Context, params Li
 //
 // List the live host trusts of every sandbox on the pool.
 //
-// GET /pool-agent/{poolId}/sandbox-host-trusts
+// GET /api/pool-agent/{poolId}/sandbox-host-trusts
 func (UnimplementedHandler) ListPoolHostTrusts(ctx context.Context, params ListPoolHostTrustsParams) (r ListPoolHostTrustsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -946,7 +939,7 @@ func (UnimplementedHandler) ListPoolHostTrusts(ctx context.Context, params ListP
 //
 // List pools.
 //
-// GET /projects/{projectId}/pools
+// GET /api/projects/{projectId}/pools
 func (UnimplementedHandler) ListPools(ctx context.Context, params ListPoolsParams) (r ListPoolsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -955,7 +948,7 @@ func (UnimplementedHandler) ListPools(ctx context.Context, params ListPoolsParam
 //
 // List the gateways every discobox of the project is routed through.
 //
-// GET /projects/{projectId}/gateways
+// GET /api/projects/{projectId}/gateways
 func (UnimplementedHandler) ListProjectGateways(ctx context.Context, params ListProjectGatewaysParams) (r ListProjectGatewaysRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -964,7 +957,7 @@ func (UnimplementedHandler) ListProjectGateways(ctx context.Context, params List
 //
 // List who holds a role in the project.
 //
-// GET /projects/{projectId}/members
+// GET /api/projects/{projectId}/members
 func (UnimplementedHandler) ListProjectMembers(ctx context.Context, params ListProjectMembersParams) (r ListProjectMembersRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -973,7 +966,7 @@ func (UnimplementedHandler) ListProjectMembers(ctx context.Context, params ListP
 //
 // List the skills repositories every discobox of the project is created with, in order.
 //
-// GET /projects/{projectId}/skills-sources
+// GET /api/projects/{projectId}/skills-sources
 func (UnimplementedHandler) ListProjectSkillsSources(ctx context.Context, params ListProjectSkillsSourcesParams) (r ListProjectSkillsSourcesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -982,7 +975,7 @@ func (UnimplementedHandler) ListProjectSkillsSources(ctx context.Context, params
 //
 // List projects.
 //
-// GET /projects
+// GET /api/projects
 func (UnimplementedHandler) ListProjects(ctx context.Context) (r ListProjectsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -991,7 +984,7 @@ func (UnimplementedHandler) ListProjects(ctx context.Context) (r ListProjectsRes
 //
 // List SSH keys.
 //
-// GET /projects/{projectId}/ssh-keys
+// GET /api/projects/{projectId}/ssh-keys
 func (UnimplementedHandler) ListSSHKeys(ctx context.Context, params ListSSHKeysParams) (r ListSSHKeysRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1000,7 +993,7 @@ func (UnimplementedHandler) ListSSHKeys(ctx context.Context, params ListSSHKeysP
 //
 // List the credentials a sandbox's bindings give it.
 //
-// GET /pool-agent/{poolId}/sandbox-credentials
+// GET /api/pool-agent/{poolId}/sandbox-credentials
 func (UnimplementedHandler) ListSandboxCredentials(ctx context.Context, params ListSandboxCredentialsParams) (r ListSandboxCredentialsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1009,7 +1002,7 @@ func (UnimplementedHandler) ListSandboxCredentials(ctx context.Context, params L
 //
 // List recent audit events for a sandbox exec.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/events
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/events
 func (UnimplementedHandler) ListSandboxExecEvents(ctx context.Context, params ListSandboxExecEventsParams) (r ListSandboxExecEventsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1018,7 +1011,7 @@ func (UnimplementedHandler) ListSandboxExecEvents(ctx context.Context, params Li
 //
 // List logs for a sandbox exec.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/logs
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/logs
 func (UnimplementedHandler) ListSandboxExecLogs(ctx context.Context, params ListSandboxExecLogsParams) (r ListSandboxExecLogsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1027,7 +1020,7 @@ func (UnimplementedHandler) ListSandboxExecLogs(ctx context.Context, params List
 //
 // List recent opaque resource snapshots for a sandbox exec.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/history
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/history
 func (UnimplementedHandler) ListSandboxExecResourceHistory(ctx context.Context, params ListSandboxExecResourceHistoryParams) (r ListSandboxExecResourceHistoryRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1036,7 +1029,7 @@ func (UnimplementedHandler) ListSandboxExecResourceHistory(ctx context.Context, 
 //
 // List exec runtimes in a sandbox.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs
 func (UnimplementedHandler) ListSandboxExecs(ctx context.Context, params ListSandboxExecsParams) (r ListSandboxExecsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1046,7 +1039,7 @@ func (UnimplementedHandler) ListSandboxExecs(ctx context.Context, params ListSan
 // Lists a directory, each entry with its stat. 404 for a path that does not exist, 409 for one that
 // is not a directory.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/list
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/list
 func (UnimplementedHandler) ListSandboxFiles(ctx context.Context, params ListSandboxFilesParams) (r ListSandboxFilesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1055,7 +1048,7 @@ func (UnimplementedHandler) ListSandboxFiles(ctx context.Context, params ListSan
 //
 // List the hosts a sandbox trusts.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/host-trusts
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/host-trusts
 func (UnimplementedHandler) ListSandboxHostTrusts(ctx context.Context, params ListSandboxHostTrustsParams) (r ListSandboxHostTrustsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1064,7 +1057,7 @@ func (UnimplementedHandler) ListSandboxHostTrusts(ctx context.Context, params Li
 //
 // List sandbox provider catalog.
 //
-// GET /providers/catalog
+// GET /api/providers/catalog
 func (UnimplementedHandler) ListSandboxProviderCatalog(ctx context.Context) (r ListSandboxProviderCatalogRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1073,7 +1066,7 @@ func (UnimplementedHandler) ListSandboxProviderCatalog(ctx context.Context) (r L
 //
 // List sandbox provider instances.
 //
-// GET /projects/{projectId}/providers
+// GET /api/projects/{projectId}/providers
 func (UnimplementedHandler) ListSandboxProviderInstances(ctx context.Context, params ListSandboxProviderInstancesParams) (r ListSandboxProviderInstancesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1083,7 +1076,7 @@ func (UnimplementedHandler) ListSandboxProviderInstances(ctx context.Context, pa
 // Returns the transcript of the service's current or last run. A service that has never run has an
 // empty transcript rather than an error.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/logs
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/logs
 func (UnimplementedHandler) ListSandboxServiceLogs(ctx context.Context, params ListSandboxServiceLogsParams) (r ListSandboxServiceLogsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1094,7 +1087,7 @@ func (UnimplementedHandler) ListSandboxServiceLogs(ctx context.Context, params L
 // the state of the exec running it. Declarations are re-read on every request, so a service file
 // added or edited while the sandbox is up appears immediately.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/services
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services
 func (UnimplementedHandler) ListSandboxServices(ctx context.Context, params ListSandboxServicesParams) (r ListSandboxServicesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1104,7 +1097,7 @@ func (UnimplementedHandler) ListSandboxServices(ctx context.Context, params List
 // Lists the tools the sandbox's image and primary source declare, in filename order within each.
 // Declarations are re-read on every request.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/tools
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/tools
 func (UnimplementedHandler) ListSandboxTools(ctx context.Context, params ListSandboxToolsParams) (r ListSandboxToolsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1113,7 +1106,7 @@ func (UnimplementedHandler) ListSandboxTools(ctx context.Context, params ListSan
 //
 // List sandboxes.
 //
-// GET /projects/{projectId}/sandboxes
+// GET /api/projects/{projectId}/sandboxes
 func (UnimplementedHandler) ListSandboxes(ctx context.Context, params ListSandboxesParams) (r ListSandboxesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1122,7 +1115,7 @@ func (UnimplementedHandler) ListSandboxes(ctx context.Context, params ListSandbo
 //
 // Read the history of secret bindings, newest first.
 //
-// GET /projects/{projectId}/secret-binding-events
+// GET /api/projects/{projectId}/secret-binding-events
 func (UnimplementedHandler) ListSecretBindingEvents(ctx context.Context, params ListSecretBindingEventsParams) (r ListSecretBindingEventsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1131,7 +1124,7 @@ func (UnimplementedHandler) ListSecretBindingEvents(ctx context.Context, params 
 //
 // List secret bindings.
 //
-// GET /projects/{projectId}/secret-bindings
+// GET /api/projects/{projectId}/secret-bindings
 func (UnimplementedHandler) ListSecretBindings(ctx context.Context, params ListSecretBindingsParams) (r ListSecretBindingsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1140,7 +1133,7 @@ func (UnimplementedHandler) ListSecretBindings(ctx context.Context, params ListS
 //
 // List requests for a new value of a token.
 //
-// GET /projects/{projectId}/secret-refresh-requests
+// GET /api/projects/{projectId}/secret-refresh-requests
 func (UnimplementedHandler) ListSecretRefreshRequests(ctx context.Context, params ListSecretRefreshRequestsParams) (r ListSecretRefreshRequestsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1152,7 +1145,7 @@ func (UnimplementedHandler) ListSecretRefreshRequests(ctx context.Context, param
 // because it outlives the discoboxes it names. An answer's principal and time are the control
 // plane's record; how the value was produced is the answering client's own account.
 //
-// GET /projects/{projectId}/secret-refreshes
+// GET /api/projects/{projectId}/secret-refreshes
 func (UnimplementedHandler) ListSecretRefreshes(ctx context.Context, params ListSecretRefreshesParams) (r ListSecretRefreshesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1161,7 +1154,7 @@ func (UnimplementedHandler) ListSecretRefreshes(ctx context.Context, params List
 //
 // List credentials an upstream has refused.
 //
-// GET /projects/{projectId}/secret-rejections
+// GET /api/projects/{projectId}/secret-rejections
 func (UnimplementedHandler) ListSecretRejections(ctx context.Context, params ListSecretRejectionsParams) (r ListSecretRejectionsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1170,7 +1163,7 @@ func (UnimplementedHandler) ListSecretRejections(ctx context.Context, params Lis
 //
 // List secret requests.
 //
-// GET /projects/{projectId}/secret-requests
+// GET /api/projects/{projectId}/secret-requests
 func (UnimplementedHandler) ListSecretRequests(ctx context.Context, params ListSecretRequestsParams) (r ListSecretRequestsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1179,7 +1172,7 @@ func (UnimplementedHandler) ListSecretRequests(ctx context.Context, params ListS
 //
 // List secrets.
 //
-// GET /projects/{projectId}/secrets
+// GET /api/projects/{projectId}/secrets
 func (UnimplementedHandler) ListSecrets(ctx context.Context, params ListSecretsParams) (r ListSecretsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1188,7 +1181,7 @@ func (UnimplementedHandler) ListSecrets(ctx context.Context, params ListSecretsP
 //
 // List host trust requests.
 //
-// GET /projects/{projectId}/trust-requests
+// GET /api/projects/{projectId}/trust-requests
 func (UnimplementedHandler) ListTrustRequests(ctx context.Context, params ListTrustRequestsParams) (r ListTrustRequestsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1197,7 +1190,7 @@ func (UnimplementedHandler) ListTrustRequests(ctx context.Context, params ListTr
 //
 // Creates a directory. 409 when the path exists, unless parents is set and it is a directory.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/mkdir
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/mkdir
 func (UnimplementedHandler) MakeSandboxDirectory(ctx context.Context, req *SandboxFileMkdirRequest, params MakeSandboxDirectoryParams) (r MakeSandboxDirectoryRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1206,7 +1199,7 @@ func (UnimplementedHandler) MakeSandboxDirectory(ctx context.Context, req *Sandb
 //
 // Mint short-lived, status-read-only sandbox-agent tokens for sandboxes this pool hosts.
 //
-// POST /pool-agent/{poolId}/sandbox-agent-status-tokens
+// POST /api/pool-agent/{poolId}/sandbox-agent-status-tokens
 func (UnimplementedHandler) MintSandboxAgentStatusTokens(ctx context.Context, req *MintSandboxAgentStatusTokensBody, params MintSandboxAgentStatusTokensParams) (r MintSandboxAgentStatusTokensRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1217,7 +1210,7 @@ func (UnimplementedHandler) MintSandboxAgentStatusTokens(ctx context.Context, re
 // destination that does unless replace is set, which replaces whatever is there, a directory
 // included. A Windows discobox replaces a file only.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/move
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/move
 func (UnimplementedHandler) MoveSandboxFile(ctx context.Context, req *SandboxFileTransferRequest, params MoveSandboxFileParams) (r MoveSandboxFileRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1226,7 +1219,7 @@ func (UnimplementedHandler) MoveSandboxFile(ctx context.Context, req *SandboxFil
 //
 // Publish a change to a sandbox's managed skills.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/skills
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/skills
 func (UnimplementedHandler) MutateSandboxSkills(ctx context.Context, req *SandboxSkillMutation, params MutateSandboxSkillsParams) (r MutateSandboxSkillsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1235,7 +1228,7 @@ func (UnimplementedHandler) MutateSandboxSkills(ctx context.Context, req *Sandbo
 //
 // Reset a materialized source to a published commit.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
 func (UnimplementedHandler) PostSandboxSourceReset(ctx context.Context, req *SandboxSourceResetRequest, params PostSandboxSourceResetParams) (r PostSandboxSourceResetRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1248,7 +1241,7 @@ func (UnimplementedHandler) PostSandboxSourceReset(ctx context.Context, req *San
 // (200) of the source's remote-tracking branches and tags in the pool's cache, which the sandbox
 // fetches from its discobox remote; nothing in the sandbox moves.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/pull
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/pull
 func (UnimplementedHandler) PullSandboxSource(ctx context.Context, req *PullSandboxSourceBody, params PullSandboxSourceParams) (r PullSandboxSourceRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1261,7 +1254,7 @@ func (UnimplementedHandler) PullSandboxSource(ctx context.Context, req *PullSand
 // row it had just deleted. A failure leaves the delete intent recorded, so it converges in the
 // background regardless.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/purge
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/purge
 func (UnimplementedHandler) PurgeSandbox(ctx context.Context, params PurgeSandboxParams) (r PurgeSandboxRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1271,7 +1264,7 @@ func (UnimplementedHandler) PurgeSandbox(ctx context.Context, params PurgeSandbo
 // Every discobox of the project is routed through it from its next request; a discobox whose pool
 // cannot be reached yet takes it when the pool can.
 //
-// PUT /projects/{projectId}/gateways/{gatewayName}
+// PUT /api/projects/{projectId}/gateways/{gatewayName}
 func (UnimplementedHandler) PutProjectGateway(ctx context.Context, req *PutProjectGatewayBody, params PutProjectGatewayParams) (r PutProjectGatewayRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1281,7 +1274,7 @@ func (UnimplementedHandler) PutProjectGateway(ctx context.Context, req *PutProje
 // Streams a file's content, or a byte range of it. 404 for a path that does not exist, 409 for a
 // directory.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/content
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/content
 func (UnimplementedHandler) ReadSandboxFile(ctx context.Context, params ReadSandboxFileParams) (r ReadSandboxFileRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1290,7 +1283,7 @@ func (UnimplementedHandler) ReadSandboxFile(ctx context.Context, params ReadSand
 //
 // Reconcile a pool.
 //
-// POST /projects/{projectId}/pools/{poolId}/reconcile
+// POST /api/projects/{projectId}/pools/{poolId}/reconcile
 func (UnimplementedHandler) ReconcilePool(ctx context.Context, params ReconcilePoolParams) (r ReconcilePoolRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1299,17 +1292,8 @@ func (UnimplementedHandler) ReconcilePool(ctx context.Context, params ReconcileP
 //
 // Reconcile a sandbox.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/reconcile
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/reconcile
 func (UnimplementedHandler) ReconcileSandbox(ctx context.Context, params ReconcileSandboxParams) (r ReconcileSandboxRes, _ error) {
-	return r, ht.ErrNotImplemented
-}
-
-// ReconsiderSandboxHarnessConfigChanges implements reconsider-sandbox-harness-config-changes operation.
-//
-// Reconsider sandbox harness config changes.
-//
-// POST /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/reconsider
-func (UnimplementedHandler) ReconsiderSandboxHarnessConfigChanges(ctx context.Context, req *HarnessConfigSelection, params ReconsiderSandboxHarnessConfigChangesParams) (r ReconsiderSandboxHarnessConfigChangesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
@@ -1321,7 +1305,7 @@ func (UnimplementedHandler) ReconsiderSandboxHarnessConfigChanges(ctx context.Co
 // and its sandboxes can never report an available upgrade. Built-in configs get this
 // automatically on server start; user-registered ones need this call.
 //
-// POST /projects/{projectId}/harness-configs/{harnessConfigId}/refresh-image
+// POST /api/projects/{projectId}/harness-configs/{harnessConfigId}/refresh-image
 func (UnimplementedHandler) RefreshHarnessConfigImage(ctx context.Context, params RefreshHarnessConfigImageParams) (r RefreshHarnessConfigImageRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1332,14 +1316,14 @@ func (UnimplementedHandler) RefreshHarnessConfigImage(ctx context.Context, param
 // Closes every open refresh request on the secret. The command a client reports is recorded, never
 // checked.
 //
-// POST /projects/{projectId}/secrets/{secretId}/refresh
+// POST /api/projects/{projectId}/secrets/{secretId}/refresh
 func (UnimplementedHandler) RefreshSecret(ctx context.Context, req *RefreshSecretBody, params RefreshSecretParams) (r RefreshSecretRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
 // ReleaseSandbox implements release-sandbox operation.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/release
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/release
 func (UnimplementedHandler) ReleaseSandbox(ctx context.Context, params ReleaseSandboxParams) (r ReleaseSandboxRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1348,7 +1332,7 @@ func (UnimplementedHandler) ReleaseSandbox(ctx context.Context, params ReleaseSa
 //
 // Remove a person from the project.
 //
-// DELETE /projects/{projectId}/members
+// DELETE /api/projects/{projectId}/members
 func (UnimplementedHandler) RemoveProjectMember(ctx context.Context, params RemoveProjectMemberParams) (r RemoveProjectMemberRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1358,7 +1342,7 @@ func (UnimplementedHandler) RemoveProjectMember(ctx context.Context, params Remo
 // Removes a file, a link, or a directory. 404 for a path that does not exist, 409 for a directory
 // that is not empty unless recursive is set.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/remove
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/remove
 func (UnimplementedHandler) RemoveSandboxFile(ctx context.Context, req *SandboxFileRemoveRequest, params RemoveSandboxFileParams) (r RemoveSandboxFileRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1378,7 +1362,7 @@ func (UnimplementedHandler) RemoveSandboxFile(ctx context.Context, req *SandboxF
 // waiting for its pool to come back after a restart or handover, which it goes on doing in the
 // background.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/repair
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/repair
 func (UnimplementedHandler) RepairSandbox(ctx context.Context, params RepairSandboxParams) (r RepairSandboxRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1387,7 +1371,7 @@ func (UnimplementedHandler) RepairSandbox(ctx context.Context, params RepairSand
 //
 // Report what this pool and each sandbox on it are consuming.
 //
-// POST /pool-agent/{poolId}/resources
+// POST /api/pool-agent/{poolId}/resources
 func (UnimplementedHandler) ReportPoolResources(ctx context.Context, req *ReportPoolResourcesBody, params ReportPoolResourcesParams) (r ReportPoolResourcesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1396,7 +1380,7 @@ func (UnimplementedHandler) ReportPoolResources(ctx context.Context, req *Report
 //
 // Report observed sandbox states from the pool agent.
 //
-// POST /pool-agent/{poolId}/sandbox-states
+// POST /api/pool-agent/{poolId}/sandbox-states
 func (UnimplementedHandler) ReportPoolSandboxStates(ctx context.Context, req *ReportPoolSandboxStatesBody, params ReportPoolSandboxStatesParams) (r ReportPoolSandboxStatesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1405,7 +1389,7 @@ func (UnimplementedHandler) ReportPoolSandboxStates(ctx context.Context, req *Re
 //
 // Report polled sandbox-agent status for one or more hosted sandboxes.
 //
-// POST /pool-agent/{poolId}/sandbox-agent-status
+// POST /api/pool-agent/{poolId}/sandbox-agent-status
 func (UnimplementedHandler) ReportSandboxAgentStatus(ctx context.Context, req *ReportSandboxAgentStatusBody, params ReportSandboxAgentStatusParams) (r ReportSandboxAgentStatusRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1415,7 +1399,7 @@ func (UnimplementedHandler) ReportSandboxAgentStatus(ctx context.Context, req *R
 // Report the inventory of one or more hosted sandboxes, in full when it changed and by digest when
 // it did not.
 //
-// POST /pool-agent/{poolId}/sandbox-inventories
+// POST /api/pool-agent/{poolId}/sandbox-inventories
 func (UnimplementedHandler) ReportSandboxInventories(ctx context.Context, req *ReportSandboxInventoriesBody, params ReportSandboxInventoriesParams) (r ReportSandboxInventoriesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1424,7 +1408,7 @@ func (UnimplementedHandler) ReportSandboxInventories(ctx context.Context, req *R
 //
 // Report what an upstream made of a swapped credential.
 //
-// POST /pool-agent/{poolId}/sandbox-secret-rejections
+// POST /api/pool-agent/{poolId}/sandbox-secret-rejections
 func (UnimplementedHandler) ReportSandboxSecretRejection(ctx context.Context, req *ReportSandboxSecretRejectionBody, params ReportSandboxSecretRejectionParams) (r ReportSandboxSecretRejectionRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1443,20 +1427,18 @@ func (UnimplementedHandler) ReportSandboxSecretRejection(ctx context.Context, re
 // anyway), or when it has no provisioning. Unlike a repair, it records nothing and clears no failure
 // of the sandbox itself.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/reprovision
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/reprovision
 func (UnimplementedHandler) ReprovisionSandbox(ctx context.Context, params ReprovisionSandboxParams) (r ReprovisionSandboxRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
 // ResetHarnessConfig implements reset-harness-config operation.
 //
-// Return the harness config to its bundle's defaults: remove the files saved from discoboxes'
-// harness changes, and the secrets those saves created along with their bindings (ADR 26-11-02-152
-// §3).
-// The bundle-declared baseline, and secrets a person bound by hand, are left intact, and so are a
-// person's fileOverrides and envOverrides unless includeOverrides is set (ADR 26-11-04-028).
+// Return the harness config to its bundle's defaults: sign out every sign-in on it.
+// The bundle-declared baseline and every secret bound to it are left intact, and so are a person's
+// fileOverrides and envOverrides unless includeOverrides is set.
 //
-// POST /projects/{projectId}/harness-configs/{harnessConfigId}/reset
+// POST /api/projects/{projectId}/harness-configs/{harnessConfigId}/reset
 func (UnimplementedHandler) ResetHarnessConfig(ctx context.Context, params ResetHarnessConfigParams) (r ResetHarnessConfigRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1465,7 +1447,7 @@ func (UnimplementedHandler) ResetHarnessConfig(ctx context.Context, params Reset
 //
 // Resolve the provider key a pool's host holds a sentinel for.
 //
-// POST /pool-agent/{poolId}/resolve-driver-key
+// POST /api/pool-agent/{poolId}/resolve-driver-key
 func (UnimplementedHandler) ResolveDriverKey(ctx context.Context, req *ResolveDriverKeyBody, params ResolveDriverKeyParams) (r ResolveDriverKeyRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1474,7 +1456,7 @@ func (UnimplementedHandler) ResolveDriverKey(ctx context.Context, req *ResolveDr
 //
 // Resolve the server environment values a sandbox's gateway sets headers from.
 //
-// POST /pool-agent/{poolId}/resolve-gateway-headers
+// POST /api/pool-agent/{poolId}/resolve-gateway-headers
 func (UnimplementedHandler) ResolveGatewayHeaders(ctx context.Context, req *ResolveGatewayHeadersBody, params ResolveGatewayHeadersParams) (r ResolveGatewayHeadersRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1490,7 +1472,7 @@ func (UnimplementedHandler) ResolveGatewayHeaders(ctx context.Context, req *Reso
 // carries is a 404, one two pins of different digests share is a 409, and a platform that cannot be
 // resolved is a 502.
 //
-// GET /pool-agent/{poolId}/assets/{name}
+// GET /api/pool-agent/{poolId}/assets/{name}
 func (UnimplementedHandler) ResolvePoolAsset(ctx context.Context, params ResolvePoolAssetParams) (r ResolvePoolAssetRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1499,7 +1481,7 @@ func (UnimplementedHandler) ResolvePoolAsset(ctx context.Context, params Resolve
 //
 // Resolve the value of a sandbox's raw binding, to hand the sandbox and to watch its requests for.
 //
-// POST /pool-agent/{poolId}/resolve-sandbox-raw-secret
+// POST /api/pool-agent/{poolId}/resolve-sandbox-raw-secret
 func (UnimplementedHandler) ResolveSandboxRawSecret(ctx context.Context, req *ResolveSandboxRawSecretBody, params ResolveSandboxRawSecretParams) (r ResolveSandboxRawSecretRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1508,7 +1490,7 @@ func (UnimplementedHandler) ResolveSandboxRawSecret(ctx context.Context, req *Re
 //
 // Resolve a sandbox sentinel secret.
 //
-// POST /pool-agent/{poolId}/resolve-sandbox-secret
+// POST /api/pool-agent/{poolId}/resolve-sandbox-secret
 func (UnimplementedHandler) ResolveSandboxSecret(ctx context.Context, req *ResolveSandboxSecretBody, params ResolveSandboxSecretParams) (r ResolveSandboxSecretRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1518,7 +1500,7 @@ func (UnimplementedHandler) ResolveSandboxSecret(ctx context.Context, req *Resol
 // Restart the sandbox. Conflicts if it is archived, or if it is still owed its client's source
 // delivery - parked waiting for it, or failed before it arrived - since only that delivery starts it.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/restart
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/restart
 func (UnimplementedHandler) RestartSandbox(ctx context.Context, req *RestartSandboxBody, params RestartSandboxParams) (r RestartSandboxRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1528,19 +1510,8 @@ func (UnimplementedHandler) RestartSandbox(ctx context.Context, req *RestartSand
 // Stops the service if it is running and starts it again under the same exec ID. A service that is
 // not running is simply started.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/restart
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/restart
 func (UnimplementedHandler) RestartSandboxService(ctx context.Context, params RestartSandboxServiceParams) (r RestartSandboxServiceRes, _ error) {
-	return r, ht.ErrNotImplemented
-}
-
-// SaveSandboxHarnessConfigChanges implements save-sandbox-harness-config-changes operation.
-//
-// Save applies the chosen candidate patch over current saved settings and credentials, even if
-// config or credential revisions have advanced. Unrelated fields and personal file overrides remain
-// intact. Candidate identity, harness assignment, manifest and validation checks still apply.
-//
-// POST /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/save
-func (UnimplementedHandler) SaveSandboxHarnessConfigChanges(ctx context.Context, req *HarnessConfigCandidateRequest, params SaveSandboxHarnessConfigChangesParams) (r SaveSandboxHarnessConfigChangesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
@@ -1550,7 +1521,7 @@ func (UnimplementedHandler) SaveSandboxHarnessConfigChanges(ctx context.Context,
 // counts as access to it. Text is delivered as a bracketed paste when the program enabled one. 409
 // for an exec with no terminal or closed input, or whose program has exited.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input
 func (UnimplementedHandler) SendSandboxExecInput(ctx context.Context, req *SandboxExecInputBody, params SendSandboxExecInputParams) (r SendSandboxExecInputRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1559,7 +1530,7 @@ func (UnimplementedHandler) SendSandboxExecInput(ctx context.Context, req *Sandb
 //
 // Set the project default harness config.
 //
-// PUT /projects/{projectId}/harness-configs/{harnessConfigId}/default
+// PUT /api/projects/{projectId}/harness-configs/{harnessConfigId}/default
 func (UnimplementedHandler) SetDefaultHarnessConfig(ctx context.Context, params SetDefaultHarnessConfigParams) (r SetDefaultHarnessConfigRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1568,7 +1539,7 @@ func (UnimplementedHandler) SetDefaultHarnessConfig(ctx context.Context, params 
 //
 // Set the project default pool.
 //
-// PUT /projects/{projectId}/pools/{poolId}/default
+// PUT /api/projects/{projectId}/pools/{poolId}/default
 func (UnimplementedHandler) SetDefaultPool(ctx context.Context, params SetDefaultPoolParams) (r SetDefaultPoolRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1577,7 +1548,7 @@ func (UnimplementedHandler) SetDefaultPool(ctx context.Context, params SetDefaul
 //
 // Set the user's default project.
 //
-// PUT /projects/{projectId}/default
+// PUT /api/projects/{projectId}/default
 func (UnimplementedHandler) SetDefaultProject(ctx context.Context, params SetDefaultProjectParams) (r SetDefaultProjectRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1586,7 +1557,7 @@ func (UnimplementedHandler) SetDefaultProject(ctx context.Context, params SetDef
 //
 // Give a person a role in the project, or change the one they hold.
 //
-// PUT /projects/{projectId}/members
+// PUT /api/projects/{projectId}/members
 func (UnimplementedHandler) SetProjectMember(ctx context.Context, req *SetProjectMemberBody, params SetProjectMemberParams) (r SetProjectMemberRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1597,7 +1568,7 @@ func (UnimplementedHandler) SetProjectMember(ctx context.Context, req *SetProjec
 // file or directory, as the default user. Refuses symlinks. Does not apply ownership, ACLs or
 // privileged bits.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/metadata
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/metadata
 func (UnimplementedHandler) SetSandboxFileMetadata(ctx context.Context, req *SandboxFileMetadataRequest, params SetSandboxFileMetadataParams) (r SetSandboxFileMetadataRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1606,15 +1577,19 @@ func (UnimplementedHandler) SetSandboxFileMetadata(ctx context.Context, req *San
 //
 // Store a login a person made from a client for one of the harness config's providers, and bind it
 // to the config at the provider's variable, replacing the config's binding there.
-// Any other sign-in of the same group of alternatives on the config is signed out. Every discobox
-// whose credential at that variable comes from this config's binding is given the new credential;
-// one with a narrower binding of its own there keeps that.
+// Any other sign-in of the same group of alternatives on the config is signed out. Every discobox on
+// the config is given the new credential at that variable, over a secret bound to the discobox or
+// the project there and over any other login of the provider its harness's CLI holds; a variable the
+// sign-in displaces, such as an alternative of its group, is not delivered to it. A discobox that
+// has the config attached for a second harness is given it the same way, unless its own harness
+// config, or one attached before this one, binds a variable of the group or a numbered form of one:
+// then that binding applies.
 // The token URL, client and routes the login is stored with are the provider's as the harness
 // declares them now; a later bundle refresh never changes where it renews.
 // Only a person signed in to this server directly may sign in, and only once every server sharing
 // the database honors sign-ins.
 //
-// POST /projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins
+// POST /api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins
 func (UnimplementedHandler) SignInHarnessConfig(ctx context.Context, req *HarnessSignInBody, params SignInHarnessConfigParams) (r SignInHarnessConfigRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1625,7 +1600,7 @@ func (UnimplementedHandler) SignInHarnessConfig(ctx context.Context, req *Harnes
 // and the entries of the config's saved credential files that reference its variable.
 // The binding the sign-in replaced, and any sign-in it signed out, are not restored.
 //
-// DELETE /projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}
+// DELETE /api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}
 func (UnimplementedHandler) SignOutHarnessConfig(ctx context.Context, params SignOutHarnessConfigParams) (r SignOutHarnessConfigRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1639,7 +1614,7 @@ func (UnimplementedHandler) SignOutHarnessConfig(ctx context.Context, params Sig
 //
 // the current phase. The final JSON response is unchanged.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/start
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/start
 func (UnimplementedHandler) StartSandbox(ctx context.Context, req *StartSandboxBody, params StartSandboxParams) (r StartSandboxRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1648,7 +1623,7 @@ func (UnimplementedHandler) StartSandbox(ctx context.Context, req *StartSandboxB
 //
 // Starts a prepared sandbox exec after any desired attach stream has connected.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/start
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/start
 func (UnimplementedHandler) StartSandboxExec(ctx context.Context, params StartSandboxExecParams) (r StartSandboxExecRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1658,7 +1633,7 @@ func (UnimplementedHandler) StartSandboxExec(ctx context.Context, params StartSa
 // Starts the service, or returns it unchanged when it is already running. A service that has run
 // before is relaunched under its existing exec ID rather than given a new one.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/start
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/start
 func (UnimplementedHandler) StartSandboxService(ctx context.Context, params StartSandboxServiceParams) (r StartSandboxServiceRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1668,7 +1643,7 @@ func (UnimplementedHandler) StartSandboxService(ctx context.Context, params Star
 // Reports one path as the discobox's default user sees it. Every files operation acts as that user,
 // with that user's permissions (ADR 26-10-22-499). 404 for a path that does not exist.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/stat
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/stat
 func (UnimplementedHandler) StatSandboxFile(ctx context.Context, params StatSandboxFileParams) (r StatSandboxFileRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1677,7 +1652,7 @@ func (UnimplementedHandler) StatSandboxFile(ctx context.Context, params StatSand
 //
 // Stop a sandbox.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/stop
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/stop
 func (UnimplementedHandler) StopSandbox(ctx context.Context, req *StopSandboxBody, params StopSandboxParams) (r StopSandboxRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1687,7 +1662,7 @@ func (UnimplementedHandler) StopSandbox(ctx context.Context, req *StopSandboxBod
 // Ends the service's run and keeps its record, so its output is still readable and starting it again
 // resumes the same exec identity.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/stop
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/stop
 func (UnimplementedHandler) StopSandboxService(ctx context.Context, params StopSandboxServiceParams) (r StopSandboxServiceRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1712,7 +1687,7 @@ func (UnimplementedHandler) StopSandboxService(ctx context.Context, params StopS
 // The cursor is the Last-Event-ID header an EventSource sends when it reconnects, or the lastEventId
 // query parameter. An idle stream sends a comment every 15 seconds.
 //
-// GET /projects/{projectId}/events
+// GET /api/projects/{projectId}/events
 func (UnimplementedHandler) StreamSandboxEvents(ctx context.Context, params StreamSandboxEventsParams) (r StreamSandboxEventsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1721,7 +1696,7 @@ func (UnimplementedHandler) StreamSandboxEvents(ctx context.Context, params Stre
 //
 // Stream opaque resource snapshots for a sandbox exec.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/stream
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/stream
 func (UnimplementedHandler) StreamSandboxExecResources(ctx context.Context, params StreamSandboxExecResourcesParams) (r StreamSandboxExecResourcesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1747,7 +1722,7 @@ func (UnimplementedHandler) StreamSandboxExecResources(ctx context.Context, para
 // not running, which this never starts: starting it would begin a new run. Its last reported
 // provisioning is in its status.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs
 func (UnimplementedHandler) StreamSandboxProvisionLogs(ctx context.Context, params StreamSandboxProvisionLogsParams) (r StreamSandboxProvisionLogsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1759,7 +1734,7 @@ func (UnimplementedHandler) StreamSandboxProvisionLogs(ctx context.Context, para
 // runtime cannot freeze it is refused, as is one that is not running. Like a stop, it
 // cancels the wake the sandbox asked for.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/suspend
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/suspend
 func (UnimplementedHandler) SuspendSandbox(ctx context.Context, req *SuspendSandboxBody, params SuspendSandboxParams) (r SuspendSandboxRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1769,7 +1744,7 @@ func (UnimplementedHandler) SuspendSandbox(ctx context.Context, req *SuspendSand
 // Restore an archived sandbox. Its container is recreated against the data that was retained and
 // left stopped; the pool agent starts it on first use. Conflicts if the sandbox is not archived.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/unarchive
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/unarchive
 func (UnimplementedHandler) UnarchiveSandbox(ctx context.Context, params UnarchiveSandboxParams) (r UnarchiveSandboxRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1778,7 +1753,7 @@ func (UnimplementedHandler) UnarchiveSandbox(ctx context.Context, params Unarchi
 //
 // Clear the project default harness config.
 //
-// DELETE /projects/{projectId}/harness-configs/{harnessConfigId}/default
+// DELETE /api/projects/{projectId}/harness-configs/{harnessConfigId}/default
 func (UnimplementedHandler) UnsetDefaultHarnessConfig(ctx context.Context, params UnsetDefaultHarnessConfigParams) (r UnsetDefaultHarnessConfigRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1787,7 +1762,7 @@ func (UnimplementedHandler) UnsetDefaultHarnessConfig(ctx context.Context, param
 //
 // Clear the project default pool.
 //
-// DELETE /projects/{projectId}/pools/{poolId}/default
+// DELETE /api/projects/{projectId}/pools/{poolId}/default
 func (UnimplementedHandler) UnsetDefaultPool(ctx context.Context, params UnsetDefaultPoolParams) (r UnsetDefaultPoolRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1796,7 +1771,7 @@ func (UnimplementedHandler) UnsetDefaultPool(ctx context.Context, params UnsetDe
 //
 // Update a harness config.
 //
-// PATCH /projects/{projectId}/harness-configs/{harnessConfigId}
+// PATCH /api/projects/{projectId}/harness-configs/{harnessConfigId}
 func (UnimplementedHandler) UpdateHarnessConfig(ctx context.Context, req *UpdateHarnessConfigBody, params UpdateHarnessConfigParams) (r UpdateHarnessConfigRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1805,7 +1780,7 @@ func (UnimplementedHandler) UpdateHarnessConfig(ctx context.Context, req *Update
 //
 // Replace trust settings for an existing OIDC issuer.
 //
-// PUT /oidc-issuers/{issuerId}
+// PUT /api/oidc-issuers/{issuerId}
 func (UnimplementedHandler) UpdateOidcIssuer(ctx context.Context, req *UpdateOIDCIssuerBody, params UpdateOidcIssuerParams) (r UpdateOidcIssuerRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1814,7 +1789,7 @@ func (UnimplementedHandler) UpdateOidcIssuer(ctx context.Context, req *UpdateOID
 //
 // Update a pool.
 //
-// PATCH /projects/{projectId}/pools/{poolId}
+// PATCH /api/projects/{projectId}/pools/{poolId}
 func (UnimplementedHandler) UpdatePool(ctx context.Context, req *UpdatePoolBody, params UpdatePoolParams) (r UpdatePoolRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1823,7 +1798,7 @@ func (UnimplementedHandler) UpdatePool(ctx context.Context, req *UpdatePoolBody,
 //
 // Update pool status.
 //
-// POST /pool-agent/{poolId}/status
+// POST /api/pool-agent/{poolId}/status
 func (UnimplementedHandler) UpdatePoolStatus(ctx context.Context, req *UpdatePoolStatusBody, params UpdatePoolStatusParams) (r UpdatePoolStatusRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1832,7 +1807,7 @@ func (UnimplementedHandler) UpdatePoolStatus(ctx context.Context, req *UpdatePoo
 //
 // Update a project.
 //
-// PATCH /projects/{projectId}
+// PATCH /api/projects/{projectId}
 func (UnimplementedHandler) UpdateProject(ctx context.Context, req *UpdateProjectBody, params UpdateProjectParams) (r UpdateProjectRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1841,7 +1816,7 @@ func (UnimplementedHandler) UpdateProject(ctx context.Context, req *UpdateProjec
 //
 // Update a sandbox.
 //
-// PATCH /projects/{projectId}/sandboxes/{sandboxId}
+// PATCH /api/projects/{projectId}/sandboxes/{sandboxId}
 func (UnimplementedHandler) UpdateSandbox(ctx context.Context, req *UpdateSandboxBody, params UpdateSandboxParams) (r UpdateSandboxRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1853,7 +1828,7 @@ func (UnimplementedHandler) UpdateSandbox(ctx context.Context, req *UpdateSandbo
 // the sandbox then holds and returns the sandbox with it. A stopped sandbox is started to take the
 // change, and a sandbox that cannot be reached is an error rather than a change recorded only here.
 //
-// PATCH /projects/{projectId}/sandboxes/{sandboxId}/meta
+// PATCH /api/projects/{projectId}/sandboxes/{sandboxId}/meta
 func (UnimplementedHandler) UpdateSandboxMeta(ctx context.Context, req *UpdateSandboxMetaBody, params UpdateSandboxMetaParams) (r UpdateSandboxMetaRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1862,7 +1837,7 @@ func (UnimplementedHandler) UpdateSandboxMeta(ctx context.Context, req *UpdateSa
 //
 // Update a sandbox provider instance.
 //
-// PATCH /projects/{projectId}/providers/{providerId}
+// PATCH /api/projects/{projectId}/providers/{providerId}
 func (UnimplementedHandler) UpdateSandboxProviderInstance(ctx context.Context, req *UpdateSandboxProviderInstanceBody, params UpdateSandboxProviderInstanceParams) (r UpdateSandboxProviderInstanceRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1871,7 +1846,7 @@ func (UnimplementedHandler) UpdateSandboxProviderInstance(ctx context.Context, r
 //
 // Update a secret.
 //
-// PUT /projects/{projectId}/secrets/{secretId}
+// PUT /api/projects/{projectId}/secrets/{secretId}
 func (UnimplementedHandler) UpdateSecret(ctx context.Context, req *UpdateSecretBody, params UpdateSecretParams) (r UpdateSecretRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1880,7 +1855,7 @@ func (UnimplementedHandler) UpdateSecret(ctx context.Context, req *UpdateSecretB
 //
 // Change a secret binding's routes, lifetime or variable.
 //
-// PATCH /projects/{projectId}/secret-bindings/{bindingId}
+// PATCH /api/projects/{projectId}/secret-bindings/{bindingId}
 func (UnimplementedHandler) UpdateSecretBinding(ctx context.Context, req *UpdateSecretBindingBody, params UpdateSecretBindingParams) (r UpdateSecretBindingRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1889,7 +1864,7 @@ func (UnimplementedHandler) UpdateSecretBinding(ctx context.Context, req *Update
 //
 // Upgrade a sandbox to its harness config's current image.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/upgrade
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/upgrade
 func (UnimplementedHandler) UpgradeSandbox(ctx context.Context, req *UpgradeSandboxBody, params UpgradeSandboxParams) (r UpgradeSandboxRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1902,7 +1877,7 @@ func (UnimplementedHandler) UpgradeSandbox(ctx context.Context, req *UpgradeSand
 // hold after that. Every answer carries resumeAfter; a caller waiting longer asks again with it as
 // until.after, so nothing recorded between two calls is missed.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait
 func (UnimplementedHandler) WaitSandboxExec(ctx context.Context, req *SandboxExecWaitBody, params WaitSandboxExecParams) (r WaitSandboxExecRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1928,7 +1903,7 @@ func (UnimplementedHandler) WaitSandboxExec(ctx context.Context, req *SandboxExe
 // sandbox that does not exist does. A client that gets a 404 for a sandbox it can list goes on
 // polling the execs, each terminal's screen and the harness hooks for it.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/watch
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/watch
 func (UnimplementedHandler) WatchSandboxAgent(ctx context.Context, params WatchSandboxAgentParams) (r WatchSandboxAgentRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
@@ -1940,7 +1915,7 @@ func (UnimplementedHandler) WatchSandboxAgent(ctx context.Context, params WatchS
 // when ifExists refuses (as an If-None-Match does) or ifVersion no longer matches, 409 when the path
 // is a directory, 404 when ifMissing refuses.
 //
-// PUT /projects/{projectId}/sandboxes/{sandboxId}/agent/files/content
+// PUT /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/content
 func (UnimplementedHandler) WriteSandboxFile(ctx context.Context, req WriteSandboxFileReq, params WriteSandboxFileParams) (r WriteSandboxFileRes, _ error) {
 	return r, ht.ErrNotImplemented
 }

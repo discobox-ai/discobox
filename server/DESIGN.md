@@ -44,16 +44,34 @@ The Server REST API contract is owned by the root module at
 `api/openapi/server.yaml`. Server handlers should implement that contract instead
 of deriving the contract from Go route registration.
 
-Server-owned resources and streams live under `/projects`, `/server`,
-`/peers`, `/oidc-issuers`, `/oidc-rules`, `/providers`, and `/ssh`. The control plane forwards
-`/projects/{projectId}/sandboxes/{sandboxId}/agent/…` into the sandbox agent.
-The sandbox's `http` and `git-*` paths carry those protocols. Pool agents call
-the control plane under `/pool-agent/{poolId}/`. The agents' own listeners keep
+Every API route is under `/api`
+([ADR 26-12-18-589](../docs/adr/26-12-18-589-every-server-api-route-is-under-one-api-prefix.md)),
+and `server.yaml` writes the prefix in each path. After the prefix, the path
+says who answers it
+([ADR 26-11-18-571](../docs/adr/26-11-18-571-a-server-routes-path-says-who-answers-it-and-nothing-is-under-api.md)):
+
+| Path | Answered by |
+| --- | --- |
+| `/api/projects`, `/api/server`, `/api/peers`, `/api/providers`, `/api/ssh`, `/api/whoami`, `/api/oidc-*` | the server |
+| `/api/projects/{projectId}/sandboxes/{sandboxId}/agent/…` | the sandbox's agent, forwarded |
+| `…/sandboxes/{sandboxId}/http/{port}/…` and `git-*` | those protocols, forwarded |
+| `/api/rex/{projectId}/…` | the project's Rex endpoint |
+| `/api/pool-agent/{poolId}/…` | the pool agents' channel |
+
+The process's routes stay at the root: `/healthz`, `/docs`, `/openapi.yaml`,
+and `/shutdown`. A new route goes under `/api`. The agents' own listeners keep
 their existing wire paths.
 
-`legacyServerRoutes` rewrites an explicit set of legacy paths before
-authentication, authorization, and dispatch. Startup uses the same lookup
-when selecting the error format. Aliases stay out of the published contract.
+`apiRoutes` rewrites the old paths to their canonical ones before
+authentication, authorization, and dispatch. Two frozen tables in
+[`pkg/serverroutes`](../pkg/serverroutes) list them: `RootPaths`, the API as it
+was served without the prefix, and `LegacyPaths`, the paths from before 571.
+The CLI reads the same tables to send an older server the form it serves, and
+sends every other route as published. A path is rewritten once, and a
+path under `/api`, `/projects`, or `/rex` that is no route and no alias is
+`404` before authentication.
+Startup uses the same rewrite when selecting the error format. Aliases stay out
+of the published contract.
 
 Composition:
 
@@ -88,6 +106,16 @@ clients still receive the same final status/body. See the
 [sandbox service](internal/resources/sandboxes/DESIGN.md#power-is-not-orchestrated)
 for wait and ordering policy.
 
+A generated route sends one status. The scaffold hands an encoder's error to
+the error handler whether or not the status already went out. `handlers.NewServer`
+records whether the response has begun and whether a write to the client
+failed, and once the status is out the error handler sends nothing. A write
+that failed means the client went away, and the handler returns. Otherwise a
+streamed body failed to read, and the handler aborts the connection
+(`http.ErrAbortHandler`), so the client reads a body cut off short, never a
+complete one. An aborted request is missing from otelhttp's request metrics,
+which it records only when the handler returns, but its trace span still ends.
+
 ### Hand-Wired Sandbox Proxies
 
 Sandbox proxy routes are project-scoped control-plane routes and are authorized
@@ -98,14 +126,14 @@ generated request/response DTOs.
 
 Current proxy routes:
 
-- `/projects/{projectId}/sandboxes/{sandboxId}/git-repositories/{repository}.git...`
-  is exposed as `/projects/{projectId}/sandboxes/{sandboxId}/git-repositories/*`
+- `/api/projects/{projectId}/sandboxes/{sandboxId}/git-repositories/{repository}.git...`
+  is exposed as `/api/projects/{projectId}/sandboxes/{sandboxId}/git-repositories/*`
   and forwards to the pool-agent git route
   `/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/git-repositories/{repository}.git...`.
   It serves the sandbox's own worktree repository, which the sandbox agent
   serves and the pool forwards to (ADR 0126 §4), so the lease for it also
   carries a sandbox-agent token of the same scope for the pool to forward.
-- `/projects/{projectId}/sandboxes/{sandboxId}/git-origins/{slug}.git...` serves
+- `/api/projects/{projectId}/sandboxes/{sandboxId}/git-origins/{slug}.git...` serves
   the origin a client delivers a source into — a different repository from the
   worktree, on its own route rather than a synthesized repository id, because
   source slugs are client-supplied and any suffix convention could collide with
@@ -119,7 +147,7 @@ Current proxy routes:
     `POST …/{slug}.git/pin` is the one request there that is not git's own.
   - anything else — the pool-agent `git-origins` route, the bare repository a
     pool made for a sandbox created before pools cached Git.
-- `/projects/{projectId}/sandboxes/{sandboxId}/git-caches/{slug}.git...` forwards
+- `/api/projects/{projectId}/sandboxes/{sandboxId}/git-caches/{slug}.git...` forwards
   to the pool-agent `git-cache-remotes` route: what the pool's cache remembers
   of a cache-delivered source's remote, fetch-only. It answers 404 for a source
   that is not cache-delivered, and no sandbox role route names it.
@@ -129,13 +157,13 @@ Current proxy routes:
   and sets its own: the key from the sandbox's record, and the caller's sandbox
   id when the principal is a sandbox, which the pool holds to what it sends and
   what its own sources hold (§7).
-- `/projects/{projectId}/sandboxes/{sandboxId}/http/{port}/{path...}` forwards
+- `/api/projects/{projectId}/sandboxes/{sandboxId}/http/{port}/{path...}` forwards
   to the pool-agent route
   `/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/http/{port}/{path...}`.
   The pool agent owns reaching `{port}` inside the sandbox. Traffic to a port
   is an action: the server has the pool start a stopped sandbox before it
   forwards.
-- `/projects/{projectId}/sandboxes/{sandboxId}/agent/execs...`, `.../services...`,
+- `/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs...`, `.../services...`,
   `.../harness-hooks`, `.../exec-events`, `.../reprovision`, `.../provision/logs` and `.../watch` forward their path suffix to the pool-agent sandbox
   route, which reaches the sandbox-agent exec API. The pool agent and sandbox
   agent own serving that API; the server owns project authorization, scope
@@ -146,7 +174,7 @@ Current proxy routes:
   [What a request is for](internal/resources/sandboxes/DESIGN.md#what-a-request-is-for).
   `wait=ready` on an exec create predates every action waiting, and is taken
   and not forwarded.
-- `/projects/{projectId}/sandboxes/{sandboxId}/agent/tcp/attach?host=&port=`
+- `/api/projects/{projectId}/sandboxes/{sandboxId}/agent/tcp/attach?host=&port=`
   forwards the websocket upgrade to the sandbox-agent `/tcp/attach` endpoint,
   which dials `host:port` from inside the sandbox's network namespace and
   speaks `pkg/execstream/frame` over it (ADR 0024 §§3-4). It is that tunnel exposed
@@ -154,11 +182,11 @@ Current proxy routes:
   reaches the same endpoint in-process for `direct-tcpip` channels. Everything
   past the handshake is the tunnel's own framing, so the server validates the
   target, authorizes the project, and injects the lease, and owns nothing else.
-- `/projects/{projectId}/sandboxes/{sandboxId}/agent/udp/attach?host=&port=` is
+- `/api/projects/{projectId}/sandboxes/{sandboxId}/agent/udp/attach?host=&port=` is
   the same handler for the sandbox-agent's datagram tunnel (ADR 0109): one
   datagram per frame, under `udp:connect`. SSH has no counterpart, so nothing
   in-process reaches it.
-- `/projects/{projectId}/sandboxes/{sandboxId}/agent/rex/api/control` and
+- `/api/projects/{projectId}/sandboxes/{sandboxId}/agent/rex/api/control` and
   `.../rex/api/data` forward the websocket upgrade to the box's Rex route
   (`registerSandboxRexRoutes`), a Rex client's connections onto the box's
   rex-server, which the sandbox agent reads
@@ -190,7 +218,7 @@ Current proxy routes:
 
 ### Pool Host Console
 
-`/projects/{projectId}/pools/{poolId}/console` is hand-wired next to the
+`/api/projects/{projectId}/pools/{poolId}/console` is hand-wired next to the
 proxies above but is not one of them: nothing is forwarded to a pool agent. The
 control plane terminates the websocket itself and carries `pkg/execstream/frame`
 between the client and what the provider runs on the pool host
@@ -252,7 +280,7 @@ what it already showed.
 
 ### Pool Snapshot Builds
 
-`/projects/{projectId}/pools/{poolId}/snapshot-builds/{key}/{logs,exec}` are
+`/api/projects/{projectId}/pools/{poolId}/snapshot-builds/{key}/{logs,exec}` are
 hand-wired beside the console, and unlike it forwarded to the pool agent,
 which alone holds a build's box on every runtime
 ([ADR 26-11-23-004](../docs/adr/26-11-23-004-a-snapshot-build-reports-its-progress-and-an-admin-reaches-it-through-its-pool.md)
@@ -274,7 +302,7 @@ which alone holds a build's box on every runtime
 
 ### Pool Proxy Audit Recordings
 
-`/projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}/{artifact}`
+`/api/projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}/{artifact}`
 streams a body or upgraded stream the pool proxy recorded beside an audit row
 (ADR 0130 §5). It is hand-wired beside `list-http-audit` for the transfer
 routes' reason: the body is unbounded opaque bytes the generated scaffold would
@@ -287,7 +315,7 @@ body cleanly.
 
 ### Pool Host Logs
 
-`/projects/{projectId}/pools/{poolId}/logs` is hand-wired for the same
+`/api/projects/{projectId}/pools/{poolId}/logs` is hand-wired for the same
 reason as the console and shares its authorization story, but it is a plain
 streaming `GET`: the bytes travel one way, so there is no framing and no
 websocket. `?tail=` bounds it and `?follow=true` keeps it open, and each write
@@ -308,7 +336,7 @@ Two things are the handler's own:
 
 ### Sandbox Events
 
-`/projects/{projectId}/events` is the project's sandbox state changes as
+`/api/projects/{projectId}/events` is the project's sandbox state changes as
 server-sent events ([ADR 26-10-29-316](../docs/adr/26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)).
 It is documented in `server.yaml`, `stream-sandbox-events`, with the event data
 as `SandboxEventData`, and hand-wired (`sandbox_events.go`) because each event
@@ -326,7 +354,7 @@ resumes from its cursor.
 
 ### Pool Guest Image
 
-`POST /projects/{projectId}/pools/{poolId}/guest-image` is hand-wired beside
+`POST /api/projects/{projectId}/pools/{poolId}/guest-image` is hand-wired beside
 the console and the host log for the same reason: it goes through the provider
 driver rather than the pool agent, and it streams. It rebuilds the guest image
 the pool's backend boots, on that pool's own host (ADR 0062 §7); `?source=`
@@ -338,8 +366,8 @@ disconnecting closes the build.
 
 ### Discobox Export and Import
 
-`GET /projects/{projectId}/sandboxes/{sandboxId}/export` and
-`POST /projects/{projectId}/sandboxes/import` move a discobox between
+`GET /api/projects/{projectId}/sandboxes/{sandboxId}/export` and
+`POST /api/projects/{projectId}/sandboxes/import` move a discobox between
 servers (ADR 0123). They are hand-wired for the reason the git proxy is: each
 body is an opaque stream of unbounded length, which the contract cannot describe
 and the generated scaffold would buffer — and what is in it is a whole workspace.
@@ -392,7 +420,7 @@ terminals.
 
 ### A Project's Rex Endpoint
 
-`/rex/{projectId}` (`internal/rexproject`) is one Rex server to a Rex client,
+`/api/rex/{projectId}` (`internal/rexproject`) is one Rex server to a Rex client,
 whose sessions are the project's boxes: it answers what is about the project
 and routes the rest to each box's Rex route
 ([ADR 26-12-08-817](../docs/adr/26-12-08-817-rex-server-runs-every-terminal-and-exec-in-a-box-and-the-sandbox-agent-keeps-its-api-over-it.md) §9).
@@ -455,8 +483,8 @@ There is no exception for a pool. Its maker records the key its box made
 before its agent starts
 ([ADR 26-10-24-953](../docs/adr/26-10-24-953-every-box-is-provisioned-from-an-ordered-list-of-bundles-and-a-pool-is-a-box.md)
 §4), so every pool-agent request carries the authenticated pool principal,
-such as `/pool-agent/{poolId}/status`; the actions a pool principal may reach
-under `/pool-agent/{poolId}/` are an allowlist in `internal/auth`.
+such as `/api/pool-agent/{poolId}/status`; the actions a pool principal may reach
+under `/api/pool-agent/{poolId}/` are an allowlist in `internal/auth`.
 
 Enrollment happens each time a pool's maker makes its box, at create and at
 repair (`poolruntime.ProvisionBox`), not at an agent start. The box keeps its identity
@@ -464,7 +492,7 @@ key on the pool's durable storage, so a remade box prints the same key and
 enrolls it again, and a restarted agent signs with it as before; the agent
 never makes one.
 Agent-observed sandbox state is reported at
-`/pool-agent/{poolId}/sandbox-states` under the same pool-principal rule; the
+`/api/pool-agent/{poolId}/sandbox-states` under the same pool-principal rule; the
 sandbox IDs are runtime evidence, not user authorization input.
 
 ## Delivering and Re-delivering Source (`discobox push`)
@@ -498,6 +526,11 @@ worktree route.
   pool start it, and repairs it once if it failed and has no container
   (ADR 26-10-12-711). Power state never refuses a request: the pool agent
   starts a stopped sandbox, in the process that can see its container.
+- **Every token a sandbox client lease carries names its caller** ([ADR 26-12-21-903](../docs/adr/26-12-21-903-an-exec-records-its-caller-from-a-claim-the-server-signs.md)).
+  `AcquireSandboxHTTPClient` takes it from the principal it authorized
+  (`auth.Principal.ExecCaller`). `AcquireSandboxHTTPClientForServer` names the
+  server, with the use's `Trigger` as the reason. The provider's
+  `AcquireHTTPClient` requires it, and the token manager signs it.
 
 ## Configuration
 
@@ -573,16 +606,27 @@ things — `archiveRetention: 0s` is a window that purges on sight, and no key a
 all means the package default stands.
 
 `projects` is the one setting that is resource state rather than process
-configuration (ADR 26-10-17-271): gateways the server keeps on a project, keyed
-by `default` or a project ID. No environment variable spells it.
-`Config.GatewayRoutes` validates them with `proxy/gateway` at load, so a
+configuration: the gateways (ADR 26-10-17-271) and the providers (ADR
+26-12-21-261) the server keeps on a project, keyed by `default` or a project
+ID. No environment variable sets it.
+`Config.GatewayRoutes` validates the gateways with `proxy/gateway` at load, so a
 gateway the API would refuse stops the server, and hands the `default` entry
-over apart from the ones named by ID. Applying them is the gateways service's
-(see [resources](internal/resources/DESIGN.md)).
+over apart from the ones named by ID. At load, the config package checks only
+the shape of a provider entry. `Config.ConfiguredProviders` reads each
+provider secret from its file or its `DISCOBOX_PROVIDER_SECRET_*` variable
+once, in `server.Run`, and a secret that cannot be read stops the server. The
+config package never decodes a secret's value into an error message. The
+gateways service and the providers service apply these entries (see
+[resources](internal/resources/DESIGN.md)).
 
-Two OpenTelemetry variables are read by hand rather than bound: `OTEL_METRICS_EXPORTER`
-names an exporter and `OTEL_METRIC_EXPORT_INTERVAL` counts milliseconds, both
-fixed by that specification. The file spells them as a boolean and a duration.
+Four OpenTelemetry variables are read by hand rather than bound:
+`OTEL_METRICS_EXPORTER`, `OTEL_TRACES_EXPORTER` and `OTEL_LOGS_EXPORTER` name
+an exporter, and `OTEL_METRIC_EXPORT_INTERVAL` counts milliseconds, all fixed
+by that specification. The file spells them as booleans and a duration.
+`logOutput` (`DISCOBOX_LOG_OUTPUT`) is bound like any other setting: `console`,
+`otlp` or `both`, default `both`. It only narrows what `otelLogsEnabled` turns
+on. With log export off the console is the one output there is, and `otlp` is
+refused at load, since the server would log nowhere.
 
 Settings the server holds on a provider's behalf travel as
 `dockerworker.ServerDefaults` and `FactoryOptions`, not as environment reads
@@ -635,9 +679,9 @@ default user's), so that one must be stopped first.
 
 ### The Server's Own Peer ID
 
-`GET /server/peer` serves this server's peer ID, resolved when the iroh endpoint was
+`GET /api/server/peer` serves this server's peer ID, resolved when the iroh endpoint was
 configured (ADR 0098), and beside it `irohListener`: what the listener is doing
-right now (see Transport Logging and Reach). It is the same shape as `GET /ssh`
+right now (see Transport Logging and Reach). It is the same shape as `GET /api/ssh`
 — a server telling a client who it is, over the transport that client already
 has — and it exists because the alternative was grepping the startup log line.
 
@@ -663,10 +707,10 @@ the zero ID, which renders as a well-formed address that reaches nothing.
 The key is created once. Concurrent starts use the first committed row,
 so they share the same identity.
 
-Unlike `GET /ssh` it is **authenticated**. `/ssh` is public because
+Unlike `GET /api/ssh` it is **authenticated**. `/api/ssh` is public because
 `ssh-config` reads it before any credential exists; nothing needs a peer ID
 before authentication, and a public path is a decision to defend forever. It is
-listed in `authenticatedAllowedPaths` for the same reason `/peers` is: the
+listed in `authenticatedAllowedPaths` for the same reason `/api/peers` is: the
 resource is server-scoped, so no narrower authorizer applies.
 
 The startup log line remains the only way in for the case ADR 0052 §6
@@ -675,15 +719,15 @@ iroh endpoint it is trying to find.
 
 ### The Server's Name
 
-`GET /server` serves `name`: the `name` setting (`DISCOBOX_SERVER_NAME`),
+`GET /api/server` serves `name`: the `name` setting (`DISCOBOX_SERVER_NAME`),
 which defaults to this machine's hostname (ADR 0116 §2). It is what a client
 offers when it registers this server, and nothing else reads it — it need not
 be unique, and a client may register the server under a name of its own.
 
 It is a setting rather than something the API can change, so there is one
-place that decides it. It is not part of `GET /server/peer`, because a server that
+place that decides it. It is not part of `GET /api/server/peer`, because a server that
 does not listen for peers still has a name. Authenticated, and listed in
-`authenticatedAllowedPaths`, for `/server/peer`'s reason. An unnamed server — no
+`authenticatedAllowedPaths`, for `/api/server/peer`'s reason. An unnamed server — no
 setting and no readable hostname — omits the field, and a client names it after
 its address, as it does a server that predates the route.
 
@@ -706,7 +750,7 @@ to its sockets directly — a working deployment, and a completely different one
 from what its address implies. The watch polls every 15 seconds in the
 background, logs the first reading at startup and every change after it (lost
 its relay, back on one and after how long), and serves the latest reading on
-`GET /server/peer` as `irohListener` — so an operator who reaches the server by any
+`GET /api/server/peer` as `irohListener` — so an operator who reaches the server by any
 transport can ask about the one that is broken. It is a report and not a step;
 nothing waits on it.
 
@@ -787,7 +831,7 @@ flowchart TD
 
 The file is the operator's way back into a server whose API is what they are
 trying to reach, and is deliberately unreachable from that API. The table is
-the managed layer, served by `/peers` and `discobox admin peer`. Both are
+the managed layer, served by `/api/peers` and `discobox admin peer`. Both are
 read per connection, so enrolling takes effect on the next dial without a
 restart. They are read again per request, by `auth.IrohPeerAuthenticator`,
 so revoking also refuses an established connection's next request. What a
@@ -863,9 +907,9 @@ writes development image tags there — so the dev loop asks for it by name
 (`.wnb.yaml`, and the `run`/`debug` tasks) instead of the server guessing.
 
 The SSH control-plane ingress (ADR 0024) binds **no listener of its own**. It is
-served on the router, at `GET /ssh/connect`, so it is reachable wherever the API
+served on the router, at `GET /api/ssh/connect`, so it is reachable wherever the API
 is and there is no second endpoint to configure, publish, or firewall (ADR
-0057). `GET /ssh` serves the host key clients pin, kept sealed in the database
+0057). `GET /api/ssh` serves the host key clients pin, kept sealed in the database
 (ADR 26-12-01-961), and nothing else: there is no
 address to discover and no way to turn SSH off. See
 [`internal/sshd/DESIGN.md`](internal/sshd/DESIGN.md).
@@ -1048,6 +1092,15 @@ would think it started alone (ADR 26-12-08-417 §7). A server stopping on
 purpose drains once it stops serving, handing its pools' channels over as
 its services stop rather than after.
 
+Upgrading onto the release that moved the API under `/api`, or rolling back
+from it, also stops every server first. The pool agents and sandbox monitors of
+that release call `/api/pool-agent/…` and `/api/projects/…`, which an older
+server answers with `404`. A new server replaces pool agents as it reconciles
+its pools, so with an older server beside it those calls fail: status reports,
+credential resolution, asset fetches, and sandbox starts.
+After a rollback, a box that runs the new sandbox agent still calls
+`/api/projects/…`, and its box monitor fails against the older server.
+
 A pool agent's state report may carry a `powerOperations` list, which the
 server takes one release before any agent sends it (ADR 26-12-12-853 §5):
 a server from before that release refuses the whole batch that carries the
@@ -1083,15 +1136,69 @@ before anything stops:
 
 ## Runtime Observability
 
-`internal/server` owns optional process-level OpenTelemetry metrics startup as
-part of HTTP server composition. When metrics are enabled (`otelMetricsEnabled`,
+`internal/server` owns optional process-level OpenTelemetry metrics, trace and
+log startup as part of HTTP server composition. When metrics are enabled (`otelMetricsEnabled`,
 or `OTEL_METRICS_EXPORTER=otlp`), startup initializes the global meter provider
 and exports metrics through OTLP/HTTP every `otelMetricExportInterval`, using
 the standard OpenTelemetry exporter environment variables for the destination.
+The interval defaults to 60s, the OpenTelemetry default. The dev server's
+service script, `.discobox/services/10-discobox-api.sh`, sets 1s. The exported
+resource carries the SDK's attributes, `service.name` `discobox-server` and the
+build's `service.version`. `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`
+override those and add others, such as `deployment.environment`. A malformed
+`OTEL_RESOURCE_ATTRIBUTES` entry is logged and skipped, and startup goes on.
+When traces are enabled (`otelTracesEnabled`, or `OTEL_TRACES_EXPORTER=otlp`),
+startup installs a global tracer provider that batches spans to OTLP/HTTP under
+the same resource, and the W3C trace-context propagator, so an incoming
+`traceparent` continues its trace. Baggage is not propagated. The SDK reads
+`OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` itself. Startup sets both
+before it builds the router, because otelhttp and the generated ogen server take
+the global providers when they are built. The ogen operation span then nests
+under otelhttp's request span. otelhttp's server span records `url.path` but
+not the query string. Of the request headers it records only `User-Agent`, and
+`X-Forwarded-For` as `client.address` when a client sends it, so
+`Authorization` stays out of spans. On exit the
+server flushes metrics and spans for at most `telemetryShutdownTimeout` (5s),
+so an unreachable collector, which the exporters would retry for a minute,
+does not hold the exit.
+When logs are enabled (`otelLogsEnabled`, or `OTEL_LOGS_EXPORTER=otlp`),
+startup installs a global logger provider that batches records to OTLP/HTTP
+under the same resource, and makes the default `slog` logger write where
+`logOutput` says (`telemetry_logs.go`). `log.Printf` gets a writer of its own
+that sends each line to the same outputs, rather than the bridge
+`slog.SetDefault` installs, which drops the log package's time flags. The log
+package keeps its prefix and flags, and the writer passes each line to the
+console as written, so console lines read as they do with export off: a
+`log.Printf` line as before, an `slog` record as slog's default handler writes
+it, and a logger of its own built on `log.Writer()`, such as iroh's, with its
+own time and no second one. The exported copy of a `log.Printf` line has the
+log package's header taken off; another logger's line is exported whole.
+Records below Info are dropped on both outputs, as slog's default handler
+drops them. A record logged with a context carries the trace and span IDs of
+the span in it, so one logged inside a traced request is correlated with that
+request. A `log.Printf` record has no context and carries neither.
+OpenTelemetry's own errors, a failed export among them, go to the console
+whatever `logOutput` says, never to the collector that may be what is
+failing. Stopping puts the console back before the final flush, so a server
+that logs to OTLP alone still prints what it logs after that. With log export
+off, nothing is installed and logging is untouched.
+Two writers stay on the console whatever `logOutput` says, and are never
+exported: the database's SQL logger (`internal/database/sqllog.go`), which
+writes slow and failed statements to standard output in gorm's coloured,
+multi-line format, and anything printed straight to standard error. They are
+local diagnostics, not records a collector can parse.
+`both` writes every record twice, once to the console and once to the
+collector. A log agent that also collects the console, a container's standard
+error or `server.log`, then stores each record twice. Collect one of them:
+`logOutput: otlp`, or leave the console out of the agent. `otlp` leaves
+`server.log`, and `discobox admin server logs` with it, with what is printed
+before telemetry starts and after it stops, OpenTelemetry's own errors, and
+the two writers above.
 All HTTP traffic is wrapped with OpenTelemetry HTTP instrumentation, which
-records into whatever meter provider is installed. Local Discobot development
+records into whatever meter and tracer providers are installed. Local Discobot development
 services may provide an OTLP receiver/dashboard, but telemetry must remain
 optional so normal server startup does not require an observability backend.
+The server's own metrics are listed under [Server metrics](#server-metrics).
 
 Go's pprof endpoints are opt-in through `pprofListen`
 (`DISCOBOX_PPROF_LISTEN`): a loopback `host:port`, validated at load, with
@@ -1115,7 +1222,7 @@ the CLI forwards.
 
 A pool's processes are profiled through the server instead
 ([ADR 26-11-24-418](../docs/adr/26-11-24-418-a-pool-serves-pprof-on-its-loopback-and-an-admin-fetches-it-through-its-agent.md)).
-`/projects/{projectId}/pools/{poolId}/pprof/{process}/{profile}?seconds=N` is
+`/api/projects/{projectId}/pools/{poolId}/pprof/{process}/{profile}?seconds=N` is
 hand-wired beside the pool's console and logs, and is a person's as they are.
 The pool service refuses it on a pool with `profiling` off. Otherwise it asks
 the pool's runtime, which mints a `pool:pprof` token, a scope nothing else
@@ -1139,6 +1246,107 @@ in `.env` moves the log too. Each start appends a `=== discobox server launch`
 banner, with the pid and commit under `task dev`, and the dev loop closes each
 run with a `=== discobox server exit` line, so a dev server's history survives
 scrollback and hot-reload restarts. The path is printed on every start.
+
+### Server metrics
+
+The server exports these metrics beside the HTTP and API ones. They are
+recorded only when metrics are enabled.
+
+| Metric | Type and unit | Labels | What it measures |
+| --- | --- | --- | --- |
+| `discobox.sandbox.provision.duration` | histogram, `s` | `outcome`: `ready`, `failed` | Time from a sandbox's creation until it is first ready, or until its first create fails for good. |
+| `discobox.reconcile.failures` | counter, `{failure}` | `kind`: the reconciled resource type. `error.type`: see below. | Reconcile attempts that failed. |
+| `discobox.sandbox.count` | gauge, `{sandbox}` | `state`, `runtime_state` | Sandboxes in the database. |
+| `discobox.pool.available.cpu` | gauge, `{vcpu}` | `status`: `schedulable`, `unavailable`, `stale` | vCPUs of the pools' hosts. |
+| `discobox.pool.available.memory` | gauge, `By` | `status` | Available memory the pools last reported. |
+| `discobox.pool.available.storage` | gauge, `By` | `status` | Available storage the pools last reported. |
+| `discobox.db.operation.duration` | histogram, `s` | `operation`: `create`, `query`, `update`, `delete`, `row`, `raw`, `begin`, `commit`. `outcome`: `ok`, `error`, `canceled`. | Time a database operation took, including its wait for a connection. |
+
+No label carries a resource ID, SQL, a query parameter, or an error message.
+
+**Provisioning.** Each sandbox is counted at most once, however many times its
+create is retried. The time includes the wait for the client to deliver the
+sandbox's source (`awaiting_source`). If the source does not arrive in time, the
+sandbox is counted as `failed`. After the first `ready` or `failed`, a repair,
+an upgrade, or a rebuild is not counted. A sandbox that is deleted or archived
+before its first create ends is not counted either.
+
+**Reconcile failures.** A run that asks to run again later is not a failure. A
+failure that the reconciler records on the resource and does not retry is
+counted. A harness change that is rejected because the sandbox is still running
+is not counted, since the user has to stop the sandbox first. A run that is cut
+short because the server is stopping is not counted. A repair, a purge, or a
+harness change runs inside its request. If the client disconnects and that ends
+the run early, the run is not counted. The engine then runs the reconcile again,
+and counts that run if it fails. A failure that was already recorded on the
+sandbox when the client disconnected is counted. `error.type` is one of these:
+
+- For any resource type: `claim_lost`, `panic`, `superseded`, `timeout`,
+  `canceled`, and `other`. `claim_lost` means that this server lost its claim on
+  the resource. Either another server took the claim, or this server could not
+  renew it in time, for example because the database was slow.
+- For types that call a sandbox provider: `image_unavailable`,
+  `pool_agent_unsupported`, `pool_operation_stalled`, `pool_host_filesystem`,
+  `pool_config_apply`, `pool_unreachable`, `provider_unreachable`, and
+  `no_capacity` (`sandbox.ReconcileErrorType`).
+
+**Sandboxes.** `state` is what the server has done with the sandbox.
+`runtime_state` is what the sandbox's pool last reported, and is `unobserved`
+if the pool has reported nothing. A running sandbox has `state` `ready` and
+`runtime_state` `running`. A sandbox that is still being provisioned has
+`state` `pending` or `awaiting_source`. The
+[sandboxes design](internal/resources/sandboxes/DESIGN.md#two-state-fields-one-writer-each)
+defines every value.
+
+**Pool capacity.** Each value is a sum over every pool that has reported and is
+not revoked:
+
+- `schedulable`: a new sandbox can be placed on the pool.
+- `stale`: the pool's last report is more than 90 seconds old. A server that
+  starts while no other server is running also makes every earlier report
+  stale, until each pool reports again.
+- `unavailable`: the report is current, but the pool can't take a new sandbox.
+  A pool whose disk is full is one example.
+
+Read the capacity gauges with these limits in mind:
+
+- CPU is the host's total. It does not fall as sandboxes use it.
+- Several Docker pools on one host each report the whole host, so the sum
+  counts that host once per pool.
+- A sum can hide a full pool behind an empty one.
+- Some pools run each sandbox as its own machine, and report no CPU or memory.
+  The CPU and memory gauges are missing until some pool reports a value.
+- A pool that has never held a sandbox has not measured its disk yet. Its
+  storage is left out of the sum. If every pool with a given `status` is
+  unmeasured, the storage gauge has no value for that `status`.
+
+**Database operations.** Finding no row counts as `ok`. `canceled` means the
+caller went away. A passed deadline counts as `error`. A write outside an
+explicit transaction gets one of its own, so its time includes that
+transaction's `begin` and `commit`, which are also recorded separately. Don't
+add the operations together. `row` ends when the query returns, before its rows
+are read.
+
+**Several servers on one database.** Each server records its own durations and
+failures, so add the histograms and the counter across servers. The gauges
+describe the whole database, so every server exports the same values. Take the
+maximum across servers for each label set first, and then sum over the labels.
+In PromQL, for running sandboxes:
+
+```promql
+sum(max by (state, runtime_state) (
+  discobox_sandbox_count{state="ready", runtime_state="running"}
+))
+```
+
+The server does not set `service.instance.id`. Give each server its own through
+`OTEL_RESOURCE_ATTRIBUTES`, or the collector can't tell their series apart.
+
+Each component creates its instruments when it is constructed, from the global
+meter provider, so telemetry starts before the database and the services. The
+gauges read the database at each export, for at most 5 seconds per read
+(`telemetry_gauges.go`). A read that fails is logged, and its gauges are missing
+from that export. The other metrics are still exported.
 
 ## Intent and Reconcile Flow
 
@@ -1246,7 +1454,7 @@ never moves a running sandbox, and they are what the pool lets the box fetch
 ## Observation vs Intent
 
 An observation never becomes intent. The pool agent reports what its containers
-are doing on its own channel (`/pool-agent/{poolId}/sandbox-states`), and the
+are doing on its own channel (`/api/pool-agent/{poolId}/sandbox-states`), and the
 control plane records it as observed state: no desired state, no generation, no
 operation. A generation versions the spec, and nothing the runtime saw changes
 what was asked for.
@@ -1276,7 +1484,7 @@ See ADR 0017 §§9–10.
 ## Resource Accounting
 
 Pool agents report what their pool and each sandbox on it consume, on their own
-channel (`/pool-agent/{poolId}/resources`, ADR 0071). It is a third observation
+channel (`/api/pool-agent/{poolId}/resources`, ADR 0071). It is a third observation
 channel alongside sandbox states and sandbox-agent status, and like both it is
 telemetry: no generation and no desired state. The pool agent sends it every
 thirty seconds.
@@ -1332,7 +1540,7 @@ and treats a decode failure as "not reported", which the next report heals.
 | `internal/reconcile` | Level-triggered reconcile engine: dirty set, lease-based claiming, failure backoff, periodic scan. |
 | `internal/cluster` | This server among those sharing the database: its member lease, the leases of duties only one server may do, and the startup lock. |
 | `internal/resources/jobs` | Jobs API: a read and force view over the reconcile engine's dirty set. |
-| `internal/resources/harnessconfigs` | Harness config definition, project-scoped harness config API behavior, built-in seeding, saving a discobox's harness changes, and the reconciler that delivers their acknowledgments. |
+| `internal/resources/harnessconfigs` | Harness config definition, project-scoped harness config API behavior, built-in seeding, sign-in and reset, and moving what harness save-back saved into each config's own files ([ADR 26-12-18-506](../docs/adr/26-12-18-506-save-back-is-removed-and-what-it-saved-stays-with-its-config.md)). |
 | `internal/resources/projects` | Project create, update, delete, set-default, and copying configuration into a new project. |
 | `internal/resources/sandboxes` | Sandbox API service behavior, intent writes, the sandbox reconciler, agent observation ingest, and sandbox provider catalog helpers. |
 | `internal/resources/pools` | Pool resource API, the pool-agent surface (status, observation and resource reports), the pool and pool-image reconcilers, and the trusted control plane provider drivers call. |
@@ -1358,9 +1566,10 @@ and treats a decode failure as "not reported", which the next report heals.
 | `internal/apperrors` | Server-owned sentinel and HTTP status errors used by handlers, services, store, and provider adapters. |
 | `internal/model` | Server-owned persistence models and migration model list. |
 | `internal/sandbox` | Go-level sandbox provider interfaces, provider manager, and shared provider contract types. |
+| `internal/metrictest` | Test helper that installs an in-memory meter provider and reads back the metrics a test recorded. |
 | `internal/sandboxexport` | What a `.dbox` is: the export manifest, and composing and splitting the archive around a pool agent's durable tree (ADR 0123). Server-owned, because the server is the only thing that reads or writes the format. |
-| `internal/sshd` | SSH control-plane ingress (ADR 0024, ADR 0057): the `GET /ssh/connect` route, session-channel↔exec mapping, direct-tcpip tunnel, host key and authorized-keys handling. |
-| `internal/rexproject` | A project's Rex endpoint (`/rex/{projectId}`, ADR 26-12-08-817 §9): the project's boxes as one Rex server's sessions, routed to each box's Rex route. |
+| `internal/sshd` | SSH control-plane ingress (ADR 0024, ADR 0057): the `GET /api/ssh/connect` route, session-channel↔exec mapping, direct-tcpip tunnel, host key and authorized-keys handling. |
+| `internal/rexproject` | A project's Rex endpoint (`/api/rex/{projectId}`, ADR 26-12-08-817 §9): the project's boxes as one Rex server's sessions, routed to each box's Rex route. |
 | `internal/sandboxagentclient` | Pool-agent target-URL builder and lease auth transport shared by the hand-wired HTTP proxies and `internal/sshd`. |
 | `providers` | Docker, VM, cloud, and pool-backed sandbox provider implementations. |
 

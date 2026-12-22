@@ -9,11 +9,12 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
 
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/harnesscred"
 	"github.com/discobox-ai/discobox/pkg/hostscope"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/server/internal/cluster"
@@ -31,10 +32,10 @@ type DB struct {
 	pools   *gormdb.Pools
 	replica bool
 
-	// stopStats ends the hourly planner statistics refresh, and statsDone
-	// closes once it has; both are nil until KeepPlannerStats starts it.
-	stopStats context.CancelFunc
-	statsDone chan struct{}
+	// stopUpkeep ends the upkeep Maintain started, and upkeep waits for it
+	// to stop; stopUpkeep is nil until Maintain starts any.
+	stopUpkeep context.CancelFunc
+	upkeep     sync.WaitGroup
 }
 
 // Config controls New.
@@ -42,10 +43,19 @@ type Config struct {
 	Driver  gormdb.Driver
 	DSN     string
 	ReadDSN string
+	// StallDumpDir is where a goroutine dump is written when a statement
+	// has run for a second (stallDumps). Empty writes none: a tool that
+	// only reads the database leaves no files behind.
+	StallDumpDir string
 }
 
 // New opens database pools using the shared GORM database opener. Both pools
 // log through newSQLLogger, which never writes a statement's bound values.
+// The write pool also logs a transaction that holds its connection for
+// slowWriteTx (writePool), and, with a StallDumpDir, both pools dump the
+// process's goroutines when a statement runs for stallAfter (stallDumps).
+// Both record every operation's duration to the global meter provider
+// (operationMetrics).
 func New(cfg Config) (*DB, error) {
 	pools, err := gormdb.Open(gormdb.Config{
 		Driver:  cfg.Driver,
@@ -54,6 +64,10 @@ func New(cfg Config) (*DB, error) {
 		Logger:  newSQLLogger(os.Stdout, slowSQL),
 	})
 	if err != nil {
+		return nil, err
+	}
+	if err := watchPools(pools, cfg.StallDumpDir); err != nil {
+		_ = pools.Close()
 		return nil, err
 	}
 	return &DB{
@@ -67,26 +81,68 @@ func New(cfg Config) (*DB, error) {
 	}, nil
 }
 
-// KeepPlannerStats gives a SQLite database's query planner its statistics
-// and keeps them current until Close: it analyzes the database now, then
-// hourly (plannerStats). The server calls it once, after Migrate, so the
-// first analysis sees the tables and indexes the migrations made. Opening
-// the database does not, since a tool that only reads it (discobox-secret-dump)
-// must not write to it. On any other database it does nothing.
+// watchPools makes the write pool log its long transactions, has both pools
+// record their operations' durations and, with a dump directory, has both dump
+// the goroutines on a stalled statement.
+func watchPools(pools *gormdb.Pools, stallDumpDir string) error {
+	metrics, err := newOperationMetrics()
+	if err != nil {
+		return err
+	}
+	if err := timeWriteTransactions(pools.Write, slowWriteTx, slowCommit, log.Printf, metrics); err != nil {
+		return err
+	}
+	watches := []func(*gorm.DB) error{metrics.watch}
+	if stallDumpDir != "" {
+		dumps := &stallDumps{dir: stallDumpDir, after: stallAfter, every: stallDumpEvery, keep: stallDumpsKept, logf: log.Printf}
+		watches = append(watches, dumps.watch)
+	}
+	for _, watch := range watches {
+		if err := watch(pools.Write); err != nil {
+			return err
+		}
+		// GORM keeps callbacks in its Config, and gormdb opens both pools with
+		// one: registered on the write pool, they run on the read pool too.
+		if pools.Read.Callback() != pools.Write.Callback() {
+			if err := watch(pools.Read); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Maintain keeps a SQLite database in shape until Close. It checkpoints the
+// WAL now and every walCheckpointInterval (walCheckpoints), and gives the
+// query planner its statistics now and hourly (plannerStats). The server
+// calls it once, after Migrate, so the first analysis sees the tables and
+// indexes the migrations made. Opening the database does not, since a tool
+// that only reads it (discobox-secret-dump) must not write to it. On any
+// other database it does nothing.
 //
-// A failed analysis is logged and does not fail the start: statistics make
-// queries faster, never correct.
-func (db *DB) KeepPlannerStats(ctx context.Context) {
+// A failed checkpoint or analysis is logged and does not fail the start:
+// the next tick checkpoints again, and statistics make queries faster,
+// never correct.
+func (db *DB) Maintain(ctx context.Context) {
+	wal := newWALCheckpoints(db.pools)
 	stats := newPlannerStats(db.pools)
-	if stats == nil || db.stopStats != nil {
+	if (wal == nil && stats == nil) || db.stopUpkeep != nil {
 		return
 	}
-	if err := stats.analyze(ctx); err != nil {
-		log.Printf("database: collect planner statistics: %v", err)
-	}
 	keepCtx, stop := context.WithCancel(context.Background())
-	db.stopStats, db.statsDone = stop, make(chan struct{})
-	go stats.keep(keepCtx, plannerStatsInterval, db.statsDone)
+	db.stopUpkeep = stop
+	if wal != nil {
+		if err := wal.checkpoint(ctx); err != nil {
+			log.Printf("database: checkpoint the WAL: %v", err)
+		}
+		db.upkeep.Go(func() { wal.keep(keepCtx, walCheckpointInterval) })
+	}
+	if stats != nil {
+		if err := stats.analyze(ctx); err != nil {
+			log.Printf("database: collect planner statistics: %v", err)
+		}
+		db.upkeep.Go(func() { stats.keep(keepCtx, plannerStatsInterval) })
+	}
 }
 
 // CurrentRead is a read handle that sees every committed write: the read
@@ -164,6 +220,11 @@ func (db *DB) Migrate(ctx context.Context) error {
 	if err := addSandboxAgentStatusEarlierRun(write); err != nil {
 		return err
 	}
+	// Before AutoMigrate for the same reason: once the column exists, nothing
+	// tells a sandbox past its first create from before it.
+	if err := addSandboxProvisioningEnded(write); err != nil {
+		return err
+	}
 	// Read before AutoMigrate adds the columns, which is the one moment a row
 	// with no image kind is known to be one from before kinds.
 	if err := prepareSecretRequestParts(write); err != nil {
@@ -182,10 +243,10 @@ func (db *DB) Migrate(ctx context.Context) error {
 	if err := moveSandboxSkillsToTable(write); err != nil {
 		return err
 	}
-	// Before AutoMigrate: the column is added here, with saved logins' old
-	// default limit lifted in one transaction, since nothing tells a database
-	// from before the column from one since once it exists.
-	if err := addSavedSecretEnvName(write); err != nil {
+	// Before AutoMigrate, on the one upgrade from a release before
+	// secrets.saved_env_name: that column's release lifted saved logins' old
+	// default limit as it added it.
+	if err := liftSavedSecretGrantLimitsBeforeSavedEnvName(write); err != nil {
 		return err
 	}
 	backfillPoolKinds := addsColumn(write, &model.Pool{}, "image_kind")
@@ -299,11 +360,6 @@ func (db *DB) Migrate(ctx context.Context) error {
 		return err
 	}
 	if err := retireSecretGrants(write); err != nil {
-		return err
-	}
-	// After retireSecretGrants, which makes bindings out of the grants a
-	// release from before them saved a login with.
-	if err := backfillSavedSecretEnvNames(write); err != nil {
 		return err
 	}
 	// After retireCredentialJudge, which finds a judge by the harness mode
@@ -446,22 +502,59 @@ func addSandboxAgentStatusEarlierRun(db *gorm.DB) error {
 	})
 }
 
-// addSavedSecretEnvName adds secrets.saved_env_name and, once, lifts the old
-// default limit off the saved logins (liftConfiguredSecretGrantLimits): a save
-// honors a limit from this column's release on, and a lift run at every start
-// would erase an hour a person set.
-func addSavedSecretEnvName(db *gorm.DB) error {
+// addSandboxProvisioningEnded adds sandboxes' provisioning_ended and sets it,
+// in one transaction, on every sandbox whose first create has ended: one in
+// any state but pending or awaiting_source, or in those and repaired since. A
+// sandbox waiting for its source again after an unarchive or an upgrade is not
+// told from one waiting for the first time, so its next create is measured as
+// its first. Once the column exists this does nothing.
+func addSandboxProvisioningEnded(db *gorm.DB) error {
 	migrator := db.Migrator()
-	if !migrator.HasTable(&model.Secret{}) || migrator.HasColumn(&model.Secret{}, "saved_env_name") {
+	if !migrator.HasTable(&model.Sandbox{}) || migrator.HasColumn(&model.Sandbox{}, "provisioning_ended") {
 		return nil
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Migrator().AddColumn(&model.Secret{}, "SavedEnvName"); err != nil {
-			return fmt.Errorf("add secrets.saved_env_name: %w", err)
+		if err := tx.Migrator().AddColumn(&model.Sandbox{}, "ProvisioningEnded"); err != nil {
+			return fmt.Errorf("add sandboxes.provisioning_ended: %w", err)
 		}
-		return liftConfiguredSecretGrantLimits(tx)
+		ended := tx.Where("state NOT IN ?", []string{model.SandboxStatePending, model.SandboxStateAwaitingSource})
+		if tx.Migrator().HasColumn(&model.Sandbox{}, "repair_generation") {
+			ended = ended.Or("repair_generation <> 0")
+		}
+		return tx.Model(&model.Sandbox{}).Where(ended).UpdateColumn("provisioning_ended", true).Error
 	})
 }
+
+// liftSavedSecretGrantLimitsBeforeSavedEnvName lifts the old default limit
+// off saved logins (liftConfiguredSecretGrantLimits) once, on a database from
+// before secrets.saved_env_name, and adds the column, as the release that
+// introduced it did: the column is what makes the lift run once, so a limit a
+// person sets afterwards is kept. Nothing reads or writes the column's values
+// any more (ADR 26-12-18-506 §7), and the release that drops it drops this
+// step with it.
+func liftSavedSecretGrantLimitsBeforeSavedEnvName(db *gorm.DB) error {
+	migrator := db.Migrator()
+	if !migrator.HasTable(&model.Secret{}) {
+		return nil
+	}
+	if migrator.HasColumn(&savedEnvNameColumn{}, "saved_env_name") {
+		return nil
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := liftConfiguredSecretGrantLimits(tx); err != nil {
+			return err
+		}
+		return tx.Migrator().AddColumn(&savedEnvNameColumn{}, "SavedEnvName")
+	})
+}
+
+// savedEnvNameColumn is secrets.saved_env_name, the variable a saved login
+// was saved under, which no server of this release reads.
+type savedEnvNameColumn struct {
+	SavedEnvName string `gorm:"column:saved_env_name;type:text;not null;default:''"`
+}
+
+func (savedEnvNameColumn) TableName() string { return "secrets" }
 
 // addsColumn reports whether the table of model predates column: it exists,
 // and has none for AutoMigrate to add. A step gated on it runs on the one
@@ -875,7 +968,7 @@ func liftConfiguredSecretGrantLimits(db *gorm.DB) error {
 	}
 	var ids []string
 	for _, config := range configs {
-		for _, secretID := range config.ConfiguredSecretIDs {
+		for _, secretID := range config.SavedSecretIDs {
 			if secretID = strings.TrimSpace(secretID); secretID != "" {
 				ids = append(ids, secretID)
 			}
@@ -887,59 +980,6 @@ func liftConfiguredSecretGrantLimits(db *gorm.DB) error {
 	return db.Model(&model.Secret{}).
 		Where("id IN ? AND max_binding_ttl_seconds = ?", ids, defaultGrantTTLSecondsBeforeItWasACeiling).
 		Update("max_binding_ttl_seconds", 0).Error
-}
-
-// backfillSavedSecretEnvNames records, on each saved login's secret, the
-// variable its harness config binds it as, for the rows saved before
-// Secret.SavedEnvName. A later save takes the secret's binding limit by it
-// after the binding itself is gone.
-//
-// A secret bound under more than one variable is not recorded while it is: a
-// person added one of them, and nothing says which the save made. It runs on
-// every start, for the logins an older server saves during a rolling upgrade,
-// so a start after a person removes a binding records the variable left.
-func backfillSavedSecretEnvNames(db *gorm.DB) error {
-	migrator := db.Migrator()
-	if !migrator.HasTable(&model.HarnessConfig{}) || !migrator.HasTable(&model.Secret{}) || !migrator.HasTable(&model.SecretBinding{}) {
-		return nil
-	}
-	var configs []model.HarnessConfig
-	if err := db.Select("id", "configured_secret_ids").Find(&configs).Error; err != nil {
-		return err
-	}
-	// The variables each saved secret is bound as.
-	envs := map[string]map[string]bool{}
-	for _, config := range configs {
-		if len(config.ConfiguredSecretIDs) == 0 {
-			continue
-		}
-		var bindings []model.SecretBinding
-		if err := db.Select("secret_id", "env_name").
-			Where("target_kind = ? AND target_id = ? AND use AND secret_id IN ?", model.SecretBindingTargetHarnessConfig, config.ID, config.ConfiguredSecretIDs).
-			Find(&bindings).Error; err != nil {
-			return err
-		}
-		for _, binding := range bindings {
-			if envs[binding.SecretID] == nil {
-				envs[binding.SecretID] = map[string]bool{}
-			}
-			envs[binding.SecretID][binding.EnvName] = true
-		}
-	}
-	for secretID, names := range envs {
-		if len(names) != 1 {
-			continue
-		}
-		for name := range names {
-			// UpdateColumn: this records where the value came from and is no
-			// write of the secret, so its generation and updated_at stand.
-			if err := db.Model(&model.Secret{}).Where("id = ? AND saved_env_name = ?", secretID, "").
-				UpdateColumn("saved_env_name", name).Error; err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }
 
 // defaultGrantTTLSecondsBeforeItWasACeiling is the hour every secret carried
@@ -965,7 +1005,7 @@ func migrateHarnessFileBindings(db *gorm.DB) error {
 				return err
 			}
 			for _, row := range rows {
-				next, refused, err := harnesscapture.UpgradeLegacyJSONLeniently([]byte(row.Data))
+				next, refused, err := harnesscred.UpgradeLegacyJSONLeniently([]byte(row.Data))
 				if err != nil {
 					log.Printf("left the %s of harness config %s (%s) of project %s as it is: it cannot be read to upgrade its harness file templates: %v",
 						column, row.ID, row.Slug, row.ProjectID, err)
@@ -979,27 +1019,6 @@ func migrateHarnessFileBindings(db *gorm.DB) error {
 					if err := tx.Table("harness_configs").Where("id = ?", row.ID).UpdateColumn(column, string(next)).Error; err != nil {
 						return err
 					}
-				}
-			}
-		}
-		var receipts []struct{ ProjectID, SandboxID, HarnessConfigID, CandidateID, Baseline string }
-		if err := tx.Table("harness_capture_receipts").Select("project_id,sandbox_id,harness_config_id,candidate_id,baseline").Find(&receipts).Error; err != nil {
-			return err
-		}
-		for _, row := range receipts {
-			next, refused, err := harnesscapture.UpgradeLegacyJSONLeniently([]byte(row.Baseline))
-			if err != nil {
-				log.Printf("left the capture receipt baseline of sandbox %s on harness config %s of project %s as it is: it cannot be read to upgrade its harness file templates: %v",
-					row.SandboxID, row.HarnessConfigID, row.ProjectID, err)
-				continue
-			}
-			for _, file := range refused {
-				log.Printf("kept %q in the capture receipt baseline of sandbox %s on harness config %s of project %s as literal text: it was a harness file template from before settings were literal that cannot be converted (%v)",
-					file.Path, row.SandboxID, row.HarnessConfigID, row.ProjectID, file.Err)
-			}
-			if string(next) != row.Baseline {
-				if err := tx.Table("harness_capture_receipts").Where("project_id = ? AND sandbox_id = ? AND harness_config_id = ? AND candidate_id = ?", row.ProjectID, row.SandboxID, row.HarnessConfigID, row.CandidateID).UpdateColumn("baseline", string(next)).Error; err != nil {
-					return err
 				}
 			}
 		}
@@ -1245,9 +1264,9 @@ func (db *DB) Close() error {
 	if db == nil || db.pools == nil {
 		return nil
 	}
-	if db.stopStats != nil {
-		db.stopStats()
-		<-db.statsDone
+	if db.stopUpkeep != nil {
+		db.stopUpkeep()
+		db.upkeep.Wait()
 	}
 	return db.pools.Close()
 }

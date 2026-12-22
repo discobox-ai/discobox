@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -33,7 +34,7 @@ func openStore(ctx context.Context, t *testing.T, dsn string) *Store {
 func TestRecordAndListEvents(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(ctx, t, filepath.Join(t.TempDir(), "harness.db"))
-	if err := st.RecordExecEvent(ctx, "ex_1", "exec.created", "created", map[string]any{"harnessId": "codex"}); err != nil {
+	if err := st.RecordExecEvent(ctx, "ex_1", testCaller, "exec.created", "created", map[string]any{"harnessId": "codex"}); err != nil {
 		t.Fatalf("record event: %v", err)
 	}
 	events, err := st.ListEvents(ctx, ExecEventFilter{ExecID: "ex_1", Limit: 10})
@@ -323,7 +324,7 @@ func TestOpenPurgesRecordsOfDeletedExecs(t *testing.T) {
 	done := func() { last = time.Now().UTC() }
 	event := func(id, typ string) {
 		tick()
-		if err := st.RecordExecEvent(ctx, id, typ, typ, nil); err != nil {
+		if err := st.RecordExecEvent(ctx, id, testCaller, typ, typ, nil); err != nil {
 			t.Fatalf("record event: %v", err)
 		}
 		done()
@@ -415,10 +416,8 @@ func TestOpenPurgesRecordsOfDeletedExecs(t *testing.T) {
 
 // restamp spreads a table's rows one second apart in the order they were
 // written, and writes each row's new time back through the pointers given, so a
-// test that asserts an order does not depend on how finely the host's clock
-// ticks. A trail orders by time and breaks ties by ID, and an ID is random by
-// design (creation time lives in CreatedAt, not in the ID) — so rows sharing a
-// timestamp have no defined order to assert.
+// test that asserts what a time bound keeps does not depend on how finely the
+// host's clock ticks: a bound at a time two rows share keeps both of them.
 func restamp(ctx context.Context, t *testing.T, st *Store, table string, out ...*time.Time) {
 	t.Helper()
 	var ids []string
@@ -570,6 +569,103 @@ func TestListHarnessHooksFiltersAndReadsForward(t *testing.T) {
 	}
 }
 
+// Events recorded within one tick of the host's clock share a timestamp, and
+// list in the order they were recorded all the same, whole or cut by a limit.
+func TestListEventsOrdersSharedTimestampsAsRecorded(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(ctx, t, filepath.Join(t.TempDir(), "events.db"))
+	var recorded []string
+	for i := range 20 {
+		message := fmt.Sprintf("event %d", i)
+		if err := st.RecordExecEvent(ctx, "ex_1", testCaller, "exec.started", message, nil); err != nil {
+			t.Fatal(err)
+		}
+		recorded = append(recorded, message)
+	}
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := st.write.Model(&ExecEvent{}).Where("exec_id = ?", "ex_1").Update("created_at", at).Error; err != nil {
+		t.Fatal(err)
+	}
+	newestFirst := slices.Clone(recorded)
+	slices.Reverse(newestFirst)
+	for _, tc := range []struct {
+		name   string
+		filter ExecEventFilter
+		want   []string
+	}{
+		{"oldest first", ExecEventFilter{Ascending: true}, recorded},
+		{"newest first", ExecEventFilter{}, newestFirst},
+		{"the oldest five", ExecEventFilter{Since: at, Ascending: true, Limit: 5}, recorded[:5]},
+		{"the newest five", ExecEventFilter{Until: at, Limit: 5}, newestFirst[:5]},
+	} {
+		events, err := st.ListEvents(ctx, tc.filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, event := range events {
+			got = append(got, event.Message)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Events that share a timestamp list by rowid, and SQLite does not promise that
+// a VACUUM keeps rowids. The SQLite driver in use keeps the rows in order,
+// whether or not deleted rows left gaps, and numbers a later event after them.
+// This test fails if a new version of the driver stops doing so.
+func TestListEventsKeepsItsOrderAcrossAVacuum(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(ctx, t, filepath.Join(t.TempDir(), "events.db"))
+	record := func(message string) {
+		t.Helper()
+		if err := st.RecordExecEvent(ctx, "ex_1", testCaller, "exec.started", message, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listed := func() []string {
+		t.Helper()
+		// One timestamp for every event, so that rowid alone orders them.
+		at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		if err := st.write.Model(&ExecEvent{}).Where("exec_id = ?", "ex_1").Update("created_at", at).Error; err != nil {
+			t.Fatal(err)
+		}
+		events, err := st.ListEvents(ctx, ExecEventFilter{Ascending: true, Limit: 1000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var messages []string
+		for _, event := range events {
+			messages = append(messages, event.Message)
+		}
+		return messages
+	}
+	var want []string
+	for i := range 500 {
+		message := fmt.Sprintf("event %d", i)
+		record(message)
+		if i%3 != 0 {
+			want = append(want, message)
+		}
+	}
+	if err := st.write.Exec("DELETE FROM exec_events WHERE (rowid - 1) % 3 = 0").Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := listed(); !slices.Equal(got, want) {
+		t.Fatalf("before the VACUUM = %v, want %v", got, want)
+	}
+	if err := st.write.Exec("VACUUM").Error; err != nil {
+		t.Fatal(err)
+	}
+	record("after")
+	want = append(want, "after")
+	if got := listed(); !slices.Equal(got, want) {
+		t.Fatalf("after the VACUUM = %v, want %v", got, want)
+	}
+}
+
 // Exec events across every exec, the way an audit read asks for them.
 func TestListEventsAcrossExecsFiltersAndReadsForward(t *testing.T) {
 	ctx := context.Background()
@@ -577,7 +673,7 @@ func TestListEventsAcrossExecsFiltersAndReadsForward(t *testing.T) {
 	for _, e := range []struct{ exec, typ string }{
 		{"ex_1", "exec.created"}, {"ex_1", "exec.started"}, {"ex_2", "exec.created"}, {"ex_2", "exec.stopped"},
 	} {
-		if err := st.RecordExecEvent(ctx, e.exec, e.typ, e.typ, nil); err != nil {
+		if err := st.RecordExecEvent(ctx, e.exec, testCaller, e.typ, e.typ, nil); err != nil {
 			t.Fatalf("record event: %v", err)
 		}
 	}
@@ -957,11 +1053,53 @@ func TestExecSignalOnlyOnChange(t *testing.T) {
 		t.Fatal("an exec's exit did not signal")
 	}
 	if !signaled("event", func() error {
-		return st.RecordExecEvent(ctx, exec.ID, "exec.stop.requested", "stop requested", nil)
+		return st.RecordExecEvent(ctx, exec.ID, testCaller, "exec.stop.requested", "stop requested", nil)
 	}) {
 		t.Fatal("an event in an exec's trail did not signal")
 	}
 	if !signaled("delete", func() error { return st.DeleteExecRecord(ctx, exec.ID) }) {
 		t.Fatal("deleting an exec's record did not signal")
+	}
+}
+
+// An exec observed as it already is commits nothing. Every listing observes
+// every exec in the box's history, settled ones included, so a write per
+// unchanged observation is a write per exec per listing.
+func TestObserveUnchangedExecDoesNotWrite(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(ctx, t, filepath.Join(t.TempDir(), "harness.db"))
+	created := time.Date(2026, 12, 15, 9, 0, 0, 123456789, time.UTC)
+	exited, code := created.Add(time.Minute), int64(0)
+	exec := execs.Exec{ID: "exec_1", Status: execs.StatusExited, Unit: "discobox-exec-exec_1", CreatedAt: created, ExitedAt: &exited, ExitCode: &code}
+	if err := st.ObserveExec(ctx, exec); err != nil {
+		t.Fatalf("first observation: %v", err)
+	}
+	// data_version, read on one pinned connection, moves when any other
+	// connection commits to the database.
+	sqlDB, err := st.read.DB()
+	if err != nil {
+		t.Fatalf("read pool: %v", err)
+	}
+	conn, err := sqlDB.Conn(ctx)
+	if err != nil {
+		t.Fatalf("pin connection: %v", err)
+	}
+	defer conn.Close()
+	dataVersion := func() int64 {
+		t.Helper()
+		var v int64
+		if err := conn.QueryRowContext(ctx, "PRAGMA data_version").Scan(&v); err != nil {
+			t.Fatalf("data_version: %v", err)
+		}
+		return v
+	}
+	before := dataVersion()
+	for range 3 {
+		if err := st.ObserveExec(ctx, exec); err != nil {
+			t.Fatalf("observe again: %v", err)
+		}
+	}
+	if after := dataVersion(); after != before {
+		t.Fatalf("observing an unchanged exec committed a write: data_version %d -> %d", before, after)
 	}
 }

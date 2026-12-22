@@ -77,3 +77,16 @@
   before it unlocks, so a poll in either gap reports an unnamed holder, and a
   record whose pid exited or was reused stops being trusted. A test that
   closed a channel on the phase panicked (#2019).
+
+## The systemd user unit
+
+- **Never spell a forwarded value out on `systemd-run`'s command line.**
+  `systemdRunArgs` names each variable (`--setenv=NAME`), and the launch puts
+  the value in `systemd-run`'s own environment, where it copies it from. Any
+  local user can read `/proc/<pid>/cmdline`, and `LaunchOptions.Env` carries
+  secrets: an encryption provider's token, an OTLP collector's headers. An
+  empty value is the one written out (`NAME=`), because `systemd-run` leaves a
+  named empty variable unset, and an empty `DISCOBOX_CONFIG_FILE` means "read
+  no file". A `systemd-run` older than the name-only form refuses
+  it. The launch then logs the refusal and runs the server directly, which
+  passes values in its environment.

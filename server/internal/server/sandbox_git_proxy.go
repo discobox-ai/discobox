@@ -21,16 +21,16 @@ import (
 )
 
 func registerSandboxGitRoutes(router chi.Router, service services.SandboxService) {
-	router.Handle("/projects/{projectId}/sandboxes/{sandboxId}/git-repositories/*", sandboxGitProxyHandler(service, gitRouteWorktree))
+	router.Handle("/api/projects/{projectId}/sandboxes/{sandboxId}/git-repositories/*", sandboxGitProxyHandler(service, gitRouteWorktree))
 	// The origin a client delivers a source into is a different repository
 	// from the sandbox's worktree, on its own route for the same reason the
 	// pool agent gives it one (ADR 0058 §3). Both proxy the same way and
 	// derive scopes identically.
-	router.Handle("/projects/{projectId}/sandboxes/{sandboxId}/git-origins/*", sandboxGitProxyHandler(service, gitRouteOrigin))
+	router.Handle("/api/projects/{projectId}/sandboxes/{sandboxId}/git-origins/*", sandboxGitProxyHandler(service, gitRouteOrigin))
 	// What the pool's cache remembers of a source's remote, which a client
 	// fetches before it fetches the remote itself (ADR 26-10-10-545 §3). It
 	// is a project member's: no sandbox role route names it (§7).
-	router.Handle("/projects/{projectId}/sandboxes/{sandboxId}/git-caches/*", sandboxGitProxyHandler(service, gitRouteCache))
+	router.Handle("/api/projects/{projectId}/sandboxes/{sandboxId}/git-caches/*", sandboxGitProxyHandler(service, gitRouteCache))
 }
 
 // gitRoute is which of a sandbox's repositories a route serves.

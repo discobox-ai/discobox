@@ -62,7 +62,10 @@
   send.** Clear `WakeAt` with `SpendSandboxWake` once the pool accepted or
   refused the start; `ErrPoolNotReachable`, a canceled context, every
   failure before the send (`errInstructionNotSent`) and a fence refusal
-  (`ErrStartNotAuthorized`) keep it (`startNotTaken`). A fence refusal looks
+  (`ErrStartNotAuthorized`) keep it (`startNotTaken`), and so does
+  `ErrPoolOperationRunning`, the pool going on with the start it accepted: the
+  next attempt carries the same epoch and wake time and joins it or reads its
+  outcome (ADR 26-12-12-825 §3). A fence refusal looks
   like the pool's answer, but the pool agent folds a failed authorization
   callback into it, and a wake really superseded was cleared when its epoch
   moved. A claim before the send loses the wake to
@@ -116,6 +119,14 @@
   slot.** A new reason to leave a create unsettled multiplies the slot time
   one create holds; say what it costs against ADR 26-11-24-783's bound, as
   `DESIGN.md` does for `PoolComingBack`.
+- **`createPoolWaitCap` does not limit a repair whose teardown the pool does
+  not answer.** Until the repair settles, `ensure` runs its teardown again
+  before the create on every retry. An unanswered teardown returns before
+  `retryPoolComingBack` checks the cap. Do not count on the cap to end that
+  wait, which has no limit by decision (#2704). The cap does apply to the
+  repair of a sandbox still in `pending` or `awaiting_source`, because `ensure`
+  skips its teardown. A sandbox whose first create settled `failed` is not in
+  either state, so its repair runs the teardown.
 - **A clock kept across retries must be written on every generation the
   retry runs on.** Ensure also runs on an observed generation (a lost
   container rebuilt), so a write guarded on `observed_generation <
@@ -334,3 +345,50 @@
   on the built-in image). A first cut counted the fields set and let
   `{"user":{"name":""}}` past the default account onto root (ADR
   26-11-19-859). Convert with `SandboxUserFields.User` and ask `Named`.
+
+## Raw values in a box
+
+- **A raw value the box should not use must not be sent to it.** The sandbox
+  agent writes every raw secret it is sent to `/run/discobox/raw-secrets`,
+  where any process of the sandbox user can read it, whatever a process's
+  environment says. So a rule that keeps a variable from a box's processes
+  (a sign-in's displacement, say) also drops that variable from the send's
+  `RawSecrets`. Why: #2408's first fix kept a displaced raw value out of
+  every process's environment, and the file still held it.
+
+## Rules about what a box is built on
+
+- **A rule about which pins a box may be built on belongs in `ensure`, not
+  in the callers that record intent.** Every build passes through `ensure`,
+  whatever recorded it: a start, a repair, an upgrade, a harness change, an
+  unarchive, the observation of a lost container, or a stop's reconcile. A
+  caller may also check the rule, to tell a person why, but never in place of
+  `ensure`. Why: the first version of the rule that a box built before
+  save-back was removed is never rebuilt on its older agent (ADR 26-12-18-506
+  §6) was five checks in callers. A harness change and an unarchive still
+  rebuilt the box on its older agent (#2639's ninth review).
+- **When `ensure` writes new intent, it carries over each pending request
+  keyed on the generation it replaces, and nothing else.** The requests are
+  `RepairGeneration`, `UpgradeGeneration`, and an `AutomaticRepair` that has
+  not landed. A new kind of request that names a generation joins them. A
+  request moves only while the box has not converged. A request that has
+  landed stays where it is. If a landed request moved, its teardown would run
+  again on a box that nobody asked to repair. The per-attempt fields
+  `PoolWaitGeneration`, `StallGeneration`, and `TeardownErrorGeneration` are
+  not carried over, because they describe the attempt that the new
+  generation replaces. A pending request that is not carried over loses its
+  purpose. An asked repair skips its teardown and adopts the container it was
+  asked to replace. An upgrade loses its provenance and its start's wait. An
+  automatic repair never lands, so its notice never shows, and a second
+  automatic repair is recorded past the limit of one. Why: the first re-pin
+  in `ensure` carried no requests, the next carried two, and the next also
+  carried requests that had landed (#2639's eleventh to thirteenth reviews).
+- **When `ensure` decides not to build a box, it returns before the create.**
+  A guard that skips only the re-pin, or only some other step, lets the box
+  fall through to `createSandbox` on its old pins. On a Docker pool, that
+  create replaces the box's container and restarts it if it was running.
+  Check each early case in `ensure` for where it ends up. Why: the guard for a
+  converged, live box built before save-back was removed skipped the re-pin
+  and fell through to the create. A forced reconcile, or the retry of a build
+  refused while the box was stopped, then rebuilt the running box on its
+  older agent (#2639's merge review at `077a2c1`).

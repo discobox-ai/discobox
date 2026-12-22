@@ -45,7 +45,7 @@ func newTestReconciler(t *testing.T) (*Reconciler, *execstest.Units) {
 
 func monitorExecs(r *Reconciler) []execs.Exec {
 	var out []execs.Exec
-	for _, ex := range r.Execs.List() {
+	for _, ex := range r.Execs.List(context.Background()) {
 		if ex.Metadata[MetadataMonitorName] != "" {
 			out = append(out, ex)
 		}

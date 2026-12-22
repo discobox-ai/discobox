@@ -144,8 +144,11 @@ flowchart LR
   answering to the same name would make that name mean either. (It is not an
   `ssh_config` `Host` alias: stanzas are keyed by the ID.) A create that gives
   a name keeps it verbatim. `CreateSandbox`, and `UpdateSandbox` when the name
-  changes, check it (`checkSandboxName`): blank is a 400, taken a 409, so the
-  common case is a readable error. The index closes the race between two
+  changes, check it (`checkSandboxName`): blank is a 400, a control or invisible
+  character (`services.CheckName`) a 400, taken a 409, so the common case is a
+  readable error. `ImportSandbox` holds the name it is given, or the archive's
+  own, to the same character check. An archive of a sandbox named before the
+  check imports under a new name. The index closes the race between two
   concurrent creates and answers its loser with the same 409
   (`store.ErrSandboxNameTaken`). A create that gives none is given a
   `randomname` draw, never pre-checked: the index refuses a taken one, and the
@@ -336,7 +339,9 @@ a dirty row no other reconcile returns over.
   - *Spent once the pool answered*: accepted, or refused with an answer of its
     own, which is never retried (ADR 26-10-12-711).
     `SpendSandboxWake` clears it on the epoch and the `WakeAt` read, so neither
-    a cancellation nor a later wake is cleared. `ErrPoolNotReachable`, a
+    a cancellation nor a later wake is cleared. `ErrPoolNotReachable`,
+    `ErrPoolOperationRunning` (the pool goes on with the start; the next
+    attempt joins it or reads its outcome), a
     canceled context, anything failing before the send
     (`errInstructionNotSent`) and a fence refusal (`ErrStartNotAuthorized`)
     keep it and fail the reconcile, so the engine's backoff sends it again;
@@ -380,6 +385,11 @@ an inspect or, for the screen, an observe. It leases
 as `AcquireSandboxHTTPClient` does — the pool agent, not the row, says
 whether the sandbox is running — and refuses with `sandbox.ErrNotRunning`
 only a sandbox recorded as stopped or suspended whose pool is not reachable.
+
+An exec listing with a `caller` filter is narrowed here (`execsByCaller`), with
+the rule the sandbox agent uses for a running sandbox
+(`execcaller.Caller.Matches`). An inventory posted by an agent that records no
+callers has every exec counted in `unknownCallers`.
 
 ## What a request is for
 
@@ -540,7 +550,8 @@ flowchart TD
   re-read in the transaction that records it, against the generation the pool
   answered for. A loser finds a generation not yet observed, and waits.
 - **It re-pins only under an `automatic` upgrade policy.** Under `manual` it
-  rebuilds on the pin the sandbox has.
+  rebuilds on the pin the sandbox has, unless the box was built before
+  save-back was removed (below).
 - **Reports never trigger it.** "Container gone" arrives on every complete
   sync; acting on it there is the loop a settled failure exists to prevent
   (ADR 0017 §4). Only a use of the sandbox does.
@@ -589,6 +600,27 @@ server restart, which is when an archive accepted just before a shutdown is
 retried. The pool's own refusal settles, as any failure does, and
 `ErrNotFound` from the pool counts as done. A delete never settles at all
 (below).
+
+An archive or a repair's teardown is retried with no time limit while its pool
+cannot be reached (#2704). If the pool never comes back, the sandbox stays
+`archiving` or `repairing`. There is no limit because the retry finishes the
+work without anyone's help once the pool is back. A sandbox settled `failed`
+would stay failed until someone ran the archive or repair again (#1043). The
+published retry error tells a person what the sandbox is waiting for.
+
+Whether a purge ends the wait depends on the sandbox's provider state. A
+sandbox with provider state reads `deleting`, and its purge waits for the same
+pool. A sandbox with none, such as one whose first create failed, is purged
+without waiting for a pool that cannot be reached
+([providers](../../../providers/DESIGN.md)).
+
+`createPoolWaitCap` ([below](#creation-while-pool-health-is-unknown)) does not
+limit a repair that has a teardown to run. Until that repair settles, each
+retry runs the teardown again before the create. While the pool cannot be
+reached, the retry stops at the teardown and never gets to the create, where
+the cap is checked. A sandbox that has never run (`pending` or
+`awaiting_source`) has no teardown. Its repair goes straight to the create, so
+the create's own limits apply.
 
 A repair runs its reconcile in the request, so a pool that did not answer it
 reaches the caller: a teardown it left unanswered, or a create waiting on an
@@ -684,6 +716,62 @@ the next stop. Both Docker and machine pools use this policy.
 Failed sandboxes observed stopped or never observed retain the immediate
 retry on a digest change (ADR 0121). A sandbox owed a client push is skipped.
 Manual projects do not take automatic re-pins.
+
+**A box built before save-back was removed** is the exception
+([ADR 26-12-18-506](../../../../docs/adr/26-12-18-506-save-back-is-removed-and-what-it-saved-stays-with-its-config.md)
+§6, on older pools, agents, and boxes). The server re-pins such a box before
+it builds it, in a manual project too. When `Sandbox.SetAgentPin` pins an agent digest, it also records that
+digest in `NoSaveBackAgentDigest`, outside the manifest. A box whose agent pin
+differs from `NoSaveBackAgentDigest` was built before save-back was removed
+(`BuiltBeforeSaveBackRemoval`). A box built before the removal is either a row
+created before the column existed, or a box that an older server re-pinned
+during a rolling upgrade, because the older server does not know the column.
+A box pinned to no agent does not count as built before the removal.
+
+- The server never builds a box built before the removal on its older agent,
+  under any upgrade policy. The older agent cannot start on the config that a
+  build delivers. `ensure` enforces the rule for every build, whatever asked
+  for it: a start, a rebuild of a lost container, a stop's reconcile, a
+  harness change, or an unarchive. `ensure` re-pins the box onto the current
+  release, agent included (`repinBuiltBeforeForRebuild`), and builds the new
+  generation. While the release's agent cannot be resolved, the build is
+  blocked and the engine retries it. A box whose failure has settled is not
+  built, as for any box, and a use repairs it. A converged box that is live
+  (`model.SandboxIsLive`: starting, running, stopping, suspended, or awaiting
+  its source) is not built either. `ensure` returns before its create for
+  such a box. A forced reconcile can reach a live box. So can the retry of a
+  build that `ensure` refused while the box was stopped, if a start has run
+  the box since. Neither re-pins nor builds it, so the person's session keeps
+  running. A re-pin onto the current release can restart a running box. A
+  Docker pool restarts a running container whose bundle pins moved, and
+  rebuilds one whose new agent can't read its `sandbox.json`. A machine pool
+  restarts a running machine whose delivered pins moved, its agent included.
+  The box's next stop marks it again, and that reconcile re-pins it. A box
+  parked for its client's source push keeps its give-up timer. At the push's
+  deadline, `ensure` fails the box with the timeout, as the create would
+  have, without building it. If a repair, asked
+  for or automatic, or an upgrade is pending, the re-pin's new generation
+  carries it along. A repair or upgrade that has already landed stays where
+  it was. As a result, a box built before the removal is rebuilt at its first
+  build after the upgrade, a stop's reconcile included, and in a manual
+  project too. A box that was pinned before the column existed but is already
+  on the release's agent gets that pin recorded and is built as it is.
+- The actions that record a rebuild also check the rule first. The check
+  tells a person why the action is blocked, and records nothing while the
+  release's agent cannot be resolved. The actions are a start or use, an
+  automatic repair, an asked repair, upgrade, or harness change
+  (`refuseOlderAgentRebuild`), and each automatic re-pin
+  (`automaticRepinTrigger.admits`).
+- Every read of a running box built before the removal carries a warning
+  (`services.SandboxSignInWarning`, in `Sandbox.warnings`) when its agent's
+  status does not report `signIns`, its config's credential declaration
+  names files, and its config holds a sign-in. The warning names the harness
+  and says to stop the box and start it again. The start rebuilds the box
+  on the current release whatever its project's upgrade policy, and a
+  restart, which the pool makes in place, keeps its agent. The CLI prints a
+  box's warnings with the box, and the console shows them as a box's message
+  when the box has no error. `UpgradeBasis` reads the
+  signed-in configs once per project.
 
 `PinUndeliveredSandboxes` runs on every start, each time the platform moves,
 and every ten minutes (`StartPinningUndelivered`), so one that was running
@@ -822,6 +910,24 @@ settles on it before its time.
   mark.
 - Repair on use still keys on `failed`: a stall triggers none.
 
+## Provisioning is measured once
+
+`settleCreate` writes the end of a create, ready or failed. It records
+`discobox.sandbox.provision.duration` only for the sandbox's first create.
+
+The sandbox's state cannot say whether a create is the first. A sandbox that
+failed or was archived returns to `awaiting_source` after a repair or an
+unarchive, and it then looks like a new sandbox. The row therefore keeps
+`ProvisioningEnded`, which is set once and never unset. `settleCreate` sets it
+in the transaction that writes the result, and records the duration only if it
+was not set before. Two reconciles of the same create cannot both record it. An
+archive or a delete also sets it (`writeSandboxIntent`), so a sandbox that is
+archived before its first create ends is never measured.
+
+A request that runs a reconcile itself goes through `reconcileInline`, which
+counts its failure in `discobox.reconcile.failures`. The metrics are described
+in [server/DESIGN.md](../../../DESIGN.md#server-metrics).
+
 ## Two state fields, one writer each
 
 A sandbox's existence and its power are decided by different components, so
@@ -898,7 +1004,7 @@ See [ADR 0017](../../../../docs/adr/0017-resource-state-is-desired-and-observed-
 
 A project's sandbox state changes are served as server-sent events
 ([ADR 26-10-29-316](../../../../docs/adr/26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)),
-by the hand-wired `GET /projects/{projectId}/events` (`internal/server`).
+by the hand-wired `GET /api/projects/{projectId}/events` (`internal/server`).
 The store writes the events with each change ([`store/DESIGN.md`](../../store/DESIGN.md#sandbox-events));
 this package owns where a client stands in them (`events.go`):
 
@@ -926,7 +1032,11 @@ this package owns where a client stands in them (`events.go`):
 - Retention is the `sandboxEventPrune` reconcile resource: it removes what is
   more than 24 hours old and not a sandbox's latest, and arms itself for the
   next event to come due. Nothing else marks it, so once nothing is due its
-  scan is what finds the next event that is.
+  scan is what finds the next event that is. A prune that took 200ms or more
+  with the vacuum after it (`slowSandboxEventPrune`) is logged at Info, so a
+  database stall can be lined up with it. The time includes any wait for the
+  write connection. A quicker one that removed events logs at Debug, because a
+  prune runs each time an event ages out.
 
 Each event carries the sandbox's listing projection
 ([ADR 26-12-07-186](../../../../docs/adr/26-12-07-186-sandbox-events-carry-a-listing-projection.md)).
@@ -1444,7 +1554,7 @@ and static file metadata stay inside the image.
 Every sandbox is a run sandbox: there is no harness mode (ADR 26-11-02-152 §2).
 Nothing gates a create, a harness change or an import on the harness's
 declared credentials: one nothing binds leaves the harness signed out, to be
-signed in inside the box and saved back. See
+signed in inside the box and saved back, or signed in from a client. See
 `resources/harnessconfigs/DESIGN.md`.
 
 Secret assignments commit in the same transaction as the sandbox row and its
@@ -1475,8 +1585,8 @@ materializes the same way, its row carrying the delivery (`SandboxSecret.Raw`).
 Its sentinel is only the pool's handle for the value: every send of the set
 (`sentinelDelivery`) puts it in `RawSecrets`, with its grants in
 `SentinelGrants`, never among the sentinels or in the secret environment, and
-neither a harness run in the sandbox (`AssignSandboxHarnessSecrets`) nor a
-harness capture is handed it. `RawSecrets` is sent only when there are any, so
+a harness run in the sandbox (`AssignSandboxHarnessSecrets`) is never handed
+it. `RawSecrets` is sent only when there are any, so
 a pool that predates them is not sent a field it would refuse.
 
 A change to a binding, to a secret's routes (ADR 26-10-02-924), or to the
@@ -1498,7 +1608,7 @@ effect there, and nothing it would refuse whole is sent. Each sentinel's value
 generation (`store.SentinelGenerations`, `Secret.ValueGeneration`) rides with
 the grants to a pool whose agent declared it takes them
 (`Pool.SentinelGenerations`): a write that replaces a secret's value — an
-update, an answered refresh request, a harness save over the login it owns —
+update, an answered refresh request, a sign-in over the login it replaces —
 marks the secret's holders, and the pool drops the value its proxy holds of
 the old generation, which would otherwise be what the next request spends
 until its cache lapsed. A renewal in place keeps the generation and marks
@@ -1519,7 +1629,14 @@ credential swapped at a place in a client's WebSocket message, ADR
 `Pool.SentinelWebSocket`. Each secret-bound variable's recorded scopes and
 plan (`store.SecretMetadata`, read from the bound secret's value, ADR
 26-12-03-730) ride with the secret environment to a pool whose agent declared
-it takes them (`Pool.SecretMetadata`). The set, the secret environment and
+it takes them (`Pool.SecretMetadata`). An entry for a sign-in that applies
+also names the sign-in, its provider, type, claims and the variables it
+displaces (`SecretSignIn`), sent only to a pool that declared `Pool.SignIns`.
+`AssignSandboxHarnessSecrets` leaves a displaced variable out of the harness
+secrets a box is assigned, and a send leaves out a raw secret at a variable
+the sign-in entry displaces (`withholdDisplacedRaw`): the box keeps a raw
+value in a file the sandbox user can read, so keeping it from processes is not
+enough. The set, the secret environment and
 that metadata are each sent empty, never left out, when nothing is in them: the pool keeps what it was last sent of a field
 left out, so the last sentinel removed, or turned raw, would otherwise stay in
 the sandbox — where an `env` raw delivery's variable would still hold the
@@ -1562,7 +1679,7 @@ later step of the create fails and the old box keeps running
 
 The create options carry `DISCOBOX_ADDRESS` (`endpoint.EnvSandboxAddress`):
 `discobox://<server-peer-id>/<sandbox-id>`, the address a process inside hands
-somebody to reach this discobox. The peer ID is the one `GET /server/peer` serves
+somebody to reach this discobox. The peer ID is the one `GET /api/server/peer` serves
 (`WithServerPeerID`), passed only when the server listens on iroh: a peer ID is
 dialed over nothing else (ADR 0116 §1), and ADR 0117 keeps an always-present ID
 from being handed out as an address. It overrides a caller-set value of the

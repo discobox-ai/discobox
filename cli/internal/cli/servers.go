@@ -483,20 +483,39 @@ func offeredName(ctx context.Context, client *apiclientgen.Client) string {
 	return strings.TrimSpace(info.Name.Or(""))
 }
 
-// registeredServerTimeout bounds how long anything that spans servers waits on
-// a registered one (ADR 0116 §4). The primary is waited on as it always was; a
-// registered server that has not answered by then is reported and left out,
-// rather than holding every other server's discoboxes back with it.
-const registeredServerTimeout = 10 * time.Second
+// registeredServerTimeout is how long anything that spans servers waits on a
+// registered one that is sending nothing (ADR 0116 §4). The primary is waited
+// on as it always was; a registered server silent for this long is reported and
+// left out, rather than holding every other server's discoboxes back with it.
+// A variable only so tests can shorten it.
+var registeredServerTimeout = 10 * time.Second
 
-// bounded is ctx limited to registeredServerTimeout for a server that is not
-// the primary.
+// registeredServerTotalTimeout is the most a registered server may take over
+// its whole answer, however steadily it sends. Without it, a server that sends
+// a little at a time and is never silent for registeredServerTimeout would hold
+// every other server's discoboxes back for as long as it kept sending. It is
+// minutes, far beyond what a large listing on a slow link takes (169 discoboxes
+// over iroh took seconds). A variable only so tests can shorten it.
+var registeredServerTotalTimeout = 3 * time.Minute
+
+// bounded is ctx for listing this server. For one that is not the primary it
+// ends once the server has sent nothing for registeredServerTimeout, or once
+// registeredServerTotalTimeout has passed, whichever comes first.
 func (s *server) bounded(ctx context.Context) (context.Context, context.CancelFunc) {
-	return s.boundedBy(ctx, registeredServerTimeout)
+	if s.primary {
+		return ctx, func() {}
+	}
+	total := registeredServerTotalTimeout
+	ctx, cancelTotal := context.WithTimeoutCause(ctx, total, serverLimit{limit: total})
+	ctx, cancelSilence := withSilenceLimit(ctx, registeredServerTimeout)
+	return ctx, func() {
+		cancelSilence()
+		cancelTotal()
+	}
 }
 
-// boundedBy is bounded with a limit of its own, for work that is not a
-// listing: the primary is never bounded here, since a command waits on its own
+// boundedBy is ctx limited to limit in all, for work that is not a listing.
+// The primary is never bounded here either, since a command waits on its own
 // server as long as it always did.
 func (s *server) boundedBy(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
 	if s.primary {
@@ -529,24 +548,61 @@ func (u unansweredServer) note(note noteFunc, missing string) {
 		note("%s's discoboxes are not %s: %v", u.server.name, missing, newer)
 		return
 	}
-	note("%s did not answer, so its discoboxes are not %s: %v", u.server.name, missing, u.err)
+	note("%s, so its discoboxes are not %s: %v", notAnswered([]unansweredServer{u}), missing, u.err)
+}
+
+// stillSending reports whether err is a server that was still sending when its
+// total time ran out: it answered, but not in time, which is a different thing
+// to say than that it did not answer.
+func stillSending(err error) bool {
+	var limit serverLimit
+	return errors.As(err, &limit) && !limit.silent
+}
+
+// notAnswered says which servers could not be listed, by name, for a message:
+// "beta did not answer; gamma was still sending when the time ran out". Every
+// message about a registered server that could not be listed words it here, so
+// that none of them says a server that was still sending did not answer.
+func notAnswered(unlisted []unansweredServer) string {
+	var silent, sending []string
+	for _, s := range unlisted {
+		if stillSending(s.err) {
+			sending = append(sending, s.server.name)
+		} else {
+			silent = append(silent, s.server.name)
+		}
+	}
+	var said []string
+	if len(silent) > 0 {
+		said = append(said, strings.Join(silent, ", ")+" did not answer")
+	}
+	if len(sending) > 0 {
+		verb := " was"
+		if len(sending) > 1 {
+			verb = " were"
+		}
+		said = append(said, strings.Join(sending, ", ")+verb+" still sending when the time ran out")
+	}
+	return strings.Join(said, "; ")
 }
 
 // unansweredWhy is why the servers could not be listed, for a message: the
-// ones that did not answer by name, and each one newer than this CLI as its
-// newerServer says it, with both versions and the upgrade.
+// ones that did not answer, or answered too slowly, by name (notAnswered), and
+// each one newer than this CLI as its newerServer says it, with both versions
+// and the upgrade.
 func unansweredWhy(unlisted []unansweredServer) string {
-	var silent, why []string
+	var missed []unansweredServer
+	var why []string
 	for _, s := range unlisted {
 		var newer *newerServer
 		if errors.As(s.err, &newer) {
 			why = append(why, newer.Error())
 			continue
 		}
-		silent = append(silent, s.server.name)
+		missed = append(missed, s)
 	}
-	if len(silent) > 0 {
-		why = append([]string{strings.Join(silent, ", ") + " did not answer"}, why...)
+	if len(missed) > 0 {
+		why = append([]string{notAnswered(missed)}, why...)
 	}
 	return strings.Join(why, "; ")
 }
@@ -786,7 +842,7 @@ func (a *App) findOnEveryServer(ctx context.Context, set []*server, value string
 	var (
 		mu        sync.Mutex
 		hits      []hit
-		silent    []string
+		missed    []unansweredServer
 		newer     []error
 		ambiguous []error
 		wg        sync.WaitGroup
@@ -812,7 +868,7 @@ func (a *App) findOnEveryServer(ctx context.Context, set []*server, value string
 					newer = append(newer, err)
 					break
 				}
-				silent = append(silent, s.name)
+				missed = append(missed, unansweredServer{server: s, err: err})
 			case found:
 				hits = append(hits, hit{server: s, projectID: projectID, sandbox: sandboxID, client: client})
 			}
@@ -832,13 +888,13 @@ func (a *App) findOnEveryServer(ctx context.Context, set []*server, value string
 	case 0:
 		if len(newer) > 0 {
 			msg := fmt.Sprintf("no discobox matches %q on any server this CLI could read", value)
-			if len(silent) > 0 {
-				msg += fmt.Sprintf("; %s did not answer", strings.Join(silent, ", "))
+			if len(missed) > 0 {
+				msg += "; " + notAnswered(missed)
 			}
 			return nil, "", "", nil, fmt.Errorf("%s; %w", msg, errors.Join(newer...))
 		}
-		if len(silent) > 0 {
-			return nil, "", "", nil, fmt.Errorf("no discobox matches %q on any server that answered; %s did not", value, strings.Join(silent, ", "))
+		if len(missed) > 0 {
+			return nil, "", "", nil, fmt.Errorf("no discobox matches %q on any server that answered; %s", value, notAnswered(missed))
 		}
 		return nil, "", "", nil, listedOnNoServer{value: value}
 	default:

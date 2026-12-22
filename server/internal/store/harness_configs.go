@@ -2,12 +2,16 @@ package store
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"github.com/discobox-ai/x/gormdb"
 
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
@@ -59,6 +63,44 @@ func (s *Store) ListSandboxBundles(ctx context.Context, projectID string) ([]mod
 	return sandboxes, err
 }
 
+// ListEveryHarnessConfig is every harness config of every project, oldest
+// first, for the move of what save-back saved (ADR 26-12-18-506 §3).
+func (s *Store) ListEveryHarnessConfig(ctx context.Context) ([]model.HarnessConfig, error) {
+	read, err := s.getRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var configs []model.HarnessConfig
+	err = read.Order("created_at ASC, id ASC").Find(&configs).Error
+	return configs, err
+}
+
+// UpdateHarnessConfigSavedData writes the config, under the revision it was
+// read at, which the write bumps, and the columns save-back wrote as config
+// holds them now: its saved files, and no saved secrets. Those columns are
+// read-only to every other write. The move of what save-back saved writes
+// through here once it has taken it (model.HarnessConfig.TakeSavedData, ADR
+// 26-12-18-506 §3), and so does a project copy of a config the move can't
+// take yet. A config whose revision moved since it was read is refused with
+// ErrGenerationConflict, and nothing is written.
+func (s *Store) UpdateHarnessConfigSavedData(ctx context.Context, config *model.HarnessConfig) error {
+	return s.Transaction(ctx, func(tx *Store, db *gorm.DB) error {
+		if err := tx.UpdateHarnessConfig(ctx, config); err != nil {
+			return err
+		}
+		var files any
+		if config.SavedFiles != nil {
+			encoded, err := json.Marshal(config.SavedFiles)
+			if err != nil {
+				return err
+			}
+			files = string(encoded)
+		}
+		return db.Exec("UPDATE harness_configs SET configured_files = ?, configured_secret_ids = NULL WHERE id = ? AND project_id = ?",
+			files, config.ID, config.ProjectID).Error
+	})
+}
+
 func (s *Store) ListHarnessConfigs(ctx context.Context, projectID string) ([]model.HarnessConfig, error) {
 	read, err := s.getRead(ctx)
 	if err != nil {
@@ -98,8 +140,21 @@ func (s *Store) CreateHarnessConfig(ctx context.Context, config *model.HarnessCo
 	if config.ExtendsID == nil {
 		config.PersonSet = config.PersonSet || model.PersonWrite(ctx)
 	}
-	return write.Create(config).Error
+	if err := write.Create(config).Error; err != nil {
+		if gormdb.IsUniqueViolation(err, "idx_harness_config_project_name", "harness_configs", "project_id", "name") {
+			return ErrHarnessConfigNameTaken
+		}
+		return err
+	}
+	return nil
 }
+
+// ErrHarnessConfigNameTaken is CreateHarnessConfig's and UpdateHarnessConfig's
+// refusal of a name another harness config in the project holds, by
+// idx_harness_config_project_name. The index is the authority on a harness
+// config name's uniqueness, two concurrent creates included, so the service
+// checks no name first.
+var ErrHarnessConfigNameTaken = errors.New("a harness config in this project already holds that name")
 
 func (s *Store) GetHarnessConfig(ctx context.Context, projectID, configID string) (*model.HarnessConfig, error) {
 	read, err := s.getRead(ctx)
@@ -110,9 +165,9 @@ func (s *Store) GetHarnessConfig(ctx context.Context, projectID, configID string
 }
 
 // LockHarnessConfig takes the config's row FOR UPDATE in the caller's
-// transaction. Every write that judges the config's sign-ins against its
-// saved credentials takes it first, so a sign-in, a sign-out and a save-back
-// on one config run one at a time (ADR 26-12-15-359 §2).
+// transaction. Every write that judges the config's sign-ins takes it first,
+// so a sign-in and a sign-out on one config run one at a time (ADR
+// 26-12-15-359 §2).
 func (s *Store) LockHarnessConfig(ctx context.Context, projectID, configID string) error {
 	write, err := s.getWrite(ctx)
 	if err != nil {
@@ -187,6 +242,9 @@ func (s *Store) UpdateHarnessConfig(ctx context.Context, config *model.HarnessCo
 		config.Revision++
 		result = tx.Model(&model.HarnessConfig{}).Where("id = ? AND project_id = ? AND revision = ?", config.ID, config.ProjectID, previousRevision).Select("*").Omit(egressColumn, "Project", "Sandboxes").Updates(config)
 		if result.Error != nil {
+			if gormdb.IsUniqueViolation(result.Error, "idx_harness_config_project_name", "harness_configs", "project_id", "name") {
+				return ErrHarnessConfigNameTaken
+			}
 			return result.Error
 		}
 		if result.RowsAffected != 1 {

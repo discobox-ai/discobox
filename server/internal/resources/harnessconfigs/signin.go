@@ -23,8 +23,8 @@ import (
 
 // A sign-in is a login a person made from a client for one of a config's
 // providers (ADR 26-12-15-359 §2): a project secret marked with the config
-// and provider, bound to the config at the provider's variable, and never in
-// ConfiguredSecretIDs. Only SignInHarnessConfig and SignOutHarnessConfig write one; reset and delete
+// and provider, bound to the config at the provider's variable. Only
+// SignInHarnessConfig and SignOutHarnessConfig write one; reset and delete
 // sign out, a project copy leaves it out, and a re-snapshot only narrows its
 // routes.
 
@@ -96,8 +96,9 @@ func (s *Service) signIn(ctx context.Context, projectID, configID string, input 
 		return nil, apperrors.NotFound(err, "harness config not found")
 	}
 	// A server from before sign-ins would let save-back replace one, or a
-	// secret edit rewrite where it renews, for good.
-	older, err := s.servers.MembersBelow(ctx, model.ServerLevelSignIns)
+	// secret edit rewrite where it renews, for good; one from before a
+	// sign-in won at its variable would deliver a box the binding it beats.
+	older, err := s.servers.MembersBelow(ctx, model.ServerLevelSignInsWin)
 	if err != nil {
 		return nil, err
 	}
@@ -165,15 +166,14 @@ func (s *Service) signIn(ctx context.Context, projectID, configID string, input 
 					return err
 				}
 				// Bound again at the provider's variable alone: a binding a
-				// bundle's rename left at the old one is removed, with the
-				// saved entries referencing it.
+				// bundle's rename left at the old one is removed.
 				if err := s.unbindSignInElsewhereTx(ctx, tx, db, cfg, secret, envs, provider.EnvName); err != nil {
 					return err
 				}
 				continue
 			}
 			if slices.ContainsFunc(envs, func(env string) bool { return cfg.SignInCovers(provider.EnvName, env) }) {
-				if err := s.signOutTx(ctx, tx, db, cfg, other, envs); err != nil {
+				if err := s.signOutTx(ctx, tx, db, cfg, other); err != nil {
 					return err
 				}
 			}
@@ -272,11 +272,7 @@ func (s *Service) signOut(ctx context.Context, projectID, configID, providerID s
 		if i < 0 {
 			return apperrors.NewStatusError(http.StatusNotFound, fmt.Sprintf("harness config %s has no sign-in for provider %q", cfg.Slug, providerID))
 		}
-		bindings, err := tx.ListTargetUseBindings(ctx, projectID, model.SecretBindingTargetHarnessConfig, cfg.ID)
-		if err != nil {
-			return err
-		}
-		if err := s.signOutTx(ctx, tx, db, cfg, &signIns[i], signInVariables(cfg, bindings, &signIns[i])); err != nil {
+		if err := s.signOutTx(ctx, tx, db, cfg, &signIns[i]); err != nil {
 			return err
 		}
 		return tx.UpdateHarnessConfig(ctx, cfg)
@@ -288,15 +284,11 @@ func (s *Service) signOut(ctx context.Context, projectID, configID, providerID s
 }
 
 // signOutTx deletes a sign-in's secret, its bindings and its sentinels,
-// marking the sandboxes that held it first, and leaves out of cfg's saved
-// credential documents every entry that references one of envs, the
-// variables it was delivered at, so a new box never installs an entry for a
-// variable nothing binds. The caller saves cfg. Every path that ends a sign-in comes
-// through here.
-func (s *Service) signOutTx(ctx context.Context, tx *store.Store, db *gorm.DB, cfg *model.HarnessConfig, signIn *model.Secret, envs []string) error {
-	if err := withoutCredentialEntries(cfg, envs); err != nil {
-		return err
-	}
+// marking the sandboxes that held it first. It edits no file the config
+// delivers: since save-back's removal the config holds no document a sign-in
+// wrote (ADR 26-12-18-506 §3). Every path that ends a sign-in comes through
+// here.
+func (s *Service) signOutTx(ctx context.Context, tx *store.Store, db *gorm.DB, cfg *model.HarnessConfig, signIn *model.Secret) error {
 	if s.sandboxes != nil {
 		if err := s.sandboxes.MarkSecretHoldersDirtyTx(ctx, tx, db, cfg.ProjectID, signIn.ID); err != nil {
 			return err
@@ -309,9 +301,8 @@ func (s *Service) signOutTx(ctx context.Context, tx *store.Store, db *gorm.DB, c
 }
 
 // unbindSignInElsewhereTx removes the sign-in's bindings on cfg at every
-// variable of envs but keep, with the saved entries that reference them.
+// variable of envs but keep.
 func (s *Service) unbindSignInElsewhereTx(ctx context.Context, tx *store.Store, db *gorm.DB, cfg *model.HarnessConfig, signIn *model.Secret, envs []string, keep string) error {
-	var stale []string
 	for _, env := range envs {
 		if env == keep {
 			continue
@@ -324,18 +315,6 @@ func (s *Service) unbindSignInElsewhereTx(ctx context.Context, tx *store.Store, 
 			if err := s.sandboxes.MarkBindingHoldersDirtyTx(ctx, tx, db, cfg.ProjectID, removed); err != nil {
 				return err
 			}
-		}
-		stale = append(stale, env)
-	}
-	return withoutCredentialEntries(cfg, stale)
-}
-
-// withoutCredentialEntries leaves out of cfg's saved credential documents
-// every entry that references one of envs.
-func withoutCredentialEntries(cfg *model.HarnessConfig, envs []string) error {
-	for _, env := range envs {
-		if err := cfg.WithoutCredentialEntries(env); err != nil {
-			return apperrors.NewStatusError(http.StatusConflict, err.Error()+"; reset the harness config to remove it")
 		}
 	}
 	return nil
@@ -367,9 +346,8 @@ func configProvider(cfg *model.HarnessConfig, providerID string) (harness.Provid
 
 // signInVariables are the variables a sign-in is judged at: each its
 // bindings on the config deliver it at, never only the first, so a binding
-// at a second variable is not left for save-back to replace or sign-out to
-// leave entries referencing. Its provider's variable counts only when no
-// binding delivers it: after a bundle renames that variable, the sign-in is
+// at a second variable is judged too. Its provider's variable counts only
+// when no binding delivers it: after a bundle renames that variable, the sign-in is
 // delivered at the old one until it signs in again
 // (unbindSignInElsewhereTx), and the new one may hold a person's own.
 func signInVariables(cfg *model.HarnessConfig, bindings []model.SecretBinding, signIn *model.Secret) []string {
@@ -386,15 +364,6 @@ func signInVariables(cfg *model.HarnessConfig, bindings []model.SecretBinding, s
 		return []string{provider.EnvName}
 	}
 	return nil
-}
-
-// signedInVariables are the variables the config's sign-ins are judged at.
-func signedInVariables(cfg *model.HarnessConfig, bindings []model.SecretBinding, signIns []model.Secret) []string {
-	var envs []string
-	for i := range signIns {
-		envs = append(envs, signInVariables(cfg, bindings, &signIns[i])...)
-	}
-	return envs
 }
 
 // signInValue is the sealed value, type and claims a sign-in is stored with.
@@ -424,6 +393,9 @@ func signInValue(provider harness.Provider, key string, hasKey bool, tokens serv
 		for name, value := range set {
 			if _, declared := provider.SignIn.Claims[name]; !declared {
 				return model.SecretValue{}, "", nil, apperrors.NewStatusError(http.StatusBadRequest, fmt.Sprintf("provider %q's sign-in declares no claim %q", provider.ID, name))
+			}
+			if harness.ClaimCarriesCredential(value, tokens.AccessToken, tokens.RefreshToken.Or("")) {
+				return model.SecretValue{}, "", nil, apperrors.NewStatusError(http.StatusBadRequest, fmt.Sprintf("provider %q's claim %q is longer than %d bytes or holds the login's token; a claim goes into every discobox as it is, so it never carries a credential", provider.ID, name, harness.MaxClaimBytes))
 			}
 			claims[name] = value
 		}

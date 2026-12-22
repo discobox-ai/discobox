@@ -45,12 +45,18 @@ func (p *Pool) IsReady() bool {
 
 // InService is a pool whose lifecycle lets it take sandboxes: not revoked,
 // meant to exist, and active or offline, rather than pending or registering
-// while its host is made or replaced. Placement gates on it beside current
-// health and the agent's schedulable flag (Store.SchedulablePoolForSandbox),
+// while its host is made or replaced. Placement gates on it (TakesSandboxes),
 // and so does every verdict that reads the agent's word on a pool as final.
 func (p *Pool) InService() bool {
 	return p.RevokedAt == nil && p.DesiredState == DesiredStatePresent &&
 		(p.State == PoolStateActive || p.State == PoolStateOffline)
+}
+
+// TakesSandboxes is placement's gate on a pool: it is in service, its agent
+// reported it ready recently enough to believe, and that report said it takes
+// new sandboxes.
+func (p *Pool) TakesSandboxes(now time.Time) bool {
+	return p.InService() && p.Health(now) == PoolHealthReady && p.Schedulable
 }
 
 var PoolHealthStatuses = []string{PoolHealthUnknown, PoolHealthReady, PoolHealthNotReady, PoolHealthOffline}

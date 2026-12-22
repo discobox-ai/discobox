@@ -229,7 +229,7 @@ func (m *Model) consoleCommands(box *Sandbox) []consoleCommand {
 		case "rejections":
 			c.enabled, c.why = false, "nothing refused on this discobox"
 			if box != nil {
-				if rejection, ok := m.shownRejection(*box); ok && rejection.harnessOwned() {
+				if rejection, ok := m.shownRejection(*box); ok && m.signInReplaces(rejection) {
 					c.why = m.rejectionNoRemedy(rejection)
 				} else {
 					c.enabled = ok

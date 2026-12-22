@@ -23,43 +23,43 @@ var (
 	rn48AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
+	rn195AllowedHeaders = map[string]string{
+		"POST": "Content-Type",
+	}
+	rn197AllowedHeaders = map[string]string{
+		"POST": "Content-Type",
+	}
+	rn198AllowedHeaders = map[string]string{
+		"POST": "Content-Type",
+	}
 	rn200AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn202AllowedHeaders = map[string]string{
+	rn185AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn203AllowedHeaders = map[string]string{
-		"POST": "Content-Type",
-	}
-	rn205AllowedHeaders = map[string]string{
-		"POST": "Content-Type",
-	}
-	rn190AllowedHeaders = map[string]string{
-		"POST": "Content-Type",
-	}
-	rn193AllowedHeaders = map[string]string{
+	rn188AllowedHeaders = map[string]string{
 		"POST": "Content-Type,X-Discobox-Probe-At",
 	}
-	rn171AllowedHeaders = map[string]string{
+	rn168AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
 	rn55AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn194AllowedHeaders = map[string]string{
+	rn189AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn195AllowedHeaders = map[string]string{
+	rn190AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn192AllowedHeaders = map[string]string{
+	rn187AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
 	rn59AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn235AllowedHeaders = map[string]string{
+	rn229AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
 	rn50AllowedHeaders = map[string]string{
@@ -80,7 +80,7 @@ var (
 	rn86AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn228AllowedHeaders = map[string]string{
+	rn222AllowedHeaders = map[string]string{
 		"GET": "Last-Event-Id",
 	}
 	rn73AllowedHeaders = map[string]string{
@@ -92,10 +92,10 @@ var (
 	rn65AllowedHeaders = map[string]string{
 		"PATCH": "Content-Type",
 	}
-	rn216AllowedHeaders = map[string]string{
+	rn210AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn149AllowedHeaders = map[string]string{
+	rn146AllowedHeaders = map[string]string{
 		"PUT": "Content-Type",
 	}
 	rn49AllowedHeaders = map[string]string{
@@ -122,76 +122,67 @@ var (
 	rn24AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn210AllowedHeaders = map[string]string{
+	rn204AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn239AllowedHeaders = map[string]string{
+	rn233AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn100AllowedHeaders = map[string]string{
+	rn98AllowedHeaders = map[string]string{
 		"PUT": "Content-Type",
 	}
-	rn178AllowedHeaders = map[string]string{
+	rn175AllowedHeaders = map[string]string{
 		"PUT": "Content-Type",
 	}
 	rn40AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn215AllowedHeaders = map[string]string{
+	rn209AllowedHeaders = map[string]string{
+		"POST": "Content-Type",
+	}
+	rn167AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
 	rn170AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn173AllowedHeaders = map[string]string{
-		"POST": "Content-Type",
-	}
-	rn187AllowedHeaders = map[string]string{
+	rn182AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
 	rn38AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn94AllowedHeaders = map[string]string{
-		"POST": "Content-Type",
-	}
-	rn182AllowedHeaders = map[string]string{
-		"POST": "Content-Type",
-	}
-	rn209AllowedHeaders = map[string]string{
-		"POST": "Content-Type",
-	}
 	rn20AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn236AllowedHeaders = map[string]string{
+	rn230AllowedHeaders = map[string]string{
 		"PATCH": "Content-Type",
 	}
-	rn206AllowedHeaders = map[string]string{
+	rn201AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
 	rn58AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
+	rn122AllowedHeaders = map[string]string{
+		"POST": "Content-Type",
+	}
+	rn172AllowedHeaders = map[string]string{
+		"POST": "Content-Type",
+	}
 	rn125AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn175AllowedHeaders = map[string]string{
-		"POST": "Content-Type",
-	}
-	rn128AllowedHeaders = map[string]string{
+	rn213AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
 	rn219AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn225AllowedHeaders = map[string]string{
+	rn226AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
 	rn232AllowedHeaders = map[string]string{
-		"POST": "Content-Type",
-	}
-	rn238AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
 	rn63AllowedHeaders = map[string]string{
@@ -212,7 +203,7 @@ var (
 	rn82AllowedHeaders = map[string]string{
 		"PUT": "Content-Type",
 	}
-	rn184AllowedHeaders = map[string]string{
+	rn179AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
 	rn51AllowedHeaders = map[string]string{
@@ -268,9 +259,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		switch elem[0] {
-		case '/': // Prefix: "/"
+		case '/': // Prefix: "/api/"
 
-			if l := len("/"); len(elem) >= l && elem[0:l] == "/" {
+			if l := len("/api/"); len(elem) >= l && elem[0:l] == "/api/" {
 				elem = elem[l:]
 			} else {
 				break
@@ -708,7 +699,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 											default:
 												s.notAllowed(w, r, notAllowedParams{
 													allowedMethods: "POST",
-													allowedHeaders: rn200AllowedHeaders,
+													allowedHeaders: rn195AllowedHeaders,
 													acceptPost:     "application/json",
 													acceptPatch:    "",
 												})
@@ -735,7 +726,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 											default:
 												s.notAllowed(w, r, notAllowedParams{
 													allowedMethods: "POST",
-													allowedHeaders: rn202AllowedHeaders,
+													allowedHeaders: rn197AllowedHeaders,
 													acceptPost:     "application/json",
 													acceptPatch:    "",
 												})
@@ -774,7 +765,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 												default:
 													s.notAllowed(w, r, notAllowedParams{
 														allowedMethods: "POST",
-														allowedHeaders: rn203AllowedHeaders,
+														allowedHeaders: rn198AllowedHeaders,
 														acceptPost:     "application/json",
 														acceptPatch:    "",
 													})
@@ -801,7 +792,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 												default:
 													s.notAllowed(w, r, notAllowedParams{
 														allowedMethods: "POST",
-														allowedHeaders: rn205AllowedHeaders,
+														allowedHeaders: rn200AllowedHeaders,
 														acceptPost:     "application/json",
 														acceptPatch:    "",
 													})
@@ -832,7 +823,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 										default:
 											s.notAllowed(w, r, notAllowedParams{
 												allowedMethods: "POST",
-												allowedHeaders: rn190AllowedHeaders,
+												allowedHeaders: rn185AllowedHeaders,
 												acceptPost:     "application/json",
 												acceptPatch:    "",
 											})
@@ -925,7 +916,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 											default:
 												s.notAllowed(w, r, notAllowedParams{
 													allowedMethods: "POST",
-													allowedHeaders: rn193AllowedHeaders,
+													allowedHeaders: rn188AllowedHeaders,
 													acceptPost:     "application/json",
 													acceptPatch:    "",
 												})
@@ -952,7 +943,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 												default:
 													s.notAllowed(w, r, notAllowedParams{
 														allowedMethods: "POST",
-														allowedHeaders: rn171AllowedHeaders,
+														allowedHeaders: rn168AllowedHeaders,
 														acceptPost:     "application/json",
 														acceptPatch:    "",
 													})
@@ -1114,7 +1105,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 											default:
 												s.notAllowed(w, r, notAllowedParams{
 													allowedMethods: "POST",
-													allowedHeaders: rn194AllowedHeaders,
+													allowedHeaders: rn189AllowedHeaders,
 													acceptPost:     "application/json",
 													acceptPatch:    "",
 												})
@@ -1153,7 +1144,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 												default:
 													s.notAllowed(w, r, notAllowedParams{
 														allowedMethods: "POST",
-														allowedHeaders: rn195AllowedHeaders,
+														allowedHeaders: rn190AllowedHeaders,
 														acceptPost:     "application/json",
 														acceptPatch:    "",
 													})
@@ -1219,7 +1210,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 													default:
 														s.notAllowed(w, r, notAllowedParams{
 															allowedMethods: "POST",
-															allowedHeaders: rn192AllowedHeaders,
+															allowedHeaders: rn187AllowedHeaders,
 															acceptPost:     "application/json",
 															acceptPatch:    "",
 														})
@@ -1373,7 +1364,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 									default:
 										s.notAllowed(w, r, notAllowedParams{
 											allowedMethods: "POST",
-											allowedHeaders: rn235AllowedHeaders,
+											allowedHeaders: rn229AllowedHeaders,
 											acceptPost:     "application/json",
 											acceptPatch:    "",
 										})
@@ -1956,7 +1947,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 										default:
 											s.notAllowed(w, r, notAllowedParams{
 												allowedMethods: "GET",
-												allowedHeaders: rn228AllowedHeaders,
+												allowedHeaders: rn222AllowedHeaders,
 												acceptPost:     "",
 												acceptPatch:    "",
 											})
@@ -2249,7 +2240,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 													default:
 														s.notAllowed(w, r, notAllowedParams{
 															allowedMethods: "POST",
-															allowedHeaders: rn216AllowedHeaders,
+															allowedHeaders: rn210AllowedHeaders,
 															acceptPost:     "application/json",
 															acceptPatch:    "",
 														})
@@ -2424,7 +2415,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 										default:
 											s.notAllowed(w, r, notAllowedParams{
 												allowedMethods: "DELETE,GET,PUT",
-												allowedHeaders: rn149AllowedHeaders,
+												allowedHeaders: rn146AllowedHeaders,
 												acceptPost:     "",
 												acceptPatch:    "",
 											})
@@ -3099,7 +3090,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 																			default:
 																				s.notAllowed(w, r, notAllowedParams{
 																					allowedMethods: "POST",
-																					allowedHeaders: rn210AllowedHeaders,
+																					allowedHeaders: rn204AllowedHeaders,
 																					acceptPost:     "application/json",
 																					acceptPatch:    "",
 																				})
@@ -3331,7 +3322,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 																			default:
 																				s.notAllowed(w, r, notAllowedParams{
 																					allowedMethods: "POST",
-																					allowedHeaders: rn239AllowedHeaders,
+																					allowedHeaders: rn233AllowedHeaders,
 																					acceptPost:     "application/json",
 																					acceptPatch:    "",
 																				})
@@ -3384,7 +3375,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 																default:
 																	s.notAllowed(w, r, notAllowedParams{
 																		allowedMethods: "GET,PUT",
-																		allowedHeaders: rn100AllowedHeaders,
+																		allowedHeaders: rn98AllowedHeaders,
 																		acceptPost:     "",
 																		acceptPatch:    "",
 																	})
@@ -3429,7 +3420,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 																	default:
 																		s.notAllowed(w, r, notAllowedParams{
 																			allowedMethods: "GET,PUT",
-																			allowedHeaders: rn178AllowedHeaders,
+																			allowedHeaders: rn175AllowedHeaders,
 																			acceptPost:     "",
 																			acceptPatch:    "",
 																		})
@@ -3527,7 +3518,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 																	default:
 																		s.notAllowed(w, r, notAllowedParams{
 																			allowedMethods: "POST",
-																			allowedHeaders: rn215AllowedHeaders,
+																			allowedHeaders: rn209AllowedHeaders,
 																			acceptPost:     "application/json",
 																			acceptPatch:    "",
 																		})
@@ -3555,7 +3546,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 																	default:
 																		s.notAllowed(w, r, notAllowedParams{
 																			allowedMethods: "POST",
-																			allowedHeaders: rn170AllowedHeaders,
+																			allowedHeaders: rn167AllowedHeaders,
 																			acceptPost:     "application/json",
 																			acceptPatch:    "",
 																		})
@@ -3583,7 +3574,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 																	default:
 																		s.notAllowed(w, r, notAllowedParams{
 																			allowedMethods: "POST",
-																			allowedHeaders: rn173AllowedHeaders,
+																			allowedHeaders: rn170AllowedHeaders,
 																			acceptPost:     "application/json",
 																			acceptPatch:    "",
 																		})
@@ -3613,7 +3604,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 																default:
 																	s.notAllowed(w, r, notAllowedParams{
 																		allowedMethods: "POST",
-																		allowedHeaders: rn187AllowedHeaders,
+																		allowedHeaders: rn182AllowedHeaders,
 																		acceptPost:     "application/json",
 																		acceptPatch:    "",
 																	})
@@ -4046,173 +4037,32 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 														break
 													}
 													switch elem[0] {
-													case 'a': // Prefix: "arness-"
+													case 'a': // Prefix: "arness-secrets"
 
-														if l := len("arness-"); len(elem) >= l && elem[0:l] == "arness-" {
+														if l := len("arness-secrets"); len(elem) >= l && elem[0:l] == "arness-secrets" {
 															elem = elem[l:]
 														} else {
 															break
 														}
 
 														if len(elem) == 0 {
-															break
-														}
-														switch elem[0] {
-														case 'c': // Prefix: "config-changes"
-
-															if l := len("config-changes"); len(elem) >= l && elem[0:l] == "config-changes" {
-																elem = elem[l:]
-															} else {
-																break
+															// Leaf node.
+															switch r.Method {
+															case "POST":
+																s.handleAssignSandboxHarnessSecretsRequest([2]string{
+																	args[0],
+																	args[1],
+																}, elemIsEscaped, w, r)
+															default:
+																s.notAllowed(w, r, notAllowedParams{
+																	allowedMethods: "POST",
+																	allowedHeaders: rn20AllowedHeaders,
+																	acceptPost:     "application/json",
+																	acceptPatch:    "",
+																})
 															}
 
-															if len(elem) == 0 {
-																switch r.Method {
-																case "GET":
-																	s.handleGetSandboxHarnessConfigChangesRequest([2]string{
-																		args[0],
-																		args[1],
-																	}, elemIsEscaped, w, r)
-																default:
-																	s.notAllowed(w, r, notAllowedParams{
-																		allowedMethods: "GET",
-																		allowedHeaders: nil,
-																		acceptPost:     "",
-																		acceptPatch:    "",
-																	})
-																}
-
-																return
-															}
-															switch elem[0] {
-															case '/': // Prefix: "/"
-
-																if l := len("/"); len(elem) >= l && elem[0:l] == "/" {
-																	elem = elem[l:]
-																} else {
-																	break
-																}
-
-																if len(elem) == 0 {
-																	break
-																}
-																switch elem[0] {
-																case 'd': // Prefix: "discard"
-
-																	if l := len("discard"); len(elem) >= l && elem[0:l] == "discard" {
-																		elem = elem[l:]
-																	} else {
-																		break
-																	}
-
-																	if len(elem) == 0 {
-																		// Leaf node.
-																		switch r.Method {
-																		case "POST":
-																			s.handleDiscardSandboxHarnessConfigChangesRequest([2]string{
-																				args[0],
-																				args[1],
-																			}, elemIsEscaped, w, r)
-																		default:
-																			s.notAllowed(w, r, notAllowedParams{
-																				allowedMethods: "POST",
-																				allowedHeaders: rn94AllowedHeaders,
-																				acceptPost:     "application/json",
-																				acceptPatch:    "",
-																			})
-																		}
-
-																		return
-																	}
-
-																case 'r': // Prefix: "reconsider"
-
-																	if l := len("reconsider"); len(elem) >= l && elem[0:l] == "reconsider" {
-																		elem = elem[l:]
-																	} else {
-																		break
-																	}
-
-																	if len(elem) == 0 {
-																		// Leaf node.
-																		switch r.Method {
-																		case "POST":
-																			s.handleReconsiderSandboxHarnessConfigChangesRequest([2]string{
-																				args[0],
-																				args[1],
-																			}, elemIsEscaped, w, r)
-																		default:
-																			s.notAllowed(w, r, notAllowedParams{
-																				allowedMethods: "POST",
-																				allowedHeaders: rn182AllowedHeaders,
-																				acceptPost:     "application/json",
-																				acceptPatch:    "",
-																			})
-																		}
-
-																		return
-																	}
-
-																case 's': // Prefix: "save"
-
-																	if l := len("save"); len(elem) >= l && elem[0:l] == "save" {
-																		elem = elem[l:]
-																	} else {
-																		break
-																	}
-
-																	if len(elem) == 0 {
-																		// Leaf node.
-																		switch r.Method {
-																		case "POST":
-																			s.handleSaveSandboxHarnessConfigChangesRequest([2]string{
-																				args[0],
-																				args[1],
-																			}, elemIsEscaped, w, r)
-																		default:
-																			s.notAllowed(w, r, notAllowedParams{
-																				allowedMethods: "POST",
-																				allowedHeaders: rn209AllowedHeaders,
-																				acceptPost:     "application/json",
-																				acceptPatch:    "",
-																			})
-																		}
-
-																		return
-																	}
-
-																}
-
-															}
-
-														case 's': // Prefix: "secrets"
-
-															if l := len("secrets"); len(elem) >= l && elem[0:l] == "secrets" {
-																elem = elem[l:]
-															} else {
-																break
-															}
-
-															if len(elem) == 0 {
-																// Leaf node.
-																switch r.Method {
-																case "POST":
-																	s.handleAssignSandboxHarnessSecretsRequest([2]string{
-																		args[0],
-																		args[1],
-																	}, elemIsEscaped, w, r)
-																default:
-																	s.notAllowed(w, r, notAllowedParams{
-																		allowedMethods: "POST",
-																		allowedHeaders: rn20AllowedHeaders,
-																		acceptPost:     "application/json",
-																		acceptPatch:    "",
-																	})
-																}
-
-																return
-															}
-
+															return
 														}
 
 													case 'o': // Prefix: "ost-trusts"
@@ -4303,7 +4153,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 														default:
 															s.notAllowed(w, r, notAllowedParams{
 																allowedMethods: "PATCH",
-																allowedHeaders: rn236AllowedHeaders,
+																allowedHeaders: rn230AllowedHeaders,
 																acceptPost:     "",
 																acceptPatch:    "application/json",
 															})
@@ -4455,7 +4305,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 															default:
 																s.notAllowed(w, r, notAllowedParams{
 																	allowedMethods: "POST",
-																	allowedHeaders: rn206AllowedHeaders,
+																	allowedHeaders: rn201AllowedHeaders,
 																	acceptPost:     "application/json",
 																	acceptPatch:    "",
 																})
@@ -4530,7 +4380,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 															default:
 																s.notAllowed(w, r, notAllowedParams{
 																	allowedMethods: "GET,POST",
-																	allowedHeaders: rn125AllowedHeaders,
+																	allowedHeaders: rn122AllowedHeaders,
 																	acceptPost:     "application/json",
 																	acceptPatch:    "",
 																})
@@ -4592,7 +4442,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 																	default:
 																		s.notAllowed(w, r, notAllowedParams{
 																			allowedMethods: "POST",
-																			allowedHeaders: rn175AllowedHeaders,
+																			allowedHeaders: rn172AllowedHeaders,
 																			acceptPost:     "application/json",
 																			acceptPatch:    "",
 																		})
@@ -4627,7 +4477,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 																	default:
 																		s.notAllowed(w, r, notAllowedParams{
 																			allowedMethods: "GET,POST",
-																			allowedHeaders: rn128AllowedHeaders,
+																			allowedHeaders: rn125AllowedHeaders,
 																			acceptPost:     "application/json",
 																			acceptPatch:    "",
 																		})
@@ -4671,7 +4521,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 																default:
 																	s.notAllowed(w, r, notAllowedParams{
 																		allowedMethods: "POST",
-																		allowedHeaders: rn219AllowedHeaders,
+																		allowedHeaders: rn213AllowedHeaders,
 																		acceptPost:     "application/json",
 																		acceptPatch:    "",
 																	})
@@ -4699,7 +4549,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 																default:
 																	s.notAllowed(w, r, notAllowedParams{
 																		allowedMethods: "POST",
-																		allowedHeaders: rn225AllowedHeaders,
+																		allowedHeaders: rn219AllowedHeaders,
 																		acceptPost:     "application/json",
 																		acceptPatch:    "",
 																	})
@@ -4729,7 +4579,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 															default:
 																s.notAllowed(w, r, notAllowedParams{
 																	allowedMethods: "POST",
-																	allowedHeaders: rn232AllowedHeaders,
+																	allowedHeaders: rn226AllowedHeaders,
 																	acceptPost:     "application/json",
 																	acceptPatch:    "",
 																})
@@ -4799,7 +4649,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 															default:
 																s.notAllowed(w, r, notAllowedParams{
 																	allowedMethods: "POST",
-																	allowedHeaders: rn238AllowedHeaders,
+																	allowedHeaders: rn232AllowedHeaders,
 																	acceptPost:     "application/json",
 																	acceptPatch:    "",
 																})
@@ -5354,7 +5204,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 														default:
 															s.notAllowed(w, r, notAllowedParams{
 																allowedMethods: "POST",
-																allowedHeaders: rn184AllowedHeaders,
+																allowedHeaders: rn179AllowedHeaders,
 																acceptPost:     "application/json",
 																acceptPatch:    "",
 															})
@@ -5883,9 +5733,9 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 			break
 		}
 		switch elem[0] {
-		case '/': // Prefix: "/"
+		case '/': // Prefix: "/api/"
 
-			if l := len("/"); len(elem) >= l && elem[0:l] == "/" {
+			if l := len("/api/"); len(elem) >= l && elem[0:l] == "/api/" {
 				elem = elem[l:]
 			} else {
 				break
@@ -5922,7 +5772,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 							r.summary = "List trusted OIDCIssuers"
 							r.operationID = "list-oidc-issuers"
 							r.operationGroup = ""
-							r.pathPattern = "/oidc-issuers"
+							r.pathPattern = "/api/oidc-issuers"
 							r.args = args
 							r.count = 0
 							return r, true
@@ -5931,7 +5781,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 							r.summary = "Create an OIDCIssuer"
 							r.operationID = "create-oidc-issuer"
 							r.operationGroup = ""
-							r.pathPattern = "/oidc-issuers"
+							r.pathPattern = "/api/oidc-issuers"
 							r.args = args
 							r.count = 0
 							return r, true
@@ -5965,7 +5815,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 								r.summary = "Remove an OIDCIssuer"
 								r.operationID = "delete-oidc-issuer"
 								r.operationGroup = ""
-								r.pathPattern = "/oidc-issuers/{issuerId}"
+								r.pathPattern = "/api/oidc-issuers/{issuerId}"
 								r.args = args
 								r.count = 1
 								return r, true
@@ -5974,7 +5824,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 								r.summary = "Replace trust settings for an existing OIDC issuer"
 								r.operationID = "update-oidc-issuer"
 								r.operationGroup = ""
-								r.pathPattern = "/oidc-issuers/{issuerId}"
+								r.pathPattern = "/api/oidc-issuers/{issuerId}"
 								r.args = args
 								r.count = 1
 								return r, true
@@ -6000,7 +5850,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 							r.summary = "List trusted OIDCRules"
 							r.operationID = "list-oidc-rules"
 							r.operationGroup = ""
-							r.pathPattern = "/oidc-rules"
+							r.pathPattern = "/api/oidc-rules"
 							r.args = args
 							r.count = 0
 							return r, true
@@ -6009,7 +5859,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 							r.summary = "Create an OIDCRule"
 							r.operationID = "create-oidc-rule"
 							r.operationGroup = ""
-							r.pathPattern = "/oidc-rules"
+							r.pathPattern = "/api/oidc-rules"
 							r.args = args
 							r.count = 0
 							return r, true
@@ -6043,7 +5893,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 								r.summary = "Remove an OIDCRule"
 								r.operationID = "delete-oidc-rule"
 								r.operationGroup = ""
-								r.pathPattern = "/oidc-rules/{ruleId}"
+								r.pathPattern = "/api/oidc-rules/{ruleId}"
 								r.args = args
 								r.count = 1
 								return r, true
@@ -6083,7 +5933,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 							r.summary = "List the peers enrolled on this server"
 							r.operationID = "list-peers"
 							r.operationGroup = ""
-							r.pathPattern = "/peers"
+							r.pathPattern = "/api/peers"
 							r.args = args
 							r.count = 0
 							return r, true
@@ -6092,7 +5942,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 							r.summary = "Enroll a peer"
 							r.operationID = "create-peer"
 							r.operationGroup = ""
-							r.pathPattern = "/peers"
+							r.pathPattern = "/api/peers"
 							r.args = args
 							r.count = 0
 							return r, true
@@ -6126,7 +5976,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 								r.summary = "Revoke an enrolled peer"
 								r.operationID = "delete-peer"
 								r.operationGroup = ""
-								r.pathPattern = "/peers/{peerId}"
+								r.pathPattern = "/api/peers/{peerId}"
 								r.args = args
 								r.count = 1
 								return r, true
@@ -6207,7 +6057,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 										r.summary = "Get a blob in the pool's scope by digest"
 										r.operationID = "get-pool-asset-blob"
 										r.operationGroup = ""
-										r.pathPattern = "/pool-agent/{poolId}/assets/blobs/{digest}"
+										r.pathPattern = "/api/pool-agent/{poolId}/assets/blobs/{digest}"
 										r.args = args
 										r.count = 2
 										return r, true
@@ -6234,7 +6084,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 									r.summary = "Resolve a bundle name in the pool's scope to its current manifest"
 									r.operationID = "resolve-pool-asset"
 									r.operationGroup = ""
-									r.pathPattern = "/pool-agent/{poolId}/assets/{name}"
+									r.pathPattern = "/api/pool-agent/{poolId}/assets/{name}"
 									r.args = args
 									r.count = 2
 									return r, true
@@ -6268,7 +6118,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 										r.summary = "Get a manifest in the pool's scope by digest"
 										r.operationID = "get-pool-asset-manifest"
 										r.operationGroup = ""
-										r.pathPattern = "/pool-agent/{poolId}/assets/{name}/manifests/{digest}"
+										r.pathPattern = "/api/pool-agent/{poolId}/assets/{name}/manifests/{digest}"
 										r.args = args
 										r.count = 3
 										return r, true
@@ -6331,7 +6181,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "Resolve the provider key a pool's host holds a sentinel for"
 												r.operationID = "resolve-driver-key"
 												r.operationGroup = ""
-												r.pathPattern = "/pool-agent/{poolId}/resolve-driver-key"
+												r.pathPattern = "/api/pool-agent/{poolId}/resolve-driver-key"
 												r.args = args
 												r.count = 1
 												return r, true
@@ -6356,7 +6206,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "Resolve the server environment values a sandbox's gateway sets headers from"
 												r.operationID = "resolve-gateway-headers"
 												r.operationGroup = ""
-												r.pathPattern = "/pool-agent/{poolId}/resolve-gateway-headers"
+												r.pathPattern = "/api/pool-agent/{poolId}/resolve-gateway-headers"
 												r.args = args
 												r.count = 1
 												return r, true
@@ -6393,7 +6243,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "Resolve the value of a sandbox's raw binding, to hand the sandbox and to watch its requests for"
 													r.operationID = "resolve-sandbox-raw-secret"
 													r.operationGroup = ""
-													r.pathPattern = "/pool-agent/{poolId}/resolve-sandbox-raw-secret"
+													r.pathPattern = "/api/pool-agent/{poolId}/resolve-sandbox-raw-secret"
 													r.args = args
 													r.count = 1
 													return r, true
@@ -6418,7 +6268,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "Resolve a sandbox sentinel secret"
 													r.operationID = "resolve-sandbox-secret"
 													r.operationGroup = ""
-													r.pathPattern = "/pool-agent/{poolId}/resolve-sandbox-secret"
+													r.pathPattern = "/api/pool-agent/{poolId}/resolve-sandbox-secret"
 													r.args = args
 													r.count = 1
 													return r, true
@@ -6447,7 +6297,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 											r.summary = "Report what this pool and each sandbox on it are consuming"
 											r.operationID = "report-pool-resources"
 											r.operationGroup = ""
-											r.pathPattern = "/pool-agent/{poolId}/resources"
+											r.pathPattern = "/api/pool-agent/{poolId}/resources"
 											r.args = args
 											r.count = 1
 											return r, true
@@ -6474,7 +6324,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 										r.summary = "Read pending runtime changes for a hosted sandbox."
 										r.operationID = "get-pool-sandbox-runtime-intent"
 										r.operationGroup = ""
-										r.pathPattern = "/pool-agent/{poolId}/runtime-intent"
+										r.pathPattern = "/api/pool-agent/{poolId}/runtime-intent"
 										r.args = args
 										r.count = 1
 										return r, true
@@ -6536,7 +6386,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "Report polled sandbox-agent status for one or more hosted sandboxes"
 												r.operationID = "report-sandbox-agent-status"
 												r.operationGroup = ""
-												r.pathPattern = "/pool-agent/{poolId}/sandbox-agent-status"
+												r.pathPattern = "/api/pool-agent/{poolId}/sandbox-agent-status"
 												r.args = args
 												r.count = 1
 												return r, true
@@ -6561,7 +6411,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "Mint short-lived, status-read-only sandbox-agent tokens for sandboxes this pool hosts"
 													r.operationID = "mint-sandbox-agent-status-tokens"
 													r.operationGroup = ""
-													r.pathPattern = "/pool-agent/{poolId}/sandbox-agent-status-tokens"
+													r.pathPattern = "/api/pool-agent/{poolId}/sandbox-agent-status-tokens"
 													r.args = args
 													r.count = 1
 													return r, true
@@ -6599,7 +6449,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "Record an agent's credential request"
 													r.operationID = "create-sandbox-credential-request"
 													r.operationGroup = ""
-													r.pathPattern = "/pool-agent/{poolId}/sandbox-credential-requests"
+													r.pathPattern = "/api/pool-agent/{poolId}/sandbox-credential-requests"
 													r.args = args
 													r.count = 1
 													return r, true
@@ -6633,7 +6483,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 														r.summary = "Poll an agent credential request"
 														r.operationID = "get-sandbox-credential-request"
 														r.operationGroup = ""
-														r.pathPattern = "/pool-agent/{poolId}/sandbox-credential-requests/{requestId}"
+														r.pathPattern = "/api/pool-agent/{poolId}/sandbox-credential-requests/{requestId}"
 														r.args = args
 														r.count = 2
 														return r, true
@@ -6660,7 +6510,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "List the credentials a sandbox's bindings give it"
 													r.operationID = "list-sandbox-credentials"
 													r.operationGroup = ""
-													r.pathPattern = "/pool-agent/{poolId}/sandbox-credentials"
+													r.pathPattern = "/api/pool-agent/{poolId}/sandbox-credentials"
 													r.args = args
 													r.count = 1
 													return r, true
@@ -6687,7 +6537,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "List the live host trusts of every sandbox on the pool"
 												r.operationID = "list-pool-host-trusts"
 												r.operationGroup = ""
-												r.pathPattern = "/pool-agent/{poolId}/sandbox-host-trusts"
+												r.pathPattern = "/api/pool-agent/{poolId}/sandbox-host-trusts"
 												r.args = args
 												r.count = 1
 												return r, true
@@ -6712,7 +6562,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "Report the inventory of one or more hosted sandboxes, in full when it changed and by digest when it did not"
 												r.operationID = "report-sandbox-inventories"
 												r.operationGroup = ""
-												r.pathPattern = "/pool-agent/{poolId}/sandbox-inventories"
+												r.pathPattern = "/api/pool-agent/{poolId}/sandbox-inventories"
 												r.args = args
 												r.count = 1
 												return r, true
@@ -6749,7 +6599,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "Report what an upstream made of a swapped credential"
 													r.operationID = "report-sandbox-secret-rejection"
 													r.operationGroup = ""
-													r.pathPattern = "/pool-agent/{poolId}/sandbox-secret-rejections"
+													r.pathPattern = "/api/pool-agent/{poolId}/sandbox-secret-rejections"
 													r.args = args
 													r.count = 1
 													return r, true
@@ -6786,7 +6636,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 														r.summary = "Check that an explicit start is still current, immediately before execution under the pool's power lock"
 														r.operationID = "authorize-pool-sandbox-start"
 														r.operationGroup = ""
-														r.pathPattern = "/pool-agent/{poolId}/sandbox-start-authorization"
+														r.pathPattern = "/api/pool-agent/{poolId}/sandbox-start-authorization"
 														r.args = args
 														r.count = 1
 														return r, true
@@ -6811,7 +6661,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 														r.summary = "Report observed sandbox states from the pool agent"
 														r.operationID = "report-pool-sandbox-states"
 														r.operationGroup = ""
-														r.pathPattern = "/pool-agent/{poolId}/sandbox-states"
+														r.pathPattern = "/api/pool-agent/{poolId}/sandbox-states"
 														r.args = args
 														r.count = 1
 														return r, true
@@ -6838,7 +6688,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "Record a successful suspend once, before releasing the pool's power lock"
 													r.operationID = "complete-pool-sandbox-suspend"
 													r.operationGroup = ""
-													r.pathPattern = "/pool-agent/{poolId}/sandbox-suspend-completion"
+													r.pathPattern = "/api/pool-agent/{poolId}/sandbox-suspend-completion"
 													r.args = args
 													r.count = 1
 													return r, true
@@ -6864,7 +6714,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "Record an agent's host trust request"
 												r.operationID = "create-sandbox-trust-request"
 												r.operationGroup = ""
-												r.pathPattern = "/pool-agent/{poolId}/sandbox-trust-requests"
+												r.pathPattern = "/api/pool-agent/{poolId}/sandbox-trust-requests"
 												r.args = args
 												r.count = 1
 												return r, true
@@ -6898,7 +6748,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "Poll an agent host trust request"
 													r.operationID = "get-sandbox-trust-request"
 													r.operationGroup = ""
-													r.pathPattern = "/pool-agent/{poolId}/sandbox-trust-requests/{requestId}"
+													r.pathPattern = "/api/pool-agent/{poolId}/sandbox-trust-requests/{requestId}"
 													r.args = args
 													r.count = 2
 													return r, true
@@ -6927,7 +6777,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 											r.summary = "List every sandbox the control plane holds on this pool, the set the pool agent may not reap the trees of"
 											r.operationID = "list-pool-held-sandboxes"
 											r.operationGroup = ""
-											r.pathPattern = "/pool-agent/{poolId}/sandboxes"
+											r.pathPattern = "/api/pool-agent/{poolId}/sandboxes"
 											r.args = args
 											r.count = 1
 											return r, true
@@ -6954,7 +6804,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 										r.summary = "Update pool status"
 										r.operationID = "update-pool-status"
 										r.operationGroup = ""
-										r.pathPattern = "/pool-agent/{poolId}/status"
+										r.pathPattern = "/api/pool-agent/{poolId}/status"
 										r.args = args
 										r.count = 1
 										return r, true
@@ -6996,7 +6846,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 								r.summary = "List projects"
 								r.operationID = "list-projects"
 								r.operationGroup = ""
-								r.pathPattern = "/projects"
+								r.pathPattern = "/api/projects"
 								r.args = args
 								r.count = 0
 								return r, true
@@ -7005,7 +6855,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 								r.summary = "Create a project"
 								r.operationID = "create-project"
 								r.operationGroup = ""
-								r.pathPattern = "/projects"
+								r.pathPattern = "/api/projects"
 								r.args = args
 								r.count = 0
 								return r, true
@@ -7038,7 +6888,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 									r.summary = "Delete a project"
 									r.operationID = "delete-project"
 									r.operationGroup = ""
-									r.pathPattern = "/projects/{projectId}"
+									r.pathPattern = "/api/projects/{projectId}"
 									r.args = args
 									r.count = 1
 									return r, true
@@ -7047,7 +6897,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 									r.summary = "Get a project"
 									r.operationID = "get-project"
 									r.operationGroup = ""
-									r.pathPattern = "/projects/{projectId}"
+									r.pathPattern = "/api/projects/{projectId}"
 									r.args = args
 									r.count = 1
 									return r, true
@@ -7056,7 +6906,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 									r.summary = "Update a project"
 									r.operationID = "update-project"
 									r.operationGroup = ""
-									r.pathPattern = "/projects/{projectId}"
+									r.pathPattern = "/api/projects/{projectId}"
 									r.args = args
 									r.count = 1
 									return r, true
@@ -7104,7 +6954,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = ""
 												r.operationID = "list-adoption-requests"
 												r.operationGroup = ""
-												r.pathPattern = "/projects/{projectId}/adoption-requests"
+												r.pathPattern = "/api/projects/{projectId}/adoption-requests"
 												r.args = args
 												r.count = 1
 												return r, true
@@ -7113,7 +6963,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = ""
 												r.operationID = "create-adoption-request"
 												r.operationGroup = ""
-												r.pathPattern = "/projects/{projectId}/adoption-requests"
+												r.pathPattern = "/api/projects/{projectId}/adoption-requests"
 												r.args = args
 												r.count = 1
 												return r, true
@@ -7146,7 +6996,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = ""
 													r.operationID = "get-adoption-request"
 													r.operationGroup = ""
-													r.pathPattern = "/projects/{projectId}/adoption-requests/{requestId}"
+													r.pathPattern = "/api/projects/{projectId}/adoption-requests/{requestId}"
 													r.args = args
 													r.count = 2
 													return r, true
@@ -7183,7 +7033,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 															r.summary = ""
 															r.operationID = "approve-adoption-request"
 															r.operationGroup = ""
-															r.pathPattern = "/projects/{projectId}/adoption-requests/{requestId}/approve"
+															r.pathPattern = "/api/projects/{projectId}/adoption-requests/{requestId}/approve"
 															r.args = args
 															r.count = 2
 															return r, true
@@ -7208,7 +7058,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 															r.summary = ""
 															r.operationID = "deny-adoption-request"
 															r.operationGroup = ""
-															r.pathPattern = "/projects/{projectId}/adoption-requests/{requestId}/deny"
+															r.pathPattern = "/api/projects/{projectId}/adoption-requests/{requestId}/deny"
 															r.args = args
 															r.count = 2
 															return r, true
@@ -7250,7 +7100,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = ""
 													r.operationID = "list-api-access-requests"
 													r.operationGroup = ""
-													r.pathPattern = "/projects/{projectId}/api-access-requests"
+													r.pathPattern = "/api/projects/{projectId}/api-access-requests"
 													r.args = args
 													r.count = 1
 													return r, true
@@ -7259,7 +7109,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = ""
 													r.operationID = "create-api-access-request"
 													r.operationGroup = ""
-													r.pathPattern = "/projects/{projectId}/api-access-requests"
+													r.pathPattern = "/api/projects/{projectId}/api-access-requests"
 													r.args = args
 													r.count = 1
 													return r, true
@@ -7292,7 +7142,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 														r.summary = ""
 														r.operationID = "get-api-access-request"
 														r.operationGroup = ""
-														r.pathPattern = "/projects/{projectId}/api-access-requests/{requestId}"
+														r.pathPattern = "/api/projects/{projectId}/api-access-requests/{requestId}"
 														r.args = args
 														r.count = 2
 														return r, true
@@ -7329,7 +7179,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = ""
 																r.operationID = "approve-api-access-request"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/api-access-requests/{requestId}/approve"
+																r.pathPattern = "/api/projects/{projectId}/api-access-requests/{requestId}/approve"
 																r.args = args
 																r.count = 2
 																return r, true
@@ -7354,7 +7204,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = ""
 																r.operationID = "deny-api-access-request"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/api-access-requests/{requestId}/deny"
+																r.pathPattern = "/api/projects/{projectId}/api-access-requests/{requestId}/deny"
 																r.args = args
 																r.count = 2
 																return r, true
@@ -7385,7 +7235,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "List the project's credential and trust requests as one inbox"
 													r.operationID = "list-approval-requests"
 													r.operationGroup = ""
-													r.pathPattern = "/projects/{projectId}/approval-requests"
+													r.pathPattern = "/api/projects/{projectId}/approval-requests"
 													r.args = args
 													r.count = 1
 													return r, true
@@ -7424,7 +7274,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "List audited DNS queries"
 													r.operationID = "list-dns-audit"
 													r.operationGroup = ""
-													r.pathPattern = "/projects/{projectId}/audit/dns"
+													r.pathPattern = "/api/projects/{projectId}/audit/dns"
 													r.args = args
 													r.count = 1
 													return r, true
@@ -7449,7 +7299,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "List audited HTTP exchanges"
 													r.operationID = "list-http-audit"
 													r.operationGroup = ""
-													r.pathPattern = "/projects/{projectId}/audit/http"
+													r.pathPattern = "/api/projects/{projectId}/audit/http"
 													r.args = args
 													r.count = 1
 													return r, true
@@ -7478,7 +7328,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 											r.summary = "What a project, harness config or discobox holds, resolved"
 											r.operationID = "list-bound-secrets"
 											r.operationGroup = ""
-											r.pathPattern = "/projects/{projectId}/bound-secrets"
+											r.pathPattern = "/api/projects/{projectId}/bound-secrets"
 											r.args = args
 											r.count = 1
 											return r, true
@@ -7503,7 +7353,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 											r.summary = "Set the user's default project"
 											r.operationID = "set-default-project"
 											r.operationGroup = ""
-											r.pathPattern = "/projects/{projectId}/default"
+											r.pathPattern = "/api/projects/{projectId}/default"
 											r.args = args
 											r.count = 1
 											return r, true
@@ -7528,7 +7378,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 											r.summary = "Stream the project's sandbox state changes."
 											r.operationID = "stream-sandbox-events"
 											r.operationGroup = ""
-											r.pathPattern = "/projects/{projectId}/events"
+											r.pathPattern = "/api/projects/{projectId}/events"
 											r.args = args
 											r.count = 1
 											return r, true
@@ -7552,7 +7402,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 											r.summary = "List the gateways every discobox of the project is routed through"
 											r.operationID = "list-project-gateways"
 											r.operationGroup = ""
-											r.pathPattern = "/projects/{projectId}/gateways"
+											r.pathPattern = "/api/projects/{projectId}/gateways"
 											r.args = args
 											r.count = 1
 											return r, true
@@ -7586,7 +7436,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "Remove a gateway"
 												r.operationID = "delete-project-gateway"
 												r.operationGroup = ""
-												r.pathPattern = "/projects/{projectId}/gateways/{gatewayName}"
+												r.pathPattern = "/api/projects/{projectId}/gateways/{gatewayName}"
 												r.args = args
 												r.count = 2
 												return r, true
@@ -7595,7 +7445,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "Get a gateway"
 												r.operationID = "get-project-gateway"
 												r.operationGroup = ""
-												r.pathPattern = "/projects/{projectId}/gateways/{gatewayName}"
+												r.pathPattern = "/api/projects/{projectId}/gateways/{gatewayName}"
 												r.args = args
 												r.count = 2
 												return r, true
@@ -7604,7 +7454,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "Create a gateway, or replace the one of that name"
 												r.operationID = "put-project-gateway"
 												r.operationGroup = ""
-												r.pathPattern = "/projects/{projectId}/gateways/{gatewayName}"
+												r.pathPattern = "/api/projects/{projectId}/gateways/{gatewayName}"
 												r.args = args
 												r.count = 2
 												return r, true
@@ -7630,7 +7480,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 											r.summary = "List harness configs"
 											r.operationID = "list-harness-configs"
 											r.operationGroup = ""
-											r.pathPattern = "/projects/{projectId}/harness-configs"
+											r.pathPattern = "/api/projects/{projectId}/harness-configs"
 											r.args = args
 											r.count = 1
 											return r, true
@@ -7639,7 +7489,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 											r.summary = "Create a harness config"
 											r.operationID = "create-harness-config"
 											r.operationGroup = ""
-											r.pathPattern = "/projects/{projectId}/harness-configs"
+											r.pathPattern = "/api/projects/{projectId}/harness-configs"
 											r.args = args
 											r.count = 1
 											return r, true
@@ -7672,7 +7522,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "Delete a harness config"
 												r.operationID = "delete-harness-config"
 												r.operationGroup = ""
-												r.pathPattern = "/projects/{projectId}/harness-configs/{harnessConfigId}"
+												r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}"
 												r.args = args
 												r.count = 2
 												return r, true
@@ -7681,7 +7531,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "Get a harness config"
 												r.operationID = "get-harness-config"
 												r.operationGroup = ""
-												r.pathPattern = "/projects/{projectId}/harness-configs/{harnessConfigId}"
+												r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}"
 												r.args = args
 												r.count = 2
 												return r, true
@@ -7690,7 +7540,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "Update a harness config"
 												r.operationID = "update-harness-config"
 												r.operationGroup = ""
-												r.pathPattern = "/projects/{projectId}/harness-configs/{harnessConfigId}"
+												r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}"
 												r.args = args
 												r.count = 2
 												return r, true
@@ -7727,7 +7577,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 														r.summary = "Clear the project default harness config"
 														r.operationID = "unset-default-harness-config"
 														r.operationGroup = ""
-														r.pathPattern = "/projects/{projectId}/harness-configs/{harnessConfigId}/default"
+														r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}/default"
 														r.args = args
 														r.count = 2
 														return r, true
@@ -7736,7 +7586,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 														r.summary = "Set the project default harness config"
 														r.operationID = "set-default-harness-config"
 														r.operationGroup = ""
-														r.pathPattern = "/projects/{projectId}/harness-configs/{harnessConfigId}/default"
+														r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}/default"
 														r.args = args
 														r.count = 2
 														return r, true
@@ -7773,7 +7623,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 															r.summary = "Re-snapshot a harness config from its image"
 															r.operationID = "refresh-harness-config-image"
 															r.operationGroup = ""
-															r.pathPattern = "/projects/{projectId}/harness-configs/{harnessConfigId}/refresh-image"
+															r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}/refresh-image"
 															r.args = args
 															r.count = 2
 															return r, true
@@ -7798,7 +7648,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 															r.summary = "Reset a harness config to its bundle's defaults"
 															r.operationID = "reset-harness-config"
 															r.operationGroup = ""
-															r.pathPattern = "/projects/{projectId}/harness-configs/{harnessConfigId}/reset"
+															r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}/reset"
 															r.args = args
 															r.count = 2
 															return r, true
@@ -7824,7 +7674,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 														r.summary = "Sign in to a harness config's provider"
 														r.operationID = "sign-in-harness-config"
 														r.operationGroup = ""
-														r.pathPattern = "/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins"
+														r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins"
 														r.args = args
 														r.count = 2
 														return r, true
@@ -7858,7 +7708,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 															r.summary = "Sign out of a harness config's provider"
 															r.operationID = "sign-out-harness-config"
 															r.operationGroup = ""
-															r.pathPattern = "/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}"
+															r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}"
 															r.args = args
 															r.count = 3
 															return r, true
@@ -7890,7 +7740,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 											r.summary = "List jobs for a project"
 											r.operationID = "list-jobs"
 											r.operationGroup = ""
-											r.pathPattern = "/projects/{projectId}/jobs"
+											r.pathPattern = "/api/projects/{projectId}/jobs"
 											r.args = args
 											r.count = 1
 											return r, true
@@ -7923,7 +7773,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "Get a job"
 												r.operationID = "get-job"
 												r.operationGroup = ""
-												r.pathPattern = "/projects/{projectId}/jobs/{jobId}"
+												r.pathPattern = "/api/projects/{projectId}/jobs/{jobId}"
 												r.args = args
 												r.count = 2
 												return r, true
@@ -7948,7 +7798,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "Force a pending, scheduled, or backoff job to run immediately"
 													r.operationID = "force-job"
 													r.operationGroup = ""
-													r.pathPattern = "/projects/{projectId}/jobs/{jobId}/force"
+													r.pathPattern = "/api/projects/{projectId}/jobs/{jobId}/force"
 													r.args = args
 													r.count = 2
 													return r, true
@@ -7977,7 +7827,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 											r.summary = "Remove a person from the project"
 											r.operationID = "remove-project-member"
 											r.operationGroup = ""
-											r.pathPattern = "/projects/{projectId}/members"
+											r.pathPattern = "/api/projects/{projectId}/members"
 											r.args = args
 											r.count = 1
 											return r, true
@@ -7986,7 +7836,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 											r.summary = "List who holds a role in the project"
 											r.operationID = "list-project-members"
 											r.operationGroup = ""
-											r.pathPattern = "/projects/{projectId}/members"
+											r.pathPattern = "/api/projects/{projectId}/members"
 											r.args = args
 											r.count = 1
 											return r, true
@@ -7995,7 +7845,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 											r.summary = "Give a person a role in the project, or change the one they hold"
 											r.operationID = "set-project-member"
 											r.operationGroup = ""
-											r.pathPattern = "/projects/{projectId}/members"
+											r.pathPattern = "/api/projects/{projectId}/members"
 											r.args = args
 											r.count = 1
 											return r, true
@@ -8031,7 +7881,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "List pools"
 												r.operationID = "list-pools"
 												r.operationGroup = ""
-												r.pathPattern = "/projects/{projectId}/pools"
+												r.pathPattern = "/api/projects/{projectId}/pools"
 												r.args = args
 												r.count = 1
 												return r, true
@@ -8040,7 +7890,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "Create a pool"
 												r.operationID = "create-pool"
 												r.operationGroup = ""
-												r.pathPattern = "/projects/{projectId}/pools"
+												r.pathPattern = "/api/projects/{projectId}/pools"
 												r.args = args
 												r.count = 1
 												return r, true
@@ -8073,7 +7923,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "Delete a pool"
 													r.operationID = "delete-pool"
 													r.operationGroup = ""
-													r.pathPattern = "/projects/{projectId}/pools/{poolId}"
+													r.pathPattern = "/api/projects/{projectId}/pools/{poolId}"
 													r.args = args
 													r.count = 2
 													return r, true
@@ -8082,7 +7932,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "Get a pool"
 													r.operationID = "get-pool"
 													r.operationGroup = ""
-													r.pathPattern = "/projects/{projectId}/pools/{poolId}"
+													r.pathPattern = "/api/projects/{projectId}/pools/{poolId}"
 													r.args = args
 													r.count = 2
 													return r, true
@@ -8091,7 +7941,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "Update a pool"
 													r.operationID = "update-pool"
 													r.operationGroup = ""
-													r.pathPattern = "/projects/{projectId}/pools/{poolId}"
+													r.pathPattern = "/api/projects/{projectId}/pools/{poolId}"
 													r.args = args
 													r.count = 2
 													return r, true
@@ -8137,7 +7987,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 															r.summary = "Read one audited HTTP exchange in full"
 															r.operationID = "get-http-audit"
 															r.operationGroup = ""
-															r.pathPattern = "/projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}"
+															r.pathPattern = "/api/projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}"
 															r.args = args
 															r.count = 3
 															return r, true
@@ -8162,7 +8012,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 															r.summary = "Stop every sandbox on a pool and empty its caches"
 															r.operationID = "clear-pool-cache"
 															r.operationGroup = ""
-															r.pathPattern = "/projects/{projectId}/pools/{poolId}/clear-cache"
+															r.pathPattern = "/api/projects/{projectId}/pools/{poolId}/clear-cache"
 															r.args = args
 															r.count = 2
 															return r, true
@@ -8187,7 +8037,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 															r.summary = "Clear the project default pool"
 															r.operationID = "unset-default-pool"
 															r.operationGroup = ""
-															r.pathPattern = "/projects/{projectId}/pools/{poolId}/default"
+															r.pathPattern = "/api/projects/{projectId}/pools/{poolId}/default"
 															r.args = args
 															r.count = 2
 															return r, true
@@ -8196,7 +8046,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 															r.summary = "Set the project default pool"
 															r.operationID = "set-default-pool"
 															r.operationGroup = ""
-															r.pathPattern = "/projects/{projectId}/pools/{poolId}/default"
+															r.pathPattern = "/api/projects/{projectId}/pools/{poolId}/default"
 															r.args = args
 															r.count = 2
 															return r, true
@@ -8221,7 +8071,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 															r.summary = "Reconcile a pool"
 															r.operationID = "reconcile-pool"
 															r.operationGroup = ""
-															r.pathPattern = "/projects/{projectId}/pools/{poolId}/reconcile"
+															r.pathPattern = "/api/projects/{projectId}/pools/{poolId}/reconcile"
 															r.args = args
 															r.count = 2
 															return r, true
@@ -8251,7 +8101,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "List sandbox provider instances"
 												r.operationID = "list-sandbox-provider-instances"
 												r.operationGroup = ""
-												r.pathPattern = "/projects/{projectId}/providers"
+												r.pathPattern = "/api/projects/{projectId}/providers"
 												r.args = args
 												r.count = 1
 												return r, true
@@ -8260,7 +8110,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "Create a sandbox provider instance"
 												r.operationID = "create-sandbox-provider-instance"
 												r.operationGroup = ""
-												r.pathPattern = "/projects/{projectId}/providers"
+												r.pathPattern = "/api/projects/{projectId}/providers"
 												r.args = args
 												r.count = 1
 												return r, true
@@ -8293,7 +8143,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "Delete a sandbox provider instance"
 													r.operationID = "delete-sandbox-provider-instance"
 													r.operationGroup = ""
-													r.pathPattern = "/projects/{projectId}/providers/{providerId}"
+													r.pathPattern = "/api/projects/{projectId}/providers/{providerId}"
 													r.args = args
 													r.count = 2
 													return r, true
@@ -8302,7 +8152,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "Get a sandbox provider instance"
 													r.operationID = "get-sandbox-provider-instance"
 													r.operationGroup = ""
-													r.pathPattern = "/projects/{projectId}/providers/{providerId}"
+													r.pathPattern = "/api/projects/{projectId}/providers/{providerId}"
 													r.args = args
 													r.count = 2
 													return r, true
@@ -8311,7 +8161,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "Update a sandbox provider instance"
 													r.operationID = "update-sandbox-provider-instance"
 													r.operationGroup = ""
-													r.pathPattern = "/projects/{projectId}/providers/{providerId}"
+													r.pathPattern = "/api/projects/{projectId}/providers/{providerId}"
 													r.args = args
 													r.count = 2
 													return r, true
@@ -8336,7 +8186,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 														r.summary = "Check a sandbox provider instance"
 														r.operationID = "check-sandbox-provider-instance"
 														r.operationGroup = ""
-														r.pathPattern = "/projects/{projectId}/providers/{providerId}/check"
+														r.pathPattern = "/api/projects/{projectId}/providers/{providerId}/check"
 														r.args = args
 														r.count = 2
 														return r, true
@@ -8378,7 +8228,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "List sandboxes"
 												r.operationID = "list-sandboxes"
 												r.operationGroup = ""
-												r.pathPattern = "/projects/{projectId}/sandboxes"
+												r.pathPattern = "/api/projects/{projectId}/sandboxes"
 												r.args = args
 												r.count = 1
 												return r, true
@@ -8387,7 +8237,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "Create a sandbox"
 												r.operationID = "create-sandbox"
 												r.operationGroup = ""
-												r.pathPattern = "/projects/{projectId}/sandboxes"
+												r.pathPattern = "/api/projects/{projectId}/sandboxes"
 												r.args = args
 												r.count = 1
 												return r, true
@@ -8420,7 +8270,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "Archive a sandbox"
 													r.operationID = "delete-sandbox"
 													r.operationGroup = ""
-													r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}"
+													r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}"
 													r.args = args
 													r.count = 2
 													return r, true
@@ -8429,7 +8279,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "Get a sandbox"
 													r.operationID = "get-sandbox"
 													r.operationGroup = ""
-													r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}"
+													r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}"
 													r.args = args
 													r.count = 2
 													return r, true
@@ -8438,7 +8288,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "Update a sandbox"
 													r.operationID = "update-sandbox"
 													r.operationGroup = ""
-													r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}"
+													r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}"
 													r.args = args
 													r.count = 2
 													return r, true
@@ -8499,7 +8349,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																	r.summary = "List lifecycle events for every exec in a sandbox."
 																	r.operationID = "list-exec-events"
 																	r.operationGroup = ""
-																	r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/exec-events"
+																	r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/exec-events"
 																	r.args = args
 																	r.count = 2
 																	return r, true
@@ -8523,7 +8373,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																	r.summary = "List exec runtimes in a sandbox."
 																	r.operationID = "list-sandbox-execs"
 																	r.operationGroup = ""
-																	r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/execs"
+																	r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs"
 																	r.args = args
 																	r.count = 2
 																	return r, true
@@ -8532,7 +8382,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																	r.summary = "Create an exec runtime in a sandbox."
 																	r.operationID = "create-sandbox-exec"
 																	r.operationGroup = ""
-																	r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/execs"
+																	r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs"
 																	r.args = args
 																	r.count = 2
 																	return r, true
@@ -8565,7 +8415,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																		r.summary = "Destroy an exec runtime in a sandbox."
 																		r.operationID = "delete-sandbox-exec"
 																		r.operationGroup = ""
-																		r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}"
+																		r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}"
 																		r.args = args
 																		r.count = 3
 																		return r, true
@@ -8574,7 +8424,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																		r.summary = "Get an exec runtime in a sandbox."
 																		r.operationID = "get-sandbox-exec"
 																		r.operationGroup = ""
-																		r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}"
+																		r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}"
 																		r.args = args
 																		r.count = 3
 																		return r, true
@@ -8611,7 +8461,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																				r.summary = "Attach to a sandbox exec stream."
 																				r.operationID = "attach-sandbox-exec"
 																				r.operationGroup = ""
-																				r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach"
+																				r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach"
 																				r.args = args
 																				r.count = 3
 																				return r, true
@@ -8620,7 +8470,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																				r.summary = "Run a sandbox exec to completion with a one-shot input."
 																				r.operationID = "attach-sandbox-exec-once"
 																				r.operationGroup = ""
-																				r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach"
+																				r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach"
 																				r.args = args
 																				r.count = 3
 																				return r, true
@@ -8645,7 +8495,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																				r.summary = "List recent audit events for a sandbox exec."
 																				r.operationID = "list-sandbox-exec-events"
 																				r.operationGroup = ""
-																				r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/events"
+																				r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/events"
 																				r.args = args
 																				r.count = 3
 																				return r, true
@@ -8670,7 +8520,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																				r.summary = "Type into a terminal."
 																				r.operationID = "send-sandbox-exec-input"
 																				r.operationGroup = ""
-																				r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input"
+																				r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input"
 																				r.args = args
 																				r.count = 3
 																				return r, true
@@ -8695,7 +8545,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																				r.summary = "List logs for a sandbox exec."
 																				r.operationID = "list-sandbox-exec-logs"
 																				r.operationGroup = ""
-																				r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/logs"
+																				r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/logs"
 																				r.args = args
 																				r.count = 3
 																				return r, true
@@ -8719,7 +8569,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																				r.summary = "Get the latest opaque resource snapshot for a sandbox exec."
 																				r.operationID = "get-sandbox-exec-resources"
 																				r.operationGroup = ""
-																				r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources"
+																				r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources"
 																				r.args = args
 																				r.count = 3
 																				return r, true
@@ -8756,7 +8606,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																						r.summary = "List recent opaque resource snapshots for a sandbox exec."
 																						r.operationID = "list-sandbox-exec-resource-history"
 																						r.operationGroup = ""
-																						r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/history"
+																						r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/history"
 																						r.args = args
 																						r.count = 3
 																						return r, true
@@ -8781,7 +8631,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																						r.summary = "Stream opaque resource snapshots for a sandbox exec."
 																						r.operationID = "stream-sandbox-exec-resources"
 																						r.operationGroup = ""
-																						r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/stream"
+																						r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/stream"
 																						r.args = args
 																						r.count = 3
 																						return r, true
@@ -8822,7 +8672,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																					r.summary = "Read a terminal's screen as text."
 																					r.operationID = "get-sandbox-exec-screen"
 																					r.operationGroup = ""
-																					r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/screen"
+																					r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/screen"
 																					r.args = args
 																					r.count = 3
 																					return r, true
@@ -8847,7 +8697,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																					r.summary = "Start a prepared sandbox exec."
 																					r.operationID = "start-sandbox-exec"
 																					r.operationGroup = ""
-																					r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/start"
+																					r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/start"
 																					r.args = args
 																					r.count = 3
 																					return r, true
@@ -8874,7 +8724,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																				r.summary = "Wait for something to happen in a terminal."
 																				r.operationID = "wait-sandbox-exec"
 																				r.operationGroup = ""
-																				r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait"
+																				r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait"
 																				r.args = args
 																				r.count = 3
 																				return r, true
@@ -8919,7 +8769,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																	r.summary = "Export a directory as a copy archive."
 																	r.operationID = "export-sandbox-files"
 																	r.operationGroup = ""
-																	r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive"
+																	r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive"
 																	r.args = args
 																	r.count = 2
 																	return r, true
@@ -8928,7 +8778,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																	r.summary = "Import a directory copy archive."
 																	r.operationID = "import-sandbox-files"
 																	r.operationGroup = ""
-																	r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive"
+																	r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive"
 																	r.args = args
 																	r.count = 2
 																	return r, true
@@ -8965,7 +8815,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																		r.summary = "Read a file in a discobox."
 																		r.operationID = "read-sandbox-file"
 																		r.operationGroup = ""
-																		r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/files/content"
+																		r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/content"
 																		r.args = args
 																		r.count = 2
 																		return r, true
@@ -8974,7 +8824,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																		r.summary = "Write a file in a discobox."
 																		r.operationID = "write-sandbox-file"
 																		r.operationGroup = ""
-																		r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/files/content"
+																		r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/content"
 																		r.args = args
 																		r.count = 2
 																		return r, true
@@ -8999,7 +8849,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																		r.summary = "Copy a path in a discobox."
 																		r.operationID = "copy-sandbox-file"
 																		r.operationGroup = ""
-																		r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/files/copy"
+																		r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/copy"
 																		r.args = args
 																		r.count = 2
 																		return r, true
@@ -9026,7 +8876,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																	r.summary = "List a directory in a discobox."
 																	r.operationID = "list-sandbox-files"
 																	r.operationGroup = ""
-																	r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/files/list"
+																	r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/list"
 																	r.args = args
 																	r.count = 2
 																	return r, true
@@ -9063,7 +8913,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																		r.summary = "Set file permissions and timestamps in a discobox."
 																		r.operationID = "set-sandbox-file-metadata"
 																		r.operationGroup = ""
-																		r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/files/metadata"
+																		r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/metadata"
 																		r.args = args
 																		r.count = 2
 																		return r, true
@@ -9088,7 +8938,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																		r.summary = "Create a directory in a discobox."
 																		r.operationID = "make-sandbox-directory"
 																		r.operationGroup = ""
-																		r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/files/mkdir"
+																		r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/mkdir"
 																		r.args = args
 																		r.count = 2
 																		return r, true
@@ -9113,7 +8963,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																		r.summary = "Move a path in a discobox."
 																		r.operationID = "move-sandbox-file"
 																		r.operationGroup = ""
-																		r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/files/move"
+																		r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/move"
 																		r.args = args
 																		r.count = 2
 																		return r, true
@@ -9140,7 +8990,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																	r.summary = "Remove a path in a discobox."
 																	r.operationID = "remove-sandbox-file"
 																	r.operationGroup = ""
-																	r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/files/remove"
+																	r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/remove"
 																	r.args = args
 																	r.count = 2
 																	return r, true
@@ -9165,7 +9015,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																	r.summary = "Stat a path in a discobox."
 																	r.operationID = "stat-sandbox-file"
 																	r.operationGroup = ""
-																	r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/files/stat"
+																	r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/stat"
 																	r.args = args
 																	r.count = 2
 																	return r, true
@@ -9192,7 +9042,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = "List recent sandbox harness hook payload logs."
 																r.operationID = "list-harness-hooks"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/harness-hooks"
+																r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/harness-hooks"
 																r.args = args
 																r.count = 2
 																return r, true
@@ -9217,7 +9067,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = "Stream a sandbox's provisioning log."
 																r.operationID = "stream-sandbox-provision-logs"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs"
+																r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs"
 																r.args = args
 																r.count = 2
 																return r, true
@@ -9242,7 +9092,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = "Run a sandbox's failed provisioning again, in place."
 																r.operationID = "reprovision-sandbox"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/reprovision"
+																r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/reprovision"
 																r.args = args
 																r.count = 2
 																return r, true
@@ -9266,7 +9116,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = "List declared services in a sandbox."
 																r.operationID = "list-sandbox-services"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/services"
+																r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/services"
 																r.args = args
 																r.count = 2
 																return r, true
@@ -9299,7 +9149,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																	r.summary = "Get a declared service in a sandbox."
 																	r.operationID = "get-sandbox-service"
 																	r.operationGroup = ""
-																	r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}"
+																	r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}"
 																	r.args = args
 																	r.count = 3
 																	return r, true
@@ -9336,7 +9186,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																			r.summary = "List logs for a sandbox service."
 																			r.operationID = "list-sandbox-service-logs"
 																			r.operationGroup = ""
-																			r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/logs"
+																			r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/logs"
 																			r.args = args
 																			r.count = 3
 																			return r, true
@@ -9361,7 +9211,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																			r.summary = "Restart a sandbox service."
 																			r.operationID = "restart-sandbox-service"
 																			r.operationGroup = ""
-																			r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/restart"
+																			r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/restart"
 																			r.args = args
 																			r.count = 3
 																			return r, true
@@ -9398,7 +9248,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																				r.summary = "Start a sandbox service."
 																				r.operationID = "start-sandbox-service"
 																				r.operationGroup = ""
-																				r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/start"
+																				r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/start"
 																				r.args = args
 																				r.count = 3
 																				return r, true
@@ -9423,7 +9273,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																				r.summary = "Stop a sandbox service."
 																				r.operationID = "stop-sandbox-service"
 																				r.operationGroup = ""
-																				r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/stop"
+																				r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/stop"
 																				r.args = args
 																				r.count = 3
 																				return r, true
@@ -9456,7 +9306,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = "List declared tools in a sandbox."
 																r.operationID = "list-sandbox-tools"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/tools"
+																r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/tools"
 																r.args = args
 																r.count = 2
 																return r, true
@@ -9481,7 +9331,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = "Watch a sandbox's execs and harness hooks as they change."
 																r.operationID = "watch-sandbox-agent"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/agent/watch"
+																r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent/watch"
 																r.args = args
 																r.count = 2
 																return r, true
@@ -9508,7 +9358,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 															r.summary = "Complete a sandbox source push"
 															r.operationID = "complete-sandbox-source-push"
 															r.operationGroup = ""
-															r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/complete-source-push"
+															r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/complete-source-push"
 															r.args = args
 															r.count = 2
 															return r, true
@@ -9529,158 +9379,29 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 														break
 													}
 													switch elem[0] {
-													case 'a': // Prefix: "arness-"
+													case 'a': // Prefix: "arness-secrets"
 
-														if l := len("arness-"); len(elem) >= l && elem[0:l] == "arness-" {
+														if l := len("arness-secrets"); len(elem) >= l && elem[0:l] == "arness-secrets" {
 															elem = elem[l:]
 														} else {
 															break
 														}
 
 														if len(elem) == 0 {
-															break
-														}
-														switch elem[0] {
-														case 'c': // Prefix: "config-changes"
-
-															if l := len("config-changes"); len(elem) >= l && elem[0:l] == "config-changes" {
-																elem = elem[l:]
-															} else {
-																break
+															// Leaf node.
+															switch method {
+															case "POST":
+																r.name = AssignSandboxHarnessSecretsOperation
+																r.summary = "Assign a harness config's bound secrets to a running sandbox and return their sentinel env"
+																r.operationID = "assign-sandbox-harness-secrets"
+																r.operationGroup = ""
+																r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/harness-secrets"
+																r.args = args
+																r.count = 2
+																return r, true
+															default:
+																return
 															}
-
-															if len(elem) == 0 {
-																switch method {
-																case "GET":
-																	r.name = GetSandboxHarnessConfigChangesOperation
-																	r.summary = "Get sandbox harness config changes."
-																	r.operationID = "get-sandbox-harness-config-changes"
-																	r.operationGroup = ""
-																	r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes"
-																	r.args = args
-																	r.count = 2
-																	return r, true
-																default:
-																	return
-																}
-															}
-															switch elem[0] {
-															case '/': // Prefix: "/"
-
-																if l := len("/"); len(elem) >= l && elem[0:l] == "/" {
-																	elem = elem[l:]
-																} else {
-																	break
-																}
-
-																if len(elem) == 0 {
-																	break
-																}
-																switch elem[0] {
-																case 'd': // Prefix: "discard"
-
-																	if l := len("discard"); len(elem) >= l && elem[0:l] == "discard" {
-																		elem = elem[l:]
-																	} else {
-																		break
-																	}
-
-																	if len(elem) == 0 {
-																		// Leaf node.
-																		switch method {
-																		case "POST":
-																			r.name = DiscardSandboxHarnessConfigChangesOperation
-																			r.summary = "Discard sandbox harness config changes."
-																			r.operationID = "discard-sandbox-harness-config-changes"
-																			r.operationGroup = ""
-																			r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard"
-																			r.args = args
-																			r.count = 2
-																			return r, true
-																		default:
-																			return
-																		}
-																	}
-
-																case 'r': // Prefix: "reconsider"
-
-																	if l := len("reconsider"); len(elem) >= l && elem[0:l] == "reconsider" {
-																		elem = elem[l:]
-																	} else {
-																		break
-																	}
-
-																	if len(elem) == 0 {
-																		// Leaf node.
-																		switch method {
-																		case "POST":
-																			r.name = ReconsiderSandboxHarnessConfigChangesOperation
-																			r.summary = "Reconsider sandbox harness config changes."
-																			r.operationID = "reconsider-sandbox-harness-config-changes"
-																			r.operationGroup = ""
-																			r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/reconsider"
-																			r.args = args
-																			r.count = 2
-																			return r, true
-																		default:
-																			return
-																		}
-																	}
-
-																case 's': // Prefix: "save"
-
-																	if l := len("save"); len(elem) >= l && elem[0:l] == "save" {
-																		elem = elem[l:]
-																	} else {
-																		break
-																	}
-
-																	if len(elem) == 0 {
-																		// Leaf node.
-																		switch method {
-																		case "POST":
-																			r.name = SaveSandboxHarnessConfigChangesOperation
-																			r.summary = "Save sandbox harness config changes."
-																			r.operationID = "save-sandbox-harness-config-changes"
-																			r.operationGroup = ""
-																			r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/save"
-																			r.args = args
-																			r.count = 2
-																			return r, true
-																		default:
-																			return
-																		}
-																	}
-
-																}
-
-															}
-
-														case 's': // Prefix: "secrets"
-
-															if l := len("secrets"); len(elem) >= l && elem[0:l] == "secrets" {
-																elem = elem[l:]
-															} else {
-																break
-															}
-
-															if len(elem) == 0 {
-																// Leaf node.
-																switch method {
-																case "POST":
-																	r.name = AssignSandboxHarnessSecretsOperation
-																	r.summary = "Assign a harness config's bound secrets to a running sandbox and return their sentinel env"
-																	r.operationID = "assign-sandbox-harness-secrets"
-																	r.operationGroup = ""
-																	r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/harness-secrets"
-																	r.args = args
-																	r.count = 2
-																	return r, true
-																default:
-																	return
-																}
-															}
-
 														}
 
 													case 'o': // Prefix: "ost-trusts"
@@ -9698,7 +9419,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = "List the hosts a sandbox trusts"
 																r.operationID = "list-sandbox-host-trusts"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/host-trusts"
+																r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/host-trusts"
 																r.args = args
 																r.count = 2
 																return r, true
@@ -9732,7 +9453,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																	r.summary = "Revoke a sandbox's trust of a host"
 																	r.operationID = "delete-sandbox-host-trust"
 																	r.operationGroup = ""
-																	r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/host-trusts/{trustId}"
+																	r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/host-trusts/{trustId}"
 																	r.args = args
 																	r.count = 3
 																	return r, true
@@ -9761,7 +9482,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 															r.summary = "Change a sandbox's name, description or tags"
 															r.operationID = "update-sandbox-meta"
 															r.operationGroup = ""
-															r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/meta"
+															r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/meta"
 															r.args = args
 															r.count = 2
 															return r, true
@@ -9786,7 +9507,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 															r.summary = "Purge a sandbox and its data"
 															r.operationID = "purge-sandbox"
 															r.operationGroup = ""
-															r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/purge"
+															r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/purge"
 															r.args = args
 															r.count = 2
 															return r, true
@@ -9823,7 +9544,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = "Reconcile a sandbox"
 																r.operationID = "reconcile-sandbox"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/reconcile"
+																r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/reconcile"
 																r.args = args
 																r.count = 2
 																return r, true
@@ -9848,7 +9569,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = ""
 																r.operationID = "release-sandbox"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/release"
+																r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/release"
 																r.args = args
 																r.count = 2
 																return r, true
@@ -9873,7 +9594,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = "Repair a sandbox"
 																r.operationID = "repair-sandbox"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/repair"
+																r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/repair"
 																r.args = args
 																r.count = 2
 																return r, true
@@ -9898,7 +9619,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = "Restart a sandbox"
 																r.operationID = "restart-sandbox"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/restart"
+																r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/restart"
 																r.args = args
 																r.count = 2
 																return r, true
@@ -9937,7 +9658,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = "Grant use of a secret to a led discobox"
 																r.operationID = "create-sandbox-secret-binding"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/secret-bindings"
+																r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/secret-bindings"
 																r.args = args
 																r.count = 2
 																return r, true
@@ -9962,7 +9683,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = "List a sandbox's skills."
 																r.operationID = "get-sandbox-skills"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/skills"
+																r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/skills"
 																r.args = args
 																r.count = 2
 																return r, true
@@ -9971,7 +9692,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = "Publish a change to a sandbox's managed skills."
 																r.operationID = "mutate-sandbox-skills"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/skills"
+																r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/skills"
 																r.args = args
 																r.count = 2
 																return r, true
@@ -10029,7 +9750,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																		r.summary = "Pull one sandbox source"
 																		r.operationID = "pull-sandbox-source"
 																		r.operationGroup = ""
-																		r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/pull"
+																		r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/pull"
 																		r.args = args
 																		r.count = 3
 																		return r, true
@@ -10054,7 +9775,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																		r.summary = "Read a sandbox source's reset state."
 																		r.operationID = "get-sandbox-source-reset"
 																		r.operationGroup = ""
-																		r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset"
+																		r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset"
 																		r.args = args
 																		r.count = 3
 																		return r, true
@@ -10063,7 +9784,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																		r.summary = "Reset a materialized source to a published commit."
 																		r.operationID = "post-sandbox-source-reset"
 																		r.operationGroup = ""
-																		r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset"
+																		r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset"
 																		r.args = args
 																		r.count = 3
 																		return r, true
@@ -10104,7 +9825,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																	r.summary = "Start a sandbox"
 																	r.operationID = "start-sandbox"
 																	r.operationGroup = ""
-																	r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/start"
+																	r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/start"
 																	r.args = args
 																	r.count = 2
 																	return r, true
@@ -10129,7 +9850,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																	r.summary = "Stop a sandbox"
 																	r.operationID = "stop-sandbox"
 																	r.operationGroup = ""
-																	r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/stop"
+																	r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/stop"
 																	r.args = args
 																	r.count = 2
 																	return r, true
@@ -10156,7 +9877,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = "Suspend a sandbox"
 																r.operationID = "suspend-sandbox"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/suspend"
+																r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/suspend"
 																r.args = args
 																r.count = 2
 																return r, true
@@ -10195,7 +9916,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = "Unarchive a sandbox"
 																r.operationID = "unarchive-sandbox"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/unarchive"
+																r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/unarchive"
 																r.args = args
 																r.count = 2
 																return r, true
@@ -10220,7 +9941,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = "Upgrade a sandbox to its harness config's current image"
 																r.operationID = "upgrade-sandbox"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/upgrade"
+																r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/upgrade"
 																r.args = args
 																r.count = 2
 																return r, true
@@ -10289,7 +10010,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 															r.summary = "Read the history of secret bindings, newest first"
 															r.operationID = "list-secret-binding-events"
 															r.operationGroup = ""
-															r.pathPattern = "/projects/{projectId}/secret-binding-events"
+															r.pathPattern = "/api/projects/{projectId}/secret-binding-events"
 															r.args = args
 															r.count = 1
 															return r, true
@@ -10313,7 +10034,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 															r.summary = "List secret bindings"
 															r.operationID = "list-secret-bindings"
 															r.operationGroup = ""
-															r.pathPattern = "/projects/{projectId}/secret-bindings"
+															r.pathPattern = "/api/projects/{projectId}/secret-bindings"
 															r.args = args
 															r.count = 1
 															return r, true
@@ -10322,7 +10043,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 															r.summary = "Bind a secret to a project, harness config or discobox"
 															r.operationID = "create-secret-binding"
 															r.operationGroup = ""
-															r.pathPattern = "/projects/{projectId}/secret-bindings"
+															r.pathPattern = "/api/projects/{projectId}/secret-bindings"
 															r.args = args
 															r.count = 1
 															return r, true
@@ -10356,7 +10077,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = "Remove a secret binding and every binding handed on under it"
 																r.operationID = "delete-secret-binding"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/secret-bindings/{bindingId}"
+																r.pathPattern = "/api/projects/{projectId}/secret-bindings/{bindingId}"
 																r.args = args
 																r.count = 2
 																return r, true
@@ -10365,7 +10086,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = "Show a secret binding"
 																r.operationID = "get-secret-binding"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/secret-bindings/{bindingId}"
+																r.pathPattern = "/api/projects/{projectId}/secret-bindings/{bindingId}"
 																r.args = args
 																r.count = 2
 																return r, true
@@ -10374,7 +10095,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = "Change a secret binding's routes, lifetime or variable"
 																r.operationID = "update-secret-binding"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/secret-bindings/{bindingId}"
+																r.pathPattern = "/api/projects/{projectId}/secret-bindings/{bindingId}"
 																r.args = args
 																r.count = 2
 																return r, true
@@ -10426,7 +10147,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = "List requests for a new value of a token"
 																r.operationID = "list-secret-refresh-requests"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/secret-refresh-requests"
+																r.pathPattern = "/api/projects/{projectId}/secret-refresh-requests"
 																r.args = args
 																r.count = 1
 																return r, true
@@ -10472,7 +10193,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																		r.summary = "Dismiss a refresh request without writing a value"
 																		r.operationID = "dismiss-secret-refresh-request"
 																		r.operationGroup = ""
-																		r.pathPattern = "/projects/{projectId}/secret-refresh-requests/{requestId}/dismiss"
+																		r.pathPattern = "/api/projects/{projectId}/secret-refresh-requests/{requestId}/dismiss"
 																		r.args = args
 																		r.count = 2
 																		return r, true
@@ -10501,7 +10222,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = "List the refresh audit trail"
 																r.operationID = "list-secret-refreshes"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/secret-refreshes"
+																r.pathPattern = "/api/projects/{projectId}/secret-refreshes"
 																r.args = args
 																r.count = 1
 																return r, true
@@ -10528,7 +10249,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 															r.summary = "List credentials an upstream has refused"
 															r.operationID = "list-secret-rejections"
 															r.operationGroup = ""
-															r.pathPattern = "/projects/{projectId}/secret-rejections"
+															r.pathPattern = "/api/projects/{projectId}/secret-rejections"
 															r.args = args
 															r.count = 1
 															return r, true
@@ -10552,7 +10273,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 															r.summary = "List secret requests"
 															r.operationID = "list-secret-requests"
 															r.operationGroup = ""
-															r.pathPattern = "/projects/{projectId}/secret-requests"
+															r.pathPattern = "/api/projects/{projectId}/secret-requests"
 															r.args = args
 															r.count = 1
 															return r, true
@@ -10585,7 +10306,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																r.summary = "Get a secret request; includes decrypted value when approved and not expired"
 																r.operationID = "get-secret-request"
 																r.operationGroup = ""
-																r.pathPattern = "/projects/{projectId}/secret-requests/{requestId}"
+																r.pathPattern = "/api/projects/{projectId}/secret-requests/{requestId}"
 																r.args = args
 																r.count = 2
 																return r, true
@@ -10622,7 +10343,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																		r.summary = "Approve a secret request"
 																		r.operationID = "approve-secret-request"
 																		r.operationGroup = ""
-																		r.pathPattern = "/projects/{projectId}/secret-requests/{requestId}/approve"
+																		r.pathPattern = "/api/projects/{projectId}/secret-requests/{requestId}/approve"
 																		r.args = args
 																		r.count = 2
 																		return r, true
@@ -10647,7 +10368,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 																		r.summary = "Deny a secret request"
 																		r.operationID = "deny-secret-request"
 																		r.operationGroup = ""
-																		r.pathPattern = "/projects/{projectId}/secret-requests/{requestId}/deny"
+																		r.pathPattern = "/api/projects/{projectId}/secret-requests/{requestId}/deny"
 																		r.args = args
 																		r.count = 2
 																		return r, true
@@ -10681,7 +10402,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "List secrets"
 													r.operationID = "list-secrets"
 													r.operationGroup = ""
-													r.pathPattern = "/projects/{projectId}/secrets"
+													r.pathPattern = "/api/projects/{projectId}/secrets"
 													r.args = args
 													r.count = 1
 													return r, true
@@ -10690,7 +10411,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "Create a secret"
 													r.operationID = "create-secret"
 													r.operationGroup = ""
-													r.pathPattern = "/projects/{projectId}/secrets"
+													r.pathPattern = "/api/projects/{projectId}/secrets"
 													r.args = args
 													r.count = 1
 													return r, true
@@ -10723,7 +10444,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 														r.summary = "Delete a secret"
 														r.operationID = "delete-secret"
 														r.operationGroup = ""
-														r.pathPattern = "/projects/{projectId}/secrets/{secretId}"
+														r.pathPattern = "/api/projects/{projectId}/secrets/{secretId}"
 														r.args = args
 														r.count = 2
 														return r, true
@@ -10732,7 +10453,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 														r.summary = "Get a secret"
 														r.operationID = "get-secret"
 														r.operationGroup = ""
-														r.pathPattern = "/projects/{projectId}/secrets/{secretId}"
+														r.pathPattern = "/api/projects/{projectId}/secrets/{secretId}"
 														r.args = args
 														r.count = 2
 														return r, true
@@ -10741,7 +10462,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 														r.summary = "Update a secret"
 														r.operationID = "update-secret"
 														r.operationGroup = ""
-														r.pathPattern = "/projects/{projectId}/secrets/{secretId}"
+														r.pathPattern = "/api/projects/{projectId}/secrets/{secretId}"
 														r.args = args
 														r.count = 2
 														return r, true
@@ -10766,7 +10487,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 															r.summary = "Write a new value for a token, answering its refresh request"
 															r.operationID = "refresh-secret"
 															r.operationGroup = ""
-															r.pathPattern = "/projects/{projectId}/secrets/{secretId}/refresh"
+															r.pathPattern = "/api/projects/{projectId}/secrets/{secretId}/refresh"
 															r.args = args
 															r.count = 2
 															return r, true
@@ -10796,7 +10517,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "List the skills repositories every discobox of the project is created with, in order"
 												r.operationID = "list-project-skills-sources"
 												r.operationGroup = ""
-												r.pathPattern = "/projects/{projectId}/skills-sources"
+												r.pathPattern = "/api/projects/{projectId}/skills-sources"
 												r.args = args
 												r.count = 1
 												return r, true
@@ -10805,7 +10526,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "Add a skills repository to the end of the project's list"
 												r.operationID = "create-project-skills-source"
 												r.operationGroup = ""
-												r.pathPattern = "/projects/{projectId}/skills-sources"
+												r.pathPattern = "/api/projects/{projectId}/skills-sources"
 												r.args = args
 												r.count = 1
 												return r, true
@@ -10839,7 +10560,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "Remove a skills repository from the project's list"
 													r.operationID = "delete-project-skills-source"
 													r.operationGroup = ""
-													r.pathPattern = "/projects/{projectId}/skills-sources/{skillsSourceId}"
+													r.pathPattern = "/api/projects/{projectId}/skills-sources/{skillsSourceId}"
 													r.args = args
 													r.count = 2
 													return r, true
@@ -10865,7 +10586,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "List SSH keys"
 												r.operationID = "list-ssh-keys"
 												r.operationGroup = ""
-												r.pathPattern = "/projects/{projectId}/ssh-keys"
+												r.pathPattern = "/api/projects/{projectId}/ssh-keys"
 												r.args = args
 												r.count = 1
 												return r, true
@@ -10874,7 +10595,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "Enroll a project-scoped SSH key"
 												r.operationID = "create-ssh-key"
 												r.operationGroup = ""
-												r.pathPattern = "/projects/{projectId}/ssh-keys"
+												r.pathPattern = "/api/projects/{projectId}/ssh-keys"
 												r.args = args
 												r.count = 1
 												return r, true
@@ -10908,7 +10629,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													r.summary = "Revoke an SSH key"
 													r.operationID = "delete-ssh-key"
 													r.operationGroup = ""
-													r.pathPattern = "/projects/{projectId}/ssh-keys/{sshKeyId}"
+													r.pathPattern = "/api/projects/{projectId}/ssh-keys/{sshKeyId}"
 													r.args = args
 													r.count = 2
 													return r, true
@@ -10936,7 +10657,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 											r.summary = "List host trust requests"
 											r.operationID = "list-trust-requests"
 											r.operationGroup = ""
-											r.pathPattern = "/projects/{projectId}/trust-requests"
+											r.pathPattern = "/api/projects/{projectId}/trust-requests"
 											r.args = args
 											r.count = 1
 											return r, true
@@ -10969,7 +10690,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												r.summary = "Get a host trust request"
 												r.operationID = "get-trust-request"
 												r.operationGroup = ""
-												r.pathPattern = "/projects/{projectId}/trust-requests/{requestId}"
+												r.pathPattern = "/api/projects/{projectId}/trust-requests/{requestId}"
 												r.args = args
 												r.count = 2
 												return r, true
@@ -11006,7 +10727,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 														r.summary = "Approve a host trust request"
 														r.operationID = "approve-trust-request"
 														r.operationGroup = ""
-														r.pathPattern = "/projects/{projectId}/trust-requests/{requestId}/approve"
+														r.pathPattern = "/api/projects/{projectId}/trust-requests/{requestId}/approve"
 														r.args = args
 														r.count = 2
 														return r, true
@@ -11031,7 +10752,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 														r.summary = "Deny a host trust request"
 														r.operationID = "deny-trust-request"
 														r.operationGroup = ""
-														r.pathPattern = "/projects/{projectId}/trust-requests/{requestId}/deny"
+														r.pathPattern = "/api/projects/{projectId}/trust-requests/{requestId}/deny"
 														r.args = args
 														r.count = 2
 														return r, true
@@ -11068,7 +10789,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 								r.summary = "List sandbox provider catalog"
 								r.operationID = "list-sandbox-provider-catalog"
 								r.operationGroup = ""
-								r.pathPattern = "/providers/catalog"
+								r.pathPattern = "/api/providers/catalog"
 								r.args = args
 								r.count = 0
 								return r, true
@@ -11108,7 +10829,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 							r.summary = "Describe this server"
 							r.operationID = "get-server-info"
 							r.operationGroup = ""
-							r.pathPattern = "/server"
+							r.pathPattern = "/api/server"
 							r.args = args
 							r.count = 0
 							return r, true
@@ -11133,7 +10854,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 								r.summary = "Discover this server's own peer ID"
 								r.operationID = "get-server-peer"
 								r.operationGroup = ""
-								r.pathPattern = "/server/peer"
+								r.pathPattern = "/api/server/peer"
 								r.args = args
 								r.count = 0
 								return r, true
@@ -11160,7 +10881,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 							r.summary = "Discover this server's SSH ingress endpoint and host key"
 							r.operationID = "get-ssh-ingress"
 							r.operationGroup = ""
-							r.pathPattern = "/ssh"
+							r.pathPattern = "/api/ssh"
 							r.args = args
 							r.count = 0
 							return r, true
@@ -11187,7 +10908,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 						r.summary = "Who this server takes the caller to be, with the ID a project admin adds them by"
 						r.operationID = "get-who-am-i"
 						r.operationGroup = ""
-						r.pathPattern = "/whoami"
+						r.pathPattern = "/api/whoami"
 						r.args = args
 						r.count = 0
 						return r, true

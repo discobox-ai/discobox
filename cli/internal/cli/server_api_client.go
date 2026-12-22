@@ -6,11 +6,13 @@ import (
 	"strings"
 
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
+	"github.com/discobox-ai/discobox/pkg/serverroutes"
 )
 
-// Generated operations follow the current contract. Keep sending their legacy
-// paths until the CLI and console can assume the server also serves the new
-// paths. Translate before sending so even writes are issued only once.
+// Generated operations follow the current contract, under /api. Keep sending
+// what a server from before it serves, the legacy paths and the root ones,
+// until the CLI and console can assume the server also serves the new paths.
+// Translate before sending so even writes are issued only once.
 func newServerAPIClient(baseURL string, client *http.Client) (*apiclientgen.Client, error) {
 	base, err := url.Parse(baseURL)
 	if err != nil {
@@ -32,7 +34,7 @@ func (c legacyServerAPIClient) Do(r *http.Request) (*http.Response, error) {
 	if !ok {
 		return c.client.Do(r)
 	}
-	legacy := legacyServerAPIPath(path)
+	legacy := serverroutes.OlderServerPath(path)
 	if legacy == path {
 		return c.client.Do(r)
 	}
@@ -46,28 +48,4 @@ func (c legacyServerAPIClient) Do(r *http.Request) (*http.Response, error) {
 	u.Path, u.RawPath = decoded, rawPath
 	req.URL = &u
 	return c.client.Do(req)
-}
-
-func legacyServerAPIPath(path string) string {
-	if path == "/server/peer" {
-		return "/peer"
-	}
-	parts := strings.SplitN(path, "/", 7)
-	if len(parts) < 4 || parts[1] != "projects" {
-		return path
-	}
-	if len(parts) == 4 && parts[3] == "events" {
-		return "/api" + path
-	}
-	if len(parts) >= 6 && parts[3] == "sandboxes" {
-		switch parts[5] {
-		case "agent":
-			if len(parts) == 7 {
-				return "/api" + strings.Join(parts[:5], "/") + "/" + parts[6]
-			}
-		case "harness-config-changes":
-			return "/api" + path
-		}
-	}
-	return path
 }

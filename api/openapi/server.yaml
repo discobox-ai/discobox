@@ -350,125 +350,6 @@ components:
             required:
                 - deleted
             type: object
-        HarnessCaptureCredentialPreview:
-            additionalProperties: false
-            properties:
-                account:
-                    type: string
-                bindingTtlSeconds:
-                    description: How long a save keeps this login bound to the harness for future boxes, in seconds; 0 is forever. Set only on a pending change.
-                    format: int64
-                    type: integer
-                envName:
-                    type: string
-                provider:
-                    type: string
-                type:
-                    type: string
-            required:
-                - provider
-                - envName
-                - type
-            type: object
-        HarnessCaptureDiagnostic:
-            additionalProperties: false
-            properties:
-                code:
-                    type: string
-                message:
-                    type: string
-                path:
-                    type: string
-            required:
-                - code
-                - message
-            type: object
-        HarnessCaptureFile:
-            additionalProperties: false
-            properties:
-                content:
-                    type: string
-                createOnly:
-                    type: boolean
-                path:
-                    type: string
-            required:
-                - path
-                - content
-            type: object
-        HarnessCaptureFileChange:
-            additionalProperties: false
-            description: 'One file a candidate writes (file) or removes (remove). A sandbox never sends previous, shadowed, nor file on a removal. On a preview the server serves, previous is the file a box is given at the path now (a person''s override over the saved file over the bundle''s, at the current revision), a removal''s file is what it falls back to, and shadowed says a person''s override holds the path: a save keeps the change beneath it, and boxes go on being given the override. All are for display and never applied.'
-            properties:
-                file:
-                    $ref: '#/components/schemas/HarnessCaptureFile'
-                path:
-                    type: string
-                previous:
-                    $ref: '#/components/schemas/HarnessCaptureFile'
-                remove:
-                    type: boolean
-                shadowed:
-                    type: boolean
-            required:
-                - path
-            type: object
-        HarnessCaptureOAuth:
-            additionalProperties: false
-            properties:
-                clientId:
-                    type: string
-                encoding:
-                    type: string
-                tokenUrl:
-                    type: string
-            required:
-                - tokenUrl
-                - clientId
-            type: object
-        HarnessCaptureProvider:
-            additionalProperties: false
-            properties:
-                envName:
-                    type: string
-                host:
-                    type: string
-                id:
-                    type: string
-                multipleAccounts:
-                    type: boolean
-                oauth:
-                    $ref: '#/components/schemas/HarnessCaptureOAuth'
-                signIn:
-                    additionalProperties: true
-                    deprecated: true
-                    description: Never sent. A server before providers sent a provider's sign-in here; a client reads providers[].signIn on the harness config instead, and ignores this.
-                    type: object
-                routes:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureRoute'
-                    nullable: true
-                    type: array
-                typeRoutes:
-                    description: Registered destination policy by delivered credential type; overrides common routes.
-                    type: object
-                    additionalProperties:
-                        type: array
-                        items:
-                            $ref: '#/components/schemas/HarnessCaptureRoute'
-                manualRoutes:
-                    description: Why capture requires a person-owned secret with explicit endpoint routes instead.
-                    type: string
-                types:
-                    items:
-                        type: string
-                    nullable: true
-                    type: array
-            required:
-                - id
-                - envName
-                - types
-            type: object
         HarnessProvider:
             additionalProperties: false
             description: A credential provider the harness bundle declares, as registration snapshotted it. A manualRoutes provider has no fixed destination and is bound with routes of a person's own; any other whose types include token takes an API key; one with signIn offers an OAuth login a client outside any discobox can run.
@@ -489,7 +370,7 @@ components:
                 routes:
                     description: Where the credential may be sent.
                     items:
-                        $ref: '#/components/schemas/HarnessCaptureRoute'
+                        $ref: '#/components/schemas/HarnessRoute'
                     type: array
                 typeRoutes:
                     description: Routes for one delivered credential type, in place of routes.
@@ -497,7 +378,7 @@ components:
                     additionalProperties:
                         type: array
                         items:
-                            $ref: '#/components/schemas/HarnessCaptureRoute'
+                            $ref: '#/components/schemas/HarnessRoute'
                 manualRoutes:
                     description: Why the provider has no fixed destination, so a person binds it with routes of their own.
                     type: string
@@ -609,7 +490,7 @@ components:
             required:
                 - kind
             type: object
-        HarnessCaptureRoute:
+        HarnessRoute:
             additionalProperties: false
             description: A credential route grants requests that match its hosts and every constraint.
             properties:
@@ -635,157 +516,6 @@ components:
             required:
                 - hosts
             type: object
-        HarnessCaptureSetting:
-            additionalProperties: false
-            properties:
-                createOnly:
-                    type: boolean
-                exclude:
-                    type: array
-                    items:
-                        type: string
-                    description: Known credential and local paths omitted from ordinary settings; * matches one object path segment and ** any depth.
-                fields:
-                    additionalProperties:
-                        type: string
-                    type: object
-                format:
-                    type: string
-                path:
-                    type: string
-            required:
-                - path
-                - format
-            type: object
-        HarnessConfigCandidateRequest:
-            additionalProperties: false
-            properties:
-                candidateId:
-                    type: string
-            required:
-                - candidateId
-            type: object
-        HarnessConfigChanges:
-            additionalProperties: false
-            properties:
-                candidateId:
-                    type: string
-                configRevision:
-                    format: int64
-                    type: integer
-                credentials:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureCredentialPreview'
-                    nullable: true
-                    type: array
-                diagnostics:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureDiagnostic'
-                    nullable: true
-                    type: array
-                files:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureFileChange'
-                    nullable: true
-                    type: array
-                harnessConfigId:
-                    type: string
-                state:
-                    type: string
-            required:
-                - harnessConfigId
-                - configRevision
-                - state
-                - files
-                - credentials
-            type: object
-        HarnessConfigSaveBack:
-            additionalProperties: false
-            properties:
-                credentialFiles:
-                    items:
-                        type: string
-                    nullable: true
-                    type: array
-                credentialSettings:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureSetting'
-                    nullable: true
-                    type: array
-                exportCommand:
-                    items:
-                        type: string
-                    nullable: true
-                    type: array
-                handoffCommand:
-                    items:
-                        type: string
-                    nullable: true
-                    type: array
-                providers:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureProvider'
-                    nullable: true
-                    type: array
-                settings:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureSetting'
-                    nullable: true
-                    type: array
-                version:
-                    format: int64
-                    type: integer
-                watch:
-                    items:
-                        type: string
-                    nullable: true
-                    type: array
-            required:
-                - version
-                - watch
-                - exportCommand
-                - handoffCommand
-                - providers
-                - settings
-            type: object
-        HarnessConfigSaveResult:
-            additionalProperties: false
-            properties:
-                candidateId:
-                    type: string
-                configRevision:
-                    format: int64
-                    type: integer
-                harnessConfigId:
-                    type: string
-                state:
-                    type: string
-            required:
-                - candidateId
-                - harnessConfigId
-                - configRevision
-                - state
-            type: object
-        HarnessConfigSelection:
-            additionalProperties: false
-            properties:
-                candidateId:
-                    type: string
-                keepFiles:
-                    items:
-                        type: string
-                    nullable: true
-                    type: array
-                replaceCredentials:
-                    items:
-                        type: string
-                    nullable: true
-                    type: array
-            required:
-                - candidateId
-                - keepFiles
-                - replaceCredentials
-            type: object
         HarnessConfig:
             additionalProperties: false
             properties:
@@ -793,8 +523,11 @@ components:
                     type: string
                     description: ID of the standalone harness config in this project supplying the bundle and its metadata. Account files, personal overrides and secrets remain independent. Supply either bundle or extends when creating or changing the bundle source.
                 saveBack:
-                    $ref: '#/components/schemas/HarnessConfigSaveBack'
+                    additionalProperties: true
+                    deprecated: true
+                    description: Never sent. A server that still saved harness changes from discoboxes sent its bundle's save-back declaration here; a client ignores it.
                     readOnly: true
+                    type: object
                 providers:
                     description: The credential providers the registered bundle declares, and how a client signs in to each. Absent when the bundle declares none.
                     items:
@@ -865,7 +598,7 @@ components:
                     nullable: true
                     type: array
                 boundSecrets:
-                    description: How many of the harness's environment variables have a project secret bound. Zero means every discobox on it starts its harness signed out, until a sign-in made in one is saved. Absent from servers that predate it.
+                    description: How many of the harness's environment variables have a project secret bound. Zero means every discobox on it starts its harness signed out. Absent from servers that predate it.
                     format: int64
                     readOnly: true
                     type: integer
@@ -873,9 +606,11 @@ components:
                     description: True for the included harnesses seeded by the server. Built-in configs track their image and cannot be deleted.
                     type: boolean
                 configuredFiles:
-                    description: Files saved from a discobox's harness changes. These overlay the bundle-declared files by path when resolving a sandbox, beneath fileOverrides.
+                    deprecated: true
+                    description: Never sent. A server that still saved harness changes from discoboxes sent the files they saved here; this server keeps them in fileOverrides. A client ignores it.
                     items:
-                        $ref: '#/components/schemas/HarnessConfigFile'
+                        additionalProperties: true
+                        type: object
                     nullable: true
                     type: array
                 createdAt:
@@ -895,7 +630,7 @@ components:
                     nullable: true
                     type: object
                 fileOverrides:
-                    description: Files a person added or overrode. Each wins by path over a saved file and the bundle's, and survives a bundle refresh, a saved harness change and a plain reset.
+                    description: Files a person added or overrode. Each wins by path over the bundle's, and survives a bundle refresh and a plain reset.
                     items:
                         $ref: '#/components/schemas/HarnessConfigFile'
                     nullable: true
@@ -1080,7 +815,7 @@ components:
                         $ref: '#/components/schemas/SecretReportRule'
                     type: array
                 routes:
-                    description: Where the harness itself sends this credential, declared by its image (ADR 26-10-02-924). Saving a harness change writes them onto the secret it creates for it.
+                    description: Where the harness itself sends this credential, declared by its image. A sign-in writes them onto the secret it creates for it.
                     items:
                         $ref: '#/components/schemas/SecretRouteInput'
                     type: array
@@ -3079,8 +2814,10 @@ components:
                         $ref: '#/components/schemas/SandboxEventRejection'
                     type: array
                 harnessChanges:
-                    $ref: '#/components/schemas/SandboxEventHarnessChanges'
-                    description: The harness change the sandbox offers to save. Present only while runtimeState is running. It says a candidate is offered, not that it differs from the stored harness config; reading the sandbox's harness changes says that.
+                    additionalProperties: true
+                    deprecated: true
+                    description: Never sent. A server that still saved harness changes from discoboxes sent the change a sandbox offered here; a client ignores it.
+                    type: object
                 poolRestart:
                     $ref: '#/components/schemas/SandboxPoolRestart'
                 powerOperation:
@@ -3203,23 +2940,6 @@ components:
             required:
                 - id
                 - kind
-            type: object
-        SandboxEventHarnessChanges:
-            additionalProperties: false
-            description: A harness change a sandbox offers to save, from the status its agent posts.
-            properties:
-                candidateId:
-                    description: The candidate's ID. A new one is a new change to offer.
-                    type: string
-                state:
-                    description: pending is a change not yet saved; saved-handoff-pending is one saved and not yet handed over to the sandbox.
-                    enum:
-                        - pending
-                        - saved-handoff-pending
-                    type: string
-            required:
-                - candidateId
-                - state
             type: object
         SandboxEventRejection:
             additionalProperties: false
@@ -3589,6 +3309,9 @@ components:
                 stopped:
                     description: Whether this run ended because it was asked to stop rather than on its own. It cannot be inferred after the fact - a stopped process and one killed by a signal it did not choose leave the same record - so it is recorded when the stop is requested and cleared by the next run.
                     type: boolean
+                caller:
+                    $ref: '#/components/schemas/SandboxExecCaller'
+                    description: Who created the exec. It never changes; who started a later run is on that run's events. Absent when nobody was recorded.
                 createdAt:
                     format: date-time
                     type: string
@@ -3620,6 +3343,28 @@ components:
                 - tty
                 - createdAt
             type: object
+        SandboxExecCaller:
+            additionalProperties: false
+            description: Who caused an exec, or something that happened to one. It holds IDs and never a name, a login or an email; look the names up by the IDs. The record is kept inside the sandbox, so it is as trustworthy as the sandbox is. It is absent where nobody was recorded, which is not the same as the sandbox agent having done it - a request from before callers were recorded, for one.
+            properties:
+                kind:
+                    description: What kind of caller it is. user is the operator, or a person a bot speaks for; person is someone a sign-in service named; workload is an OIDC workload; sandbox is another sandbox; server is the server on its own account; agent is the sandbox's own agent. A newer server may name another.
+                    type: string
+                id:
+                    description: The caller's ID, of its kind. Absent for the server and the agent.
+                    type: string
+                user:
+                    description: For a sandbox, the ID of the user it acts for.
+                    type: string
+                credential:
+                    description: What the caller was authenticated by, when the ID does not say - peer:<ID> for an enrolled peer, or ssh-key:<ID or fingerprint> for an SSH key.
+                    type: string
+                reason:
+                    description: What the operation was for, in the server's or the agent's words and never the caller's - "exec create" for a request somebody made, or "primary terminal" for one of the agent's own.
+                    type: string
+            required:
+                - kind
+            type: object
         SandboxExecEvent:
             additionalProperties: false
             properties:
@@ -3633,6 +3378,9 @@ components:
                     type: string
                 details:
                     description: Structured event detail payload.
+                caller:
+                    $ref: '#/components/schemas/SandboxExecCaller'
+                    description: Who caused the event. Absent when nobody was recorded, and on an event that only reports what happened, such as an exit.
                 createdAt:
                     format: date-time
                     type: string
@@ -3648,6 +3396,9 @@ components:
                     items:
                         $ref: '#/components/schemas/SandboxExecEvent'
                     type: array
+                callerFilter:
+                    description: The caller filter this answer was narrowed by, as it was asked for. Absent when none was asked for, and when whoever answered is too old to know the filter, whose answer then holds everything.
+                    type: string
             required:
                 - events
             type: object
@@ -3695,6 +3446,12 @@ components:
                     items:
                         $ref: '#/components/schemas/SandboxExec'
                     type: array
+                callerFilter:
+                    description: The caller filter this answer was narrowed by, as it was asked for. Absent when none was asked for, and when whoever answered is too old to know the filter, whose answer then holds everything.
+                    type: string
+                unknownCallers:
+                    description: How many of the sandbox's execs have no recorded caller, which no caller filter but unknown shows. Set only with callerFilter.
+                    type: integer
             required:
                 - execs
             type: object
@@ -3781,6 +3538,9 @@ components:
                 stopped:
                     description: Whether this run ended because it was asked to stop rather than on its own. It cannot be inferred after the fact - a stopped process and one killed by a signal it did not choose leave the same record - so it is recorded when the stop is requested and cleared by the next run.
                     type: boolean
+                caller:
+                    $ref: '#/components/schemas/SandboxExecCaller'
+                    description: Who created the exec. It never changes; who started a later run is on that run's events. Absent when nobody was recorded.
                 createdAt:
                     format: date-time
                     type: string
@@ -4086,7 +3846,7 @@ components:
                 metadata:
                     additionalProperties:
                         type: string
-                    description: Caller-supplied metadata to associate with the exec.
+                    description: Caller-supplied metadata to associate with the exec. The keys the sandbox agent marks its own execs with are refused - primary, harnessId, serviceId, serviceName, monitorId, monitorName and monitorInstanceId.
                     type: object
             type: object
         CreateSandboxExecResponse:
@@ -4929,7 +4689,8 @@ components:
                         - manual
                     type: string
                 harnessChangesExplained:
-                    description: Whether this project has already explained saving a discobox's harness changes. The console sets it once, the first time it sees a discobox with harness changes to save; clearing it explains again.
+                    deprecated: true
+                    description: Accepted and ignored. A client that still saved harness changes from discoboxes set it once it had explained them.
                     type: boolean
             type: object
         Project:
@@ -5020,14 +4781,14 @@ components:
                     format: date-time
                     type: string
                 harnessChangesExplained:
-                    description: Whether this project has already explained saving a discobox's harness changes
+                    deprecated: true
+                    description: Always true. A client that still saved harness changes from discoboxes read it to decide whether to explain them, and nothing is left to explain.
                     type: boolean
             required:
                 - id
                 - ownerUserId
                 - name
                 - default
-                - harnessChangesExplained
                 - createdAt
                 - updatedAt
             type: object
@@ -5073,7 +4834,7 @@ components:
                 description:
                     type: string
                 immutable:
-                    description: The field cannot change while the provider instance has pools, because the pools' hosts were made by what it names.
+                    description: The field cannot change while the provider instance has pools, because it decides what made the pools' hosts or where the pools' disks are.
                     type: boolean
                 key:
                     description: 'Where the field is in the config object: a dotted path, so driver.addr is addr in the config''s driver object.'
@@ -5527,6 +5288,11 @@ components:
                     items:
                         $ref: '#/components/schemas/SandboxCredentialGrant'
                     type: array
+                routeLists:
+                    description: For a delegation, the route lists what is handed on under it is held to, when the listing asked for routes. Absent when they were not asked for or are not reported.
+                    items:
+                        $ref: '#/components/schemas/SandboxCredentialRouteList'
+                    type: array
                 rejections:
                     description: Each host one of the credential's grants may send it to that is refusing the secret's value, where renewing it did not help, while something in the project has seen it refused lately. Empty when no such host is known.
                     items:
@@ -5589,9 +5355,30 @@ components:
                     items:
                         type: string
                     type: array
+                routeLists:
+                    description: The route lists a request under the grant is held to, when the listing asked for routes. A request must match a route in every one. Absent when they were not asked for, or are not reported because they are too large for one answer.
+                    items:
+                        $ref: '#/components/schemas/SandboxCredentialRouteList'
+                    type: array
             required:
                 - bindingId
                 - hosts
+            type: object
+        SandboxCredentialRouteList:
+            additionalProperties: false
+            description: One of the route lists a credential is held to.
+            properties:
+                source:
+                    description: "Whose list it is: secret (the credential's own), secret-constraint (a further limit the credential keeps), binding (what the sandbox was granted), or parent (the delegation the grant was handed on under)"
+                    type: string
+                routes:
+                    description: The routes, each in its typed form. A list with none allows nothing.
+                    items:
+                        type: string
+                    type: array
+            required:
+                - source
+                - routes
             type: object
         ListSandboxCredentialsResponse:
             additionalProperties: false
@@ -6569,7 +6356,8 @@ components:
                     description: Whether a running sandbox's provisioning has failed with no retry to come
                     type: boolean
                 harnessConfigCandidate:
-                    description: The harness config change candidate the sandbox's agent last recorded
+                    deprecated: true
+                    description: Never sent. A server that still saved harness changes from discoboxes sent the change candidate the sandbox's agent last recorded here.
                     type: string
             type: object
         SandboxAgentSummaryProgram:
@@ -6857,7 +6645,7 @@ components:
                     $ref: '#/components/schemas/SandboxModelUsage'
                     description: "The discobox's model tokens, as its pool's proxy read them from each model response that crossed the wire: tokens, not money, and only on the routes its harness declares. Absent until a pool has reported any. A subscription's plan windows are the account's, not the discobox's: planSecretIds names the secrets they are on (Secret.planUsage)."
                 warnings:
-                    description: What a create left out and why. Only on the answer to the create.
+                    description: What a create left out and why, on the answer to the create; and, on any read of a running discobox, a warning about it that still holds, such as a sign-in its agent may not honor.
                     items:
                         type: string
                     type: array
@@ -7343,6 +7131,15 @@ components:
                 id:
                     description: Stable provider instance ID
                     type: string
+                managedBy:
+                    description: 'What changes the provider: api, written through these routes, or config, kept by the server configuration file, which refuses an update or delete of it and a create or rename of another provider of the project to its name'
+                    enum:
+                        - api
+                        - config
+                    type: string
+                configConflict:
+                    description: Why the server configuration file's entry for this provider was not applied when the server last started. The provider is as it was before.
+                    type: string
                 name:
                     description: Provider display name
                     maxLength: 200
@@ -7593,11 +7390,16 @@ components:
                     description: Environment variable the credential is delivered in, when one names it
                     type: string
                 harnessConfigId:
-                    description: Harness config whose saved harness changes own this credential, when one does
+                    description: A harness config that binds this credential at a variable it declares for one, or whose sign-in holds it, when one does
                     type: string
                 harnessConfigName:
                     description: Display name of that harness config
                     type: string
+                harnessConfigIds:
+                    description: Every harness config that binds this credential at a variable it declares for one, or whose sign-in holds it, when more than one does. The refusal applies to the discoboxes of each. Absent when harnessConfigId is the only one.
+                    items:
+                        type: string
+                    type: array
                 count:
                     description: How many times the rejection has been reported
                     format: int64
@@ -8474,12 +8276,6 @@ components:
                     format: uri
                     readOnly: true
                     type: string
-                configuredFiles:
-                    description: Saved files to write into the harness's home directory over the bundle's, replacing the current set
-                    items:
-                        $ref: '#/components/schemas/HarnessConfigFile'
-                    nullable: true
-                    type: array
                 envOverrides:
                     additionalProperties:
                         type: string
@@ -8613,6 +8409,9 @@ components:
                     type: boolean
                 secretMetadata:
                     description: "The agent takes each secret-bound variable's recorded scopes and plan as secretMetadata, and hands them to a sandbox whose agent takes them. Declared on every report; an agent from before it sends none, and is sent none."
+                    type: boolean
+                signIns:
+                    description: "The agent takes what secretMetadata says of a sign-in, and hands it to a sandbox whose agent takes it. Declared on every report; an agent from before it sends none, and is sent secretMetadata without it."
                     type: boolean
                 wakeStarts:
                     description: "The agent takes a scheduled wake's start with the wake's time (wakeAt), and tells the sandbox it boots or thaws which wake the start was for. Declared on every report; an agent from before sends none, and is sent no wakeAt, which its decoder would refuse."
@@ -10356,7 +10155,7 @@ info:
     version: 0.1.0
 openapi: 3.1.1
 paths:
-    /projects/{projectId}/events:
+    /api/projects/{projectId}/events:
         get:
             description: |-
                 The project's sandbox changes as server-sent events. Each event carries a complete SandboxEventData listing snapshot. A client can build the listing from replay, replace rows on create and update, and remove them on delete. An event is sent when any of those fields change, including the requests the sandbox waits on a person for, the refused credentials shown on it and the harness change it offers. A sandbox allowed to call the API reads its whole project's stream, as it lists its sandboxes (ADR 26-11-01-560), without the refused credentials.
@@ -10400,7 +10199,7 @@ paths:
             summary: Stream the project's sandbox state changes.
             tags:
                 - Sandboxes
-    /projects/{projectId}/sandboxes/{sandboxId}/skills:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/skills:
         get:
             operationId: get-sandbox-skills
             summary: List a sandbox's skills.
@@ -10463,144 +10262,7 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/ErrorModel'
-    /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes:
-        get:
-            operationId: get-sandbox-harness-config-changes
-            summary: Get sandbox harness config changes.
-            tags: [Harness Config Save Back]
-            x-sandbox-agent: true
-            parameters:
-                - in: path
-                  name: projectId
-                  required: true
-                  schema:
-                    type: string
-                - in: path
-                  name: sandboxId
-                  required: true
-                  schema:
-                    type: string
-            responses:
-                200:
-                    description: Result.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/HarnessConfigChanges'
-                default:
-                    description: Error response.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/ErrorResponse'
-    /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/save:
-        post:
-            operationId: save-sandbox-harness-config-changes
-            summary: Save sandbox harness config changes.
-            description: Save applies the chosen candidate patch over current saved settings and credentials, even if config or credential revisions have advanced. Unrelated fields and personal file overrides remain intact. Candidate identity, harness assignment, manifest and validation checks still apply.
-            tags: [Harness Config Save Back]
-            parameters:
-                - in: path
-                  name: projectId
-                  required: true
-                  schema:
-                    type: string
-                - in: path
-                  name: sandboxId
-                  required: true
-                  schema:
-                    type: string
-            requestBody:
-                required: true
-                content:
-                    application/json:
-                        schema:
-                            $ref: '#/components/schemas/HarnessConfigCandidateRequest'
-            responses:
-                200:
-                    description: Result.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/HarnessConfigSaveResult'
-                default:
-                    description: Error response.
-                    content:
-                        application/problem+json:
-                            schema:
-                                $ref: '#/components/schemas/ErrorModel'
-    /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/reconsider:
-        post:
-            operationId: reconsider-sandbox-harness-config-changes
-            summary: Reconsider sandbox harness config changes.
-            tags: [Harness Config Save Back]
-            parameters:
-                - in: path
-                  name: projectId
-                  required: true
-                  schema:
-                    type: string
-                - in: path
-                  name: sandboxId
-                  required: true
-                  schema:
-                    type: string
-            requestBody:
-                required: true
-                content:
-                    application/json:
-                        schema:
-                            $ref: '#/components/schemas/HarnessConfigSelection'
-            responses:
-                200:
-                    description: Result.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/HarnessConfigChanges'
-                default:
-                    description: Error response.
-                    content:
-                        application/problem+json:
-                            schema:
-                                $ref: '#/components/schemas/ErrorModel'
-    /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard:
-        post:
-            operationId: discard-sandbox-harness-config-changes
-            summary: Discard sandbox harness config changes.
-            tags: [Harness Config Save Back]
-            x-sandbox-agent: true
-            parameters:
-                - in: path
-                  name: projectId
-                  required: true
-                  schema:
-                    type: string
-                - in: path
-                  name: sandboxId
-                  required: true
-                  schema:
-                    type: string
-            requestBody:
-                required: true
-                content:
-                    application/json:
-                        schema:
-                            $ref: '#/components/schemas/HarnessConfigCandidateRequest'
-            responses:
-                200:
-                    description: Result.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/HarnessConfigChanges'
-                default:
-                    description: Error response.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/ErrorResponse'
-    /projects/{projectId}/bound-secrets:
+    /api/projects/{projectId}/bound-secrets:
         get:
             operationId: list-bound-secrets
             parameters:
@@ -10645,7 +10307,7 @@ paths:
             summary: What a project, harness config or discobox holds, resolved
             tags:
                 - Secrets
-    /projects/{projectId}/jobs:
+    /api/projects/{projectId}/jobs:
         get:
             operationId: list-jobs
             parameters:
@@ -10671,7 +10333,7 @@ paths:
             summary: List jobs for a project
             tags:
                 - jobs
-    /projects/{projectId}/jobs/{jobId}:
+    /api/projects/{projectId}/jobs/{jobId}:
         get:
             operationId: get-job
             parameters:
@@ -10703,7 +10365,7 @@ paths:
             summary: Get a job
             tags:
                 - jobs
-    /projects/{projectId}/jobs/{jobId}/force:
+    /api/projects/{projectId}/jobs/{jobId}/force:
         post:
             operationId: force-job
             parameters:
@@ -10735,7 +10397,7 @@ paths:
             summary: Force a pending, scheduled, or backoff job to run immediately
             tags:
                 - jobs
-    /pool-agent/{poolId}/assets/{name}:
+    /api/pool-agent/{poolId}/assets/{name}:
         get:
             description: |-
                 The manifest a bundle name in the pool's scope is pinned to now (ADR 26-10-16-423 §13, ADR 26-10-24-953 §§2, 4): for a bundle the release names (the platform, agent and pool bundles), what the release's reference resolves to, asked afresh; for a harness's bundle, the digest a harness config of the pool's project records, which a moved tag changes only once the config is re-pinned. Read by the pool when it re-pins, and by a pool's box as it provisions itself; the digest it is served under is the Docker-Content-Digest header. A name no pin in the pool's scope carries is a 404, one two pins of different digests share is a 409, and a platform that cannot be resolved is a 502.
@@ -10800,7 +10462,7 @@ paths:
             summary: Resolve a bundle name in the pool's scope to its current manifest
             tags:
                 - Pools
-    /pool-agent/{poolId}/assets/{name}/manifests/{digest}:
+    /api/pool-agent/{poolId}/assets/{name}/manifests/{digest}:
         get:
             description: |-
                 A pinned index or manifest, by digest (ADR 26-10-16-423 §13). Answered only for a manifest pinned by the release or by a harness config of the pool's project, or one such an index lists, under the name its pin carries; anything else is a 404. Immutable.
@@ -10872,7 +10534,7 @@ paths:
             summary: Get a manifest in the pool's scope by digest
             tags:
                 - Pools
-    /pool-agent/{poolId}/assets/blobs/{digest}:
+    /api/pool-agent/{poolId}/assets/blobs/{digest}:
         get:
             description: |-
                 One blob — a config or a layer — by digest (ADR 26-10-16-423 §13). Answered only for a blob a manifest in the pool's scope references; anything else is a 404. The bytes are checked against the digest as they are sent, and a blob that does not match is cut off rather than completed. Immutable and cacheable forever.
@@ -10925,7 +10587,7 @@ paths:
             summary: Get a blob in the pool's scope by digest
             tags:
                 - Pools
-    /pool-agent/{poolId}/status:
+    /api/pool-agent/{poolId}/status:
         post:
             operationId: update-pool-status
             parameters:
@@ -10964,7 +10626,7 @@ paths:
             summary: Update pool status
             tags:
                 - Pools
-    /pool-agent/{poolId}/sandbox-states:
+    /api/pool-agent/{poolId}/sandbox-states:
         post:
             operationId: report-pool-sandbox-states
             parameters:
@@ -10999,7 +10661,7 @@ paths:
             summary: Report observed sandbox states from the pool agent
             tags:
                 - Pools
-    /pool-agent/{poolId}/resources:
+    /api/pool-agent/{poolId}/resources:
         post:
             operationId: report-pool-resources
             parameters:
@@ -11034,7 +10696,7 @@ paths:
             summary: Report what this pool and each sandbox on it are consuming
             tags:
                 - Pools
-    /pool-agent/{poolId}/sandbox-inventories:
+    /api/pool-agent/{poolId}/sandbox-inventories:
         post:
             operationId: report-sandbox-inventories
             parameters:
@@ -11073,7 +10735,7 @@ paths:
             summary: Report the inventory of one or more hosted sandboxes, in full when it changed and by digest when it did not
             tags:
                 - Pools
-    /pool-agent/{poolId}/sandbox-agent-status:
+    /api/pool-agent/{poolId}/sandbox-agent-status:
         post:
             operationId: report-sandbox-agent-status
             parameters:
@@ -11114,7 +10776,7 @@ paths:
             summary: Report polled sandbox-agent status for one or more hosted sandboxes
             tags:
                 - Pools
-    /pool-agent/{poolId}/sandbox-agent-status-tokens:
+    /api/pool-agent/{poolId}/sandbox-agent-status-tokens:
         post:
             operationId: mint-sandbox-agent-status-tokens
             parameters:
@@ -11153,7 +10815,7 @@ paths:
             summary: Mint short-lived, status-read-only sandbox-agent tokens for sandboxes this pool hosts
             tags:
                 - Pools
-    /pool-agent/{poolId}/runtime-intent:
+    /api/pool-agent/{poolId}/runtime-intent:
         get:
             operationId: get-pool-sandbox-runtime-intent
             summary: Read pending runtime changes for a hosted sandbox.
@@ -11189,7 +10851,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/ErrorModel'
-    /pool-agent/{poolId}/sandbox-start-authorization:
+    /api/pool-agent/{poolId}/sandbox-start-authorization:
         get:
             operationId: authorize-pool-sandbox-start
             summary: Check that an explicit start is still current, immediately before execution under the pool's power lock
@@ -11225,7 +10887,7 @@ paths:
                                 $ref: '#/components/schemas/ErrorModel'
             tags:
                 - Pools
-    /pool-agent/{poolId}/sandbox-suspend-completion:
+    /api/pool-agent/{poolId}/sandbox-suspend-completion:
         post:
             operationId: complete-pool-sandbox-suspend
             summary: Record a successful suspend once, before releasing the pool's power lock
@@ -11268,7 +10930,7 @@ paths:
                                 $ref: '#/components/schemas/ErrorModel'
             tags:
                 - Pools
-    /pool-agent/{poolId}/sandboxes:
+    /api/pool-agent/{poolId}/sandboxes:
         get:
             operationId: list-pool-held-sandboxes
             parameters:
@@ -11301,7 +10963,7 @@ paths:
             summary: List every sandbox the control plane holds on this pool, the set the pool agent may not reap the trees of
             tags:
                 - Pools
-    /pool-agent/{poolId}/sandbox-credentials:
+    /api/pool-agent/{poolId}/sandbox-credentials:
         get:
             operationId: list-sandbox-credentials
             parameters:
@@ -11319,6 +10981,12 @@ paths:
                   schema:
                     description: Sandbox whose credentials to list (its effective use bindings, each in its variable, and its delegate bindings)
                     type: string
+                - description: Report the route lists each grant and delegation is held to
+                  in: query
+                  name: routes
+                  schema:
+                    description: Report the route lists each grant and delegation is held to
+                    type: boolean
                 - description: Bearer pool assertion with the credential:broker scope
                   in: header
                   name: Authorization
@@ -11341,7 +11009,7 @@ paths:
             summary: List the credentials a sandbox's bindings give it
             tags:
                 - Pools
-    /pool-agent/{poolId}/sandbox-credential-requests:
+    /api/pool-agent/{poolId}/sandbox-credential-requests:
         post:
             operationId: create-sandbox-credential-request
             parameters:
@@ -11380,7 +11048,7 @@ paths:
             summary: Record an agent's credential request
             tags:
                 - Pools
-    /pool-agent/{poolId}/sandbox-credential-requests/{requestId}:
+    /api/pool-agent/{poolId}/sandbox-credential-requests/{requestId}:
         get:
             operationId: get-sandbox-credential-request
             parameters:
@@ -11427,7 +11095,7 @@ paths:
             summary: Poll an agent credential request
             tags:
                 - Pools
-    /pool-agent/{poolId}/sandbox-secret-rejections:
+    /api/pool-agent/{poolId}/sandbox-secret-rejections:
         post:
             operationId: report-sandbox-secret-rejection
             parameters:
@@ -11462,7 +11130,7 @@ paths:
             summary: Report what an upstream made of a swapped credential
             tags:
                 - Pools
-    /pool-agent/{poolId}/resolve-driver-key:
+    /api/pool-agent/{poolId}/resolve-driver-key:
         post:
             operationId: resolve-driver-key
             parameters:
@@ -11501,7 +11169,7 @@ paths:
             summary: Resolve the provider key a pool's host holds a sentinel for
             tags:
                 - Pools
-    /pool-agent/{poolId}/resolve-gateway-headers:
+    /api/pool-agent/{poolId}/resolve-gateway-headers:
         post:
             operationId: resolve-gateway-headers
             parameters:
@@ -11540,7 +11208,7 @@ paths:
             summary: Resolve the server environment values a sandbox's gateway sets headers from
             tags:
                 - Pools
-    /pool-agent/{poolId}/resolve-sandbox-secret:
+    /api/pool-agent/{poolId}/resolve-sandbox-secret:
         post:
             operationId: resolve-sandbox-secret
             parameters:
@@ -11579,7 +11247,7 @@ paths:
             summary: Resolve a sandbox sentinel secret
             tags:
                 - Pools
-    /pool-agent/{poolId}/resolve-sandbox-raw-secret:
+    /api/pool-agent/{poolId}/resolve-sandbox-raw-secret:
         post:
             operationId: resolve-sandbox-raw-secret
             parameters:
@@ -11618,7 +11286,7 @@ paths:
             summary: Resolve the value of a sandbox's raw binding, to hand the sandbox and to watch its requests for
             tags:
                 - Pools
-    /projects:
+    /api/projects:
         get:
             operationId: list-projects
             responses:
@@ -11661,7 +11329,7 @@ paths:
             summary: Create a project
             tags:
                 - Projects
-    /projects/{projectId}:
+    /api/projects/{projectId}:
         delete:
             operationId: delete-project
             parameters:
@@ -11745,7 +11413,7 @@ paths:
             summary: Update a project
             tags:
                 - Projects
-    /projects/{projectId}/default:
+    /api/projects/{projectId}/default:
         put:
             operationId: set-default-project
             parameters:
@@ -11773,7 +11441,7 @@ paths:
             summary: Set the user's default project
             tags:
                 - Projects
-    /projects/{projectId}/harness-configs:
+    /api/projects/{projectId}/harness-configs:
         get:
             operationId: list-harness-configs
             parameters:
@@ -11834,7 +11502,7 @@ paths:
             summary: Create a harness config
             tags:
                 - Harness Configs
-    /projects/{projectId}/harness-configs/{harnessConfigId}:
+    /api/projects/{projectId}/harness-configs/{harnessConfigId}:
         delete:
             operationId: delete-harness-config
             parameters:
@@ -11939,12 +11607,11 @@ paths:
             summary: Update a harness config
             tags:
                 - Harness Configs
-    /projects/{projectId}/harness-configs/{harnessConfigId}/reset:
+    /api/projects/{projectId}/harness-configs/{harnessConfigId}/reset:
         post:
             description: |-
-                Return the harness config to its bundle's defaults: remove the files saved from discoboxes'
-                harness changes, and the secrets those saves created along with their bindings (ADR 26-11-02-152 §3).
-                The bundle-declared baseline, and secrets a person bound by hand, are left intact, and so are a person's fileOverrides and envOverrides unless includeOverrides is set (ADR 26-11-04-028).
+                Return the harness config to its bundle's defaults: sign out every sign-in on it.
+                The bundle-declared baseline and every secret bound to it are left intact, and so are a person's fileOverrides and envOverrides unless includeOverrides is set.
             operationId: reset-harness-config
             parameters:
                 - description: Project ID
@@ -11983,11 +11650,11 @@ paths:
             summary: Reset a harness config to its bundle's defaults
             tags:
                 - Harness Configs
-    /projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins:
+    /api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins:
         post:
             description: |-
                 Store a login a person made from a client for one of the harness config's providers, and bind it to the config at the provider's variable, replacing the config's binding there.
-                Any other sign-in of the same group of alternatives on the config is signed out. Every discobox whose credential at that variable comes from this config's binding is given the new credential; one with a narrower binding of its own there keeps that.
+                Any other sign-in of the same group of alternatives on the config is signed out. Every discobox on the config is given the new credential at that variable, over a secret bound to the discobox or the project there and over any other login of the provider its harness's CLI holds; a variable the sign-in displaces, such as an alternative of its group, is not delivered to it. A discobox that has the config attached for a second harness is given it the same way, unless its own harness config, or one attached before this one, binds a variable of the group or a numbered form of one: then that binding applies.
                 The token URL, client and routes the login is stored with are the provider's as the harness declares them now; a later bundle refresh never changes where it renews.
                 Only a person signed in to this server directly may sign in, and only once every server sharing the database honors sign-ins.
             operationId: sign-in-harness-config
@@ -12029,7 +11696,7 @@ paths:
             summary: Sign in to a harness config's provider
             tags:
                 - Harness Configs
-    /projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}:
+    /api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}:
         delete:
             description: |-
                 Sign out of one of the harness config's providers: remove the sign-in's secret and its bindings, and the entries of the config's saved credential files that reference its variable.
@@ -12074,7 +11741,7 @@ paths:
             summary: Sign out of a harness config's provider
             tags:
                 - Harness Configs
-    /projects/{projectId}/harness-configs/{harnessConfigId}/refresh-image:
+    /api/projects/{projectId}/harness-configs/{harnessConfigId}/refresh-image:
         post:
             description: |-
                 Re-inspect the harness config's bundle and re-snapshot its label
@@ -12115,7 +11782,7 @@ paths:
             summary: Re-snapshot a harness config from its image
             tags:
                 - Harness Configs
-    /projects/{projectId}/harness-configs/{harnessConfigId}/default:
+    /api/projects/{projectId}/harness-configs/{harnessConfigId}/default:
         put:
             operationId: set-default-harness-config
             parameters:
@@ -12184,7 +11851,7 @@ paths:
             summary: Clear the project default harness config
             tags:
                 - Harness Configs
-    /projects/{projectId}/providers:
+    /api/projects/{projectId}/providers:
         get:
             operationId: list-sandbox-provider-instances
             parameters:
@@ -12245,7 +11912,7 @@ paths:
             summary: Create a sandbox provider instance
             tags:
                 - Providers
-    /projects/{projectId}/providers/{providerId}:
+    /api/projects/{projectId}/providers/{providerId}:
         delete:
             operationId: delete-sandbox-provider-instance
             parameters:
@@ -12350,7 +12017,7 @@ paths:
             summary: Update a sandbox provider instance
             tags:
                 - Providers
-    /projects/{projectId}/providers/{providerId}/check:
+    /api/projects/{projectId}/providers/{providerId}/check:
         post:
             description: Asks the provider instance whether the server reaches what its pools need (its service's account, a Docker daemon, the host's hypervisor), and makes nothing. Each call sends the instance's secret to its service and is answered from what the provider says then; nothing is stored. A disabled instance is checked like any other. A failed check is answered 200 with its outcome; an error response means the check could not be run.
             operationId: check-sandbox-provider-instance
@@ -12386,7 +12053,7 @@ paths:
             summary: Check a sandbox provider instance
             tags:
                 - Providers
-    /projects/{projectId}/pools:
+    /api/projects/{projectId}/pools:
         get:
             operationId: list-pools
             parameters:
@@ -12447,7 +12114,7 @@ paths:
             summary: Create a pool
             tags:
                 - Pools
-    /projects/{projectId}/pools/{poolId}:
+    /api/projects/{projectId}/pools/{poolId}:
         delete:
             operationId: delete-pool
             parameters:
@@ -12552,7 +12219,7 @@ paths:
             summary: Update a pool
             tags:
                 - Pools
-    /projects/{projectId}/pools/{poolId}/default:
+    /api/projects/{projectId}/pools/{poolId}/default:
         put:
             operationId: set-default-pool
             parameters:
@@ -12621,7 +12288,7 @@ paths:
             summary: Clear the project default pool
             tags:
                 - Pools
-    /projects/{projectId}/pools/{poolId}/clear-cache:
+    /api/projects/{projectId}/pools/{poolId}/clear-cache:
         post:
             operationId: clear-pool-cache
             parameters:
@@ -12656,7 +12323,7 @@ paths:
             summary: Stop every sandbox on a pool and empty its caches
             tags:
                 - Pools
-    /projects/{projectId}/pools/{poolId}/reconcile:
+    /api/projects/{projectId}/pools/{poolId}/reconcile:
         post:
             operationId: reconcile-pool
             parameters:
@@ -12691,7 +12358,7 @@ paths:
             summary: Reconcile a pool
             tags:
                 - Pools
-    /projects/{projectId}/sandboxes:
+    /api/projects/{projectId}/sandboxes:
         get:
             operationId: list-sandboxes
             parameters:
@@ -12799,7 +12466,7 @@ paths:
             summary: Create a sandbox
             tags:
                 - Sandboxes
-    /projects/{projectId}/sandboxes/{sandboxId}:
+    /api/projects/{projectId}/sandboxes/{sandboxId}:
         delete:
             operationId: delete-sandbox
             description: Archive the sandbox. Its container and runtime resources are removed and its data is kept, so it can be restored with unarchive until its project's archive retention runs out, after which it is purged automatically. To destroy a sandbox and its data now, use purge.
@@ -12909,7 +12576,7 @@ paths:
             summary: Update a sandbox
             tags:
                 - Sandboxes
-    /projects/{projectId}/sandboxes/{sandboxId}/harness-secrets:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/harness-secrets:
         post:
             operationId: assign-sandbox-harness-secrets
             parameters:
@@ -12950,7 +12617,7 @@ paths:
             summary: Assign a harness config's bound secrets to a running sandbox and return their sentinel env
             tags:
                 - Sandboxes
-    /projects/{projectId}/sandboxes/{sandboxId}/unarchive:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/unarchive:
         post:
             operationId: unarchive-sandbox
             description: Restore an archived sandbox. Its container is recreated against the data that was retained and left stopped; the pool agent starts it on first use. Conflicts if the sandbox is not archived.
@@ -12982,7 +12649,7 @@ paths:
             summary: Unarchive a sandbox
             tags:
                 - Sandboxes
-    /projects/{projectId}/sandboxes/{sandboxId}/purge:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/purge:
         post:
             operationId: purge-sandbox
             description: Destroy the sandbox and its data. Unlike every other existence change this is synchronous - the request does not return success until the pool agent has confirmed the container and the sandbox's data are both gone, because a 202 would be a promise the server could not later verify against a row it had just deleted. A failure leaves the delete intent recorded, so it converges in the background regardless.
@@ -13014,7 +12681,7 @@ paths:
             summary: Purge a sandbox and its data
             tags:
                 - Sandboxes
-    /projects/{projectId}/sandboxes/{sandboxId}/meta:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/meta:
         patch:
             operationId: update-sandbox-meta
             description: Change a sandbox's name, description or tags. The change is carried into the sandbox and applied to its meta file, ~/.discobox/meta.json, which is their system of record; the server records what the sandbox then holds and returns the sandbox with it. A stopped sandbox is started to take the change, and a sandbox that cannot be reached is an error rather than a change recorded only here.
@@ -13056,7 +12723,7 @@ paths:
             summary: Change a sandbox's name, description or tags
             tags:
                 - Sandboxes
-    /projects/{projectId}/sandboxes/{sandboxId}/complete-source-push:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/complete-source-push:
         post:
             operationId: complete-sandbox-source-push
             description: Report that the client finished pushing a push-delivered source into the sandbox's Git repository, naming the commit it pushed. The sandbox leaves the awaiting_source phase and starts. Only valid while the sandbox is awaiting its source.
@@ -13098,7 +12765,7 @@ paths:
             summary: Complete a sandbox source push
             tags:
                 - Sandboxes
-    /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset:
         get:
             operationId: get-sandbox-source-reset
             summary: Read a sandbox source's reset state.
@@ -13171,7 +12838,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/ErrorModel'
-    /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/pull:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/pull:
         post:
             operationId: pull-sandbox-source
             description: Have the pool pull a remote source over HTTPS, anonymously or with a credential lent for this request only and never persisted. Sandbox callers cannot lend credentials. For a source still awaiting delivery the pull delivers it (202, the sandbox). For a delivered source it is a refresh (200) of the source's remote-tracking branches and tags in the pool's cache, which the sandbox fetches from its discobox remote; nothing in the sandbox moves.
@@ -13224,7 +12891,7 @@ paths:
             summary: Pull one sandbox source
             tags:
                 - Sandboxes
-    /projects/{projectId}/sandboxes/{sandboxId}/restart:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/restart:
         post:
             operationId: restart-sandbox
             description: Restart the sandbox. Conflicts if it is archived, or if it is still owed its client's source delivery - parked waiting for it, or failed before it arrived - since only that delivery starts it.
@@ -13266,7 +12933,7 @@ paths:
             summary: Restart a sandbox
             tags:
                 - Sandboxes
-    /projects/{projectId}/sandboxes/{sandboxId}/repair:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/repair:
         post:
             operationId: repair-sandbox
             description: Rebuild the sandbox in place, on its harness config's current image, and start it. The container and disposable runtime state are torn down, the container is recreated against the durable data that was kept, and a start is issued - one operation for the archive-unarchive-start sequence. The rebuild always lands on the image the harness config resolves to now, so a repair is an upgrade as well; unlike upgrade, having nothing newer to move to is not an error here. Recording the repair intent also clears a settled failure, so this is the way out of an error state. The rebuild is driven in the request; a request that dies leaves the intent recorded and the rebuild converging in the background, stopped, starting on first use. A sandbox still owed its client's source delivery is rebuilt but not started - it is left in awaiting_source, and its delivery starts it. Conflicts if the sandbox is archived or being deleted, if the rebuild failed, or if the rebuild is waiting for its pool to come back after a restart or handover, which it goes on doing in the background.
@@ -13302,7 +12969,7 @@ paths:
             summary: Repair a sandbox
             tags:
                 - Sandboxes
-    /projects/{projectId}/sandboxes/{sandboxId}/upgrade:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/upgrade:
         post:
             operationId: upgrade-sandbox
             parameters:
@@ -13343,7 +13010,7 @@ paths:
             summary: Upgrade a sandbox to its harness config's current image
             tags:
                 - Sandboxes
-    /projects/{projectId}/sandboxes/{sandboxId}/reconcile:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/reconcile:
         post:
             operationId: reconcile-sandbox
             parameters:
@@ -13378,7 +13045,7 @@ paths:
             summary: Reconcile a sandbox
             tags:
                 - Sandboxes
-    /projects/{projectId}/sandboxes/{sandboxId}/start:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/start:
         post:
             operationId: start-sandbox
             description: Start the sandbox. Conflicts if it is archived, or if it is still owed its client's source delivery - parked waiting for it, or failed before it arrived - since only that delivery starts it. While waiting for its pool to return, emits HTTP 102 responses with X-Discobox-Progress naming the current phase. The final JSON response is unchanged.
@@ -13420,7 +13087,7 @@ paths:
             summary: Start a sandbox
             tags:
                 - Sandboxes
-    /projects/{projectId}/sandboxes/{sandboxId}/stop:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/stop:
         post:
             operationId: stop-sandbox
             parameters:
@@ -13461,7 +13128,7 @@ paths:
             summary: Stop a sandbox
             tags:
                 - Sandboxes
-    /projects/{projectId}/sandboxes/{sandboxId}/suspend:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/suspend:
         post:
             description: |-
                 Freezes a running sandbox whole, keeping its memory and every process, until a start or
@@ -13507,7 +13174,7 @@ paths:
             summary: Suspend a sandbox
             tags:
                 - Sandboxes
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/harness-hooks:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/harness-hooks:
         get:
             operationId: list-harness-hooks
             parameters:
@@ -13598,7 +13265,7 @@ paths:
             tags:
                 - Harness Hooks
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/exec-events:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/exec-events:
         get:
             description: Lifecycle events for every exec in a sandbox (created, started, stopped, attach opened and closed), recorded by the sandbox agent inside the sandbox. They are sandbox-attested and read only from a running sandbox; the read never starts one.
             operationId: list-exec-events
@@ -13632,6 +13299,13 @@ paths:
                   name: type
                   required: false
                   schema:
+                    type: string
+                - description: Only events this caller caused - a kind (user, person, workload, sandbox, server or agent), an ID, or a credential. unknown selects those with no recorded caller. The user a sandbox acts for is not matched. The answer names the filter in callerFilter.
+                  in: query
+                  name: caller
+                  required: false
+                  schema:
+                    minLength: 1
                     type: string
                 - description: Only events recorded at or after this time.
                   in: query
@@ -13684,7 +13358,7 @@ paths:
             tags:
                 - Sandbox Execs
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/reprovision:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/reprovision:
         post:
             description: Runs the sandbox's provisioning again for every feature that failed, and the features that failed because they require one, in the running sandbox. Nothing else about the sandbox changes - no rebuild, no new container or machine, no restart of it or of anything running in it - and a feature that is ready or off runs nothing. A failed feature the sandbox waits for before it launches anything makes it wait again, so a terminal launched meanwhile waits for the outcome. The run goes on whether or not the caller stays; follow it in the sandbox's reported provisioning, where each feature it runs moves to provisioning and then to ready, or to failed with its new error. When nothing failed, nothing runs. When a run is already in progress, this joins it. Conflicts when the sandbox is not running, which this never starts (its next start provisions anyway), or when it has no provisioning. Unlike a repair, it records nothing and clears no failure of the sandbox itself.
             operationId: reprovision-sandbox
@@ -13718,7 +13392,7 @@ paths:
             tags:
                 - Sandbox Status
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs:
         get:
             description: |-
                 Streams the sandbox's provisioning log as server-sent events, every item's or the named items', their lines merged in time order. The first event is a status event, the sandbox's provisioning as it stands (a SandboxAgentProvisionStatus). Each line event's data is one line of an item's log - item, the feature it is of; time, when the sandbox read it; run, the provisioning run it belongs to; step, the step that wrote it; stream, stdout, stderr, or agent for a line the sandbox wrote itself (where a run or a step starts, and how a step ended); and text. A line written before the sandbox stamped its logs has only item and text. Without follow the stream ends once the lines asked for are sent. With follow it stays open, sending each new line as it is written and a status event each time the provisioning changes, until the client leaves; it does not end when provisioning does. A followed stream with nothing to send sends a comment every 15 seconds.
@@ -13788,7 +13462,7 @@ paths:
             tags:
                 - Sandbox Status
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/watch:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/watch:
         get:
             description: |-
                 Streams what the sandbox's execs are doing, live, as server-sent events, for a client that shows them as they change rather than polling the execs, each terminal's screen and the harness hooks.
@@ -13833,7 +13507,7 @@ paths:
             tags:
                 - Sandbox Execs
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/services:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services:
         get:
             description: Lists the services declared under .discobox/services in the sandbox's primary source, each with the state of the exec running it. Declarations are re-read on every request, so a service file added or edited while the sandbox is up appears immediately.
             operationId: list-sandbox-services
@@ -13867,7 +13541,7 @@ paths:
             tags:
                 - Sandbox Services
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/tools:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/tools:
         get:
             description: Lists the tools the sandbox's image and primary source declare, in filename order within each. Declarations are re-read on every request.
             operationId: list-sandbox-tools
@@ -13901,7 +13575,7 @@ paths:
             tags:
                 - Sandbox Tools
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}:
         get:
             operationId: get-sandbox-service
             parameters:
@@ -13940,7 +13614,7 @@ paths:
             tags:
                 - Sandbox Services
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/logs:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/logs:
         get:
             description: Returns the transcript of the service's current or last run. A service that has never run has an empty transcript rather than an error.
             operationId: list-sandbox-service-logs
@@ -13980,7 +13654,7 @@ paths:
             tags:
                 - Sandbox Services
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/start:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/start:
         post:
             description: Starts the service, or returns it unchanged when it is already running. A service that has run before is relaunched under its existing exec ID rather than given a new one.
             operationId: start-sandbox-service
@@ -14020,7 +13694,7 @@ paths:
             tags:
                 - Sandbox Services
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/stop:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/stop:
         post:
             description: Ends the service's run and keeps its record, so its output is still readable and starting it again resumes the same exec identity.
             operationId: stop-sandbox-service
@@ -14060,7 +13734,7 @@ paths:
             tags:
                 - Sandbox Services
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/restart:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/restart:
         post:
             description: Stops the service if it is running and starts it again under the same exec ID. A service that is not running is simply started.
             operationId: restart-sandbox-service
@@ -14100,7 +13774,7 @@ paths:
             tags:
                 - Sandbox Services
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/execs:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs:
         get:
             operationId: list-sandbox-execs
             parameters:
@@ -14115,6 +13789,13 @@ paths:
                   name: sandboxId
                   required: true
                   schema:
+                    type: string
+                - description: Only execs this caller created - a kind (user, person, workload, sandbox, server or agent), an ID, or a credential. unknown selects those with no recorded caller. The user a sandbox acts for is not matched. The answer names the filter in callerFilter.
+                  in: query
+                  name: caller
+                  required: false
+                  schema:
+                    minLength: 1
                     type: string
             responses:
                 200:
@@ -14179,7 +13860,7 @@ paths:
             tags:
                 - Sandbox Execs
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}:
         get:
             operationId: get-sandbox-exec
             parameters:
@@ -14252,7 +13933,7 @@ paths:
             tags:
                 - Sandbox Execs
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/logs:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/logs:
         get:
             operationId: list-sandbox-exec-logs
             parameters:
@@ -14291,7 +13972,7 @@ paths:
             tags:
                 - Sandbox Execs
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/screen:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/screen:
         get:
             description: The terminal's screen as text, rendered from the terminal emulator its shim keeps, with recent scrollback on request. Reading it does not attach, resize the terminal, or count as activity. 409 for an exec with no terminal. A discobox that is not running is answered from the screen it last posted, which has no scrollback.
             operationId: get-sandbox-exec-screen
@@ -14338,7 +14019,7 @@ paths:
             tags:
                 - Sandbox Execs
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input:
         post:
             description: Writes text and named keys to the terminal, in order, the way typing into an attach does, and counts as access to it. Text is delivered as a bracketed paste when the program enabled one. 409 for an exec with no terminal or closed input, or whose program has exited.
             operationId: send-sandbox-exec-input
@@ -14384,7 +14065,7 @@ paths:
             tags:
                 - Sandbox Execs
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait:
         post:
             description: Blocks until one of the given conditions holds — a named harness hook event from this terminal, no output for a while, or the exec's exit — or the timeout, at most 60 seconds, passes. A terminal whose program has exited answers exit whatever the wait names, since nothing else can hold after that. Every answer carries resumeAfter; a caller waiting longer asks again with it as until.after, so nothing recorded between two calls is missed.
             operationId: wait-sandbox-exec
@@ -14430,9 +14111,9 @@ paths:
             tags:
                 - Sandbox Execs
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach:
         get:
-            description: Opens a websocket carrying the framed bidirectional stream for a running sandbox exec. Input frames write to exec stdin, output frames stream process output, and close-input frames close stdin without detaching output.
+            description: 'Opens a websocket carrying the framed bidirectional stream for a running sandbox exec. Input frames write to exec stdin, output frames stream process output, and close-input frames close stdin without detaching output. A client may ask for the websocket subprotocol discobox-exec-keepalive. When the response agrees it, the keepalive travels in the stream itself, queued behind the data like any frame, and neither end sends or answers websocket pings: frame type 15 is a keepalive ping and 16 a keepalive pong, each carrying an 8-byte big-endian counter. Each end sends a ping at least every 30 seconds, and answers a ping with a pong echoing its counter; a pong answers every ping up to its counter. Each end takes the other for gone only when a read has waited 40 seconds with nothing at all arriving, or longer just after its reads were stopped for a while. Once the server has sent the exit frame it sends nothing more but keepalive frames and waits for the client to close the websocket, which the client does once it has read the exit frame. A stream that ends without an exit frame is closed by the server, and the client reconnects. Without the subprotocol the server keeps the websocket alive with pings, which the client answers.'
             operationId: attach-sandbox-exec
             parameters:
                 - description: Project that owns the sandbox.
@@ -14459,6 +14140,10 @@ paths:
                     headers:
                         Connection:
                             description: HTTP connection upgrade marker.
+                            schema:
+                                type: string
+                        Sec-WebSocket-Protocol:
+                            description: discobox-exec-keepalive when the client asked for it and the stream carries the keepalive in its frames; absent otherwise.
                             schema:
                                 type: string
                         Upgrade:
@@ -14532,7 +14217,7 @@ paths:
             tags:
                 - Sandbox Execs
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/start:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/start:
         post:
             description: Starts a prepared sandbox exec after any desired attach stream has connected.
             operationId: start-sandbox-exec
@@ -14572,7 +14257,7 @@ paths:
             tags:
                 - Sandbox Execs
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/events:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/events:
         get:
             operationId: list-sandbox-exec-events
             parameters:
@@ -14593,6 +14278,13 @@ paths:
                   name: execId
                   required: true
                   schema:
+                    type: string
+                - description: Only events this caller caused - a kind (user, person, workload, sandbox, server or agent), an ID, or a credential. unknown selects those with no recorded caller. The user a sandbox acts for is not matched. The answer names the filter in callerFilter.
+                  in: query
+                  name: caller
+                  required: false
+                  schema:
+                    minLength: 1
                     type: string
                 - description: Maximum number of history items to return.
                   in: query
@@ -14619,7 +14311,7 @@ paths:
             tags:
                 - Sandbox Execs
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources:
         get:
             operationId: get-sandbox-exec-resources
             parameters:
@@ -14658,7 +14350,7 @@ paths:
             tags:
                 - Sandbox Execs
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/history:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/history:
         get:
             operationId: list-sandbox-exec-resource-history
             parameters:
@@ -14705,7 +14397,7 @@ paths:
             tags:
                 - Sandbox Execs
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/stream:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/stream:
         get:
             operationId: stream-sandbox-exec-resources
             parameters:
@@ -14744,7 +14436,7 @@ paths:
             tags:
                 - Sandbox Execs
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive:
         get:
             description: Streams directory contents under a files/ prefix with root metadata and a required closing SHA256SUMS manifest. With links enabled, the archive starts with DISCOBOX-COPY-LINKS, preserves symbolic and hard links, and reports skipped special files. A legacy reader must upgrade to copy a linked tree.
             operationId: export-sandbox-files
@@ -14840,7 +14532,7 @@ paths:
             tags:
                 - Sandbox Files
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/files/metadata:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/metadata:
         post:
             description: Sets optional ordinary permission bits and access and modification times on an existing pinned file or directory, as the default user. Refuses symlinks. Does not apply ownership, ACLs or privileged bits.
             operationId: set-sandbox-file-metadata
@@ -14880,7 +14572,7 @@ paths:
             tags:
                 - Sandbox Files
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/files/stat:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/stat:
         get:
             description: Reports one path as the discobox's default user sees it. Every files operation acts as that user, with that user's permissions (ADR 26-10-22-499). 404 for a path that does not exist.
             operationId: stat-sandbox-file
@@ -14920,7 +14612,7 @@ paths:
             tags:
                 - Sandbox Files
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/files/list:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/list:
         get:
             description: Lists a directory, each entry with its stat. 404 for a path that does not exist, 409 for one that is not a directory.
             operationId: list-sandbox-files
@@ -14960,7 +14652,7 @@ paths:
             tags:
                 - Sandbox Files
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/files/content:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/content:
         get:
             description: Streams a file's content, or a byte range of it. 404 for a path that does not exist, 409 for a directory.
             operationId: read-sandbox-file
@@ -15100,7 +14792,7 @@ paths:
             tags:
                 - Sandbox Files
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/files/mkdir:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/mkdir:
         post:
             description: Creates a directory. 409 when the path exists, unless parents is set and it is a directory.
             operationId: make-sandbox-directory
@@ -15140,7 +14832,7 @@ paths:
             tags:
                 - Sandbox Files
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/files/remove:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/remove:
         post:
             description: Removes a file, a link, or a directory. 404 for a path that does not exist, 409 for a directory that is not empty unless recursive is set.
             operationId: remove-sandbox-file
@@ -15176,7 +14868,7 @@ paths:
             tags:
                 - Sandbox Files
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/files/move:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/move:
         post:
             description: Moves a path to another within the discobox. 404 for a source that does not exist, 409 for a destination that does unless replace is set, which replaces whatever is there, a directory included. A Windows discobox replaces a file only.
             operationId: move-sandbox-file
@@ -15216,7 +14908,7 @@ paths:
             tags:
                 - Sandbox Files
             x-sandbox-agent: true
-    /projects/{projectId}/sandboxes/{sandboxId}/agent/files/copy:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/copy:
         post:
             description: Copies a file, a link, or a directory with everything it holds to another path within the discobox. 404 for a source that does not exist, 409 for a destination that does unless replace is set.
             operationId: copy-sandbox-file
@@ -15256,7 +14948,7 @@ paths:
             tags:
                 - Sandbox Files
             x-sandbox-agent: true
-    /projects/{projectId}/secret-binding-events:
+    /api/projects/{projectId}/secret-binding-events:
         get:
             operationId: list-secret-binding-events
             parameters:
@@ -15313,7 +15005,7 @@ paths:
             summary: Read the history of secret bindings, newest first
             tags:
                 - Secrets
-    /projects/{projectId}/sandboxes/{sandboxId}/secret-bindings:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/secret-bindings:
         post:
             operationId: create-sandbox-secret-binding
             summary: Grant use of a secret to a led discobox
@@ -15346,7 +15038,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/ErrorModel'
-    /projects/{projectId}/secret-bindings:
+    /api/projects/{projectId}/secret-bindings:
         get:
             operationId: list-secret-bindings
             parameters:
@@ -15435,7 +15127,7 @@ paths:
             summary: Bind a secret to a project, harness config or discobox
             tags:
                 - Secrets
-    /projects/{projectId}/secret-bindings/{bindingId}:
+    /api/projects/{projectId}/secret-bindings/{bindingId}:
         delete:
             operationId: delete-secret-binding
             parameters:
@@ -15544,7 +15236,7 @@ paths:
             summary: Change a secret binding's routes, lifetime or variable
             tags:
                 - Secrets
-    /projects/{projectId}/secret-refresh-requests:
+    /api/projects/{projectId}/secret-refresh-requests:
         get:
             operationId: list-secret-refresh-requests
             parameters:
@@ -15582,7 +15274,7 @@ paths:
             summary: List requests for a new value of a token
             tags:
                 - Secrets
-    /projects/{projectId}/secret-refresh-requests/{requestId}/dismiss:
+    /api/projects/{projectId}/secret-refresh-requests/{requestId}/dismiss:
         post:
             operationId: dismiss-secret-refresh-request
             parameters:
@@ -15617,7 +15309,7 @@ paths:
             summary: Dismiss a refresh request without writing a value
             tags:
                 - Secrets
-    /projects/{projectId}/secrets:
+    /api/projects/{projectId}/secrets:
         get:
             operationId: list-secrets
             parameters:
@@ -15678,7 +15370,7 @@ paths:
             summary: Create a secret
             tags:
                 - Secrets
-    /projects/{projectId}/secrets/{secretId}:
+    /api/projects/{projectId}/secrets/{secretId}:
         delete:
             operationId: delete-secret
             parameters:
@@ -15783,7 +15475,7 @@ paths:
             summary: Update a secret
             tags:
                 - Secrets
-    /projects/{projectId}/secrets/{secretId}/refresh:
+    /api/projects/{projectId}/secrets/{secretId}/refresh:
         post:
             description: Write a new value for a token secret, answering its open refresh request (ADR 26-09-25-122 §4). Closes every open refresh request on the secret. The command a client reports is recorded, never checked.
             operationId: refresh-secret
@@ -15825,7 +15517,7 @@ paths:
             summary: Write a new value for a token, answering its refresh request
             tags:
                 - Secrets
-    /projects/{projectId}/secret-rejections:
+    /api/projects/{projectId}/secret-rejections:
         get:
             operationId: list-secret-rejections
             parameters:
@@ -15853,7 +15545,7 @@ paths:
             summary: List credentials an upstream has refused
             tags:
                 - Secrets
-    /projects/{projectId}/secret-requests:
+    /api/projects/{projectId}/secret-requests:
         get:
             operationId: list-secret-requests
             parameters:
@@ -15891,7 +15583,7 @@ paths:
             summary: List secret requests
             tags:
                 - Secrets
-    /projects/{projectId}/secret-requests/{requestId}:
+    /api/projects/{projectId}/secret-requests/{requestId}:
         get:
             operationId: get-secret-request
             parameters:
@@ -15926,7 +15618,7 @@ paths:
             summary: Get a secret request; includes decrypted value when approved and not expired
             tags:
                 - Secrets
-    /projects/{projectId}/secret-requests/{requestId}/approve:
+    /api/projects/{projectId}/secret-requests/{requestId}/approve:
         post:
             operationId: approve-secret-request
             parameters:
@@ -15967,7 +15659,7 @@ paths:
             summary: Approve a secret request
             tags:
                 - Secrets
-    /projects/{projectId}/secret-requests/{requestId}/deny:
+    /api/projects/{projectId}/secret-requests/{requestId}/deny:
         post:
             operationId: deny-secret-request
             parameters:
@@ -16004,7 +15696,7 @@ paths:
             summary: Deny a secret request
             tags:
                 - Secrets
-    /projects/{projectId}/audit/dns:
+    /api/projects/{projectId}/audit/dns:
         get:
             description: The DNS queries the project's pools answered for their sandboxes, newest first, read from each pool through its agent and merged the way the HTTP audit is (ADR 0130 §§1, 4; ADR 0148). A pool that does not answer is listed in unavailablePools rather than dropped.
             operationId: list-dns-audit
@@ -16103,7 +15795,7 @@ paths:
             summary: List audited DNS queries
             tags:
                 - Pools
-    /projects/{projectId}/audit/http:
+    /api/projects/{projectId}/audit/http:
         get:
             description: The HTTP exchanges the project's pool proxies audited, newest first, read from each pool through its agent and merged. Project-scoped because a purged sandbox's exchanges stay on its pool for the audit retention window after the record of which pool that was is gone. A pool that does not answer is listed in unavailablePools rather than dropped.
             operationId: list-http-audit
@@ -16217,7 +15909,7 @@ paths:
             summary: List audited HTTP exchanges
             tags:
                 - Pools
-    /projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}:
+    /api/projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}:
         get:
             description: One audited HTTP exchange in full, read from the pool that recorded it. The pool is in the path because an audit record ID is only unique within it. The bodies and any upgraded stream are read separately, through the recording route beside this one.
             operationId: get-http-audit
@@ -16266,7 +15958,7 @@ paths:
             summary: Read one audited HTTP exchange in full
             tags:
                 - Pools
-    /projects/{projectId}/secret-refreshes:
+    /api/projects/{projectId}/secret-refreshes:
         get:
             description: The refresh audit trail (ADR 26-09-25-122 §6) -- every time the control plane asked for a new value of a token, and how each ask was answered or dismissed -- newest first. Project-scoped because it outlives the discoboxes it names. An answer's principal and time are the control plane's record; how the value was produced is the answering client's own account.
             operationId: list-secret-refreshes
@@ -16347,7 +16039,7 @@ paths:
             summary: List the refresh audit trail
             tags:
                 - Secrets
-    /ssh:
+    /api/ssh:
         get:
             operationId: get-ssh-ingress
             responses:
@@ -16366,7 +16058,7 @@ paths:
             summary: Discover this server's SSH ingress endpoint and host key
             tags:
                 - SSH
-    /server/peer:
+    /api/server/peer:
         get:
             operationId: get-server-peer
             responses:
@@ -16385,7 +16077,7 @@ paths:
             summary: Discover this server's own peer ID
             tags:
                 - Peers
-    /server:
+    /api/server:
         get:
             operationId: get-server-info
             responses:
@@ -16404,7 +16096,7 @@ paths:
             summary: Describe this server
             tags:
                 - Server
-    /oidc-issuers:
+    /api/oidc-issuers:
         get:
             operationId: list-oidc-issuers
             responses:
@@ -16447,7 +16139,7 @@ paths:
             summary: Create an OIDCIssuer
             tags:
                 - OIDC
-    /oidc-issuers/{issuerId}:
+    /api/oidc-issuers/{issuerId}:
         put:
             operationId: update-oidc-issuer
             parameters:
@@ -16500,7 +16192,7 @@ paths:
             summary: Remove an OIDCIssuer
             tags:
                 - OIDC
-    /oidc-rules:
+    /api/oidc-rules:
         get:
             operationId: list-oidc-rules
             responses:
@@ -16543,7 +16235,7 @@ paths:
             summary: Create an OIDCRule
             tags:
                 - OIDC
-    /oidc-rules/{ruleId}:
+    /api/oidc-rules/{ruleId}:
         delete:
             operationId: delete-oidc-rule
             parameters:
@@ -16566,7 +16258,7 @@ paths:
             summary: Remove an OIDCRule
             tags:
                 - OIDC
-    /peers:
+    /api/peers:
         get:
             operationId: list-peers
             responses:
@@ -16609,7 +16301,7 @@ paths:
             summary: Enroll a peer
             tags:
                 - Peers
-    /peers/{peerId}:
+    /api/peers/{peerId}:
         delete:
             operationId: delete-peer
             parameters:
@@ -16632,7 +16324,7 @@ paths:
             summary: Revoke an enrolled peer
             tags:
                 - Peers
-    /providers/catalog:
+    /api/providers/catalog:
         get:
             operationId: list-sandbox-provider-catalog
             responses:
@@ -16651,7 +16343,7 @@ paths:
             summary: List sandbox provider catalog
             tags:
                 - Providers
-    /projects/{projectId}/gateways:
+    /api/projects/{projectId}/gateways:
         get:
             operationId: list-project-gateways
             parameters:
@@ -16679,7 +16371,7 @@ paths:
             summary: List the gateways every discobox of the project is routed through
             tags:
                 - Gateways
-    /projects/{projectId}/gateways/{gatewayName}:
+    /api/projects/{projectId}/gateways/{gatewayName}:
         get:
             operationId: get-project-gateway
             parameters:
@@ -16785,7 +16477,7 @@ paths:
             summary: Remove a gateway
             tags:
                 - Gateways
-    /projects/{projectId}/members:
+    /api/projects/{projectId}/members:
         get:
             operationId: list-project-members
             parameters:
@@ -16876,7 +16568,7 @@ paths:
             summary: Remove a person from the project
             tags:
                 - Projects
-    /whoami:
+    /api/whoami:
         get:
             operationId: get-who-am-i
             responses:
@@ -16895,7 +16587,7 @@ paths:
             summary: Who this server takes the caller to be, with the ID a project admin adds them by
             tags:
                 - Server
-    /projects/{projectId}/skills-sources:
+    /api/projects/{projectId}/skills-sources:
         get:
             operationId: list-project-skills-sources
             parameters:
@@ -16956,7 +16648,7 @@ paths:
             summary: Add a skills repository to the end of the project's list
             tags:
                 - Skills
-    /projects/{projectId}/skills-sources/{skillsSourceId}:
+    /api/projects/{projectId}/skills-sources/{skillsSourceId}:
         delete:
             operationId: delete-project-skills-source
             parameters:
@@ -16987,7 +16679,7 @@ paths:
             summary: Remove a skills repository from the project's list
             tags:
                 - Skills
-    /projects/{projectId}/ssh-keys:
+    /api/projects/{projectId}/ssh-keys:
         get:
             operationId: list-ssh-keys
             parameters:
@@ -17048,7 +16740,7 @@ paths:
             summary: Enroll a project-scoped SSH key
             tags:
                 - SSHKeys
-    /projects/{projectId}/ssh-keys/{sshKeyId}:
+    /api/projects/{projectId}/ssh-keys/{sshKeyId}:
         delete:
             operationId: delete-ssh-key
             parameters:
@@ -17079,7 +16771,7 @@ paths:
             summary: Revoke an SSH key
             tags:
                 - SSHKeys
-    /projects/{projectId}/approval-requests:
+    /api/projects/{projectId}/approval-requests:
         get:
             operationId: list-approval-requests
             parameters:
@@ -17117,7 +16809,7 @@ paths:
             summary: List the project's credential and trust requests as one inbox
             tags:
                 - Secrets
-    /projects/{projectId}/trust-requests:
+    /api/projects/{projectId}/trust-requests:
         get:
             operationId: list-trust-requests
             parameters:
@@ -17155,7 +16847,7 @@ paths:
             summary: List host trust requests
             tags:
                 - HostTrusts
-    /projects/{projectId}/trust-requests/{requestId}:
+    /api/projects/{projectId}/trust-requests/{requestId}:
         get:
             operationId: get-trust-request
             parameters:
@@ -17190,7 +16882,7 @@ paths:
             summary: Get a host trust request
             tags:
                 - HostTrusts
-    /projects/{projectId}/trust-requests/{requestId}/approve:
+    /api/projects/{projectId}/trust-requests/{requestId}/approve:
         post:
             operationId: approve-trust-request
             parameters:
@@ -17231,7 +16923,7 @@ paths:
             summary: Approve a host trust request
             tags:
                 - HostTrusts
-    /projects/{projectId}/trust-requests/{requestId}/deny:
+    /api/projects/{projectId}/trust-requests/{requestId}/deny:
         post:
             operationId: deny-trust-request
             parameters:
@@ -17268,7 +16960,7 @@ paths:
             summary: Deny a host trust request
             tags:
                 - HostTrusts
-    /projects/{projectId}/sandboxes/{sandboxId}/host-trusts:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/host-trusts:
         get:
             operationId: list-sandbox-host-trusts
             parameters:
@@ -17303,7 +16995,7 @@ paths:
             summary: List the hosts a sandbox trusts
             tags:
                 - HostTrusts
-    /projects/{projectId}/sandboxes/{sandboxId}/host-trusts/{trustId}:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/host-trusts/{trustId}:
         delete:
             operationId: delete-sandbox-host-trust
             parameters:
@@ -17341,7 +17033,7 @@ paths:
             summary: Revoke a sandbox's trust of a host
             tags:
                 - HostTrusts
-    /pool-agent/{poolId}/sandbox-trust-requests:
+    /api/pool-agent/{poolId}/sandbox-trust-requests:
         post:
             operationId: create-sandbox-trust-request
             parameters:
@@ -17380,7 +17072,7 @@ paths:
             summary: Record an agent's host trust request
             tags:
                 - Pools
-    /pool-agent/{poolId}/sandbox-trust-requests/{requestId}:
+    /api/pool-agent/{poolId}/sandbox-trust-requests/{requestId}:
         get:
             operationId: get-sandbox-trust-request
             parameters:
@@ -17427,7 +17119,7 @@ paths:
             summary: Poll an agent host trust request
             tags:
                 - Pools
-    /pool-agent/{poolId}/sandbox-host-trusts:
+    /api/pool-agent/{poolId}/sandbox-host-trusts:
         get:
             operationId: list-pool-host-trusts
             parameters:
@@ -17460,7 +17152,7 @@ paths:
             summary: List the live host trusts of every sandbox on the pool
             tags:
                 - Pools
-    /projects/{projectId}/adoption-requests:
+    /api/projects/{projectId}/adoption-requests:
         post:
             operationId: create-adoption-request
             parameters:
@@ -17515,7 +17207,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/ErrorModel'
-    /projects/{projectId}/adoption-requests/{requestId}:
+    /api/projects/{projectId}/adoption-requests/{requestId}:
         get:
             operationId: get-adoption-request
             parameters:
@@ -17543,7 +17235,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/ErrorModel'
-    /projects/{projectId}/adoption-requests/{requestId}/approve:
+    /api/projects/{projectId}/adoption-requests/{requestId}/approve:
         post:
             operationId: approve-adoption-request
             parameters:
@@ -17571,7 +17263,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/ErrorModel'
-    /projects/{projectId}/adoption-requests/{requestId}/deny:
+    /api/projects/{projectId}/adoption-requests/{requestId}/deny:
         post:
             operationId: deny-adoption-request
             parameters:
@@ -17601,7 +17293,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/ErrorModel'
-    /projects/{projectId}/api-access-requests:
+    /api/projects/{projectId}/api-access-requests:
         post:
             operationId: create-api-access-request
             parameters:
@@ -17656,7 +17348,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/ErrorModel'
-    /projects/{projectId}/api-access-requests/{requestId}:
+    /api/projects/{projectId}/api-access-requests/{requestId}:
         get:
             operationId: get-api-access-request
             parameters:
@@ -17684,7 +17376,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/ErrorModel'
-    /projects/{projectId}/api-access-requests/{requestId}/approve:
+    /api/projects/{projectId}/api-access-requests/{requestId}/approve:
         post:
             operationId: approve-api-access-request
             parameters:
@@ -17712,7 +17404,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/ErrorModel'
-    /projects/{projectId}/api-access-requests/{requestId}/deny:
+    /api/projects/{projectId}/api-access-requests/{requestId}/deny:
         post:
             operationId: deny-api-access-request
             parameters:
@@ -17742,7 +17434,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/ErrorModel'
-    /projects/{projectId}/sandboxes/{sandboxId}/release:
+    /api/projects/{projectId}/sandboxes/{sandboxId}/release:
         post:
             operationId: release-sandbox
             parameters:

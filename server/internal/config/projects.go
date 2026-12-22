@@ -9,13 +9,15 @@ import (
 	"github.com/discobox-ai/x/id"
 )
 
-// defaultProjectHandle is the projects key that names the default user's
+// DefaultProjectHandle is the projects key that names the default user's
 // default project (ADR 26-10-17-271 §2). Every other key is a project ID.
-const defaultProjectHandle = "default"
+const DefaultProjectHandle = "default"
 
-// ProjectSettings is what the file keeps on one project (ADR 26-10-17-271).
+// ProjectSettings is what the file keeps on one project: its gateways (ADR
+// 26-10-17-271) and its providers (ADR 26-12-21-261).
 type ProjectSettings struct {
-	Gateways map[string]GatewaySettings `yaml:"gateways" doc:"Gateways the server keeps on the project, by name: a DNS label, unique in the project. Each is a PUT /projects/{id}/gateways/{name} body. The server creates or replaces each one at startup and refuses API changes to it; a gateway of the project the file does not name is left to the API."`
+	Gateways  map[string]GatewaySettings  `yaml:"gateways" doc:"Gateways the server keeps on the project, by name: a DNS label, unique in the project. Each is a PUT /api/projects/{id}/gateways/{name} body. The server creates or replaces each one at startup and refuses API changes to it; a gateway of the project the file does not name is left to the API."`
+	Providers map[string]ProviderSettings `yaml:"providers" doc:"Providers the server keeps on the project, by name. At startup the server makes each one match its entry, taking over a provider of that name the API made, and refuses API changes to it. A provider the file stops naming is deleted, or, while it has pools, kept and left to the API."`
 }
 
 // GatewaySettings is one gateway, spelled as the API's PutProjectGatewayBody
@@ -54,8 +56,8 @@ type GatewayHeaderValueSource struct {
 func (c *Config) GatewayRoutes() (defaultRoutes []gateway.Route, byProject map[string][]gateway.Route, err error) {
 	byProject = map[string][]gateway.Route{}
 	for handle, project := range c.Projects {
-		if handle != defaultProjectHandle && (!strings.HasPrefix(handle, id.PrefixProject+"_") || !id.IsGenerated(handle)) {
-			return nil, nil, fmt.Errorf("projects.%s: a project is named by %s or by its ID (%s_...)", handle, defaultProjectHandle, id.PrefixProject)
+		if err := checkProjectHandle(handle); err != nil {
+			return nil, nil, err
 		}
 		matches := map[string]string{}
 		var routes []gateway.Route
@@ -71,13 +73,22 @@ func (c *Config) GatewayRoutes() (defaultRoutes []gateway.Route, byProject map[s
 			routes = append(routes, route)
 		}
 		sort.Slice(routes, func(i, j int) bool { return routes[i].Name < routes[j].Name })
-		if handle == defaultProjectHandle {
+		if handle == DefaultProjectHandle {
 			defaultRoutes = routes
 		} else {
 			byProject[handle] = routes
 		}
 	}
 	return defaultRoutes, byProject, nil
+}
+
+// checkProjectHandle refuses a projects key that is neither default nor a
+// project ID (ADR 26-10-17-271 §2).
+func checkProjectHandle(handle string) error {
+	if handle != DefaultProjectHandle && (!strings.HasPrefix(handle, id.PrefixProject+"_") || !id.IsGenerated(handle)) {
+		return fmt.Errorf("projects.%s: a project is named by %s or by its ID (%s_...)", handle, DefaultProjectHandle, id.PrefixProject)
+	}
+	return nil
 }
 
 func (g GatewaySettings) route(name string) (gateway.Route, error) {

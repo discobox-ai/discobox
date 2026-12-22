@@ -456,8 +456,5 @@ func TestAResumeOfARestrictedMachineDoesNotWaitForItsSnapshot(t *testing.T) {
 	if _, err := r.CreateSandbox(ctx, req); err != nil {
 		t.Fatalf("a spec change on a restricted machine with no snapshot = %v, want it rebuilt in place", err)
 	}
-	if f.driver.upgrades != 0 {
-		t.Fatalf("upgrades = %d, want the machine rebuilt on its own root", f.driver.upgrades)
-	}
 	waitForSnapshotBuilds(t, r)
 }

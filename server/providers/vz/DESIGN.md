@@ -120,6 +120,11 @@ guest refusing a new dial to the agent port, so the client drops every
 connection it holds then, in flight included, and a request still waiting on
 the old boot fails instead of waiting for its caller to give up. A dial the
 rebooting guest neither completes nor refuses ends by its own bound, below.
+That client is the only one that notices: the framing (below) has no liveness
+of its own, and a failed write does not end a framed connection, so every
+other connection into the old boot (3003, 3004, the accepted relays) lasts
+until its reads end or the VM is stopped or replaced, as an unframed one would
+(`pkg/vsock/REVIEW.md`).
 
 **Every connection is framed** (ADR 26-11-17-182). Virtualization.framework
 serves every VSOCK connection of a VM from one serial queue, delivering guest

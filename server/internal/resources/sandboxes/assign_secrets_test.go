@@ -3,9 +3,12 @@ package sandboxes
 import (
 	"context"
 	"io"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 
 	"github.com/discobox-ai/discobox/pkg/platform"
@@ -119,7 +122,7 @@ func (p *recordingProvider) EnsureRunning(context.Context, sandbox.SandboxRef, [
 	return nil
 }
 
-func (p *recordingProvider) AcquireHTTPClient(context.Context, sandbox.SandboxRef, []byte, []string, sandbox.Use) (*transport.HTTPClientLease, error) {
+func (p *recordingProvider) AcquireHTTPClient(context.Context, sandbox.SandboxRef, []byte, []string, sandbox.Use, execcaller.Caller) (*transport.HTTPClientLease, error) {
 	return nil, nil
 }
 
@@ -310,4 +313,90 @@ func TestARawBindingIsPushedRawAndNeverAsASentinel(t *testing.T) {
 
 func (p *recordingProvider) CheckCreateCompatibility(context.Context, sandbox.SandboxRef) error {
 	return nil
+}
+
+// A sign-in on a harness config displaces the other variables of its
+// oneOfGroup: a process is handed the sign-in's sentinel and not theirs, and
+// theirs stays for what the sign-in does not cover (ADR 26-12-15-359 §3).
+func TestAssignSandboxHarnessSecretsWithholdsWhatASignInDisplaces(t *testing.T) {
+	ctx := context.Background()
+	svc, _ := newAssignFixture(t)
+	st := svc.store
+	config := &model.HarnessConfig{ID: "hc-signed-in", ProjectID: "project-1", Slug: "signed-in", Name: "signed-in", RunCommand: []string{"x"},
+		Secrets: []model.HarnessConfigSecret{{Name: "API_KEY", OneOfGroup: "auth"}, {Name: "OAUTH_TOKEN", OneOfGroup: "auth"}, {Name: "OTHER"}}}
+	if err := st.CreateHarnessConfig(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+	signIn := &model.Secret{ID: "signin", ProjectID: "project-1", Name: "signin", Type: model.SecretTypeToken,
+		SignInHarnessConfigID: config.ID, SignInProvider: "vendor", EncryptedValue: []byte(`{"token":"t"}`),
+		Routes: []model.SecretRoute{{Hosts: []string{"api.example.com"}}}}
+	if err := st.CreateSecret(ctx, signIn); err != nil {
+		t.Fatal(err)
+	}
+	bindUse(t, st, signIn.ID, model.SecretBindingTargetHarnessConfig, config.ID, "OAUTH_TOKEN")
+	for _, variable := range []string{"API_KEY", "OTHER"} {
+		bindUse(t, st, bearerSecret(t, st, strings.ToLower(variable), "").ID, model.SecretBindingTargetHarnessConfig, config.ID, variable)
+	}
+	got, err := svc.AssignSandboxHarnessSecrets(ctx, "project-1", "sb-1", config.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, displaced := got["API_KEY"]; displaced || got["OAUTH_TOKEN"] == "" || got["OTHER"] == "" {
+		t.Fatalf("env = %v, want OAUTH_TOKEN and OTHER alone", got)
+	}
+}
+
+// A raw binding at a variable a sign-in displaces is not pushed at all: the
+// box's agent could keep a sentinel from its processes, but a raw value would
+// be a file the sandbox user reads (ADR 26-12-15-359 §3). A raw binding the
+// sign-in does not cover is still pushed.
+func TestARawBindingASignInDisplacesIsNotPushed(t *testing.T) {
+	ctx := context.Background()
+	svc, rec := newAssignFixture(t)
+	st := svc.store
+	config := &model.HarnessConfig{ID: "hc-signed-in", ProjectID: "project-1", Slug: "signed-in", Name: "signed-in", RunCommand: []string{"x"},
+		Secrets: []model.HarnessConfigSecret{{Name: "API_KEY", OneOfGroup: "auth"}, {Name: "OAUTH_TOKEN", OneOfGroup: "auth"}, {Name: "OTHER"}}}
+	if err := st.CreateHarnessConfig(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+	signIn := &model.Secret{ID: "signin", ProjectID: "project-1", Name: "signin", Type: model.SecretTypeToken,
+		SignInHarnessConfigID: config.ID, SignInProvider: "vendor", EncryptedValue: []byte(`{"token":"t"}`),
+		Routes: []model.SecretRoute{{Hosts: []string{"api.example.com"}}}}
+	if err := st.CreateSecret(ctx, signIn); err != nil {
+		t.Fatal(err)
+	}
+	sb, err := st.GetSandbox(ctx, "project-1", "sb-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb.HarnessConfigID = &config.ID
+	if err := st.UpdateSandbox(ctx, sb); err != nil {
+		t.Fatal(err)
+	}
+	bindUse(t, st, signIn.ID, model.SecretBindingTargetHarnessConfig, config.ID, "OAUTH_TOKEN")
+	for _, variable := range []string{"API_KEY", "API_KEY_2", "OTHER"} {
+		sec := bearerSecret(t, st, strings.ToLower(variable), "")
+		sec.AllowRaw = true
+		if err := st.UpdateSecret(ctx, sec); err != nil {
+			t.Fatal(err)
+		}
+		binding := &model.SecretBinding{ProjectID: "project-1", SecretID: sec.ID, TargetKind: model.SecretBindingTargetHarnessConfig, TargetID: config.ID, Use: true, EnvName: variable, Raw: "env"}
+		if err := st.CreateSecretBinding(ctx, binding, store.BindingChange{Actor: "user-1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.AssignSandboxHarnessSecrets(ctx, "project-1", "sb-1", config.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.updates) == 0 {
+		t.Fatal("no push, want one")
+	}
+	pushed := rec.updates[len(rec.updates)-1]
+	var raw []string
+	for _, secret := range pushed.RawSecrets {
+		raw = append(raw, secret.EnvName)
+	}
+	if !slices.Equal(raw, []string{"OTHER"}) {
+		t.Fatalf("pushed raw secrets at %v, want OTHER alone; metadata %+v", raw, pushed.SecretMetadata)
+	}
 }

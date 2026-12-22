@@ -19,7 +19,8 @@ type Feature struct {
 }
 
 // Load assembles a harness feature as its Dockerfile does: its own directory
-// plus the shared exporter that each coding harness owns in its bundle.
+// plus the shared exporter and sign-in engine each coding harness owns in its
+// bundle.
 func Load(t testing.TB, source string) Feature {
 	t.Helper()
 	dir, err := filepath.Abs(source)
@@ -33,7 +34,9 @@ func Load(t testing.TB, source string) Feature {
 	if err := os.MkdirAll(filepath.Join(staged, "harness-capture"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"runtime.cjs", "settings.cjs", "settings-LICENSE.txt"} {
+	// The capture runtime, and the launcher's sign-in engine it shares its
+	// file writes with (ADR 26-12-15-359 §3).
+	for _, name := range []string{"runtime.cjs", "signin.cjs", "settings.cjs", "settings-LICENSE.txt"} {
 		data, err := os.ReadFile(filepath.Join(filepath.Dir(dir), "capture", name))
 		if err != nil {
 			t.Fatal(err)

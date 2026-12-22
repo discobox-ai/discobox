@@ -18,7 +18,7 @@ import (
 	services "github.com/discobox-ai/discobox/server/internal/services"
 )
 
-const sandboxAgentRoutePrefix = "/projects/{projectId}/sandboxes/{sandboxId}/agent"
+const sandboxAgentRoutePrefix = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent"
 
 // registerSandboxAgentTerminalRoutes forwards the sandbox agent's exec and
 // service API, and says of each route what a request on it is for
@@ -59,6 +59,8 @@ func registerSandboxAgentTerminalRoutes(router chi.Router, service services.Sand
 	attach := action("exec attach")
 	attach.Attach = true
 	createExec := action("exec create")
+	reprovision := inspect
+	reprovision.Trigger = "reprovision"
 	for _, route := range []struct {
 		method, path string
 		use          services.SandboxUse
@@ -90,7 +92,7 @@ func registerSandboxAgentTerminalRoutes(router chi.Router, service services.Sand
 		{http.MethodPost, "/services/{serviceId}/start", action("service start")},
 		{http.MethodPost, "/services/{serviceId}/stop", action("service stop")},
 		{http.MethodPost, "/services/{serviceId}/restart", action("service restart")},
-		{http.MethodPost, "/reprovision", inspect},
+		{http.MethodPost, "/reprovision", reprovision},
 		{http.MethodGet, "/provision/logs", inspect},
 		{http.MethodGet, "/files/archive", read},
 		{http.MethodPut, "/files/archive", action("file import")},
@@ -225,7 +227,7 @@ func sandboxInventoryRead(r *http.Request) (services.InventoryRead, bool) {
 	pattern := strings.TrimPrefix(chi.RouteContext(r.Context()).RoutePattern(), sandboxAgentRoutePrefix)
 	switch {
 	case pattern == "/execs":
-		return services.InventoryRead{Part: services.InventoryExecs}, true
+		return services.InventoryRead{Part: services.InventoryExecs, Caller: r.URL.Query().Get("caller")}, true
 	case pattern == "/services":
 		return services.InventoryRead{Part: services.InventoryServices}, true
 	case pattern == "/tools":
@@ -242,6 +244,12 @@ func sandboxInventoryRead(r *http.Request) (services.InventoryRead, bool) {
 
 // serveSandboxInventoryRead answers a read from the sandbox's last inventory.
 func serveSandboxInventoryRead(w http.ResponseWriter, r *http.Request, service services.SandboxService, projectID, sandboxID string, scopes []string, read services.InventoryRead) {
+	// The sandbox agent refuses an empty caller filter. Read as none, it would
+	// answer with every caller's execs.
+	if read.Part == services.InventoryExecs && read.Caller == "" && r.URL.Query().Has("caller") {
+		writeSandboxAgentProxyError(w, http.StatusBadRequest, "the caller filter is empty")
+		return
+	}
 	body, err := service.ReadSandboxInventory(r.Context(), projectID, sandboxID, scopes, read)
 	if err != nil {
 		writeSandboxAgentProxyError(w, statusCodeForProxyError(err), err.Error())
@@ -350,7 +358,7 @@ func sandboxAgentTerminalProxyScopes(r *http.Request) []string {
 }
 
 func sandboxAgentTerminalProxyTargetURL(baseURL, routeProjectID, projectID, poolID, routeSandboxID, sandboxID, escapedPath string) (*url.URL, error) {
-	prefix := "/projects/" + routeProjectID + "/sandboxes/" + routeSandboxID + "/agent"
+	prefix := "/api/projects/" + routeProjectID + "/sandboxes/" + routeSandboxID + "/agent"
 	escapedSuffix, ok := strings.CutPrefix(escapedPath, prefix)
 	if !ok || !strings.HasPrefix(escapedSuffix, "/") {
 		return nil, fmt.Errorf("sandbox agent-terminal proxy path identity does not match route")

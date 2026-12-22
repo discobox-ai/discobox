@@ -125,6 +125,10 @@ func (c *firstFrameCheck) Read(b []byte) (int, error) {
 // as a connection.
 func oneStream(session *yamux.Session, stream *yamux.Stream, transport *frameTransport) (net.Conn, error) {
 	conn := &framedConn{stream: stream, session: session, transport: transport}
+	transport.stream.Store(stream)
+	if transport.writeErr() != nil {
+		transport.wakeWriters()
+	}
 	if err := session.GoAway(); err != nil {
 		_ = conn.Close()
 		return nil, err
@@ -311,11 +315,16 @@ func (c *framedConn) Read(b []byte) (int, error) {
 	return n, err
 }
 
-// Write accounts for a send whose result raced with yamux's session shutdown.
+// Write reports what reached the connection: the transport keeps a failed
+// write from the session, and a send whose result raced with yamux's session
+// shutdown may still have been made.
 func (c *framedConn) Write(b []byte) (int, error) {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 
+	if err := c.transport.writeErr(); err != nil {
+		return 0, err
+	}
 	before := c.transport.written.Load()
 	n, err := c.stream.Write(b)
 	if errors.Is(err, yamux.ErrConnectionWriteTimeout) {
@@ -323,7 +332,7 @@ func (c *framedConn) Write(b []byte) (int, error) {
 		// writes can include bytes from this call.
 		c.writeTimedOut = true
 	}
-	if err == nil || c.writeTimedOut {
+	if c.writeTimedOut {
 		return n, err
 	}
 
@@ -331,24 +340,81 @@ func (c *framedConn) Write(b []byte) (int, error) {
 		// yamux publishes shutdown before closing the raw connection. Close
 		// joins that shutdown, including the send loop and its final write.
 		_ = c.session.Close()
-		if c.transport.written.Load()-before == uint64(len(b)) {
-			return len(b), nil
-		}
 	}
-	return max(n, int(c.transport.written.Load()-before)), err
+	sent := int(c.transport.written.Load() - before)
+	if sent == len(b) {
+		return len(b), nil
+	}
+	if failed := c.transport.writeErr(); failed != nil {
+		return sent, failed
+	}
+	if err == nil {
+		return n, nil
+	}
+	return max(n, sent), err
 }
 
-// frameTransport counts payload bytes accepted by the underlying connection.
-// yamux v0.1.2's single send loop writes a 12-byte header and, for nonempty
-// data frames, a separate body. Only our one stream sends data.
+// frameTransport is the connection as the session sees it. It counts payload
+// bytes the connection accepted: yamux v0.1.2's single send loop writes a
+// 12-byte header and, for nonempty data frames, a separate body. Only our one
+// stream sends data.
+//
+// It also keeps a failed write from the session. yamux ends the session on any
+// error from its send loop, and ending it closes the connection, discarding
+// whatever the peer sent that the session has not read yet. A peer that wrote
+// its last bytes and hung up fails the next window update this side sends, so
+// its last bytes would be lost. A failed write is recorded instead, every later
+// write is dropped, and the session goes on reading until the connection ends,
+// as a socket that cannot send still delivers what it received.
+// framedConn.Write reports the failure to its caller. yamux counts a dropped
+// frame against the send window as if sent, so a Write waiting for window
+// would wait until reads end: the failure sets a past write deadline on the
+// stream, which wakes it.
+//
+// This rests on what a stream socket promises: a write fails once the peer
+// has closed or reset the connection, and then its reads end too, after what
+// it had received. The framing has no liveness of its own (no keepalive), as
+// an unframed connection has none: a peer that went without ending its
+// connection is noticed only by whoever holds the connection, if at all.
 type frameTransport struct {
 	net.Conn
 	inBody  bool
 	written atomic.Uint64
+	failed  atomic.Pointer[error]
+	// stream is the session's one stream, once it is open: a failed write
+	// wakes the Writes waiting on it.
+	stream atomic.Pointer[yamux.Stream]
+}
+
+// wakeWriters ends the wait of every Write on the stream, now and later, once
+// a write has failed. framedConn.Write reports the recorded failure.
+func (c *frameTransport) wakeWriters() {
+	if stream := c.stream.Load(); stream != nil {
+		_ = stream.SetWriteDeadline(time.Now())
+	}
+}
+
+// writeErr is the error the connection's first failed write returned, or nil.
+func (c *frameTransport) writeErr() error {
+	if err := c.failed.Load(); err != nil {
+		return *err
+	}
+	return nil
 }
 
 func (c *frameTransport) Write(b []byte) (int, error) {
+	if c.failed.Load() != nil {
+		return len(b), nil
+	}
 	n, err := c.Conn.Write(b)
+	if err != nil {
+		if c.inBody {
+			c.written.Add(uint64(n))
+		}
+		c.failed.Store(&err)
+		c.wakeWriters()
+		return len(b), nil
+	}
 	if c.inBody {
 		c.written.Add(uint64(n))
 		c.inBody = false
@@ -383,8 +449,27 @@ func (c *framedConn) Close() error {
 	return errors.Join(err, c.session.Close())
 }
 
-func (c *framedConn) LocalAddr() net.Addr                { return c.stream.LocalAddr() }
-func (c *framedConn) RemoteAddr() net.Addr               { return c.stream.RemoteAddr() }
-func (c *framedConn) SetDeadline(t time.Time) error      { return c.stream.SetDeadline(t) }
-func (c *framedConn) SetReadDeadline(t time.Time) error  { return c.stream.SetReadDeadline(t) }
-func (c *framedConn) SetWriteDeadline(t time.Time) error { return c.stream.SetWriteDeadline(t) }
+func (c *framedConn) LocalAddr() net.Addr               { return c.stream.LocalAddr() }
+func (c *framedConn) RemoteAddr() net.Addr              { return c.stream.RemoteAddr() }
+func (c *framedConn) SetReadDeadline(t time.Time) error { return c.stream.SetReadDeadline(t) }
+
+// SetDeadline sets both deadlines, the write one through SetWriteDeadline.
+func (c *framedConn) SetDeadline(t time.Time) error {
+	if err := c.SetReadDeadline(t); err != nil {
+		return err
+	}
+	return c.SetWriteDeadline(t)
+}
+
+// SetWriteDeadline sets the stream's write deadline. Once a write has failed,
+// it puts back the past deadline wakeWriters set, or a Write waiting for
+// window would wait again until the reads end. The failure is recorded before
+// wakeWriters sets its deadline, so a deadline stored after that one finds the
+// failure here.
+func (c *framedConn) SetWriteDeadline(t time.Time) error {
+	err := c.stream.SetWriteDeadline(t)
+	if c.transport.writeErr() != nil {
+		c.transport.wakeWriters()
+	}
+	return err
+}

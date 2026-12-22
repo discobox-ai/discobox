@@ -705,13 +705,19 @@ func (s AttachSandboxExecOnceReq) Read(p []byte) (n int, err error) {
 
 // AttachSandboxExecSwitchingProtocols is response for AttachSandboxExec operation.
 type AttachSandboxExecSwitchingProtocols struct {
-	Connection OptString
-	Upgrade    OptString
+	Connection           OptString
+	SecWebSocketProtocol OptString
+	Upgrade              OptString
 }
 
 // GetConnection returns the value of Connection.
 func (s *AttachSandboxExecSwitchingProtocols) GetConnection() OptString {
 	return s.Connection
+}
+
+// GetSecWebSocketProtocol returns the value of SecWebSocketProtocol.
+func (s *AttachSandboxExecSwitchingProtocols) GetSecWebSocketProtocol() OptString {
+	return s.SecWebSocketProtocol
 }
 
 // GetUpgrade returns the value of Upgrade.
@@ -722,6 +728,11 @@ func (s *AttachSandboxExecSwitchingProtocols) GetUpgrade() OptString {
 // SetConnection sets the value of Connection.
 func (s *AttachSandboxExecSwitchingProtocols) SetConnection(val OptString) {
 	s.Connection = val
+}
+
+// SetSecWebSocketProtocol sets the value of SecWebSocketProtocol.
+func (s *AttachSandboxExecSwitchingProtocols) SetSecWebSocketProtocol(val OptString) {
+	s.SecWebSocketProtocol = val
 }
 
 // SetUpgrade sets the value of Upgrade.
@@ -2110,7 +2121,9 @@ type CreateSandboxExecRequest struct {
 	Cols OptInt `json:"cols"`
 	// Initial PTY rows when a PTY is allocated.
 	Rows OptInt `json:"rows"`
-	// Caller-supplied metadata to associate with the exec.
+	// Caller-supplied metadata to associate with the exec. The keys the sandbox agent marks its own
+	// execs with are refused - primary, harnessId, serviceId, serviceName, monitorId, monitorName and
+	// monitorInstanceId.
 	Metadata OptCreateSandboxExecRequestMetadata `json:"metadata"`
 }
 
@@ -2246,7 +2259,9 @@ func (s *CreateSandboxExecRequestEnv) init() CreateSandboxExecRequestEnv {
 	return m
 }
 
-// Caller-supplied metadata to associate with the exec.
+// Caller-supplied metadata to associate with the exec. The keys the sandbox agent marks its own
+// execs with are refused - primary, harnessId, serviceId, serviceName, monitorId, monitorName and
+// monitorInstanceId.
 type CreateSandboxExecRequestMetadata map[string]string
 
 func (s *CreateSandboxExecRequestMetadata) init() CreateSandboxExecRequestMetadata {
@@ -3556,160 +3571,158 @@ func (s *ErrorModelStatusCode) SetResponse(val ErrorModel) {
 	s.Response = val
 }
 
-func (*ErrorModelStatusCode) approveAPIAccessRequestRes()               {}
-func (*ErrorModelStatusCode) approveAdoptionRequestRes()                {}
-func (*ErrorModelStatusCode) approveSecretRequestRes()                  {}
-func (*ErrorModelStatusCode) approveTrustRequestRes()                   {}
-func (*ErrorModelStatusCode) assignSandboxHarnessSecretsRes()           {}
-func (*ErrorModelStatusCode) authorizePoolSandboxStartRes()             {}
-func (*ErrorModelStatusCode) checkSandboxProviderInstanceRes()          {}
-func (*ErrorModelStatusCode) clearPoolCacheRes()                        {}
-func (*ErrorModelStatusCode) completePoolSandboxSuspendRes()            {}
-func (*ErrorModelStatusCode) completeSandboxSourcePushRes()             {}
-func (*ErrorModelStatusCode) createAPIAccessRequestRes()                {}
-func (*ErrorModelStatusCode) createAdoptionRequestRes()                 {}
-func (*ErrorModelStatusCode) createHarnessConfigRes()                   {}
-func (*ErrorModelStatusCode) createOidcIssuerRes()                      {}
-func (*ErrorModelStatusCode) createOidcRuleRes()                        {}
-func (*ErrorModelStatusCode) createPeerRes()                            {}
-func (*ErrorModelStatusCode) createPoolRes()                            {}
-func (*ErrorModelStatusCode) createProjectRes()                         {}
-func (*ErrorModelStatusCode) createProjectSkillsSourceRes()             {}
-func (*ErrorModelStatusCode) createSSHKeyRes()                          {}
-func (*ErrorModelStatusCode) createSandboxCredentialRequestRes()        {}
-func (*ErrorModelStatusCode) createSandboxProviderInstanceRes()         {}
-func (*ErrorModelStatusCode) createSandboxRes()                         {}
-func (*ErrorModelStatusCode) createSandboxSecretBindingRes()            {}
-func (*ErrorModelStatusCode) createSandboxTrustRequestRes()             {}
-func (*ErrorModelStatusCode) createSecretBindingRes()                   {}
-func (*ErrorModelStatusCode) createSecretRes()                          {}
-func (*ErrorModelStatusCode) deleteHarnessConfigRes()                   {}
-func (*ErrorModelStatusCode) deleteOidcIssuerRes()                      {}
-func (*ErrorModelStatusCode) deleteOidcRuleRes()                        {}
-func (*ErrorModelStatusCode) deletePeerRes()                            {}
-func (*ErrorModelStatusCode) deletePoolRes()                            {}
-func (*ErrorModelStatusCode) deleteProjectGatewayRes()                  {}
-func (*ErrorModelStatusCode) deleteProjectRes()                         {}
-func (*ErrorModelStatusCode) deleteProjectSkillsSourceRes()             {}
-func (*ErrorModelStatusCode) deleteSSHKeyRes()                          {}
-func (*ErrorModelStatusCode) deleteSandboxHostTrustRes()                {}
-func (*ErrorModelStatusCode) deleteSandboxProviderInstanceRes()         {}
-func (*ErrorModelStatusCode) deleteSandboxRes()                         {}
-func (*ErrorModelStatusCode) deleteSecretBindingRes()                   {}
-func (*ErrorModelStatusCode) deleteSecretRes()                          {}
-func (*ErrorModelStatusCode) denyAPIAccessRequestRes()                  {}
-func (*ErrorModelStatusCode) denyAdoptionRequestRes()                   {}
-func (*ErrorModelStatusCode) denySecretRequestRes()                     {}
-func (*ErrorModelStatusCode) denyTrustRequestRes()                      {}
-func (*ErrorModelStatusCode) dismissSecretRefreshRequestRes()           {}
-func (*ErrorModelStatusCode) forceJobRes()                              {}
-func (*ErrorModelStatusCode) getAPIAccessRequestRes()                   {}
-func (*ErrorModelStatusCode) getAdoptionRequestRes()                    {}
-func (*ErrorModelStatusCode) getHTTPAuditRes()                          {}
-func (*ErrorModelStatusCode) getHarnessConfigRes()                      {}
-func (*ErrorModelStatusCode) getJobRes()                                {}
-func (*ErrorModelStatusCode) getPoolAssetBlobRes()                      {}
-func (*ErrorModelStatusCode) getPoolAssetManifestRes()                  {}
-func (*ErrorModelStatusCode) getPoolRes()                               {}
-func (*ErrorModelStatusCode) getPoolSandboxRuntimeIntentRes()           {}
-func (*ErrorModelStatusCode) getProjectGatewayRes()                     {}
-func (*ErrorModelStatusCode) getProjectRes()                            {}
-func (*ErrorModelStatusCode) getSSHIngressRes()                         {}
-func (*ErrorModelStatusCode) getSandboxCredentialRequestRes()           {}
-func (*ErrorModelStatusCode) getSandboxProviderInstanceRes()            {}
-func (*ErrorModelStatusCode) getSandboxRes()                            {}
-func (*ErrorModelStatusCode) getSandboxSkillsRes()                      {}
-func (*ErrorModelStatusCode) getSandboxSourceResetRes()                 {}
-func (*ErrorModelStatusCode) getSandboxTrustRequestRes()                {}
-func (*ErrorModelStatusCode) getSecretBindingRes()                      {}
-func (*ErrorModelStatusCode) getSecretRequestRes()                      {}
-func (*ErrorModelStatusCode) getSecretRes()                             {}
-func (*ErrorModelStatusCode) getServerInfoRes()                         {}
-func (*ErrorModelStatusCode) getServerPeerRes()                         {}
-func (*ErrorModelStatusCode) getTrustRequestRes()                       {}
-func (*ErrorModelStatusCode) getWhoAmIRes()                             {}
-func (*ErrorModelStatusCode) listAPIAccessRequestsRes()                 {}
-func (*ErrorModelStatusCode) listAdoptionRequestsRes()                  {}
-func (*ErrorModelStatusCode) listApprovalRequestsRes()                  {}
-func (*ErrorModelStatusCode) listBoundSecretsRes()                      {}
-func (*ErrorModelStatusCode) listDNSAuditRes()                          {}
-func (*ErrorModelStatusCode) listHTTPAuditRes()                         {}
-func (*ErrorModelStatusCode) listHarnessConfigsRes()                    {}
-func (*ErrorModelStatusCode) listJobsRes()                              {}
-func (*ErrorModelStatusCode) listOidcIssuersRes()                       {}
-func (*ErrorModelStatusCode) listOidcRulesRes()                         {}
-func (*ErrorModelStatusCode) listPeersRes()                             {}
-func (*ErrorModelStatusCode) listPoolHeldSandboxesRes()                 {}
-func (*ErrorModelStatusCode) listPoolHostTrustsRes()                    {}
-func (*ErrorModelStatusCode) listPoolsRes()                             {}
-func (*ErrorModelStatusCode) listProjectGatewaysRes()                   {}
-func (*ErrorModelStatusCode) listProjectMembersRes()                    {}
-func (*ErrorModelStatusCode) listProjectSkillsSourcesRes()              {}
-func (*ErrorModelStatusCode) listProjectsRes()                          {}
-func (*ErrorModelStatusCode) listSSHKeysRes()                           {}
-func (*ErrorModelStatusCode) listSandboxCredentialsRes()                {}
-func (*ErrorModelStatusCode) listSandboxHostTrustsRes()                 {}
-func (*ErrorModelStatusCode) listSandboxProviderCatalogRes()            {}
-func (*ErrorModelStatusCode) listSandboxProviderInstancesRes()          {}
-func (*ErrorModelStatusCode) listSandboxesRes()                         {}
-func (*ErrorModelStatusCode) listSecretBindingEventsRes()               {}
-func (*ErrorModelStatusCode) listSecretBindingsRes()                    {}
-func (*ErrorModelStatusCode) listSecretRefreshRequestsRes()             {}
-func (*ErrorModelStatusCode) listSecretRefreshesRes()                   {}
-func (*ErrorModelStatusCode) listSecretRejectionsRes()                  {}
-func (*ErrorModelStatusCode) listSecretRequestsRes()                    {}
-func (*ErrorModelStatusCode) listSecretsRes()                           {}
-func (*ErrorModelStatusCode) listTrustRequestsRes()                     {}
-func (*ErrorModelStatusCode) mintSandboxAgentStatusTokensRes()          {}
-func (*ErrorModelStatusCode) mutateSandboxSkillsRes()                   {}
-func (*ErrorModelStatusCode) postSandboxSourceResetRes()                {}
-func (*ErrorModelStatusCode) pullSandboxSourceRes()                     {}
-func (*ErrorModelStatusCode) purgeSandboxRes()                          {}
-func (*ErrorModelStatusCode) putProjectGatewayRes()                     {}
-func (*ErrorModelStatusCode) reconcilePoolRes()                         {}
-func (*ErrorModelStatusCode) reconcileSandboxRes()                      {}
-func (*ErrorModelStatusCode) reconsiderSandboxHarnessConfigChangesRes() {}
-func (*ErrorModelStatusCode) refreshHarnessConfigImageRes()             {}
-func (*ErrorModelStatusCode) refreshSecretRes()                         {}
-func (*ErrorModelStatusCode) releaseSandboxRes()                        {}
-func (*ErrorModelStatusCode) removeProjectMemberRes()                   {}
-func (*ErrorModelStatusCode) repairSandboxRes()                         {}
-func (*ErrorModelStatusCode) reportPoolResourcesRes()                   {}
-func (*ErrorModelStatusCode) reportPoolSandboxStatesRes()               {}
-func (*ErrorModelStatusCode) reportSandboxAgentStatusRes()              {}
-func (*ErrorModelStatusCode) reportSandboxInventoriesRes()              {}
-func (*ErrorModelStatusCode) reportSandboxSecretRejectionRes()          {}
-func (*ErrorModelStatusCode) resetHarnessConfigRes()                    {}
-func (*ErrorModelStatusCode) resolveDriverKeyRes()                      {}
-func (*ErrorModelStatusCode) resolveGatewayHeadersRes()                 {}
-func (*ErrorModelStatusCode) resolvePoolAssetRes()                      {}
-func (*ErrorModelStatusCode) resolveSandboxRawSecretRes()               {}
-func (*ErrorModelStatusCode) resolveSandboxSecretRes()                  {}
-func (*ErrorModelStatusCode) restartSandboxRes()                        {}
-func (*ErrorModelStatusCode) saveSandboxHarnessConfigChangesRes()       {}
-func (*ErrorModelStatusCode) setDefaultHarnessConfigRes()               {}
-func (*ErrorModelStatusCode) setDefaultPoolRes()                        {}
-func (*ErrorModelStatusCode) setDefaultProjectRes()                     {}
-func (*ErrorModelStatusCode) setProjectMemberRes()                      {}
-func (*ErrorModelStatusCode) signInHarnessConfigRes()                   {}
-func (*ErrorModelStatusCode) signOutHarnessConfigRes()                  {}
-func (*ErrorModelStatusCode) startSandboxRes()                          {}
-func (*ErrorModelStatusCode) stopSandboxRes()                           {}
-func (*ErrorModelStatusCode) suspendSandboxRes()                        {}
-func (*ErrorModelStatusCode) unarchiveSandboxRes()                      {}
-func (*ErrorModelStatusCode) unsetDefaultHarnessConfigRes()             {}
-func (*ErrorModelStatusCode) unsetDefaultPoolRes()                      {}
-func (*ErrorModelStatusCode) updateHarnessConfigRes()                   {}
-func (*ErrorModelStatusCode) updateOidcIssuerRes()                      {}
-func (*ErrorModelStatusCode) updatePoolRes()                            {}
-func (*ErrorModelStatusCode) updatePoolStatusRes()                      {}
-func (*ErrorModelStatusCode) updateProjectRes()                         {}
-func (*ErrorModelStatusCode) updateSandboxMetaRes()                     {}
-func (*ErrorModelStatusCode) updateSandboxProviderInstanceRes()         {}
-func (*ErrorModelStatusCode) updateSandboxRes()                         {}
-func (*ErrorModelStatusCode) updateSecretBindingRes()                   {}
-func (*ErrorModelStatusCode) updateSecretRes()                          {}
-func (*ErrorModelStatusCode) upgradeSandboxRes()                        {}
+func (*ErrorModelStatusCode) approveAPIAccessRequestRes()        {}
+func (*ErrorModelStatusCode) approveAdoptionRequestRes()         {}
+func (*ErrorModelStatusCode) approveSecretRequestRes()           {}
+func (*ErrorModelStatusCode) approveTrustRequestRes()            {}
+func (*ErrorModelStatusCode) assignSandboxHarnessSecretsRes()    {}
+func (*ErrorModelStatusCode) authorizePoolSandboxStartRes()      {}
+func (*ErrorModelStatusCode) checkSandboxProviderInstanceRes()   {}
+func (*ErrorModelStatusCode) clearPoolCacheRes()                 {}
+func (*ErrorModelStatusCode) completePoolSandboxSuspendRes()     {}
+func (*ErrorModelStatusCode) completeSandboxSourcePushRes()      {}
+func (*ErrorModelStatusCode) createAPIAccessRequestRes()         {}
+func (*ErrorModelStatusCode) createAdoptionRequestRes()          {}
+func (*ErrorModelStatusCode) createHarnessConfigRes()            {}
+func (*ErrorModelStatusCode) createOidcIssuerRes()               {}
+func (*ErrorModelStatusCode) createOidcRuleRes()                 {}
+func (*ErrorModelStatusCode) createPeerRes()                     {}
+func (*ErrorModelStatusCode) createPoolRes()                     {}
+func (*ErrorModelStatusCode) createProjectRes()                  {}
+func (*ErrorModelStatusCode) createProjectSkillsSourceRes()      {}
+func (*ErrorModelStatusCode) createSSHKeyRes()                   {}
+func (*ErrorModelStatusCode) createSandboxCredentialRequestRes() {}
+func (*ErrorModelStatusCode) createSandboxProviderInstanceRes()  {}
+func (*ErrorModelStatusCode) createSandboxRes()                  {}
+func (*ErrorModelStatusCode) createSandboxSecretBindingRes()     {}
+func (*ErrorModelStatusCode) createSandboxTrustRequestRes()      {}
+func (*ErrorModelStatusCode) createSecretBindingRes()            {}
+func (*ErrorModelStatusCode) createSecretRes()                   {}
+func (*ErrorModelStatusCode) deleteHarnessConfigRes()            {}
+func (*ErrorModelStatusCode) deleteOidcIssuerRes()               {}
+func (*ErrorModelStatusCode) deleteOidcRuleRes()                 {}
+func (*ErrorModelStatusCode) deletePeerRes()                     {}
+func (*ErrorModelStatusCode) deletePoolRes()                     {}
+func (*ErrorModelStatusCode) deleteProjectGatewayRes()           {}
+func (*ErrorModelStatusCode) deleteProjectRes()                  {}
+func (*ErrorModelStatusCode) deleteProjectSkillsSourceRes()      {}
+func (*ErrorModelStatusCode) deleteSSHKeyRes()                   {}
+func (*ErrorModelStatusCode) deleteSandboxHostTrustRes()         {}
+func (*ErrorModelStatusCode) deleteSandboxProviderInstanceRes()  {}
+func (*ErrorModelStatusCode) deleteSandboxRes()                  {}
+func (*ErrorModelStatusCode) deleteSecretBindingRes()            {}
+func (*ErrorModelStatusCode) deleteSecretRes()                   {}
+func (*ErrorModelStatusCode) denyAPIAccessRequestRes()           {}
+func (*ErrorModelStatusCode) denyAdoptionRequestRes()            {}
+func (*ErrorModelStatusCode) denySecretRequestRes()              {}
+func (*ErrorModelStatusCode) denyTrustRequestRes()               {}
+func (*ErrorModelStatusCode) dismissSecretRefreshRequestRes()    {}
+func (*ErrorModelStatusCode) forceJobRes()                       {}
+func (*ErrorModelStatusCode) getAPIAccessRequestRes()            {}
+func (*ErrorModelStatusCode) getAdoptionRequestRes()             {}
+func (*ErrorModelStatusCode) getHTTPAuditRes()                   {}
+func (*ErrorModelStatusCode) getHarnessConfigRes()               {}
+func (*ErrorModelStatusCode) getJobRes()                         {}
+func (*ErrorModelStatusCode) getPoolAssetBlobRes()               {}
+func (*ErrorModelStatusCode) getPoolAssetManifestRes()           {}
+func (*ErrorModelStatusCode) getPoolRes()                        {}
+func (*ErrorModelStatusCode) getPoolSandboxRuntimeIntentRes()    {}
+func (*ErrorModelStatusCode) getProjectGatewayRes()              {}
+func (*ErrorModelStatusCode) getProjectRes()                     {}
+func (*ErrorModelStatusCode) getSSHIngressRes()                  {}
+func (*ErrorModelStatusCode) getSandboxCredentialRequestRes()    {}
+func (*ErrorModelStatusCode) getSandboxProviderInstanceRes()     {}
+func (*ErrorModelStatusCode) getSandboxRes()                     {}
+func (*ErrorModelStatusCode) getSandboxSkillsRes()               {}
+func (*ErrorModelStatusCode) getSandboxSourceResetRes()          {}
+func (*ErrorModelStatusCode) getSandboxTrustRequestRes()         {}
+func (*ErrorModelStatusCode) getSecretBindingRes()               {}
+func (*ErrorModelStatusCode) getSecretRequestRes()               {}
+func (*ErrorModelStatusCode) getSecretRes()                      {}
+func (*ErrorModelStatusCode) getServerInfoRes()                  {}
+func (*ErrorModelStatusCode) getServerPeerRes()                  {}
+func (*ErrorModelStatusCode) getTrustRequestRes()                {}
+func (*ErrorModelStatusCode) getWhoAmIRes()                      {}
+func (*ErrorModelStatusCode) listAPIAccessRequestsRes()          {}
+func (*ErrorModelStatusCode) listAdoptionRequestsRes()           {}
+func (*ErrorModelStatusCode) listApprovalRequestsRes()           {}
+func (*ErrorModelStatusCode) listBoundSecretsRes()               {}
+func (*ErrorModelStatusCode) listDNSAuditRes()                   {}
+func (*ErrorModelStatusCode) listHTTPAuditRes()                  {}
+func (*ErrorModelStatusCode) listHarnessConfigsRes()             {}
+func (*ErrorModelStatusCode) listJobsRes()                       {}
+func (*ErrorModelStatusCode) listOidcIssuersRes()                {}
+func (*ErrorModelStatusCode) listOidcRulesRes()                  {}
+func (*ErrorModelStatusCode) listPeersRes()                      {}
+func (*ErrorModelStatusCode) listPoolHeldSandboxesRes()          {}
+func (*ErrorModelStatusCode) listPoolHostTrustsRes()             {}
+func (*ErrorModelStatusCode) listPoolsRes()                      {}
+func (*ErrorModelStatusCode) listProjectGatewaysRes()            {}
+func (*ErrorModelStatusCode) listProjectMembersRes()             {}
+func (*ErrorModelStatusCode) listProjectSkillsSourcesRes()       {}
+func (*ErrorModelStatusCode) listProjectsRes()                   {}
+func (*ErrorModelStatusCode) listSSHKeysRes()                    {}
+func (*ErrorModelStatusCode) listSandboxCredentialsRes()         {}
+func (*ErrorModelStatusCode) listSandboxHostTrustsRes()          {}
+func (*ErrorModelStatusCode) listSandboxProviderCatalogRes()     {}
+func (*ErrorModelStatusCode) listSandboxProviderInstancesRes()   {}
+func (*ErrorModelStatusCode) listSandboxesRes()                  {}
+func (*ErrorModelStatusCode) listSecretBindingEventsRes()        {}
+func (*ErrorModelStatusCode) listSecretBindingsRes()             {}
+func (*ErrorModelStatusCode) listSecretRefreshRequestsRes()      {}
+func (*ErrorModelStatusCode) listSecretRefreshesRes()            {}
+func (*ErrorModelStatusCode) listSecretRejectionsRes()           {}
+func (*ErrorModelStatusCode) listSecretRequestsRes()             {}
+func (*ErrorModelStatusCode) listSecretsRes()                    {}
+func (*ErrorModelStatusCode) listTrustRequestsRes()              {}
+func (*ErrorModelStatusCode) mintSandboxAgentStatusTokensRes()   {}
+func (*ErrorModelStatusCode) mutateSandboxSkillsRes()            {}
+func (*ErrorModelStatusCode) postSandboxSourceResetRes()         {}
+func (*ErrorModelStatusCode) pullSandboxSourceRes()              {}
+func (*ErrorModelStatusCode) purgeSandboxRes()                   {}
+func (*ErrorModelStatusCode) putProjectGatewayRes()              {}
+func (*ErrorModelStatusCode) reconcilePoolRes()                  {}
+func (*ErrorModelStatusCode) reconcileSandboxRes()               {}
+func (*ErrorModelStatusCode) refreshHarnessConfigImageRes()      {}
+func (*ErrorModelStatusCode) refreshSecretRes()                  {}
+func (*ErrorModelStatusCode) releaseSandboxRes()                 {}
+func (*ErrorModelStatusCode) removeProjectMemberRes()            {}
+func (*ErrorModelStatusCode) repairSandboxRes()                  {}
+func (*ErrorModelStatusCode) reportPoolResourcesRes()            {}
+func (*ErrorModelStatusCode) reportPoolSandboxStatesRes()        {}
+func (*ErrorModelStatusCode) reportSandboxAgentStatusRes()       {}
+func (*ErrorModelStatusCode) reportSandboxInventoriesRes()       {}
+func (*ErrorModelStatusCode) reportSandboxSecretRejectionRes()   {}
+func (*ErrorModelStatusCode) resetHarnessConfigRes()             {}
+func (*ErrorModelStatusCode) resolveDriverKeyRes()               {}
+func (*ErrorModelStatusCode) resolveGatewayHeadersRes()          {}
+func (*ErrorModelStatusCode) resolvePoolAssetRes()               {}
+func (*ErrorModelStatusCode) resolveSandboxRawSecretRes()        {}
+func (*ErrorModelStatusCode) resolveSandboxSecretRes()           {}
+func (*ErrorModelStatusCode) restartSandboxRes()                 {}
+func (*ErrorModelStatusCode) setDefaultHarnessConfigRes()        {}
+func (*ErrorModelStatusCode) setDefaultPoolRes()                 {}
+func (*ErrorModelStatusCode) setDefaultProjectRes()              {}
+func (*ErrorModelStatusCode) setProjectMemberRes()               {}
+func (*ErrorModelStatusCode) signInHarnessConfigRes()            {}
+func (*ErrorModelStatusCode) signOutHarnessConfigRes()           {}
+func (*ErrorModelStatusCode) startSandboxRes()                   {}
+func (*ErrorModelStatusCode) stopSandboxRes()                    {}
+func (*ErrorModelStatusCode) suspendSandboxRes()                 {}
+func (*ErrorModelStatusCode) unarchiveSandboxRes()               {}
+func (*ErrorModelStatusCode) unsetDefaultHarnessConfigRes()      {}
+func (*ErrorModelStatusCode) unsetDefaultPoolRes()               {}
+func (*ErrorModelStatusCode) updateHarnessConfigRes()            {}
+func (*ErrorModelStatusCode) updateOidcIssuerRes()               {}
+func (*ErrorModelStatusCode) updatePoolRes()                     {}
+func (*ErrorModelStatusCode) updatePoolStatusRes()               {}
+func (*ErrorModelStatusCode) updateProjectRes()                  {}
+func (*ErrorModelStatusCode) updateSandboxMetaRes()              {}
+func (*ErrorModelStatusCode) updateSandboxProviderInstanceRes()  {}
+func (*ErrorModelStatusCode) updateSandboxRes()                  {}
+func (*ErrorModelStatusCode) updateSecretBindingRes()            {}
+func (*ErrorModelStatusCode) updateSecretRes()                   {}
+func (*ErrorModelStatusCode) upgradeSandboxRes()                 {}
 
 // Ref: #/components/schemas/ErrorResponse
 type ErrorResponse struct {
@@ -3753,47 +3766,45 @@ func (s *ErrorResponseStatusCode) SetResponse(val ErrorResponse) {
 	s.Response = val
 }
 
-func (*ErrorResponseStatusCode) attachSandboxExecOnceRes()              {}
-func (*ErrorResponseStatusCode) attachSandboxExecRes()                  {}
-func (*ErrorResponseStatusCode) copySandboxFileRes()                    {}
-func (*ErrorResponseStatusCode) createSandboxExecRes()                  {}
-func (*ErrorResponseStatusCode) deleteSandboxExecRes()                  {}
-func (*ErrorResponseStatusCode) discardSandboxHarnessConfigChangesRes() {}
-func (*ErrorResponseStatusCode) exportSandboxFilesRes()                 {}
-func (*ErrorResponseStatusCode) getSandboxExecRes()                     {}
-func (*ErrorResponseStatusCode) getSandboxExecResourcesRes()            {}
-func (*ErrorResponseStatusCode) getSandboxExecScreenRes()               {}
-func (*ErrorResponseStatusCode) getSandboxHarnessConfigChangesRes()     {}
-func (*ErrorResponseStatusCode) getSandboxServiceRes()                  {}
-func (*ErrorResponseStatusCode) importSandboxFilesRes()                 {}
-func (*ErrorResponseStatusCode) listExecEventsRes()                     {}
-func (*ErrorResponseStatusCode) listHarnessHooksRes()                   {}
-func (*ErrorResponseStatusCode) listSandboxExecEventsRes()              {}
-func (*ErrorResponseStatusCode) listSandboxExecLogsRes()                {}
-func (*ErrorResponseStatusCode) listSandboxExecResourceHistoryRes()     {}
-func (*ErrorResponseStatusCode) listSandboxExecsRes()                   {}
-func (*ErrorResponseStatusCode) listSandboxFilesRes()                   {}
-func (*ErrorResponseStatusCode) listSandboxServiceLogsRes()             {}
-func (*ErrorResponseStatusCode) listSandboxServicesRes()                {}
-func (*ErrorResponseStatusCode) listSandboxToolsRes()                   {}
-func (*ErrorResponseStatusCode) makeSandboxDirectoryRes()               {}
-func (*ErrorResponseStatusCode) moveSandboxFileRes()                    {}
-func (*ErrorResponseStatusCode) readSandboxFileRes()                    {}
-func (*ErrorResponseStatusCode) removeSandboxFileRes()                  {}
-func (*ErrorResponseStatusCode) reprovisionSandboxRes()                 {}
-func (*ErrorResponseStatusCode) restartSandboxServiceRes()              {}
-func (*ErrorResponseStatusCode) sendSandboxExecInputRes()               {}
-func (*ErrorResponseStatusCode) setSandboxFileMetadataRes()             {}
-func (*ErrorResponseStatusCode) startSandboxExecRes()                   {}
-func (*ErrorResponseStatusCode) startSandboxServiceRes()                {}
-func (*ErrorResponseStatusCode) statSandboxFileRes()                    {}
-func (*ErrorResponseStatusCode) stopSandboxServiceRes()                 {}
-func (*ErrorResponseStatusCode) streamSandboxEventsRes()                {}
-func (*ErrorResponseStatusCode) streamSandboxExecResourcesRes()         {}
-func (*ErrorResponseStatusCode) streamSandboxProvisionLogsRes()         {}
-func (*ErrorResponseStatusCode) waitSandboxExecRes()                    {}
-func (*ErrorResponseStatusCode) watchSandboxAgentRes()                  {}
-func (*ErrorResponseStatusCode) writeSandboxFileRes()                   {}
+func (*ErrorResponseStatusCode) attachSandboxExecOnceRes()          {}
+func (*ErrorResponseStatusCode) attachSandboxExecRes()              {}
+func (*ErrorResponseStatusCode) copySandboxFileRes()                {}
+func (*ErrorResponseStatusCode) createSandboxExecRes()              {}
+func (*ErrorResponseStatusCode) deleteSandboxExecRes()              {}
+func (*ErrorResponseStatusCode) exportSandboxFilesRes()             {}
+func (*ErrorResponseStatusCode) getSandboxExecRes()                 {}
+func (*ErrorResponseStatusCode) getSandboxExecResourcesRes()        {}
+func (*ErrorResponseStatusCode) getSandboxExecScreenRes()           {}
+func (*ErrorResponseStatusCode) getSandboxServiceRes()              {}
+func (*ErrorResponseStatusCode) importSandboxFilesRes()             {}
+func (*ErrorResponseStatusCode) listExecEventsRes()                 {}
+func (*ErrorResponseStatusCode) listHarnessHooksRes()               {}
+func (*ErrorResponseStatusCode) listSandboxExecEventsRes()          {}
+func (*ErrorResponseStatusCode) listSandboxExecLogsRes()            {}
+func (*ErrorResponseStatusCode) listSandboxExecResourceHistoryRes() {}
+func (*ErrorResponseStatusCode) listSandboxExecsRes()               {}
+func (*ErrorResponseStatusCode) listSandboxFilesRes()               {}
+func (*ErrorResponseStatusCode) listSandboxServiceLogsRes()         {}
+func (*ErrorResponseStatusCode) listSandboxServicesRes()            {}
+func (*ErrorResponseStatusCode) listSandboxToolsRes()               {}
+func (*ErrorResponseStatusCode) makeSandboxDirectoryRes()           {}
+func (*ErrorResponseStatusCode) moveSandboxFileRes()                {}
+func (*ErrorResponseStatusCode) readSandboxFileRes()                {}
+func (*ErrorResponseStatusCode) removeSandboxFileRes()              {}
+func (*ErrorResponseStatusCode) reprovisionSandboxRes()             {}
+func (*ErrorResponseStatusCode) restartSandboxServiceRes()          {}
+func (*ErrorResponseStatusCode) sendSandboxExecInputRes()           {}
+func (*ErrorResponseStatusCode) setSandboxFileMetadataRes()         {}
+func (*ErrorResponseStatusCode) startSandboxExecRes()               {}
+func (*ErrorResponseStatusCode) startSandboxServiceRes()            {}
+func (*ErrorResponseStatusCode) statSandboxFileRes()                {}
+func (*ErrorResponseStatusCode) stopSandboxServiceRes()             {}
+func (*ErrorResponseStatusCode) streamSandboxEventsRes()            {}
+func (*ErrorResponseStatusCode) streamSandboxExecResourcesRes()     {}
+func (*ErrorResponseStatusCode) streamSandboxProvisionLogsRes()     {}
+func (*ErrorResponseStatusCode) waitSandboxExecRes()                {}
+func (*ErrorResponseStatusCode) watchSandboxAgentRes()              {}
+func (*ErrorResponseStatusCode) writeSandboxFileRes()               {}
 
 type ExportSandboxFilesOK struct {
 	Data io.Reader
@@ -5938,543 +5949,16 @@ func (s *HTTPAuditWebSocketResponse) SetUsage(val HTTPAuditUsage) {
 	s.Usage = val
 }
 
-// Ref: #/components/schemas/HarnessCaptureCredentialPreview
-type HarnessCaptureCredentialPreview struct {
-	Account OptString `json:"account"`
-	// How long a save keeps this login bound to the harness for future boxes, in seconds; 0 is forever.
-	// Set only on a pending change.
-	BindingTtlSeconds OptInt64 `json:"bindingTtlSeconds"`
-	EnvName           string   `json:"envName"`
-	Provider          string   `json:"provider"`
-	Type              string   `json:"type"`
-}
-
-// GetAccount returns the value of Account.
-func (s *HarnessCaptureCredentialPreview) GetAccount() OptString {
-	return s.Account
-}
-
-// GetBindingTtlSeconds returns the value of BindingTtlSeconds.
-func (s *HarnessCaptureCredentialPreview) GetBindingTtlSeconds() OptInt64 {
-	return s.BindingTtlSeconds
-}
-
-// GetEnvName returns the value of EnvName.
-func (s *HarnessCaptureCredentialPreview) GetEnvName() string {
-	return s.EnvName
-}
-
-// GetProvider returns the value of Provider.
-func (s *HarnessCaptureCredentialPreview) GetProvider() string {
-	return s.Provider
-}
-
-// GetType returns the value of Type.
-func (s *HarnessCaptureCredentialPreview) GetType() string {
-	return s.Type
-}
-
-// SetAccount sets the value of Account.
-func (s *HarnessCaptureCredentialPreview) SetAccount(val OptString) {
-	s.Account = val
-}
-
-// SetBindingTtlSeconds sets the value of BindingTtlSeconds.
-func (s *HarnessCaptureCredentialPreview) SetBindingTtlSeconds(val OptInt64) {
-	s.BindingTtlSeconds = val
-}
-
-// SetEnvName sets the value of EnvName.
-func (s *HarnessCaptureCredentialPreview) SetEnvName(val string) {
-	s.EnvName = val
-}
-
-// SetProvider sets the value of Provider.
-func (s *HarnessCaptureCredentialPreview) SetProvider(val string) {
-	s.Provider = val
-}
-
-// SetType sets the value of Type.
-func (s *HarnessCaptureCredentialPreview) SetType(val string) {
-	s.Type = val
-}
-
-// Ref: #/components/schemas/HarnessCaptureDiagnostic
-type HarnessCaptureDiagnostic struct {
-	Code    string    `json:"code"`
-	Message string    `json:"message"`
-	Path    OptString `json:"path"`
-}
-
-// GetCode returns the value of Code.
-func (s *HarnessCaptureDiagnostic) GetCode() string {
-	return s.Code
-}
-
-// GetMessage returns the value of Message.
-func (s *HarnessCaptureDiagnostic) GetMessage() string {
-	return s.Message
-}
-
-// GetPath returns the value of Path.
-func (s *HarnessCaptureDiagnostic) GetPath() OptString {
-	return s.Path
-}
-
-// SetCode sets the value of Code.
-func (s *HarnessCaptureDiagnostic) SetCode(val string) {
-	s.Code = val
-}
-
-// SetMessage sets the value of Message.
-func (s *HarnessCaptureDiagnostic) SetMessage(val string) {
-	s.Message = val
-}
-
-// SetPath sets the value of Path.
-func (s *HarnessCaptureDiagnostic) SetPath(val OptString) {
-	s.Path = val
-}
-
-// Ref: #/components/schemas/HarnessCaptureFile
-type HarnessCaptureFile struct {
-	Content    string  `json:"content"`
-	CreateOnly OptBool `json:"createOnly"`
-	Path       string  `json:"path"`
-}
-
-// GetContent returns the value of Content.
-func (s *HarnessCaptureFile) GetContent() string {
-	return s.Content
-}
-
-// GetCreateOnly returns the value of CreateOnly.
-func (s *HarnessCaptureFile) GetCreateOnly() OptBool {
-	return s.CreateOnly
-}
-
-// GetPath returns the value of Path.
-func (s *HarnessCaptureFile) GetPath() string {
-	return s.Path
-}
-
-// SetContent sets the value of Content.
-func (s *HarnessCaptureFile) SetContent(val string) {
-	s.Content = val
-}
-
-// SetCreateOnly sets the value of CreateOnly.
-func (s *HarnessCaptureFile) SetCreateOnly(val OptBool) {
-	s.CreateOnly = val
-}
-
-// SetPath sets the value of Path.
-func (s *HarnessCaptureFile) SetPath(val string) {
-	s.Path = val
-}
-
-// One file a candidate writes (file) or removes (remove). A sandbox never sends previous, shadowed,
-// nor file on a removal. On a preview the server serves, previous is the file a box is given at the
-// path now (a person's override over the saved file over the bundle's, at the current revision), a
-// removal's file is what it falls back to, and shadowed says a person's override holds the path: a
-// save keeps the change beneath it, and boxes go on being given the override. All are for display
-// and never applied.
-// Ref: #/components/schemas/HarnessCaptureFileChange
-type HarnessCaptureFileChange struct {
-	File     OptHarnessCaptureFile `json:"file"`
-	Path     string                `json:"path"`
-	Previous OptHarnessCaptureFile `json:"previous"`
-	Remove   OptBool               `json:"remove"`
-	Shadowed OptBool               `json:"shadowed"`
-}
-
-// GetFile returns the value of File.
-func (s *HarnessCaptureFileChange) GetFile() OptHarnessCaptureFile {
-	return s.File
-}
-
-// GetPath returns the value of Path.
-func (s *HarnessCaptureFileChange) GetPath() string {
-	return s.Path
-}
-
-// GetPrevious returns the value of Previous.
-func (s *HarnessCaptureFileChange) GetPrevious() OptHarnessCaptureFile {
-	return s.Previous
-}
-
-// GetRemove returns the value of Remove.
-func (s *HarnessCaptureFileChange) GetRemove() OptBool {
-	return s.Remove
-}
-
-// GetShadowed returns the value of Shadowed.
-func (s *HarnessCaptureFileChange) GetShadowed() OptBool {
-	return s.Shadowed
-}
-
-// SetFile sets the value of File.
-func (s *HarnessCaptureFileChange) SetFile(val OptHarnessCaptureFile) {
-	s.File = val
-}
-
-// SetPath sets the value of Path.
-func (s *HarnessCaptureFileChange) SetPath(val string) {
-	s.Path = val
-}
-
-// SetPrevious sets the value of Previous.
-func (s *HarnessCaptureFileChange) SetPrevious(val OptHarnessCaptureFile) {
-	s.Previous = val
-}
-
-// SetRemove sets the value of Remove.
-func (s *HarnessCaptureFileChange) SetRemove(val OptBool) {
-	s.Remove = val
-}
-
-// SetShadowed sets the value of Shadowed.
-func (s *HarnessCaptureFileChange) SetShadowed(val OptBool) {
-	s.Shadowed = val
-}
-
-// Ref: #/components/schemas/HarnessCaptureOAuth
-type HarnessCaptureOAuth struct {
-	ClientId string    `json:"clientId"`
-	Encoding OptString `json:"encoding"`
-	TokenUrl string    `json:"tokenUrl"`
-}
-
-// GetClientId returns the value of ClientId.
-func (s *HarnessCaptureOAuth) GetClientId() string {
-	return s.ClientId
-}
-
-// GetEncoding returns the value of Encoding.
-func (s *HarnessCaptureOAuth) GetEncoding() OptString {
-	return s.Encoding
-}
-
-// GetTokenUrl returns the value of TokenUrl.
-func (s *HarnessCaptureOAuth) GetTokenUrl() string {
-	return s.TokenUrl
-}
-
-// SetClientId sets the value of ClientId.
-func (s *HarnessCaptureOAuth) SetClientId(val string) {
-	s.ClientId = val
-}
-
-// SetEncoding sets the value of Encoding.
-func (s *HarnessCaptureOAuth) SetEncoding(val OptString) {
-	s.Encoding = val
-}
-
-// SetTokenUrl sets the value of TokenUrl.
-func (s *HarnessCaptureOAuth) SetTokenUrl(val string) {
-	s.TokenUrl = val
-}
-
-// Ref: #/components/schemas/HarnessCaptureProvider
-type HarnessCaptureProvider struct {
-	EnvName          string                 `json:"envName"`
-	Host             OptString              `json:"host"`
-	ID               string                 `json:"id"`
-	MultipleAccounts OptBool                `json:"multipleAccounts"`
-	OAuth            OptHarnessCaptureOAuth `json:"oauth"`
-	// Never sent. A server before providers sent a provider's sign-in here; a client reads providers[].
-	// signIn on the harness config instead, and ignores this.
-	//
-	// Deprecated: schema marks this property as deprecated.
-	SignIn OptHarnessCaptureProviderSignIn `json:"signIn"`
-	Routes OptNilHarnessCaptureRouteArray  `json:"routes"`
-	// Registered destination policy by delivered credential type; overrides common routes.
-	TypeRoutes OptHarnessCaptureProviderTypeRoutes `json:"typeRoutes"`
-	// Why capture requires a person-owned secret with explicit endpoint routes instead.
-	ManualRoutes OptString `json:"manualRoutes"`
-	Types        []string  `json:"types"`
-}
-
-// GetEnvName returns the value of EnvName.
-func (s *HarnessCaptureProvider) GetEnvName() string {
-	return s.EnvName
-}
-
-// GetHost returns the value of Host.
-func (s *HarnessCaptureProvider) GetHost() OptString {
-	return s.Host
-}
-
-// GetID returns the value of ID.
-func (s *HarnessCaptureProvider) GetID() string {
-	return s.ID
-}
-
-// GetMultipleAccounts returns the value of MultipleAccounts.
-func (s *HarnessCaptureProvider) GetMultipleAccounts() OptBool {
-	return s.MultipleAccounts
-}
-
-// GetOAuth returns the value of OAuth.
-func (s *HarnessCaptureProvider) GetOAuth() OptHarnessCaptureOAuth {
-	return s.OAuth
-}
-
-// GetSignIn returns the value of SignIn.
-func (s *HarnessCaptureProvider) GetSignIn() OptHarnessCaptureProviderSignIn {
-	return s.SignIn
-}
-
-// GetRoutes returns the value of Routes.
-func (s *HarnessCaptureProvider) GetRoutes() OptNilHarnessCaptureRouteArray {
-	return s.Routes
-}
-
-// GetTypeRoutes returns the value of TypeRoutes.
-func (s *HarnessCaptureProvider) GetTypeRoutes() OptHarnessCaptureProviderTypeRoutes {
-	return s.TypeRoutes
-}
-
-// GetManualRoutes returns the value of ManualRoutes.
-func (s *HarnessCaptureProvider) GetManualRoutes() OptString {
-	return s.ManualRoutes
-}
-
-// GetTypes returns the value of Types.
-func (s *HarnessCaptureProvider) GetTypes() []string {
-	return s.Types
-}
-
-// SetEnvName sets the value of EnvName.
-func (s *HarnessCaptureProvider) SetEnvName(val string) {
-	s.EnvName = val
-}
-
-// SetHost sets the value of Host.
-func (s *HarnessCaptureProvider) SetHost(val OptString) {
-	s.Host = val
-}
-
-// SetID sets the value of ID.
-func (s *HarnessCaptureProvider) SetID(val string) {
-	s.ID = val
-}
-
-// SetMultipleAccounts sets the value of MultipleAccounts.
-func (s *HarnessCaptureProvider) SetMultipleAccounts(val OptBool) {
-	s.MultipleAccounts = val
-}
-
-// SetOAuth sets the value of OAuth.
-func (s *HarnessCaptureProvider) SetOAuth(val OptHarnessCaptureOAuth) {
-	s.OAuth = val
-}
-
-// SetSignIn sets the value of SignIn.
-func (s *HarnessCaptureProvider) SetSignIn(val OptHarnessCaptureProviderSignIn) {
-	s.SignIn = val
-}
-
-// SetRoutes sets the value of Routes.
-func (s *HarnessCaptureProvider) SetRoutes(val OptNilHarnessCaptureRouteArray) {
-	s.Routes = val
-}
-
-// SetTypeRoutes sets the value of TypeRoutes.
-func (s *HarnessCaptureProvider) SetTypeRoutes(val OptHarnessCaptureProviderTypeRoutes) {
-	s.TypeRoutes = val
-}
-
-// SetManualRoutes sets the value of ManualRoutes.
-func (s *HarnessCaptureProvider) SetManualRoutes(val OptString) {
-	s.ManualRoutes = val
-}
-
-// SetTypes sets the value of Types.
-func (s *HarnessCaptureProvider) SetTypes(val []string) {
-	s.Types = val
-}
-
-// Never sent. A server before providers sent a provider's sign-in here; a client reads providers[].
-// signIn on the harness config instead, and ignores this.
-//
-// Deprecated: schema marks this type as deprecated.
-type HarnessCaptureProviderSignIn map[string]jx.Raw
-
-func (s *HarnessCaptureProviderSignIn) init() HarnessCaptureProviderSignIn {
-	m := *s
-	if m == nil {
-		m = map[string]jx.Raw{}
-		*s = m
-	}
-	return m
-}
-
-// Registered destination policy by delivered credential type; overrides common routes.
-type HarnessCaptureProviderTypeRoutes map[string][]HarnessCaptureRoute
-
-func (s *HarnessCaptureProviderTypeRoutes) init() HarnessCaptureProviderTypeRoutes {
-	m := *s
-	if m == nil {
-		m = map[string][]HarnessCaptureRoute{}
-		*s = m
-	}
-	return m
-}
-
-// A credential route grants requests that match its hosts and every constraint.
-// Ref: #/components/schemas/HarnessCaptureRoute
-type HarnessCaptureRoute struct {
-	Graphql OptSecretRouteGraphQL `json:"graphql"`
-	// Hosts the route covers, each an exact name, `*.suffix` for every name strictly beneath suffix but
-	// not suffix itself, or `*` alone for any host (ADR 26-10-27-939). A :port is dropped, so a host is
-	// every port of it. An empty host list matches nowhere.
-	Hosts []string          `json:"hosts"`
-	Mcp   OptSecretRouteMCP `json:"mcp"`
-	// HTTP methods the route covers. Every effective method, including applicable overrides, must be
-	// known and listed. An empty method list allows any method.
-	Methods []string `json:"methods"`
-	// Path patterns, each matched against the whole request path one segment at a time: `*` is exactly
-	// one segment, `**` as the last segment is zero or more, anything else is literal, compared exactly,
-	// case and trailing dots included (so /repos/acme/** does not allow /Repos/ACME/...). A trailing /
-	// counts: /a does not allow /a/, which /a/ and /a/** do. Under any pattern but /**, a request
-	// carries no credential when its path, sent or decoded, holds a character outside ASCII, a control
-	// character, a \, ?, #, space or any other character a path carries only escaped, a ( then a letter
-	// then a ( (an ASP.NET cookieless token such as (S(x))), an empty segment, or a segment of dots,
-	// spaces and + alone (., .., ..., .+), or when its URL does not parse, since an upstream may read
-	// such a path another way. A pattern whose literal segment holds any of these, or a % escape, is
-	// refused. Empty is any path.
-	Paths []string `json:"paths"`
-}
-
-// GetGraphql returns the value of Graphql.
-func (s *HarnessCaptureRoute) GetGraphql() OptSecretRouteGraphQL {
-	return s.Graphql
-}
-
-// GetHosts returns the value of Hosts.
-func (s *HarnessCaptureRoute) GetHosts() []string {
-	return s.Hosts
-}
-
-// GetMcp returns the value of Mcp.
-func (s *HarnessCaptureRoute) GetMcp() OptSecretRouteMCP {
-	return s.Mcp
-}
-
-// GetMethods returns the value of Methods.
-func (s *HarnessCaptureRoute) GetMethods() []string {
-	return s.Methods
-}
-
-// GetPaths returns the value of Paths.
-func (s *HarnessCaptureRoute) GetPaths() []string {
-	return s.Paths
-}
-
-// SetGraphql sets the value of Graphql.
-func (s *HarnessCaptureRoute) SetGraphql(val OptSecretRouteGraphQL) {
-	s.Graphql = val
-}
-
-// SetHosts sets the value of Hosts.
-func (s *HarnessCaptureRoute) SetHosts(val []string) {
-	s.Hosts = val
-}
-
-// SetMcp sets the value of Mcp.
-func (s *HarnessCaptureRoute) SetMcp(val OptSecretRouteMCP) {
-	s.Mcp = val
-}
-
-// SetMethods sets the value of Methods.
-func (s *HarnessCaptureRoute) SetMethods(val []string) {
-	s.Methods = val
-}
-
-// SetPaths sets the value of Paths.
-func (s *HarnessCaptureRoute) SetPaths(val []string) {
-	s.Paths = val
-}
-
-// Ref: #/components/schemas/HarnessCaptureSetting
-type HarnessCaptureSetting struct {
-	CreateOnly OptBool `json:"createOnly"`
-	// Known credential and local paths omitted from ordinary settings; * matches one object path segment
-	// and ** any depth.
-	Exclude []string                       `json:"exclude"`
-	Fields  OptHarnessCaptureSettingFields `json:"fields"`
-	Format  string                         `json:"format"`
-	Path    string                         `json:"path"`
-}
-
-// GetCreateOnly returns the value of CreateOnly.
-func (s *HarnessCaptureSetting) GetCreateOnly() OptBool {
-	return s.CreateOnly
-}
-
-// GetExclude returns the value of Exclude.
-func (s *HarnessCaptureSetting) GetExclude() []string {
-	return s.Exclude
-}
-
-// GetFields returns the value of Fields.
-func (s *HarnessCaptureSetting) GetFields() OptHarnessCaptureSettingFields {
-	return s.Fields
-}
-
-// GetFormat returns the value of Format.
-func (s *HarnessCaptureSetting) GetFormat() string {
-	return s.Format
-}
-
-// GetPath returns the value of Path.
-func (s *HarnessCaptureSetting) GetPath() string {
-	return s.Path
-}
-
-// SetCreateOnly sets the value of CreateOnly.
-func (s *HarnessCaptureSetting) SetCreateOnly(val OptBool) {
-	s.CreateOnly = val
-}
-
-// SetExclude sets the value of Exclude.
-func (s *HarnessCaptureSetting) SetExclude(val []string) {
-	s.Exclude = val
-}
-
-// SetFields sets the value of Fields.
-func (s *HarnessCaptureSetting) SetFields(val OptHarnessCaptureSettingFields) {
-	s.Fields = val
-}
-
-// SetFormat sets the value of Format.
-func (s *HarnessCaptureSetting) SetFormat(val string) {
-	s.Format = val
-}
-
-// SetPath sets the value of Path.
-func (s *HarnessCaptureSetting) SetPath(val string) {
-	s.Path = val
-}
-
-type HarnessCaptureSettingFields map[string]string
-
-func (s *HarnessCaptureSettingFields) init() HarnessCaptureSettingFields {
-	m := *s
-	if m == nil {
-		m = map[string]string{}
-		*s = m
-	}
-	return m
-}
-
 // Ref: #/components/schemas/HarnessConfig
 type HarnessConfig struct {
 	// ID of the standalone harness config in this project supplying the bundle and its metadata. Account
 	// files, personal overrides and secrets remain independent. Supply either bundle or extends when
 	// creating or changing the bundle source.
-	Extends  OptString                `json:"extends"`
+	Extends OptString `json:"extends"`
+	// Never sent. A server that still saved harness changes from discoboxes sent its bundle's save-back
+	// declaration here; a client ignores it.
+	//
+	// Deprecated: schema marks this property as deprecated.
 	SaveBack OptHarnessConfigSaveBack `json:"saveBack"`
 	// The credential providers the registered bundle declares, and how a client signs in to each. Absent
 	// when the bundle declares none.
@@ -6514,15 +5998,16 @@ type HarnessConfig struct {
 	// at boot, declared by the registered image label.
 	AdditionalGroups OptNilStringArray `json:"additionalGroups"`
 	// How many of the harness's environment variables have a project secret bound. Zero means every
-	// discobox on it starts its harness signed out, until a sign-in made in one is saved. Absent from
-	// servers that predate it.
+	// discobox on it starts its harness signed out. Absent from servers that predate it.
 	BoundSecrets OptInt64 `json:"boundSecrets"`
 	// True for the included harnesses seeded by the server. Built-in configs track their image and
 	// cannot be deleted.
 	BuiltIn bool `json:"builtIn"`
-	// Files saved from a discobox's harness changes. These overlay the bundle-declared files by path
-	// when resolving a sandbox, beneath fileOverrides.
-	ConfiguredFiles OptNilHarnessConfigFileArray `json:"configuredFiles"`
+	// Never sent. A server that still saved harness changes from discoboxes sent the files they saved
+	// here; this server keeps them in fileOverrides. A client ignores it.
+	//
+	// Deprecated: schema marks this property as deprecated.
+	ConfiguredFiles OptNilHarnessConfigConfiguredFilesItemArray `json:"configuredFiles"`
 	// Creation timestamp.
 	CreatedAt time.Time `json:"createdAt"`
 	// Default environment variables declared by the registered image label. Rewritten whenever the
@@ -6531,8 +6016,8 @@ type HarnessConfig struct {
 	// Environment variables a person set. Each wins by name over the bundle's env, and survives a bundle
 	// refresh and a plain reset.
 	EnvOverrides OptNilHarnessConfigEnvOverrides `json:"envOverrides"`
-	// Files a person added or overrode. Each wins by path over a saved file and the bundle's, and
-	// survives a bundle refresh, a saved harness change and a plain reset.
+	// Files a person added or overrode. Each wins by path over the bundle's, and survives a bundle
+	// refresh and a plain reset.
 	FileOverrides OptNilHarnessConfigFileArray `json:"fileOverrides"`
 	// Non-secret files declared by the registered bundle's label. Rewritten whenever the bundle is
 	// re-read; no request writes them.
@@ -6658,7 +6143,7 @@ func (s *HarnessConfig) GetBuiltIn() bool {
 }
 
 // GetConfiguredFiles returns the value of ConfiguredFiles.
-func (s *HarnessConfig) GetConfiguredFiles() OptNilHarnessConfigFileArray {
+func (s *HarnessConfig) GetConfiguredFiles() OptNilHarnessConfigConfiguredFilesItemArray {
 	return s.ConfiguredFiles
 }
 
@@ -6833,7 +6318,7 @@ func (s *HarnessConfig) SetBuiltIn(val bool) {
 }
 
 // SetConfiguredFiles sets the value of ConfiguredFiles.
-func (s *HarnessConfig) SetConfiguredFiles(val OptNilHarnessConfigFileArray) {
+func (s *HarnessConfig) SetConfiguredFiles(val OptNilHarnessConfigConfiguredFilesItemArray) {
 	s.ConfiguredFiles = val
 }
 
@@ -6930,105 +6415,16 @@ func (*HarnessConfig) signInHarnessConfigRes()       {}
 func (*HarnessConfig) signOutHarnessConfigRes()      {}
 func (*HarnessConfig) updateHarnessConfigRes()       {}
 
-// Ref: #/components/schemas/HarnessConfigCandidateRequest
-type HarnessConfigCandidateRequest struct {
-	CandidateId string `json:"candidateId"`
-}
+type HarnessConfigConfiguredFilesItem map[string]jx.Raw
 
-// GetCandidateId returns the value of CandidateId.
-func (s *HarnessConfigCandidateRequest) GetCandidateId() string {
-	return s.CandidateId
+func (s *HarnessConfigConfiguredFilesItem) init() HarnessConfigConfiguredFilesItem {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
 }
-
-// SetCandidateId sets the value of CandidateId.
-func (s *HarnessConfigCandidateRequest) SetCandidateId(val string) {
-	s.CandidateId = val
-}
-
-// Ref: #/components/schemas/HarnessConfigChanges
-type HarnessConfigChanges struct {
-	CandidateId     OptString                           `json:"candidateId"`
-	ConfigRevision  int64                               `json:"configRevision"`
-	Credentials     []HarnessCaptureCredentialPreview   `json:"credentials"`
-	Diagnostics     OptNilHarnessCaptureDiagnosticArray `json:"diagnostics"`
-	Files           []HarnessCaptureFileChange          `json:"files"`
-	HarnessConfigId string                              `json:"harnessConfigId"`
-	State           string                              `json:"state"`
-}
-
-// GetCandidateId returns the value of CandidateId.
-func (s *HarnessConfigChanges) GetCandidateId() OptString {
-	return s.CandidateId
-}
-
-// GetConfigRevision returns the value of ConfigRevision.
-func (s *HarnessConfigChanges) GetConfigRevision() int64 {
-	return s.ConfigRevision
-}
-
-// GetCredentials returns the value of Credentials.
-func (s *HarnessConfigChanges) GetCredentials() []HarnessCaptureCredentialPreview {
-	return s.Credentials
-}
-
-// GetDiagnostics returns the value of Diagnostics.
-func (s *HarnessConfigChanges) GetDiagnostics() OptNilHarnessCaptureDiagnosticArray {
-	return s.Diagnostics
-}
-
-// GetFiles returns the value of Files.
-func (s *HarnessConfigChanges) GetFiles() []HarnessCaptureFileChange {
-	return s.Files
-}
-
-// GetHarnessConfigId returns the value of HarnessConfigId.
-func (s *HarnessConfigChanges) GetHarnessConfigId() string {
-	return s.HarnessConfigId
-}
-
-// GetState returns the value of State.
-func (s *HarnessConfigChanges) GetState() string {
-	return s.State
-}
-
-// SetCandidateId sets the value of CandidateId.
-func (s *HarnessConfigChanges) SetCandidateId(val OptString) {
-	s.CandidateId = val
-}
-
-// SetConfigRevision sets the value of ConfigRevision.
-func (s *HarnessConfigChanges) SetConfigRevision(val int64) {
-	s.ConfigRevision = val
-}
-
-// SetCredentials sets the value of Credentials.
-func (s *HarnessConfigChanges) SetCredentials(val []HarnessCaptureCredentialPreview) {
-	s.Credentials = val
-}
-
-// SetDiagnostics sets the value of Diagnostics.
-func (s *HarnessConfigChanges) SetDiagnostics(val OptNilHarnessCaptureDiagnosticArray) {
-	s.Diagnostics = val
-}
-
-// SetFiles sets the value of Files.
-func (s *HarnessConfigChanges) SetFiles(val []HarnessCaptureFileChange) {
-	s.Files = val
-}
-
-// SetHarnessConfigId sets the value of HarnessConfigId.
-func (s *HarnessConfigChanges) SetHarnessConfigId(val string) {
-	s.HarnessConfigId = val
-}
-
-// SetState sets the value of State.
-func (s *HarnessConfigChanges) SetState(val string) {
-	s.State = val
-}
-
-func (*HarnessConfigChanges) discardSandboxHarnessConfigChangesRes()    {}
-func (*HarnessConfigChanges) getSandboxHarnessConfigChangesRes()        {}
-func (*HarnessConfigChanges) reconsiderSandboxHarnessConfigChangesRes() {}
 
 // Default environment variables declared by the registered image label. Rewritten whenever the
 // bundle is re-read; envOverrides win over them by name.
@@ -7097,147 +6493,20 @@ func (s *HarnessConfigFile) SetCreateOnly(val OptBool) {
 	s.CreateOnly = val
 }
 
-// Ref: #/components/schemas/HarnessConfigSaveBack
-type HarnessConfigSaveBack struct {
-	CredentialFiles    OptNilStringArray                `json:"credentialFiles"`
-	CredentialSettings OptNilHarnessCaptureSettingArray `json:"credentialSettings"`
-	ExportCommand      []string                         `json:"exportCommand"`
-	HandoffCommand     []string                         `json:"handoffCommand"`
-	Providers          []HarnessCaptureProvider         `json:"providers"`
-	Settings           []HarnessCaptureSetting          `json:"settings"`
-	Version            int64                            `json:"version"`
-	Watch              []string                         `json:"watch"`
-}
+// Never sent. A server that still saved harness changes from discoboxes sent its bundle's save-back
+// declaration here; a client ignores it.
+//
+// Deprecated: schema marks this type as deprecated.
+type HarnessConfigSaveBack map[string]jx.Raw
 
-// GetCredentialFiles returns the value of CredentialFiles.
-func (s *HarnessConfigSaveBack) GetCredentialFiles() OptNilStringArray {
-	return s.CredentialFiles
+func (s *HarnessConfigSaveBack) init() HarnessConfigSaveBack {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
 }
-
-// GetCredentialSettings returns the value of CredentialSettings.
-func (s *HarnessConfigSaveBack) GetCredentialSettings() OptNilHarnessCaptureSettingArray {
-	return s.CredentialSettings
-}
-
-// GetExportCommand returns the value of ExportCommand.
-func (s *HarnessConfigSaveBack) GetExportCommand() []string {
-	return s.ExportCommand
-}
-
-// GetHandoffCommand returns the value of HandoffCommand.
-func (s *HarnessConfigSaveBack) GetHandoffCommand() []string {
-	return s.HandoffCommand
-}
-
-// GetProviders returns the value of Providers.
-func (s *HarnessConfigSaveBack) GetProviders() []HarnessCaptureProvider {
-	return s.Providers
-}
-
-// GetSettings returns the value of Settings.
-func (s *HarnessConfigSaveBack) GetSettings() []HarnessCaptureSetting {
-	return s.Settings
-}
-
-// GetVersion returns the value of Version.
-func (s *HarnessConfigSaveBack) GetVersion() int64 {
-	return s.Version
-}
-
-// GetWatch returns the value of Watch.
-func (s *HarnessConfigSaveBack) GetWatch() []string {
-	return s.Watch
-}
-
-// SetCredentialFiles sets the value of CredentialFiles.
-func (s *HarnessConfigSaveBack) SetCredentialFiles(val OptNilStringArray) {
-	s.CredentialFiles = val
-}
-
-// SetCredentialSettings sets the value of CredentialSettings.
-func (s *HarnessConfigSaveBack) SetCredentialSettings(val OptNilHarnessCaptureSettingArray) {
-	s.CredentialSettings = val
-}
-
-// SetExportCommand sets the value of ExportCommand.
-func (s *HarnessConfigSaveBack) SetExportCommand(val []string) {
-	s.ExportCommand = val
-}
-
-// SetHandoffCommand sets the value of HandoffCommand.
-func (s *HarnessConfigSaveBack) SetHandoffCommand(val []string) {
-	s.HandoffCommand = val
-}
-
-// SetProviders sets the value of Providers.
-func (s *HarnessConfigSaveBack) SetProviders(val []HarnessCaptureProvider) {
-	s.Providers = val
-}
-
-// SetSettings sets the value of Settings.
-func (s *HarnessConfigSaveBack) SetSettings(val []HarnessCaptureSetting) {
-	s.Settings = val
-}
-
-// SetVersion sets the value of Version.
-func (s *HarnessConfigSaveBack) SetVersion(val int64) {
-	s.Version = val
-}
-
-// SetWatch sets the value of Watch.
-func (s *HarnessConfigSaveBack) SetWatch(val []string) {
-	s.Watch = val
-}
-
-// Ref: #/components/schemas/HarnessConfigSaveResult
-type HarnessConfigSaveResult struct {
-	CandidateId     string `json:"candidateId"`
-	ConfigRevision  int64  `json:"configRevision"`
-	HarnessConfigId string `json:"harnessConfigId"`
-	State           string `json:"state"`
-}
-
-// GetCandidateId returns the value of CandidateId.
-func (s *HarnessConfigSaveResult) GetCandidateId() string {
-	return s.CandidateId
-}
-
-// GetConfigRevision returns the value of ConfigRevision.
-func (s *HarnessConfigSaveResult) GetConfigRevision() int64 {
-	return s.ConfigRevision
-}
-
-// GetHarnessConfigId returns the value of HarnessConfigId.
-func (s *HarnessConfigSaveResult) GetHarnessConfigId() string {
-	return s.HarnessConfigId
-}
-
-// GetState returns the value of State.
-func (s *HarnessConfigSaveResult) GetState() string {
-	return s.State
-}
-
-// SetCandidateId sets the value of CandidateId.
-func (s *HarnessConfigSaveResult) SetCandidateId(val string) {
-	s.CandidateId = val
-}
-
-// SetConfigRevision sets the value of ConfigRevision.
-func (s *HarnessConfigSaveResult) SetConfigRevision(val int64) {
-	s.ConfigRevision = val
-}
-
-// SetHarnessConfigId sets the value of HarnessConfigId.
-func (s *HarnessConfigSaveResult) SetHarnessConfigId(val string) {
-	s.HarnessConfigId = val
-}
-
-// SetState sets the value of State.
-func (s *HarnessConfigSaveResult) SetState(val string) {
-	s.State = val
-}
-
-func (*HarnessConfigSaveResult) saveSandboxHarnessConfigChangesRes() {}
 
 // Declares an environment variable the harness expects, and whether it is required.
 // Ref: #/components/schemas/HarnessConfigSecret
@@ -7257,8 +6526,8 @@ type HarnessConfigSecret struct {
 	// Requests that answer for the credential. Only what an upstream makes of one of them is taken as a
 	// fact about it, a refusal and an acceptance alike; empty is every request (ADR 26-10-13-595).
 	RejectionScope []SecretReportRule `json:"rejectionScope"`
-	// Where the harness itself sends this credential, declared by its image (ADR 26-10-02-924). Saving a
-	// harness change writes them onto the secret it creates for it.
+	// Where the harness itself sends this credential, declared by its image. A sign-in writes them onto
+	// the secret it creates for it.
 	Routes []SecretRouteInput `json:"routes"`
 }
 
@@ -7364,43 +6633,6 @@ func (s *HarnessConfigSecretDelivery) UnmarshalText(data []byte) error {
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
-}
-
-// Ref: #/components/schemas/HarnessConfigSelection
-type HarnessConfigSelection struct {
-	CandidateId        string   `json:"candidateId"`
-	KeepFiles          []string `json:"keepFiles"`
-	ReplaceCredentials []string `json:"replaceCredentials"`
-}
-
-// GetCandidateId returns the value of CandidateId.
-func (s *HarnessConfigSelection) GetCandidateId() string {
-	return s.CandidateId
-}
-
-// GetKeepFiles returns the value of KeepFiles.
-func (s *HarnessConfigSelection) GetKeepFiles() []string {
-	return s.KeepFiles
-}
-
-// GetReplaceCredentials returns the value of ReplaceCredentials.
-func (s *HarnessConfigSelection) GetReplaceCredentials() []string {
-	return s.ReplaceCredentials
-}
-
-// SetCandidateId sets the value of CandidateId.
-func (s *HarnessConfigSelection) SetCandidateId(val string) {
-	s.CandidateId = val
-}
-
-// SetKeepFiles sets the value of KeepFiles.
-func (s *HarnessConfigSelection) SetKeepFiles(val []string) {
-	s.KeepFiles = val
-}
-
-// SetReplaceCredentials sets the value of ReplaceCredentials.
-func (s *HarnessConfigSelection) SetReplaceCredentials(val []string) {
-	s.ReplaceCredentials = val
 }
 
 // One hook event a harness publishes, by the name it publishes it under and Claude Code's name for
@@ -7553,7 +6785,7 @@ type HarnessProvider struct {
 	Types            []string `json:"types"`
 	MultipleAccounts OptBool  `json:"multipleAccounts"`
 	// Where the credential may be sent.
-	Routes []HarnessCaptureRoute `json:"routes"`
+	Routes []HarnessRoute `json:"routes"`
 	// Routes for one delivered credential type, in place of routes.
 	TypeRoutes OptHarnessProviderTypeRoutes `json:"typeRoutes"`
 	// Why the provider has no fixed destination, so a person binds it with routes of their own.
@@ -7582,7 +6814,7 @@ func (s *HarnessProvider) GetMultipleAccounts() OptBool {
 }
 
 // GetRoutes returns the value of Routes.
-func (s *HarnessProvider) GetRoutes() []HarnessCaptureRoute {
+func (s *HarnessProvider) GetRoutes() []HarnessRoute {
 	return s.Routes
 }
 
@@ -7622,7 +6854,7 @@ func (s *HarnessProvider) SetMultipleAccounts(val OptBool) {
 }
 
 // SetRoutes sets the value of Routes.
-func (s *HarnessProvider) SetRoutes(val []HarnessCaptureRoute) {
+func (s *HarnessProvider) SetRoutes(val []HarnessRoute) {
 	s.Routes = val
 }
 
@@ -7642,15 +6874,90 @@ func (s *HarnessProvider) SetSignIn(val OptHarnessSignIn) {
 }
 
 // Routes for one delivered credential type, in place of routes.
-type HarnessProviderTypeRoutes map[string][]HarnessCaptureRoute
+type HarnessProviderTypeRoutes map[string][]HarnessRoute
 
 func (s *HarnessProviderTypeRoutes) init() HarnessProviderTypeRoutes {
 	m := *s
 	if m == nil {
-		m = map[string][]HarnessCaptureRoute{}
+		m = map[string][]HarnessRoute{}
 		*s = m
 	}
 	return m
+}
+
+// A credential route grants requests that match its hosts and every constraint.
+// Ref: #/components/schemas/HarnessRoute
+type HarnessRoute struct {
+	Graphql OptSecretRouteGraphQL `json:"graphql"`
+	// Hosts the route covers, each an exact name, `*.suffix` for every name strictly beneath suffix but
+	// not suffix itself, or `*` alone for any host (ADR 26-10-27-939). A :port is dropped, so a host is
+	// every port of it. An empty host list matches nowhere.
+	Hosts []string          `json:"hosts"`
+	Mcp   OptSecretRouteMCP `json:"mcp"`
+	// HTTP methods the route covers. Every effective method, including applicable overrides, must be
+	// known and listed. An empty method list allows any method.
+	Methods []string `json:"methods"`
+	// Path patterns, each matched against the whole request path one segment at a time: `*` is exactly
+	// one segment, `**` as the last segment is zero or more, anything else is literal, compared exactly,
+	// case and trailing dots included (so /repos/acme/** does not allow /Repos/ACME/...). A trailing /
+	// counts: /a does not allow /a/, which /a/ and /a/** do. Under any pattern but /**, a request
+	// carries no credential when its path, sent or decoded, holds a character outside ASCII, a control
+	// character, a \, ?, #, space or any other character a path carries only escaped, a ( then a letter
+	// then a ( (an ASP.NET cookieless token such as (S(x))), an empty segment, or a segment of dots,
+	// spaces and + alone (., .., ..., .+), or when its URL does not parse, since an upstream may read
+	// such a path another way. A pattern whose literal segment holds any of these, or a % escape, is
+	// refused. Empty is any path.
+	Paths []string `json:"paths"`
+}
+
+// GetGraphql returns the value of Graphql.
+func (s *HarnessRoute) GetGraphql() OptSecretRouteGraphQL {
+	return s.Graphql
+}
+
+// GetHosts returns the value of Hosts.
+func (s *HarnessRoute) GetHosts() []string {
+	return s.Hosts
+}
+
+// GetMcp returns the value of Mcp.
+func (s *HarnessRoute) GetMcp() OptSecretRouteMCP {
+	return s.Mcp
+}
+
+// GetMethods returns the value of Methods.
+func (s *HarnessRoute) GetMethods() []string {
+	return s.Methods
+}
+
+// GetPaths returns the value of Paths.
+func (s *HarnessRoute) GetPaths() []string {
+	return s.Paths
+}
+
+// SetGraphql sets the value of Graphql.
+func (s *HarnessRoute) SetGraphql(val OptSecretRouteGraphQL) {
+	s.Graphql = val
+}
+
+// SetHosts sets the value of Hosts.
+func (s *HarnessRoute) SetHosts(val []string) {
+	s.Hosts = val
+}
+
+// SetMcp sets the value of Mcp.
+func (s *HarnessRoute) SetMcp(val OptSecretRouteMCP) {
+	s.Mcp = val
+}
+
+// SetMethods sets the value of Methods.
+func (s *HarnessRoute) SetMethods(val []string) {
+	s.Methods = val
+}
+
+// SetPaths sets the value of Paths.
+func (s *HarnessRoute) SetPaths(val []string) {
+	s.Paths = val
 }
 
 // How a client outside any discobox signs in to this provider, as the harness bundle declares it,
@@ -12129,236 +11436,6 @@ func (o OptHTTPAuditUsage) Or(d HTTPAuditUsage) HTTPAuditUsage {
 	return d
 }
 
-// NewOptHarnessCaptureFile returns new OptHarnessCaptureFile with value set to v.
-func NewOptHarnessCaptureFile(v HarnessCaptureFile) OptHarnessCaptureFile {
-	return OptHarnessCaptureFile{
-		Value: v,
-		Set:   true,
-	}
-}
-
-// OptHarnessCaptureFile is optional HarnessCaptureFile.
-type OptHarnessCaptureFile struct {
-	Value HarnessCaptureFile
-	Set   bool
-}
-
-// IsSet returns true if OptHarnessCaptureFile was set.
-func (o OptHarnessCaptureFile) IsSet() bool { return o.Set }
-
-// Reset unsets value.
-func (o *OptHarnessCaptureFile) Reset() {
-	var v HarnessCaptureFile
-	o.Value = v
-	o.Set = false
-}
-
-// SetTo sets value to v.
-func (o *OptHarnessCaptureFile) SetTo(v HarnessCaptureFile) {
-	o.Set = true
-	o.Value = v
-}
-
-// Get returns value and boolean that denotes whether value was set.
-func (o OptHarnessCaptureFile) Get() (v HarnessCaptureFile, ok bool) {
-	if !o.Set {
-		return v, false
-	}
-	return o.Value, true
-}
-
-// Or returns value if set, or given parameter if does not.
-func (o OptHarnessCaptureFile) Or(d HarnessCaptureFile) HarnessCaptureFile {
-	if v, ok := o.Get(); ok {
-		return v
-	}
-	return d
-}
-
-// NewOptHarnessCaptureOAuth returns new OptHarnessCaptureOAuth with value set to v.
-func NewOptHarnessCaptureOAuth(v HarnessCaptureOAuth) OptHarnessCaptureOAuth {
-	return OptHarnessCaptureOAuth{
-		Value: v,
-		Set:   true,
-	}
-}
-
-// OptHarnessCaptureOAuth is optional HarnessCaptureOAuth.
-type OptHarnessCaptureOAuth struct {
-	Value HarnessCaptureOAuth
-	Set   bool
-}
-
-// IsSet returns true if OptHarnessCaptureOAuth was set.
-func (o OptHarnessCaptureOAuth) IsSet() bool { return o.Set }
-
-// Reset unsets value.
-func (o *OptHarnessCaptureOAuth) Reset() {
-	var v HarnessCaptureOAuth
-	o.Value = v
-	o.Set = false
-}
-
-// SetTo sets value to v.
-func (o *OptHarnessCaptureOAuth) SetTo(v HarnessCaptureOAuth) {
-	o.Set = true
-	o.Value = v
-}
-
-// Get returns value and boolean that denotes whether value was set.
-func (o OptHarnessCaptureOAuth) Get() (v HarnessCaptureOAuth, ok bool) {
-	if !o.Set {
-		return v, false
-	}
-	return o.Value, true
-}
-
-// Or returns value if set, or given parameter if does not.
-func (o OptHarnessCaptureOAuth) Or(d HarnessCaptureOAuth) HarnessCaptureOAuth {
-	if v, ok := o.Get(); ok {
-		return v
-	}
-	return d
-}
-
-// NewOptHarnessCaptureProviderSignIn returns new OptHarnessCaptureProviderSignIn with value set to v.
-func NewOptHarnessCaptureProviderSignIn(v HarnessCaptureProviderSignIn) OptHarnessCaptureProviderSignIn {
-	return OptHarnessCaptureProviderSignIn{
-		Value: v,
-		Set:   true,
-	}
-}
-
-// OptHarnessCaptureProviderSignIn is optional HarnessCaptureProviderSignIn.
-type OptHarnessCaptureProviderSignIn struct {
-	Value HarnessCaptureProviderSignIn
-	Set   bool
-}
-
-// IsSet returns true if OptHarnessCaptureProviderSignIn was set.
-func (o OptHarnessCaptureProviderSignIn) IsSet() bool { return o.Set }
-
-// Reset unsets value.
-func (o *OptHarnessCaptureProviderSignIn) Reset() {
-	var v HarnessCaptureProviderSignIn
-	o.Value = v
-	o.Set = false
-}
-
-// SetTo sets value to v.
-func (o *OptHarnessCaptureProviderSignIn) SetTo(v HarnessCaptureProviderSignIn) {
-	o.Set = true
-	o.Value = v
-}
-
-// Get returns value and boolean that denotes whether value was set.
-func (o OptHarnessCaptureProviderSignIn) Get() (v HarnessCaptureProviderSignIn, ok bool) {
-	if !o.Set {
-		return v, false
-	}
-	return o.Value, true
-}
-
-// Or returns value if set, or given parameter if does not.
-func (o OptHarnessCaptureProviderSignIn) Or(d HarnessCaptureProviderSignIn) HarnessCaptureProviderSignIn {
-	if v, ok := o.Get(); ok {
-		return v
-	}
-	return d
-}
-
-// NewOptHarnessCaptureProviderTypeRoutes returns new OptHarnessCaptureProviderTypeRoutes with value set to v.
-func NewOptHarnessCaptureProviderTypeRoutes(v HarnessCaptureProviderTypeRoutes) OptHarnessCaptureProviderTypeRoutes {
-	return OptHarnessCaptureProviderTypeRoutes{
-		Value: v,
-		Set:   true,
-	}
-}
-
-// OptHarnessCaptureProviderTypeRoutes is optional HarnessCaptureProviderTypeRoutes.
-type OptHarnessCaptureProviderTypeRoutes struct {
-	Value HarnessCaptureProviderTypeRoutes
-	Set   bool
-}
-
-// IsSet returns true if OptHarnessCaptureProviderTypeRoutes was set.
-func (o OptHarnessCaptureProviderTypeRoutes) IsSet() bool { return o.Set }
-
-// Reset unsets value.
-func (o *OptHarnessCaptureProviderTypeRoutes) Reset() {
-	var v HarnessCaptureProviderTypeRoutes
-	o.Value = v
-	o.Set = false
-}
-
-// SetTo sets value to v.
-func (o *OptHarnessCaptureProviderTypeRoutes) SetTo(v HarnessCaptureProviderTypeRoutes) {
-	o.Set = true
-	o.Value = v
-}
-
-// Get returns value and boolean that denotes whether value was set.
-func (o OptHarnessCaptureProviderTypeRoutes) Get() (v HarnessCaptureProviderTypeRoutes, ok bool) {
-	if !o.Set {
-		return v, false
-	}
-	return o.Value, true
-}
-
-// Or returns value if set, or given parameter if does not.
-func (o OptHarnessCaptureProviderTypeRoutes) Or(d HarnessCaptureProviderTypeRoutes) HarnessCaptureProviderTypeRoutes {
-	if v, ok := o.Get(); ok {
-		return v
-	}
-	return d
-}
-
-// NewOptHarnessCaptureSettingFields returns new OptHarnessCaptureSettingFields with value set to v.
-func NewOptHarnessCaptureSettingFields(v HarnessCaptureSettingFields) OptHarnessCaptureSettingFields {
-	return OptHarnessCaptureSettingFields{
-		Value: v,
-		Set:   true,
-	}
-}
-
-// OptHarnessCaptureSettingFields is optional HarnessCaptureSettingFields.
-type OptHarnessCaptureSettingFields struct {
-	Value HarnessCaptureSettingFields
-	Set   bool
-}
-
-// IsSet returns true if OptHarnessCaptureSettingFields was set.
-func (o OptHarnessCaptureSettingFields) IsSet() bool { return o.Set }
-
-// Reset unsets value.
-func (o *OptHarnessCaptureSettingFields) Reset() {
-	var v HarnessCaptureSettingFields
-	o.Value = v
-	o.Set = false
-}
-
-// SetTo sets value to v.
-func (o *OptHarnessCaptureSettingFields) SetTo(v HarnessCaptureSettingFields) {
-	o.Set = true
-	o.Value = v
-}
-
-// Get returns value and boolean that denotes whether value was set.
-func (o OptHarnessCaptureSettingFields) Get() (v HarnessCaptureSettingFields, ok bool) {
-	if !o.Set {
-		return v, false
-	}
-	return o.Value, true
-}
-
-// Or returns value if set, or given parameter if does not.
-func (o OptHarnessCaptureSettingFields) Or(d HarnessCaptureSettingFields) HarnessCaptureSettingFields {
-	if v, ok := o.Get(); ok {
-		return v
-	}
-	return d
-}
-
 // NewOptHarnessConfig returns new OptHarnessConfig with value set to v.
 func NewOptHarnessConfig(v HarnessConfig) OptHarnessConfig {
 	return OptHarnessConfig{
@@ -13635,195 +12712,6 @@ func (o OptNilErrorDetailArray) Or(d []ErrorDetail) []ErrorDetail {
 	return d
 }
 
-// NewOptNilHarnessCaptureDiagnosticArray returns new OptNilHarnessCaptureDiagnosticArray with value set to v.
-func NewOptNilHarnessCaptureDiagnosticArray(v []HarnessCaptureDiagnostic) OptNilHarnessCaptureDiagnosticArray {
-	return OptNilHarnessCaptureDiagnosticArray{
-		Value: v,
-		Set:   true,
-	}
-}
-
-// OptNilHarnessCaptureDiagnosticArray is optional nullable []HarnessCaptureDiagnostic.
-type OptNilHarnessCaptureDiagnosticArray struct {
-	Value []HarnessCaptureDiagnostic
-	Set   bool
-	Null  bool
-}
-
-// IsSet returns true if OptNilHarnessCaptureDiagnosticArray was set.
-func (o OptNilHarnessCaptureDiagnosticArray) IsSet() bool { return o.Set }
-
-// Reset unsets value.
-func (o *OptNilHarnessCaptureDiagnosticArray) Reset() {
-	var v []HarnessCaptureDiagnostic
-	o.Value = v
-	o.Set = false
-	o.Null = false
-}
-
-// SetTo sets value to v.
-func (o *OptNilHarnessCaptureDiagnosticArray) SetTo(v []HarnessCaptureDiagnostic) {
-	o.Set = true
-	o.Null = false
-	o.Value = v
-}
-
-// IsNull returns true if value is Null.
-func (o OptNilHarnessCaptureDiagnosticArray) IsNull() bool { return o.Null }
-
-// SetToNull sets value to null.
-func (o *OptNilHarnessCaptureDiagnosticArray) SetToNull() {
-	o.Set = true
-	o.Null = true
-	var v []HarnessCaptureDiagnostic
-	o.Value = v
-}
-
-// Get returns value and boolean that denotes whether value was set.
-func (o OptNilHarnessCaptureDiagnosticArray) Get() (v []HarnessCaptureDiagnostic, ok bool) {
-	if o.Null {
-		return v, false
-	}
-	if !o.Set {
-		return v, false
-	}
-	return o.Value, true
-}
-
-// Or returns value if set, or given parameter if does not.
-func (o OptNilHarnessCaptureDiagnosticArray) Or(d []HarnessCaptureDiagnostic) []HarnessCaptureDiagnostic {
-	if v, ok := o.Get(); ok {
-		return v
-	}
-	return d
-}
-
-// NewOptNilHarnessCaptureRouteArray returns new OptNilHarnessCaptureRouteArray with value set to v.
-func NewOptNilHarnessCaptureRouteArray(v []HarnessCaptureRoute) OptNilHarnessCaptureRouteArray {
-	return OptNilHarnessCaptureRouteArray{
-		Value: v,
-		Set:   true,
-	}
-}
-
-// OptNilHarnessCaptureRouteArray is optional nullable []HarnessCaptureRoute.
-type OptNilHarnessCaptureRouteArray struct {
-	Value []HarnessCaptureRoute
-	Set   bool
-	Null  bool
-}
-
-// IsSet returns true if OptNilHarnessCaptureRouteArray was set.
-func (o OptNilHarnessCaptureRouteArray) IsSet() bool { return o.Set }
-
-// Reset unsets value.
-func (o *OptNilHarnessCaptureRouteArray) Reset() {
-	var v []HarnessCaptureRoute
-	o.Value = v
-	o.Set = false
-	o.Null = false
-}
-
-// SetTo sets value to v.
-func (o *OptNilHarnessCaptureRouteArray) SetTo(v []HarnessCaptureRoute) {
-	o.Set = true
-	o.Null = false
-	o.Value = v
-}
-
-// IsNull returns true if value is Null.
-func (o OptNilHarnessCaptureRouteArray) IsNull() bool { return o.Null }
-
-// SetToNull sets value to null.
-func (o *OptNilHarnessCaptureRouteArray) SetToNull() {
-	o.Set = true
-	o.Null = true
-	var v []HarnessCaptureRoute
-	o.Value = v
-}
-
-// Get returns value and boolean that denotes whether value was set.
-func (o OptNilHarnessCaptureRouteArray) Get() (v []HarnessCaptureRoute, ok bool) {
-	if o.Null {
-		return v, false
-	}
-	if !o.Set {
-		return v, false
-	}
-	return o.Value, true
-}
-
-// Or returns value if set, or given parameter if does not.
-func (o OptNilHarnessCaptureRouteArray) Or(d []HarnessCaptureRoute) []HarnessCaptureRoute {
-	if v, ok := o.Get(); ok {
-		return v
-	}
-	return d
-}
-
-// NewOptNilHarnessCaptureSettingArray returns new OptNilHarnessCaptureSettingArray with value set to v.
-func NewOptNilHarnessCaptureSettingArray(v []HarnessCaptureSetting) OptNilHarnessCaptureSettingArray {
-	return OptNilHarnessCaptureSettingArray{
-		Value: v,
-		Set:   true,
-	}
-}
-
-// OptNilHarnessCaptureSettingArray is optional nullable []HarnessCaptureSetting.
-type OptNilHarnessCaptureSettingArray struct {
-	Value []HarnessCaptureSetting
-	Set   bool
-	Null  bool
-}
-
-// IsSet returns true if OptNilHarnessCaptureSettingArray was set.
-func (o OptNilHarnessCaptureSettingArray) IsSet() bool { return o.Set }
-
-// Reset unsets value.
-func (o *OptNilHarnessCaptureSettingArray) Reset() {
-	var v []HarnessCaptureSetting
-	o.Value = v
-	o.Set = false
-	o.Null = false
-}
-
-// SetTo sets value to v.
-func (o *OptNilHarnessCaptureSettingArray) SetTo(v []HarnessCaptureSetting) {
-	o.Set = true
-	o.Null = false
-	o.Value = v
-}
-
-// IsNull returns true if value is Null.
-func (o OptNilHarnessCaptureSettingArray) IsNull() bool { return o.Null }
-
-// SetToNull sets value to null.
-func (o *OptNilHarnessCaptureSettingArray) SetToNull() {
-	o.Set = true
-	o.Null = true
-	var v []HarnessCaptureSetting
-	o.Value = v
-}
-
-// Get returns value and boolean that denotes whether value was set.
-func (o OptNilHarnessCaptureSettingArray) Get() (v []HarnessCaptureSetting, ok bool) {
-	if o.Null {
-		return v, false
-	}
-	if !o.Set {
-		return v, false
-	}
-	return o.Value, true
-}
-
-// Or returns value if set, or given parameter if does not.
-func (o OptNilHarnessCaptureSettingArray) Or(d []HarnessCaptureSetting) []HarnessCaptureSetting {
-	if v, ok := o.Get(); ok {
-		return v
-	}
-	return d
-}
-
 // NewOptNilHarnessConfigArray returns new OptNilHarnessConfigArray with value set to v.
 func NewOptNilHarnessConfigArray(v []HarnessConfig) OptNilHarnessConfigArray {
 	return OptNilHarnessConfigArray{
@@ -13881,6 +12769,69 @@ func (o OptNilHarnessConfigArray) Get() (v []HarnessConfig, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptNilHarnessConfigArray) Or(d []HarnessConfig) []HarnessConfig {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptNilHarnessConfigConfiguredFilesItemArray returns new OptNilHarnessConfigConfiguredFilesItemArray with value set to v.
+func NewOptNilHarnessConfigConfiguredFilesItemArray(v []HarnessConfigConfiguredFilesItem) OptNilHarnessConfigConfiguredFilesItemArray {
+	return OptNilHarnessConfigConfiguredFilesItemArray{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptNilHarnessConfigConfiguredFilesItemArray is optional nullable []HarnessConfigConfiguredFilesItem.
+type OptNilHarnessConfigConfiguredFilesItemArray struct {
+	Value []HarnessConfigConfiguredFilesItem
+	Set   bool
+	Null  bool
+}
+
+// IsSet returns true if OptNilHarnessConfigConfiguredFilesItemArray was set.
+func (o OptNilHarnessConfigConfiguredFilesItemArray) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptNilHarnessConfigConfiguredFilesItemArray) Reset() {
+	var v []HarnessConfigConfiguredFilesItem
+	o.Value = v
+	o.Set = false
+	o.Null = false
+}
+
+// SetTo sets value to v.
+func (o *OptNilHarnessConfigConfiguredFilesItemArray) SetTo(v []HarnessConfigConfiguredFilesItem) {
+	o.Set = true
+	o.Null = false
+	o.Value = v
+}
+
+// IsNull returns true if value is Null.
+func (o OptNilHarnessConfigConfiguredFilesItemArray) IsNull() bool { return o.Null }
+
+// SetToNull sets value to null.
+func (o *OptNilHarnessConfigConfiguredFilesItemArray) SetToNull() {
+	o.Set = true
+	o.Null = true
+	var v []HarnessConfigConfiguredFilesItem
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptNilHarnessConfigConfiguredFilesItemArray) Get() (v []HarnessConfigConfiguredFilesItem, ok bool) {
+	if o.Null {
+		return v, false
+	}
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptNilHarnessConfigConfiguredFilesItemArray) Or(d []HarnessConfigConfiguredFilesItem) []HarnessConfigConfiguredFilesItem {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -18125,6 +17076,52 @@ func (o OptSandboxCredentialRequestPartStatusRaw) Or(d SandboxCredentialRequestP
 	return d
 }
 
+// NewOptSandboxExecCaller returns new OptSandboxExecCaller with value set to v.
+func NewOptSandboxExecCaller(v SandboxExecCaller) OptSandboxExecCaller {
+	return OptSandboxExecCaller{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxExecCaller is optional SandboxExecCaller.
+type OptSandboxExecCaller struct {
+	Value SandboxExecCaller
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxExecCaller was set.
+func (o OptSandboxExecCaller) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxExecCaller) Reset() {
+	var v SandboxExecCaller
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxExecCaller) SetTo(v SandboxExecCaller) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxExecCaller) Get() (v SandboxExecCaller, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxExecCaller) Or(d SandboxExecCaller) SandboxExecCaller {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptSandboxExecEnv returns new OptSandboxExecEnv with value set to v.
 func NewOptSandboxExecEnv(v SandboxExecEnv) OptSandboxExecEnv {
 	return OptSandboxExecEnv{
@@ -18901,6 +17898,52 @@ func (o OptSandboxProviderInstance) Get() (v SandboxProviderInstance, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptSandboxProviderInstance) Or(d SandboxProviderInstance) SandboxProviderInstance {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxProviderInstanceManagedBy returns new OptSandboxProviderInstanceManagedBy with value set to v.
+func NewOptSandboxProviderInstanceManagedBy(v SandboxProviderInstanceManagedBy) OptSandboxProviderInstanceManagedBy {
+	return OptSandboxProviderInstanceManagedBy{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxProviderInstanceManagedBy is optional SandboxProviderInstanceManagedBy.
+type OptSandboxProviderInstanceManagedBy struct {
+	Value SandboxProviderInstanceManagedBy
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxProviderInstanceManagedBy was set.
+func (o OptSandboxProviderInstanceManagedBy) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxProviderInstanceManagedBy) Reset() {
+	var v SandboxProviderInstanceManagedBy
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxProviderInstanceManagedBy) SetTo(v SandboxProviderInstanceManagedBy) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxProviderInstanceManagedBy) Get() (v SandboxProviderInstanceManagedBy, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxProviderInstanceManagedBy) Or(d SandboxProviderInstanceManagedBy) SandboxProviderInstanceManagedBy {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -25910,8 +24953,11 @@ type Project struct {
 	Sandboxes OptNilSandboxArray `json:"sandboxes"`
 	// Last update timestamp.
 	UpdatedAt time.Time `json:"updatedAt"`
-	// Whether this project has already explained saving a discobox's harness changes.
-	HarnessChangesExplained bool `json:"harnessChangesExplained"`
+	// Always true. A client that still saved harness changes from discoboxes read it to decide whether
+	// to explain them, and nothing is left to explain.
+	//
+	// Deprecated: schema marks this property as deprecated.
+	HarnessChangesExplained OptBool `json:"harnessChangesExplained"`
 }
 
 // GetWarnings returns the value of Warnings.
@@ -26010,7 +25056,7 @@ func (s *Project) GetUpdatedAt() time.Time {
 }
 
 // GetHarnessChangesExplained returns the value of HarnessChangesExplained.
-func (s *Project) GetHarnessChangesExplained() bool {
+func (s *Project) GetHarnessChangesExplained() OptBool {
 	return s.HarnessChangesExplained
 }
 
@@ -26110,7 +25156,7 @@ func (s *Project) SetUpdatedAt(val time.Time) {
 }
 
 // SetHarnessChangesExplained sets the value of HarnessChangesExplained.
-func (s *Project) SetHarnessChangesExplained(val bool) {
+func (s *Project) SetHarnessChangesExplained(val OptBool) {
 	s.HarnessChangesExplained = val
 }
 
@@ -26678,8 +25724,8 @@ type ProviderConfigField struct {
 	//  never the client.
 	Default     OptString `json:"default"`
 	Description OptString `json:"description"`
-	// The field cannot change while the provider instance has pools, because the pools' hosts were made
-	// by what it names.
+	// The field cannot change while the provider instance has pools, because it decides what made the
+	// pools' hosts or where the pools' disks are.
 	Immutable OptBool `json:"immutable"`
 	// Where the field is in the config object: a dotted path, so driver.addr is addr in the config's
 	// driver object.
@@ -28611,7 +27657,8 @@ type Sandbox struct {
 	// reported any. A subscription's plan windows are the account's, not the discobox's: planSecretIds
 	// names the secrets they are on (Secret.planUsage).
 	Usage OptSandboxModelUsage `json:"usage"`
-	// What a create left out and why. Only on the answer to the create.
+	// What a create left out and why, on the answer to the create; and, on any read of a running
+	// discobox, a warning about it that still holds, such as a sign-in its agent may not honor.
 	Warnings []string `json:"warnings"`
 	// The discobox may call the discobox API through its pool, in the sandbox role, acting only on the
 	// discoboxes it leads (ADR 26-10-27-880 §9).
@@ -29874,7 +28921,10 @@ type SandboxAgentSummary struct {
 	Git     OptSandboxAgentSummaryGit     `json:"git"`
 	// Whether a running sandbox's provisioning has failed with no retry to come.
 	ProvisionFailed OptBool `json:"provisionFailed"`
-	// The harness config change candidate the sandbox's agent last recorded.
+	// Never sent. A server that still saved harness changes from discoboxes sent the change candidate
+	// the sandbox's agent last recorded here.
+	//
+	// Deprecated: schema marks this property as deprecated.
 	HarnessConfigCandidate OptString `json:"harnessConfigCandidate"`
 }
 
@@ -31184,6 +30234,9 @@ type SandboxCredential struct {
 	// stacking on it, with the hosts it may be sent to and when it lapses. A request passes when some
 	// grant allows it. hosts and expiresAt are their union and the latest of them.
 	Grants []SandboxCredentialGrant `json:"grants"`
+	// For a delegation, the route lists what is handed on under it is held to, when the listing asked
+	// for routes. Absent when they were not asked for or are not reported.
+	RouteLists []SandboxCredentialRouteList `json:"routeLists"`
 	// Each host one of the credential's grants may send it to that is refusing the secret's value, where
 	// renewing it did not help, while something in the project has seen it refused lately. Empty when no
 	// such host is known.
@@ -31233,6 +30286,11 @@ func (s *SandboxCredential) GetSecretId() string {
 // GetGrants returns the value of Grants.
 func (s *SandboxCredential) GetGrants() []SandboxCredentialGrant {
 	return s.Grants
+}
+
+// GetRouteLists returns the value of RouteLists.
+func (s *SandboxCredential) GetRouteLists() []SandboxCredentialRouteList {
+	return s.RouteLists
 }
 
 // GetRejections returns the value of Rejections.
@@ -31285,6 +30343,11 @@ func (s *SandboxCredential) SetGrants(val []SandboxCredentialGrant) {
 	s.Grants = val
 }
 
+// SetRouteLists sets the value of RouteLists.
+func (s *SandboxCredential) SetRouteLists(val []SandboxCredentialRouteList) {
+	s.RouteLists = val
+}
+
 // SetRejections sets the value of Rejections.
 func (s *SandboxCredential) SetRejections(val []SandboxCredentialRejection) {
 	s.Rejections = val
@@ -31304,6 +30367,10 @@ type SandboxCredentialGrant struct {
 	ExpiresAt OptDateTime `json:"expiresAt"`
 	// Host patterns of the routes it may be sent on.
 	Hosts []string `json:"hosts"`
+	// The route lists a request under the grant is held to, when the listing asked for routes. A request
+	// must match a route in every one. Absent when they were not asked for, or are not reported because
+	// they are too large for one answer.
+	RouteLists []SandboxCredentialRouteList `json:"routeLists"`
 }
 
 // GetBindingId returns the value of BindingId.
@@ -31331,6 +30398,11 @@ func (s *SandboxCredentialGrant) GetHosts() []string {
 	return s.Hosts
 }
 
+// GetRouteLists returns the value of RouteLists.
+func (s *SandboxCredentialGrant) GetRouteLists() []SandboxCredentialRouteList {
+	return s.RouteLists
+}
+
 // SetBindingId sets the value of BindingId.
 func (s *SandboxCredentialGrant) SetBindingId(val string) {
 	s.BindingId = val
@@ -31354,6 +30426,11 @@ func (s *SandboxCredentialGrant) SetExpiresAt(val OptDateTime) {
 // SetHosts sets the value of Hosts.
 func (s *SandboxCredentialGrant) SetHosts(val []string) {
 	s.Hosts = val
+}
+
+// SetRouteLists sets the value of RouteLists.
+func (s *SandboxCredentialGrant) SetRouteLists(val []SandboxCredentialRouteList) {
+	s.RouteLists = val
 }
 
 // One credential policy file a request names (ADR 26-11-02-022 §2), carried as the agent read it.
@@ -32015,6 +31092,37 @@ func (s *SandboxCredentialRequestStatusStatus) UnmarshalText(data []byte) error 
 	}
 }
 
+// One of the route lists a credential is held to.
+// Ref: #/components/schemas/SandboxCredentialRouteList
+type SandboxCredentialRouteList struct {
+	// Whose list it is: secret (the credential's own), secret-constraint (a further limit the credential
+	// keeps), binding (what the sandbox was granted), or parent (the delegation the grant was handed on
+	// under).
+	Source string `json:"source"`
+	// The routes, each in its typed form. A list with none allows nothing.
+	Routes []string `json:"routes"`
+}
+
+// GetSource returns the value of Source.
+func (s *SandboxCredentialRouteList) GetSource() string {
+	return s.Source
+}
+
+// GetRoutes returns the value of Routes.
+func (s *SandboxCredentialRouteList) GetRoutes() []string {
+	return s.Routes
+}
+
+// SetSource sets the value of Source.
+func (s *SandboxCredentialRouteList) SetSource(val string) {
+	s.Source = val
+}
+
+// SetRoutes sets the value of Routes.
+func (s *SandboxCredentialRouteList) SetRoutes(val []string) {
+	s.Routes = val
+}
+
 // Ref: #/components/schemas/SandboxExec
 type SandboxExec struct {
 	// Set only when this was answered from the discobox's last inventory rather than by the discobox,
@@ -32054,10 +31162,13 @@ type SandboxExec struct {
 	// Whether this run ended because it was asked to stop rather than on its own. It cannot be inferred
 	// after the fact - a stopped process and one killed by a signal it did not choose leave the same
 	// record - so it is recorded when the stop is requested and cleared by the next run.
-	Stopped   OptBool     `json:"stopped"`
-	CreatedAt time.Time   `json:"createdAt"`
-	StartedAt OptDateTime `json:"startedAt"`
-	ExitedAt  OptDateTime `json:"exitedAt"`
+	Stopped OptBool `json:"stopped"`
+	// Who created the exec. It never changes; who started a later run is on that run's events. Absent
+	// when nobody was recorded.
+	Caller    OptSandboxExecCaller `json:"caller"`
+	CreatedAt time.Time            `json:"createdAt"`
+	StartedAt OptDateTime          `json:"startedAt"`
+	ExitedAt  OptDateTime          `json:"exitedAt"`
 	// Caller-supplied exec metadata.
 	Metadata OptSandboxExecMetadata `json:"metadata"`
 	// The sandbox's selected harness used for this terminal's current or next revival. The historical
@@ -32137,6 +31248,11 @@ func (s *SandboxExec) GetError() OptString {
 // GetStopped returns the value of Stopped.
 func (s *SandboxExec) GetStopped() OptBool {
 	return s.Stopped
+}
+
+// GetCaller returns the value of Caller.
+func (s *SandboxExec) GetCaller() OptSandboxExecCaller {
+	return s.Caller
 }
 
 // GetCreatedAt returns the value of CreatedAt.
@@ -32244,6 +31360,11 @@ func (s *SandboxExec) SetStopped(val OptBool) {
 	s.Stopped = val
 }
 
+// SetCaller sets the value of Caller.
+func (s *SandboxExec) SetCaller(val OptSandboxExecCaller) {
+	s.Caller = val
+}
+
 // SetCreatedAt sets the value of CreatedAt.
 func (s *SandboxExec) SetCreatedAt(val time.Time) {
 	s.CreatedAt = val
@@ -32282,6 +31403,78 @@ func (s *SandboxExec) SetPrimary(val OptBool) {
 func (*SandboxExec) getSandboxExecRes()   {}
 func (*SandboxExec) startSandboxExecRes() {}
 
+// Who caused an exec, or something that happened to one. It holds IDs and never a name, a login or
+// an email; look the names up by the IDs. The record is kept inside the sandbox, so it is as
+// trustworthy as the sandbox is. It is absent where nobody was recorded, which is not the same as
+// the sandbox agent having done it - a request from before callers were recorded, for one.
+// Ref: #/components/schemas/SandboxExecCaller
+type SandboxExecCaller struct {
+	// What kind of caller it is. user is the operator, or a person a bot speaks for; person is someone a
+	// sign-in service named; workload is an OIDC workload; sandbox is another sandbox; server is the
+	// server on its own account; agent is the sandbox's own agent. A newer server may name another.
+	Kind string `json:"kind"`
+	// The caller's ID, of its kind. Absent for the server and the agent.
+	ID OptString `json:"id"`
+	// For a sandbox, the ID of the user it acts for.
+	User OptString `json:"user"`
+	// What the caller was authenticated by, when the ID does not say - peer:<ID> for an enrolled peer,
+	// or ssh-key:<ID or fingerprint> for an SSH key.
+	Credential OptString `json:"credential"`
+	// What the operation was for, in the server's or the agent's words and never the caller's - "exec
+	// create" for a request somebody made, or "primary terminal" for one of the agent's own.
+	Reason OptString `json:"reason"`
+}
+
+// GetKind returns the value of Kind.
+func (s *SandboxExecCaller) GetKind() string {
+	return s.Kind
+}
+
+// GetID returns the value of ID.
+func (s *SandboxExecCaller) GetID() OptString {
+	return s.ID
+}
+
+// GetUser returns the value of User.
+func (s *SandboxExecCaller) GetUser() OptString {
+	return s.User
+}
+
+// GetCredential returns the value of Credential.
+func (s *SandboxExecCaller) GetCredential() OptString {
+	return s.Credential
+}
+
+// GetReason returns the value of Reason.
+func (s *SandboxExecCaller) GetReason() OptString {
+	return s.Reason
+}
+
+// SetKind sets the value of Kind.
+func (s *SandboxExecCaller) SetKind(val string) {
+	s.Kind = val
+}
+
+// SetID sets the value of ID.
+func (s *SandboxExecCaller) SetID(val OptString) {
+	s.ID = val
+}
+
+// SetUser sets the value of User.
+func (s *SandboxExecCaller) SetUser(val OptString) {
+	s.User = val
+}
+
+// SetCredential sets the value of Credential.
+func (s *SandboxExecCaller) SetCredential(val OptString) {
+	s.Credential = val
+}
+
+// SetReason sets the value of Reason.
+func (s *SandboxExecCaller) SetReason(val OptString) {
+	s.Reason = val
+}
+
 // Additional environment variables for the exec process.
 type SandboxExecEnv map[string]string
 
@@ -32301,8 +31494,11 @@ type SandboxExecEvent struct {
 	Type    string    `json:"type"`
 	Message OptString `json:"message"`
 	// Structured event detail payload.
-	Details   jx.Raw    `json:"details"`
-	CreatedAt time.Time `json:"createdAt"`
+	Details jx.Raw `json:"details"`
+	// Who caused the event. Absent when nobody was recorded, and on an event that only reports what
+	// happened, such as an exit.
+	Caller    OptSandboxExecCaller `json:"caller"`
+	CreatedAt time.Time            `json:"createdAt"`
 }
 
 // GetID returns the value of ID.
@@ -32328,6 +31524,11 @@ func (s *SandboxExecEvent) GetMessage() OptString {
 // GetDetails returns the value of Details.
 func (s *SandboxExecEvent) GetDetails() jx.Raw {
 	return s.Details
+}
+
+// GetCaller returns the value of Caller.
+func (s *SandboxExecEvent) GetCaller() OptSandboxExecCaller {
+	return s.Caller
 }
 
 // GetCreatedAt returns the value of CreatedAt.
@@ -32360,6 +31561,11 @@ func (s *SandboxExecEvent) SetDetails(val jx.Raw) {
 	s.Details = val
 }
 
+// SetCaller sets the value of Caller.
+func (s *SandboxExecEvent) SetCaller(val OptSandboxExecCaller) {
+	s.Caller = val
+}
+
 // SetCreatedAt sets the value of CreatedAt.
 func (s *SandboxExecEvent) SetCreatedAt(val time.Time) {
 	s.CreatedAt = val
@@ -32368,6 +31574,9 @@ func (s *SandboxExecEvent) SetCreatedAt(val time.Time) {
 // Ref: #/components/schemas/SandboxExecEventsResponse
 type SandboxExecEventsResponse struct {
 	Events []SandboxExecEvent `json:"events"`
+	// The caller filter this answer was narrowed by, as it was asked for. Absent when none was asked for,
+	//  and when whoever answered is too old to know the filter, whose answer then holds everything.
+	CallerFilter OptString `json:"callerFilter"`
 }
 
 // GetEvents returns the value of Events.
@@ -32375,9 +31584,19 @@ func (s *SandboxExecEventsResponse) GetEvents() []SandboxExecEvent {
 	return s.Events
 }
 
+// GetCallerFilter returns the value of CallerFilter.
+func (s *SandboxExecEventsResponse) GetCallerFilter() OptString {
+	return s.CallerFilter
+}
+
 // SetEvents sets the value of Events.
 func (s *SandboxExecEventsResponse) SetEvents(val []SandboxExecEvent) {
 	s.Events = val
+}
+
+// SetCallerFilter sets the value of CallerFilter.
+func (s *SandboxExecEventsResponse) SetCallerFilter(val OptString) {
+	s.CallerFilter = val
 }
 
 func (*SandboxExecEventsResponse) listExecEventsRes()        {}
@@ -33200,6 +32419,12 @@ type SandboxExecsResponse struct {
 	// which was not running - when the discobox posted it (ADR 26-10-11-657). Absent from a live answer.
 	ObservedAt OptDateTime   `json:"observedAt"`
 	Execs      []SandboxExec `json:"execs"`
+	// The caller filter this answer was narrowed by, as it was asked for. Absent when none was asked for,
+	//  and when whoever answered is too old to know the filter, whose answer then holds everything.
+	CallerFilter OptString `json:"callerFilter"`
+	// How many of the sandbox's execs have no recorded caller, which no caller filter but unknown shows.
+	// Set only with callerFilter.
+	UnknownCallers OptInt `json:"unknownCallers"`
 }
 
 // GetObservedAt returns the value of ObservedAt.
@@ -33212,6 +32437,16 @@ func (s *SandboxExecsResponse) GetExecs() []SandboxExec {
 	return s.Execs
 }
 
+// GetCallerFilter returns the value of CallerFilter.
+func (s *SandboxExecsResponse) GetCallerFilter() OptString {
+	return s.CallerFilter
+}
+
+// GetUnknownCallers returns the value of UnknownCallers.
+func (s *SandboxExecsResponse) GetUnknownCallers() OptInt {
+	return s.UnknownCallers
+}
+
 // SetObservedAt sets the value of ObservedAt.
 func (s *SandboxExecsResponse) SetObservedAt(val OptDateTime) {
 	s.ObservedAt = val
@@ -33220,6 +32455,16 @@ func (s *SandboxExecsResponse) SetObservedAt(val OptDateTime) {
 // SetExecs sets the value of Execs.
 func (s *SandboxExecsResponse) SetExecs(val []SandboxExec) {
 	s.Execs = val
+}
+
+// SetCallerFilter sets the value of CallerFilter.
+func (s *SandboxExecsResponse) SetCallerFilter(val OptString) {
+	s.CallerFilter = val
+}
+
+// SetUnknownCallers sets the value of UnknownCallers.
+func (s *SandboxExecsResponse) SetUnknownCallers(val OptInt) {
+	s.UnknownCallers = val
 }
 
 func (*SandboxExecsResponse) listSandboxExecsRes() {}
@@ -34541,6 +33786,13 @@ type SandboxProviderInstance struct {
 	Disabled bool `json:"disabled"`
 	// Stable provider instance ID.
 	ID string `json:"id"`
+	// What changes the provider: api, written through these routes, or config, kept by the server
+	// configuration file, which refuses an update or delete of it and a create or rename of another
+	// provider of the project to its name.
+	ManagedBy OptSandboxProviderInstanceManagedBy `json:"managedBy"`
+	// Why the server configuration file's entry for this provider was not applied when the server last
+	// started. The provider is as it was before.
+	ConfigConflict OptString `json:"configConflict"`
 	// Provider display name.
 	Name string `json:"name"`
 	// Project ID.
@@ -34588,6 +33840,16 @@ func (s *SandboxProviderInstance) GetDisabled() bool {
 // GetID returns the value of ID.
 func (s *SandboxProviderInstance) GetID() string {
 	return s.ID
+}
+
+// GetManagedBy returns the value of ManagedBy.
+func (s *SandboxProviderInstance) GetManagedBy() OptSandboxProviderInstanceManagedBy {
+	return s.ManagedBy
+}
+
+// GetConfigConflict returns the value of ConfigConflict.
+func (s *SandboxProviderInstance) GetConfigConflict() OptString {
+	return s.ConfigConflict
 }
 
 // GetName returns the value of Name.
@@ -34655,6 +33917,16 @@ func (s *SandboxProviderInstance) SetID(val string) {
 	s.ID = val
 }
 
+// SetManagedBy sets the value of ManagedBy.
+func (s *SandboxProviderInstance) SetManagedBy(val OptSandboxProviderInstanceManagedBy) {
+	s.ManagedBy = val
+}
+
+// SetConfigConflict sets the value of ConfigConflict.
+func (s *SandboxProviderInstance) SetConfigConflict(val OptString) {
+	s.ConfigConflict = val
+}
+
 // SetName sets the value of Name.
 func (s *SandboxProviderInstance) SetName(val string) {
 	s.Name = val
@@ -34688,6 +33960,50 @@ func (s *SandboxProviderInstance) SetUpdatedAt(val time.Time) {
 func (*SandboxProviderInstance) createSandboxProviderInstanceRes() {}
 func (*SandboxProviderInstance) getSandboxProviderInstanceRes()    {}
 func (*SandboxProviderInstance) updateSandboxProviderInstanceRes() {}
+
+// What changes the provider: api, written through these routes, or config, kept by the server
+// configuration file, which refuses an update or delete of it and a create or rename of another
+// provider of the project to its name.
+type SandboxProviderInstanceManagedBy string
+
+const (
+	SandboxProviderInstanceManagedByAPI    SandboxProviderInstanceManagedBy = "api"
+	SandboxProviderInstanceManagedByConfig SandboxProviderInstanceManagedBy = "config"
+)
+
+// AllValues returns all SandboxProviderInstanceManagedBy values.
+func (SandboxProviderInstanceManagedBy) AllValues() []SandboxProviderInstanceManagedBy {
+	return []SandboxProviderInstanceManagedBy{
+		SandboxProviderInstanceManagedByAPI,
+		SandboxProviderInstanceManagedByConfig,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s SandboxProviderInstanceManagedBy) MarshalText() ([]byte, error) {
+	switch s {
+	case SandboxProviderInstanceManagedByAPI:
+		return []byte(s), nil
+	case SandboxProviderInstanceManagedByConfig:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *SandboxProviderInstanceManagedBy) UnmarshalText(data []byte) error {
+	switch SandboxProviderInstanceManagedBy(data) {
+	case SandboxProviderInstanceManagedByAPI:
+		*s = SandboxProviderInstanceManagedByAPI
+		return nil
+	case SandboxProviderInstanceManagedByConfig:
+		*s = SandboxProviderInstanceManagedByConfig
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
 
 // What a provisioning sandbox is being made to do right now, named for a client that
 // is waiting to attach and wants to know what it is waiting for. It is an
@@ -39774,10 +39090,15 @@ type SecretRejection struct {
 	SandboxId OptString `json:"sandboxId"`
 	// Environment variable the credential is delivered in, when one names it.
 	EnvName OptString `json:"envName"`
-	// Harness config whose saved harness changes own this credential, when one does.
+	// A harness config that binds this credential at a variable it declares for one, or whose sign-in
+	// holds it, when one does.
 	HarnessConfigId OptString `json:"harnessConfigId"`
 	// Display name of that harness config.
 	HarnessConfigName OptString `json:"harnessConfigName"`
+	// Every harness config that binds this credential at a variable it declares for one, or whose
+	// sign-in holds it, when more than one does. The refusal applies to the discoboxes of each. Absent
+	// when harnessConfigId is the only one.
+	HarnessConfigIds []string `json:"harnessConfigIds"`
 	// How many times the rejection has been reported.
 	Count int64 `json:"count"`
 	// When the credential was first refused.
@@ -39839,6 +39160,11 @@ func (s *SecretRejection) GetHarnessConfigId() OptString {
 // GetHarnessConfigName returns the value of HarnessConfigName.
 func (s *SecretRejection) GetHarnessConfigName() OptString {
 	return s.HarnessConfigName
+}
+
+// GetHarnessConfigIds returns the value of HarnessConfigIds.
+func (s *SecretRejection) GetHarnessConfigIds() []string {
+	return s.HarnessConfigIds
 }
 
 // GetCount returns the value of Count.
@@ -39909,6 +39235,11 @@ func (s *SecretRejection) SetHarnessConfigId(val OptString) {
 // SetHarnessConfigName sets the value of HarnessConfigName.
 func (s *SecretRejection) SetHarnessConfigName(val OptString) {
 	s.HarnessConfigName = val
+}
+
+// SetHarnessConfigIds sets the value of HarnessConfigIds.
+func (s *SecretRejection) SetHarnessConfigIds(val []string) {
+	s.HarnessConfigIds = val
 }
 
 // SetCount sets the value of Count.
@@ -42424,8 +41755,6 @@ type UpdateHarnessConfigBody struct {
 	Egress OptEgressPolicy `json:"egress"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
-	// Saved files to write into the harness's home directory over the bundle's, replacing the current set.
-	ConfiguredFiles OptNilHarnessConfigFileArray `json:"configuredFiles"`
 	// A person's environment variables, replacing the current set. Each adds a variable to every new
 	// discobox on the harness or overrides the bundle's value of it; the bundle's own env is never
 	// written. Plain values only; a credential is bound as a secret, and a variable the discobox runs on,
@@ -42459,11 +41788,6 @@ func (s *UpdateHarnessConfigBody) GetEgress() OptEgressPolicy {
 // GetSchema returns the value of Schema.
 func (s *UpdateHarnessConfigBody) GetSchema() OptURI {
 	return s.Schema
-}
-
-// GetConfiguredFiles returns the value of ConfiguredFiles.
-func (s *UpdateHarnessConfigBody) GetConfiguredFiles() OptNilHarnessConfigFileArray {
-	return s.ConfiguredFiles
 }
 
 // GetEnvOverrides returns the value of EnvOverrides.
@@ -42504,11 +41828,6 @@ func (s *UpdateHarnessConfigBody) SetEgress(val OptEgressPolicy) {
 // SetSchema sets the value of Schema.
 func (s *UpdateHarnessConfigBody) SetSchema(val OptURI) {
 	s.Schema = val
-}
-
-// SetConfiguredFiles sets the value of ConfiguredFiles.
-func (s *UpdateHarnessConfigBody) SetConfiguredFiles(val OptNilHarnessConfigFileArray) {
-	s.ConfiguredFiles = val
 }
 
 // SetEnvOverrides sets the value of EnvOverrides.
@@ -42808,6 +42127,10 @@ type UpdatePoolStatusBody struct {
 	// them to a sandbox whose agent takes them. Declared on every report; an agent from before it sends
 	// none, and is sent none.
 	SecretMetadata OptBool `json:"secretMetadata"`
+	// The agent takes what secretMetadata says of a sign-in, and hands it to a sandbox whose agent takes
+	// it. Declared on every report; an agent from before it sends none, and is sent secretMetadata
+	// without it.
+	SignIns OptBool `json:"signIns"`
 	// The agent takes a scheduled wake's start with the wake's time (wakeAt), and tells the sandbox it
 	// boots or thaws which wake the start was for. Declared on every report; an agent from before sends
 	// none, and is sent no wakeAt, which its decoder would refuse.
@@ -42922,6 +42245,11 @@ func (s *UpdatePoolStatusBody) GetSentinelFormPlaces() OptBool {
 // GetSecretMetadata returns the value of SecretMetadata.
 func (s *UpdatePoolStatusBody) GetSecretMetadata() OptBool {
 	return s.SecretMetadata
+}
+
+// GetSignIns returns the value of SignIns.
+func (s *UpdatePoolStatusBody) GetSignIns() OptBool {
+	return s.SignIns
 }
 
 // GetWakeStarts returns the value of WakeStarts.
@@ -43049,6 +42377,11 @@ func (s *UpdatePoolStatusBody) SetSecretMetadata(val OptBool) {
 	s.SecretMetadata = val
 }
 
+// SetSignIns sets the value of SignIns.
+func (s *UpdatePoolStatusBody) SetSignIns(val OptBool) {
+	s.SignIns = val
+}
+
 // SetWakeStarts sets the value of WakeStarts.
 func (s *UpdatePoolStatusBody) SetWakeStarts(val OptBool) {
 	s.WakeStarts = val
@@ -43105,9 +42438,10 @@ type UpdateProjectBody struct {
 	// start or after its next observed stop following an autonomous wake. A failed sandbox retries when
 	// a target bundle changes. Use `manual` to opt out. An empty string restores the server default.
 	SandboxUpgradePolicy OptUpdateProjectBodySandboxUpgradePolicy `json:"sandboxUpgradePolicy"`
-	// Whether this project has already explained saving a discobox's harness changes. The console sets
-	// it once, the first time it sees a discobox with harness changes to save; clearing it explains
-	// again.
+	// Accepted and ignored. A client that still saved harness changes from discoboxes set it once it had
+	// explained them.
+	//
+	// Deprecated: schema marks this property as deprecated.
 	HarnessChangesExplained OptBool `json:"harnessChangesExplained"`
 }
 

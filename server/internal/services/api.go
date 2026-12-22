@@ -10,8 +10,8 @@ import (
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
+	"github.com/discobox-ai/discobox/pkg/agentcreds"
 	"github.com/discobox-ai/discobox/pkg/auditid"
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/pkg/health"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
@@ -111,10 +111,6 @@ type ProjectService interface {
 
 // HarnessConfigService manages project-scoped harness configurations.
 type HarnessConfigService interface {
-	GetSandboxHarnessConfigChanges(context.Context, string, string) (harnesscapture.Preview, error)
-	SaveSandboxHarnessConfigChanges(context.Context, string, string, harnesscapture.CandidateRequest) (harnesscapture.SaveResult, error)
-	ReconsiderSandboxHarnessConfigChanges(context.Context, string, string, harnesscapture.Selection) (harnesscapture.Preview, error)
-	DiscardSandboxHarnessConfigChanges(context.Context, string, string, harnesscapture.CandidateRequest) (harnesscapture.Preview, error)
 	ListHarnessConfigs(ctx context.Context, projectID string) ([]model.HarnessConfig, error)
 	CreateHarnessConfig(ctx context.Context, projectID string, input CreateHarnessConfigBody) (*model.HarnessConfig, error)
 	GetHarnessConfig(ctx context.Context, projectID, configID string) (*model.HarnessConfig, error)
@@ -152,9 +148,11 @@ type HarnessConfigService interface {
 // and nothing else: the pool agent is told the answer on each request.
 type SandboxUse struct {
 	Kind sandbox.Use
-	// Trigger names an action in the words a listing shows when the action
-	// leads to an automatic repair: "exec attach", "ssh", "http". Reads and
-	// observes repair nothing and leave it empty.
+	// Trigger names what the request does in the sandbox, in this server's
+	// words: "exec attach", "ssh", "http". A listing shows it when an action
+	// leads to an automatic repair, and the sandbox records it as the reason
+	// beside who acted on an exec (ADR 26-12-21-903 §2). A use that only reads
+	// does neither and leaves it empty.
 	Trigger string
 	// Attach marks a bidirectional terminal attach, always a write for child
 	// authorization, including when opened with GET (ADR 26-11-04-684).
@@ -580,7 +578,9 @@ type SecretService interface {
 	// The agent credentials broker (ADR 0031). Every call is made by a pool
 	// agent on behalf of one of its own sandboxes, so each takes the calling
 	// pool's ID and verifies the sandbox belongs to it.
-	ListSandboxCredentials(ctx context.Context, poolID, sandboxID string) ([]SandboxCredential, error)
+	// ListSandboxCredentials lists what a sandbox holds, with the route lists
+	// each grant is held to when routes.
+	ListSandboxCredentials(ctx context.Context, poolID, sandboxID string, routes bool) ([]SandboxCredential, error)
 	CreateSandboxCredentialRequest(ctx context.Context, poolID string, input CreateSandboxCredentialRequestBody) (*model.SecretRequest, error)
 	// GetSandboxCredentialRequest reads one of a sandbox's asks and, for
 	// each part approved, the binding that answered it while it stands.
@@ -632,6 +632,9 @@ type SandboxCredential struct {
 	// be answered by renewing it (ADR 0132), while they stand: what tells
 	// the sandbox that holding the credential is not the same as it working.
 	Rejections []SandboxCredentialRejection
+	// RouteLists are, for a delegation, the lists it is held to, as
+	// SandboxCredentialGrant.RouteLists.
+	RouteLists []agentcreds.RouteList
 }
 
 // SandboxCredentialRejection is one standing rejection of a credential's
@@ -655,6 +658,9 @@ type SandboxCredentialGrant struct {
 	Adds            bool
 	Hosts           []string
 	ExpiresAt       *time.Time
+	// RouteLists are the lists a request under the grant is held to
+	// (store.SourcedRouteLists), when asked for. None is "not reported".
+	RouteLists []agentcreds.RouteList
 }
 
 // SecretBindingQuery narrows a binding listing. Secret and Target name their
@@ -752,13 +758,13 @@ type PeerService interface {
 // is loaded once at startup, so there is nothing to call.
 //
 // The host key is all of it. Every server serves SSH, over the one transport
-// its API already answers on (`GET /ssh/connect`), so there is no address to
+// its API already answers on (`GET /api/ssh/connect`), so there is no address to
 // advertise and nothing to enable — only a key to pin.
 type SSHIngress struct {
 	HostKey string
 }
 
-// ServerPeer is this server's own peer identity, served by GET /server/peer so a
+// ServerPeer is this server's own peer identity, served by GET /api/server/peer so a
 // client that already reaches this server some other way can learn the address
 // to dial it at (ADR 0098). Like SSHIngress it is a resolved value rather than
 // a service: the identity is loaded once, at the point the iroh endpoint is
@@ -770,7 +776,7 @@ type ServerPeer struct {
 	ID string
 }
 
-// ServerInfo is what GET /server serves: what this server calls itself, which
+// ServerInfo is what GET /api/server serves: what this server calls itself, which
 // a client offers as the name to register it under (ADR 0116 §2). It is
 // configuration resolved at startup, fixed for the life of the process.
 type ServerInfo struct {
@@ -808,16 +814,16 @@ type IrohListenerService func() (IrohListener, bool)
 
 // Services groups the dependencies needed by the API operations.
 type Services struct {
-	// SSH is served by GET /ssh so a client can pin the host key before it
+	// SSH is served by GET /api/ssh so a client can pin the host key before it
 	// holds any other credential.
 	SSH SSHIngress
 
-	// ServerPeer is served by GET /server/peer: who this server is, for a client
+	// ServerPeer is served by GET /api/server/peer: who this server is, for a client
 	// deciding what to dial. Peers, below, is the other direction — who this
 	// server admits.
 	ServerPeer ServerPeer
 
-	// ServerInfo is served by GET /server: what this server calls itself.
+	// ServerInfo is served by GET /api/server: what this server calls itself.
 	ServerInfo ServerInfo
 
 	// IrohListener is served beside it: not who this server is, but whether the
@@ -898,6 +904,10 @@ type InventoryRead struct {
 	Part InventoryPart
 	// ID is the exec or service read, for the parts that read one.
 	ID string
+	// Caller filters InventoryExecs to the execs this caller created, as the
+	// sandbox agent's own listing filters them (execcaller.Caller.Matches).
+	// Empty is no filter.
+	Caller string
 }
 
 // InventoryPart is which of a sandbox's routes a read is of.

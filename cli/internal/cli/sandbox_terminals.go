@@ -281,17 +281,17 @@ func createTerminalExecBody(opts sandboxTerminalCreateOptions) (*apimodel.Create
 // listSandboxTerminals returns the execs that were created in harness (terminal)
 // mode, i.e. those carrying a harnessId.
 func (a *App) listSandboxTerminals(ctx context.Context, projectID, sandboxID string) ([]apimodel.SandboxExec, time.Time, error) {
-	execs, observedAt, err := a.listSandboxExecs(ctx, projectID, sandboxID)
+	listing, err := a.listSandboxExecs(ctx, projectID, sandboxID, "")
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	out := make([]apimodel.SandboxExec, 0, len(execs))
-	for _, exec := range execs {
+	out := make([]apimodel.SandboxExec, 0, len(listing.execs))
+	for _, exec := range listing.execs {
 		if strings.TrimSpace(exec.HarnessId.Or("")) != "" {
 			out = append(out, exec)
 		}
 	}
-	return out, observedAt, nil
+	return out, listing.observedAt, nil
 }
 
 func (a *App) writeSandboxTerminal(cmd *cobra.Command, terminal *apimodel.SandboxExec) error {

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -18,8 +19,8 @@ import (
 // them: make one the project default, read what it is set to, edit the files
 // it carries, and reset it to its bundle's defaults. Every harness can run;
 // there is no setup to pass first (ADR 26-11-02-152). A harness is signed in
-// inside a discobox, and what a box changes reaches the harness when somebody
-// saves it there (harness_changes.go).
+// from here, for every discobox on it (ADR 26-12-15-359); a login made inside
+// a discobox stays in that discobox (ADR 26-12-18-506).
 //
 // It is `discobox configure`, folded into the window. That command is this
 // screen opened directly (WithHarnesses), so there is one list of harnesses
@@ -257,6 +258,29 @@ type harnessVerbMsg struct {
 type harnessFileMsg struct {
 	harness Harness
 	path    string
+	// create is a new file of the person's own at path.
+	create bool
+}
+
+// harnessEnvMsg is the environment editor, chosen from the file picker.
+type harnessEnvMsg struct{ harness Harness }
+
+// harnessNewFileMsg is a new file, chosen from the file picker, whose path
+// is asked next.
+type harnessNewFileMsg struct{ harness Harness }
+
+// harnessSignInMsg is the provider chosen to sign in to, and whether with
+// an API key.
+type harnessSignInMsg struct {
+	harness  Harness
+	provider string
+	key      bool
+}
+
+// harnessSignOutMsg is the provider chosen to sign out of.
+type harnessSignOutMsg struct {
+	harness  Harness
+	provider string
 }
 
 // harnessDoneMsg reports an action that ran and returned, whichever kind it
@@ -398,14 +422,16 @@ func (m *Model) harnessMenu() tea.Cmd {
 // reason, the way the discobox menu keeps upgrade.
 func harnessActions(h Harness) []action {
 	return []action{
-		{key: "c", press: "c", label: "create variant", detail: "follow this bundle with an independent account", enabled: h.Parent == "",
+		{key: "c", press: "c", label: "variant", detail: "create one following this bundle with an independent account", enabled: h.Parent == "",
 			why: "a variant cannot be a parent; select its standalone parent instead"},
 		{key: "s", press: "s", label: "default", detail: "run it when a discobox says no harness", enabled: !h.Default,
 			why: "already the default"},
 		{key: "v", press: "v", label: "config", detail: "everything the harness is set to", enabled: true},
-		{key: "f", press: "f", label: "files", detail: "edit one of its files in $EDITOR", enabled: len(h.Files) > 0,
-			why: "it carries no files"},
-		{key: "r", press: "r", label: "reset", detail: "forget saved settings and saved logins, back to the bundle's defaults", enabled: true},
+		{key: "f", press: "f", label: "files", detail: "edit or add one of its files, or its environment, in $EDITOR", enabled: true},
+		{key: "l", press: "l", label: "login", detail: "sign in to a provider from here, for every discobox on it, or sign out",
+			enabled: slices.ContainsFunc(h.Providers, func(p HarnessProvider) bool { return p.CanSignIn() || p.SignedIn }),
+			why:     "it declares no provider to sign in to from here"},
+		{key: "r", press: "r", label: "reset", detail: "sign out of every provider signed in to from here", enabled: true},
 	}
 }
 
@@ -436,10 +462,9 @@ func (m *Model) harnessAct(key string) tea.Cmd {
 	case "c":
 		return m.newHarnessVariantForm(harness)
 	case "r":
-		// Reset deletes what saves from discoboxes put on the harness —
-		// settings files and the logins they created. Nothing brings those
-		// back but signing in and saving again, so it asks.
-		question := fmt.Sprintf("Reset %s to its bundle's defaults? The settings and logins saved to it from discoboxes are deleted. New discoboxes on it start signed out until a login made in one is saved again; secrets you bound to it by hand are kept.",
+		// Reset signs out every sign-in on the harness (ADR 26-12-18-506
+		// §4). Nothing brings those back but signing in again, so it asks.
+		question := fmt.Sprintf("Reset %s? Every provider signed in to from here is signed out, and its login deleted. Secrets you bound to it by hand are kept.",
 			harness.displayName())
 		if !harness.hasOverrides() {
 			m.dialog = confirmDialog("Reset", question, func(string) tea.Cmd {
@@ -447,8 +472,8 @@ func (m *Model) harnessAct(key string) tea.Cmd {
 			})
 			return nil
 		}
-		// A person's own files and environment are not what a box saved, so
-		// a reset keeps them unless asked, and keeping them comes first (ADR
+		// A person's own files and environment are not a sign-in, so a reset
+		// keeps them unless asked, and keeping them comes first (ADR
 		// 26-11-04-711 §1, ADR 26-12-15-359 §4).
 		items := []action{
 			{key: "r", press: "r", label: "Reset, keep your files and environment", detail: "the files you added or overrode, and the environment variables you set, stay", enabled: true},
@@ -469,8 +494,127 @@ func (m *Model) harnessAct(key string) tea.Cmd {
 	case "f":
 		m.dialog = m.harnessFilesDialog(harness)
 		return nil
+	case "l":
+		m.dialog = harnessLoginDialog(harness)
+		return nil
 	}
 	return nil
+}
+
+// harnessNewFileDialog asks for the path of a new file of the person's own.
+func harnessNewFileDialog(harness Harness) *dialog {
+	return inputDialog("New file — "+harness.displayName(),
+		"The path in the home directory of every discobox on it. It is yours: a bundle update never changes it, and a reset keeps it unless you ask.",
+		"notes/setup.md", "", func(path string) tea.Cmd {
+			path = strings.TrimSpace(path)
+			if path == "" {
+				return nil
+			}
+			return func() tea.Msg { return harnessFileMsg{harness: harness, path: path, create: true} }
+		})
+}
+
+// harnessLoginDialog picks the provider to sign in to and how, each
+// provider's own login or an API key where it takes one, or one signed in
+// to, to sign out of.
+func harnessLoginDialog(harness Harness) *dialog {
+	var items []action
+	choices := map[string]tea.Msg{}
+	for _, p := range harness.Providers {
+		if !p.CanSignIn() {
+			continue
+		}
+		state := ""
+		if p.SignedIn {
+			state = " (signed in)"
+		}
+		if p.Account != "" {
+			key := itoa(len(items) + 1)
+			items = append(items, action{key: key, press: key, label: p.ID, detail: "Sign in with " + p.Account + state, enabled: true})
+			choices[key] = harnessSignInMsg{harness: harness, provider: p.ID}
+		}
+		if p.Key {
+			key := itoa(len(items) + 1)
+			items = append(items, action{key: key, press: key, label: p.ID, detail: "API key" + state, enabled: true})
+			choices[key] = harnessSignInMsg{harness: harness, provider: p.ID, key: true}
+		}
+	}
+	for _, p := range harness.Providers {
+		if !p.SignedIn {
+			continue
+		}
+		key := itoa(len(items) + 1)
+		items = append(items, action{key: key, press: key, label: p.ID, detail: "Sign out: remove its login from every discobox on it", enabled: true})
+		choices[key] = harnessSignOutMsg{harness: harness, provider: p.ID}
+	}
+	return actionsDialog("Login — "+harness.displayName(),
+		"Every discobox on it uses a login from its next harness launch, over any other login of the provider.", items,
+		func(key string) tea.Cmd {
+			msg, ok := choices[key]
+			if !ok {
+				return nil
+			}
+			return func() tea.Msg { return msg }
+		})
+}
+
+// signInHarness hands the terminal to the sign-in, which asks the person to
+// confirm where it goes, shows the page to open and reads what they paste.
+func (m *Model) signInHarness(harness Harness, provider string, key bool) tea.Cmd {
+	m.busy = "signing in to " + provider + "…"
+	server := m.configServer()
+	exec := &harnessExec{
+		title: "Signing " + harness.displayName() + " in to " + provider,
+		ctx:   m.ctx,
+		run: func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error {
+			return m.ds.SignInHarness(ctx, server, harness.ID, provider, key, stdin, stdout, stderr)
+		},
+	}
+	return m.exec(exec, func(err error) tea.Msg {
+		if err != nil {
+			return harnessDoneMsg{err: fmt.Errorf("sign in to %s: %w", provider, err)}
+		}
+		return harnessDoneMsg{text: "signed " + harness.displayName() + " in to " + provider + "; each discobox on it uses the login from its next harness launch"}
+	})
+}
+
+// signOutHarness signs out of provider. Nothing takes the terminal.
+func (m *Model) signOutHarness(harness Harness, provider string) tea.Cmd {
+	m.busy = "signing out of " + provider + "…"
+	server := m.configServer()
+	return func() tea.Msg {
+		if err := m.ds.SignOutHarness(m.ctx, server, harness.ID, provider); err != nil {
+			return harnessDoneMsg{err: fmt.Errorf("sign out of %s: %w", provider, err)}
+		}
+		return harnessDoneMsg{text: "signed " + harness.displayName() + " out of " + provider}
+	}
+}
+
+// editHarnessEnv hands the terminal to $EDITOR on the environment the person
+// set on the harness, and saves back what it wrote.
+func (m *Model) editHarnessEnv(harness Harness) tea.Cmd {
+	m.busy = "editing the environment…"
+	server := m.configServer()
+	var changed bool
+	exec := &harnessExec{
+		title: "Editing the environment of " + harness.displayName(),
+		ctx:   m.ctx,
+		run: func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error {
+			var err error
+			changed, err = m.ds.EditHarnessEnv(ctx, server, harness.ID, stdin, stdout, stderr)
+			return err
+		},
+	}
+	return m.exec(exec, func(err error) tea.Msg {
+		switch {
+		case err != nil:
+			return harnessDoneMsg{err: fmt.Errorf("edit the environment: %w", err)}
+		case !changed:
+			return harnessDoneMsg{text: "environment unchanged"}
+		default:
+			return harnessDoneMsg{text: "updated the environment"}
+		}
+	})
 }
 
 type harnessVariantCreatedMsg struct {
@@ -493,7 +637,7 @@ func (m *Model) newHarnessVariantForm(parent Harness) tea.Cmd {
 		variant := NewHarnessVariant{ParentID: parent.ID, Name: strings.TrimSpace(f.value("name")), Slug: strings.TrimSpace(f.value("slug"))}
 		return m.createHarnessVariant(server, variant, d)
 	})
-	d.body = "Follows the parent's bundle updates. Starts with its own account: saved logins, secret bindings and personal files are not copied."
+	d.body = "Follows the parent's bundle updates. Starts with its own account: sign-ins, secret bindings and personal files are not copied."
 	d.keys = []hint{says("↑↓ moves"), pressing("enter creates", "enter"), pressing("esc cancels", "esc")}
 	m.dialog = d
 	return nil
@@ -546,7 +690,7 @@ func (m *Model) runHarnessVerb(verb HarnessVerb, harness Harness, resume *RunReq
 
 // editHarnessFile hands the terminal to $EDITOR on one of the harness's files,
 // and saves back what it wrote.
-func (m *Model) editHarnessFile(harness Harness, path string) tea.Cmd {
+func (m *Model) editHarnessFile(harness Harness, path string, create bool) tea.Cmd {
 	m.busy = "editing " + path + "…"
 	server := m.configServer()
 	var changed bool
@@ -555,7 +699,7 @@ func (m *Model) editHarnessFile(harness Harness, path string) tea.Cmd {
 		ctx:   m.ctx,
 		run: func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error {
 			var err error
-			changed, err = m.ds.EditHarnessFile(ctx, server, harness.ID, path, stdin, stdout, stderr)
+			changed, err = m.ds.EditHarnessFile(ctx, server, harness.ID, path, create, stdin, stdout, stderr)
 			return err
 		},
 	}
@@ -610,8 +754,19 @@ func (m *Model) harnessFilesDialog(harness Harness) *dialog {
 			enabled: true,
 		})
 	}
+	// A new file and the environment follow the files, on letters, so the
+	// numbers stay the files'.
+	items = append(items,
+		action{key: "n", press: "n", label: "new file", detail: "add a file of your own", enabled: true},
+		action{key: "e", press: "e", label: "environment", detail: "the environment variables you set, one NAME=VALUE a line", enabled: true})
 	files := harness.Files
 	menu := actionsDialog("Files — "+harness.displayName(), "", items, func(key string) tea.Cmd {
+		switch key {
+		case "n":
+			return func() tea.Msg { return harnessNewFileMsg{harness: harness} }
+		case "e":
+			return func() tea.Msg { return harnessEnvMsg{harness: harness} }
+		}
 		for i, file := range files {
 			if itoa(i+1) == key {
 				path := file.Path
@@ -653,21 +808,13 @@ func (h Harness) overridesNote() string {
 
 func harnessFileDetail(file HarnessFile) string {
 	notes := []string{humanBytes(int64(len(file.Content)))}
-	switch file.Source {
-	case HarnessFileSaved:
-		notes = append(notes, "saved from a discobox")
-	case HarnessFileOverride:
+	if file.Source == HarnessFileOverride {
 		notes = append(notes, "yours")
-	default:
+	} else {
 		notes = append(notes, "from the image")
 	}
 	if len(file.Shadows) > 0 {
-		switch file.Shadows[0] {
-		case HarnessFileSaved:
-			notes = append(notes, "over the saved one")
-		default:
-			notes = append(notes, "over the image's")
-		}
+		notes = append(notes, "over the image's")
 	}
 	if file.CreateOnly {
 		notes = append(notes, "create-only")

@@ -68,7 +68,7 @@ func (s *ControlPlane) RegisterJobs(providerManager *sandbox.ProviderManager, sa
 		return errors.New("reconcile engine is required")
 	}
 
-	return s.engine.Register(PoolResourceType, NewPoolReconciler(s.store, providerManager, s, sandboxes))
+	return s.engine.Register(PoolResourceType, NewPoolReconciler(s.store, providerManager, s, sandboxes), reconcile.WithErrorType(sandbox.ReconcileErrorType))
 }
 
 func (s *ControlPlane) GetPool(ctx context.Context, projectID, poolID string) (*model.Pool, error) {

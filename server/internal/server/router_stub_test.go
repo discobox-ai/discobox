@@ -443,7 +443,7 @@ func (s *routerTestServices) harnessConfig(projectID, configID string) (*model.H
 	return &config, nil
 }
 
-func (s *routerTestServices) ResetHarnessConfig(_ context.Context, projectID, configID string, _ bool) (*model.HarnessConfig, error) {
+func (s *routerTestServices) ResetHarnessConfig(_ context.Context, projectID, configID string, includeOverrides bool) (*model.HarnessConfig, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if projectID != s.project.ID {
@@ -453,7 +453,9 @@ func (s *routerTestServices) ResetHarnessConfig(_ context.Context, projectID, co
 	if !ok {
 		return nil, apperrors.NewStatusError(http.StatusNotFound, "harness config not found")
 	}
-	config.ConfiguredFiles, config.ConfiguredSecretIDs = nil, nil
+	if includeOverrides {
+		config.FileOverrides, config.EnvOverrides = []model.HarnessConfigFile{}, nil
+	}
 	s.harnessConfigs[configID] = config
 	return &config, nil
 }

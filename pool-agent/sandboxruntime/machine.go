@@ -273,6 +273,24 @@ type machineRecord struct {
 	// the pool froze is suspended; any other paused machine is one its
 	// provider paused (ADR 26-11-21-395 §4).
 	Frozen bool `json:"frozen,omitempty"`
+	// PoweredDown is that the pool powered the machine down on its
+	// sandbox's own confirmed request (PowerDownSandbox; an unconfirmed one
+	// has no agent to hand anything): written, under the power lock, before
+	// the freeze or the stop is asked, and cleared by the next
+	// start that finishes, once it has handed the sandbox its wakes, by one
+	// that boots the machine however it ends, or by a thaw's after-thaw
+	// steps (thawedLocked), or by the power-down that wrote it failing with
+	// the machine reading running, which never froze as far as the pool can
+	// tell. Unlike Frozen, a stop leaves
+	// it: a freeze that timed out and a stop the driver reported done may
+	// both leave the guest in the boot it slept in, which its next start then
+	// finds running (#2518). While it stands, that start is the sandbox's
+	// wake whatever it finds, so one that finds the machine running tells its
+	// agent it resumed, as a thaw does. The one start that leaves it is the state
+	// poll's resume of the machine paused, with no freeze recorded and no
+	// restart, which nobody asked for: it tells the agent nothing, and the
+	// wake's start hands the wake over (pausedSleep).
+	PoweredDown bool `json:"poweredDown,omitempty"`
 	// GuestRepairNeeded records a classified init failure until archive or repair.
 	GuestRepairNeeded bool `json:"guestRepairNeeded,omitempty"`
 	// TreePlaced is the instance an imported tree's staged `data` and
@@ -398,6 +416,13 @@ func (r *MachineSandboxRuntime) machineRecordPath(sandboxID string) string {
 	return filepath.Join(r.sandboxRoot(sandboxID), machineRecordName)
 }
 
+// startedFrom is what the recorded machine was made from. A record always says:
+// one with no snapshot is of a machine made fresh, as is one written before
+// snapshots were.
+func (m machineRecord) startedFrom() *StartedFrom {
+	return &StartedFrom{Snapshot: m.Snapshot, Reason: m.StartedReason}
+}
+
 func (r *MachineSandboxRuntime) readMachineRecord(sandboxID string) (machineRecord, bool, error) {
 	data, err := os.ReadFile(r.machineRecordPath(sandboxID))
 	if errors.Is(err, os.ErrNotExist) {
@@ -497,16 +522,14 @@ func (r *MachineSandboxRuntime) sandbox(ctx context.Context, sandboxID string, i
 	}
 	metadata := map[string]string{"driver": r.engine.Driver.Name(), "instance": inst.ID}
 	return &Sandbox{
-		ID:        inst.ID,
-		SandboxID: sandboxID,
-		Status:    status,
-		Image:     r.snapshotBase(),
-		CreatedAt: inst.Created,
-		Metadata:  metadata,
-		Env:       copyMap(record.Env),
-		// A machine record always says: a machine made before snapshots
-		// were is one made fresh.
-		StartedFrom: &StartedFrom{Snapshot: record.Snapshot, Reason: record.StartedReason},
+		ID:          inst.ID,
+		SandboxID:   sandboxID,
+		Status:      status,
+		Image:       r.snapshotBase(),
+		CreatedAt:   inst.Created,
+		Metadata:    metadata,
+		Env:         copyMap(record.Env),
+		StartedFrom: record.startedFrom(),
 	}, nil
 }
 
@@ -617,7 +640,7 @@ func (r *MachineSandboxRuntime) readSandboxes(ctx context.Context, firstUnread b
 // with, places a new bootstrap in the same machine and restarts it, keeping
 // its disk (rebuildInPlace). A create that finds the machine as it is settles
 // it and starts it when asked, as a container's does.
-func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) (result *Sandbox, resultErr error) {
+func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, error) {
 	sandboxID := ""
 	if req != nil {
 		sandboxID = strings.TrimSpace(req.SandboxId)
@@ -637,19 +660,49 @@ func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerap
 	if !delivery(req).PlacesAgent() {
 		return nil, fmt.Errorf("sandbox %s: %w", sandboxID, ErrUndelivered)
 	}
-	unlock, err := r.lockPower(ctx, sandboxID, "create")
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
+	// A create is an operation the agent owns once it accepts it (ADR
+	// 26-12-12-825 §1): a server restart that ends the request does not cut
+	// it, and the control plane's next create of the same admission joins it
+	// or reads its outcome. It is accepted once it holds the sandbox's power
+	// lock and its plan's snapshot, if it waits for one, is built; the steps
+	// that follow, settling a create cut short among them, run on the agent's
+	// own context.
+	return runOp(ctx, &r.sandboxCore, opRun[*Sandbox]{
+		id: sandboxID, kind: opCreate, admission: createAdmission(req),
+		lock: func(ctx context.Context) (func(), error) { return r.lockPower(ctx, sandboxID, "create") },
+		fence: func(ctx context.Context) error {
+			if err := r.harnessCreateAllowed(sandboxID, req.HarnessChangeId.Or("")); err != nil {
+				return err
+			}
+			// A box its own egress restricts waits for its plan's snapshot
+			// before anything is written, so a waiting create changes
+			// nothing: its bundle record, which every start reads its pins
+			// from, and the archive marker stay as they were, and each retry
+			// costs nothing.
+			if ownRestricted(req) {
+				normalizeSandboxConfig(r.paths, &req.Config)
+				return r.awaitRestrictedSnapshot(ctx, sandboxID, req)
+			}
+			return nil
+		},
+		stands: func(ctx context.Context) bool {
+			_, err := r.GetSandbox(ctx, sandboxID)
+			return err == nil
+		},
+		body: func(ctx context.Context) (*Sandbox, error) {
+			return withSourcePull(ctx, func(ctx context.Context) (*Sandbox, error) { return r.createAccepted(ctx, sandboxID, req) })
+		},
+	})
+}
+
+// createAccepted is a create from the point it was accepted, run on the
+// agent's own context with the sandbox's power lock held.
+func (r *MachineSandboxRuntime) createAccepted(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest) (result *Sandbox, resultErr error) {
 	// Before anything reads the machine by its name (GetSandbox, below).
 	if err := r.settleCutShortCreate(ctx, sandboxID); err != nil {
 		return nil, err
 	}
 	if err := r.finishSuspend(ctx, sandboxID); err != nil {
-		return nil, err
-	}
-	if err := r.harnessCreateAllowed(sandboxID, req.HarnessChangeId.Or("")); err != nil {
 		return nil, err
 	}
 	defer func() {
@@ -668,16 +721,6 @@ func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerap
 			return nil, err
 		}
 	}
-	// A box its own egress restricts waits for its plan's snapshot before
-	// anything is written, so a waiting create changes nothing: its bundle
-	// record, which every start reads its pins from, and the archive marker
-	// stay as they were, and each retry costs nothing.
-	if ownRestricted(req) {
-		normalizeSandboxConfig(r.paths, &req.Config)
-		if err := r.awaitRestrictedSnapshot(ctx, sandboxID, req); err != nil {
-			return nil, err
-		}
-	}
 	if err := assetcache.WriteRecord(r.sandboxRoot(sandboxID), delivery(req)); err != nil {
 		return nil, fmt.Errorf("record sandbox %s's bundles: %w", sandboxID, err)
 	}
@@ -690,7 +733,7 @@ func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerap
 			return nil, err
 		}
 		if record.SpecFingerprint == strings.TrimSpace(optString(req.Config.SpecFingerprint)) {
-			sb, done, err := r.resumeCreate(ctx, existing, req)
+			sb, done, err := r.resumeCreate(ctx, existing, record, req)
 			if err != nil || done {
 				return sb, err
 			}
@@ -720,10 +763,10 @@ func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerap
 
 // resumeCreate is a create that finds the sandbox's machine made from its
 // spec: it settles the sources a client delivered since, restarts a running
-// machine whose pins moved, and starts one a lost create made and never
-// started. It reports done unless the machine has to be made again for the
-// project layer settling read.
-func (r *MachineSandboxRuntime) resumeCreate(ctx context.Context, existing *Sandbox, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, bool, error) {
+// machine whose pins moved, and starts one with no start recorded as having
+// placed its agent. It reports done unless the machine has to be made again
+// for the project layer settling read.
+func (r *MachineSandboxRuntime) resumeCreate(ctx context.Context, existing *Sandbox, record machineRecord, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, bool, error) {
 	sandboxID := existing.SandboxID
 	rebuild, err := r.settleSources(ctx, existing, req)
 	if err != nil || rebuild {
@@ -733,6 +776,15 @@ func (r *MachineSandboxRuntime) resumeCreate(ctx context.Context, existing *Sand
 	if err != nil {
 		return nil, false, err
 	}
+	placed, ok, err := r.readPlaced(sandboxID)
+	if err != nil {
+		return nil, false, err
+	}
+	// unplaced is a machine no start is recorded as having placed an agent in.
+	// A driver may give the same machine another instance ID, and then the
+	// placement record names the old one. The machine record names the old one
+	// too, so only a machine it names under its current ID is judged here.
+	unplaced := record.Instance == existing.ID && (!ok || placed.Container != existing.ID)
 	switch {
 	case moved && (existing.Status == StatusRunning || existing.Status == StatusSuspended):
 		// Restarted into them, as a container is (ADR 26-10-24-953 §1), a
@@ -742,12 +794,19 @@ func (r *MachineSandboxRuntime) resumeCreate(ctx context.Context, existing *Sand
 		if err := r.stopLocked(ctx, sandboxID); err != nil {
 			return nil, false, err
 		}
-		if err := r.startLocked(ctx, sandboxID, time.Time{}); err != nil {
+		if err := r.startLocked(ctx, sandboxID, time.Time{}, false); err != nil {
 			return nil, false, err
 		}
-	case createStarts(req) && existing.Status == StatusCreated:
-		// A create whose request was lost after its machine was made.
-		if err := r.startLocked(ctx, sandboxID, time.Time{}); err != nil {
+	case createStarts(req) && (existing.Status == StatusCreated || unplaced):
+		// An earlier create made this machine, and its request was lost
+		// before the start, or its start failed and stopped the machine. The
+		// second one reads stopped, as a sandbox someone stopped does,
+		// because machineRecord.Started is set as soon as the machine boots.
+		// A machine whose placement is recorded has run. It stays stopped
+		// until something uses the sandbox (ADR 26-10-12-711), though the
+		// server asks for a start on every create while the sandbox waits
+		// for its source.
+		if err := r.startLocked(ctx, sandboxID, time.Time{}, false); err != nil {
 			return nil, false, err
 		}
 		sb, err := r.GetSandbox(ctx, sandboxID)
@@ -857,7 +916,7 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 			}
 			current, booting := r.booting.Load(sandboxID)
 			if resultErr != nil && stopMade && booting && current == madeBoot {
-				stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), machineStopTimeout+time.Minute)
+				stopCtx, cancel := context.WithTimeout(detach(ctx), machineStopTimeout+time.Minute)
 				if err := r.stopMachine(stopCtx, sandboxID); err != nil {
 					slog.WarnContext(stopCtx, "stop a sandbox machine made running whose create failed", "sandboxId", sandboxID, "error", err)
 				}
@@ -904,6 +963,10 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 		return nil, false, err
 	}
 	secretEnv, _ := req.SecretEnv.Get()
+	secretMetadata, _ := req.SecretMetadata.Get()
+	if err := r.recordSecretMetadata(sandboxID, secretMetadata); err != nil {
+		return nil, false, err
+	}
 	if err := r.publishCredentialEnvironment(sandboxID, cloneStringMap(secretEnv)); err != nil {
 		return nil, false, err
 	}
@@ -931,11 +994,11 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 			sb, err := r.observedSandbox(ctx, sandboxID)
 			return sb, false, err
 		}
-		if err := r.startLocked(ctx, sandboxID, time.Time{}); err != nil {
+		if err := r.startLocked(ctx, sandboxID, time.Time{}, false); err != nil {
 			return nil, false, err
 		}
 	} else {
-		if err := r.startLocked(ctx, sandboxID, time.Time{}); err != nil {
+		if err := r.startLocked(ctx, sandboxID, time.Time{}, false); err != nil {
 			return nil, false, err
 		}
 		if madeBoot != nil {
@@ -965,7 +1028,7 @@ func (r *MachineSandboxRuntime) rebuildInPlace(ctx context.Context, sandboxID st
 	if err := r.stopLocked(ctx, sandboxID); err != nil {
 		return err
 	}
-	return r.startLocked(ctx, sandboxID, time.Time{})
+	return r.startLocked(ctx, sandboxID, time.Time{}, false)
 }
 
 // remakeMachine destroys the sandbox's machine and makes a new one, fresh
@@ -2173,7 +2236,7 @@ func (r *MachineSandboxRuntime) observedSandbox(ctx context.Context, sandboxID s
 	if err != nil {
 		return nil, err
 	}
-	r.publishSandboxState(ctx, sandboxID, stateFromStatus(sb.Status))
+	r.publishSandboxState(ctx, sandboxID, stateFromStatus(sb.Status), sb.StartedFrom)
 	return sb, nil
 }
 
@@ -2181,7 +2244,7 @@ func (r *MachineSandboxRuntime) observedSandbox(ctx context.Context, sandboxID s
 // durable tree archiving keeps (ADR 0022 §6). What goes is the proxy
 // material, which the unarchiving create stages again.
 func (r *MachineSandboxRuntime) ArchiveSandbox(ctx context.Context, sandboxID string) error {
-	unlock, err := r.lockPower(ctx, sandboxID, "archive")
+	unlock, err := r.lockPowerOp(ctx, sandboxID, "archive")
 	if err != nil {
 		return err
 	}
@@ -2210,7 +2273,7 @@ func (r *MachineSandboxRuntime) ArchiveSandbox(ctx context.Context, sandboxID st
 	if err := os.Remove(r.harnessFencePath(sandboxID)); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	r.publishSandboxState(ctx, sandboxID, StateStopping)
+	r.publishSandboxState(ctx, sandboxID, StateStopping, nil)
 	if err := r.stopMachine(ctx, sandboxID); err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
@@ -2242,7 +2305,7 @@ func (r *MachineSandboxRuntime) reapSandbox(ctx context.Context, sandboxID strin
 }
 
 func (r *MachineSandboxRuntime) removeSandbox(ctx context.Context, sandboxID string, purge bool) (resultErr error) {
-	unlock, err := r.lockPower(ctx, sandboxID, "removal")
+	unlock, err := r.lockPowerOp(ctx, sandboxID, "removal")
 	if err != nil {
 		return err
 	}
@@ -2541,7 +2604,7 @@ func (r *MachineSandboxRuntime) resumePaused(ctx context.Context, sandboxID stri
 		return err
 	}
 	slog.InfoContext(ctx, "resuming a sandbox machine its provider paused", "sandboxId", sandboxID)
-	return r.startLocked(ctx, sandboxID, time.Time{})
+	return r.startLocked(ctx, sandboxID, time.Time{}, true)
 }
 
 // machineStatePollInterval paces the state channel's look at the pool's

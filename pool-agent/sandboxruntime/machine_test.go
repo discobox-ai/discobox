@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -99,6 +100,18 @@ func newMachineFixture(t *testing.T, config json.RawMessage) *machineFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		// A driver call the test abandoned writes under root until it returns.
+		// The test's own cleanup, which runs before this one, releases it.
+		timeout := time.After(30 * time.Second)
+		r.abandoned.Range(func(name, value any) bool {
+			select {
+			case <-value.(*abandonedCall).done:
+				return true
+			case <-timeout:
+				t.Errorf("the abandoned driver call of machine %v has not returned", name)
+				return false
+			}
+		})
 		instances, _ := owner.Instances(context.Background())
 		for _, inst := range instances {
 			_ = (&engine.Engine{Driver: owner, Pool: machineTestPool}).Remove(context.Background(), inst, true)
@@ -705,6 +718,8 @@ func TestMachineCreateRetriedOverACutShortRemakeMakesItAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.observed.Delete("sbx_4")
+	// The pool agent that died kept nothing of the first create.
+	r.dropKept("sbx_4")
 
 	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_4"))
 	if err != nil {
@@ -988,8 +1003,8 @@ func TestMachineSpecChangeRebuildsInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.ID != first.ID || second.Status != StatusRunning || f.driver.upgrades != 0 {
-		t.Fatalf("rebuilt sandbox = %+v after %d upgrades, want the same machine running on its own root", second, f.driver.upgrades)
+	if second.ID != first.ID || second.Status != StatusRunning {
+		t.Fatalf("rebuilt sandbox = %+v, want the same machine running on its own root", second)
 	}
 	guest, err = r.engine.Guest(ctx, inst)
 	if err != nil {
@@ -1182,9 +1197,6 @@ func TestMachineWithoutADataVolumeIsRebuiltInPlace(t *testing.T) {
 	if _, err := r.CreateSandbox(ctx, req); err != nil {
 		t.Fatal(err)
 	}
-	if f.driver.upgrades != 0 {
-		t.Fatalf("upgrades = %d, want none of a machine with no data volume", f.driver.upgrades)
-	}
 	if guest, err = r.engine.Guest(ctx, inst); err != nil {
 		t.Fatal(err)
 	}
@@ -1243,8 +1255,8 @@ func TestMachineRecordAskingANewRootIsRebuiltInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sb.Status != StatusRunning || f.driver.upgrades != 0 {
-		t.Fatalf("rebuilt sandbox = %+v after %d upgrades, want it running on its own root", sb, f.driver.upgrades)
+	if sb.Status != StatusRunning {
+		t.Fatalf("rebuilt sandbox = %+v, want it running on its own root", sb)
 	}
 	if !machineHasFile(t, r, inst, "/opt/kept.txt") {
 		t.Fatal("the root's file is gone, want the root kept")
@@ -1336,6 +1348,126 @@ func TestMachineSandboxWhoseBaseHasNoSystemd(t *testing.T) {
 	}
 	if events := f.driver.events["sbx-1"]; slices.Contains(events, "apply") {
 		t.Fatalf("a machine without systemd was applied: %v", events)
+	}
+}
+
+// The first start of a new machine loses the guest before anything is placed,
+// and the pool answers the create stalled. The server sends the same create
+// again (ADR 26-12-12-853 §4), and that create starts the machine the first
+// one left stopped.
+func TestMachineCreateRetriedAfterItsFirstStartStalledStartsTheMachine(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	f.driver.systemdCheckLost.Store(true)
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_1")); !errors.Is(PowerOutcome(err), ErrStalled) {
+		t.Fatalf("a create whose start lost the guest = %v, want it stalled", err)
+	}
+	if sb, err := r.GetSandbox(ctx, "sbx_1"); err != nil || sb.Status != StatusStopped {
+		t.Fatalf("sandbox after the stalled create = %+v, %v; want its machine stopped", sb, err)
+	}
+	f.driver.takeEvents("sbx-1")
+	f.driver.systemdCheckLost.Store(false)
+
+	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sb.Status != StatusRunning {
+		t.Fatalf("retried create = %s, want running", sb.Status)
+	}
+	if got, want := f.driver.takeEvents("sbx-1"), []string{"boot", "stop agent", "apply in place"}; !slices.Equal(got, want) {
+		t.Fatalf("retried create = %v, want %v", got, want)
+	}
+}
+
+// A person stops a sandbox whose first start stalled, before the server's
+// retry of the create. The pool sees only the stop, and the retry still asks
+// for a start, so the retry starts the machine. This records the pool's side
+// as it is: #2734 moves the decision to the server, which knows about the
+// stop and would retry without asking for a start.
+func TestMachineCreateRetriedAfterAStopStartsTheMachine(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	f.driver.systemdCheckLost.Store(true)
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_1")); !errors.Is(PowerOutcome(err), ErrStalled) {
+		t.Fatalf("a create whose start lost the guest = %v, want it stalled", err)
+	}
+	f.driver.systemdCheckLost.Store(false)
+	if err := r.StopSandbox(ctx, "sbx_1", nil); err != nil {
+		t.Fatalf("stop of a machine its stalled start left stopped = %v, want it to succeed", err)
+	}
+	if placed, ok, err := r.readPlaced("sbx_1"); err != nil || ok {
+		t.Fatalf("placement after the stop = %+v, %v, %v; want none recorded", placed, ok, err)
+	}
+	f.driver.takeEvents("sbx-1")
+
+	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sb.Status != StatusRunning {
+		t.Fatalf("create retried after a stop = %s, want running", sb.Status)
+	}
+	if got, want := f.driver.takeEvents("sbx-1"), []string{"boot", "stop agent", "apply in place"}; !slices.Equal(got, want) {
+		t.Fatalf("create retried after a stop = %v, want %v", got, want)
+	}
+}
+
+// The server asks for a start on every create of a sandbox still waiting for
+// its source, so a create that asks for one leaves a machine alone when it
+// ran before and was stopped since.
+func TestMachineCreateLeavesAMachineThatRanStopped(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.StopSandbox(ctx, "sbx_1", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.driver.takeEvents("sbx-1")
+	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sb.Status != StatusStopped {
+		t.Fatalf("create of a stopped sandbox = %s, want it left stopped", sb.Status)
+	}
+	if got := f.driver.takeEvents("sbx-1"); len(got) != 0 {
+		t.Fatalf("create of a stopped sandbox = %v, want nothing booted", got)
+	}
+
+	// The driver gives the machine another instance ID: both of the pool's
+	// records name one the machine no longer has. The stop drops the kept
+	// answer of the create above, so the next create runs.
+	record, _, err := r.readMachineRecord("sbx_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Instance = "an-earlier-instance"
+	if err := r.writeMachineRecord("sbx_1", record); err != nil {
+		t.Fatal(err)
+	}
+	placed, _, err := r.readPlaced("sbx_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	placed.Container = "an-earlier-instance"
+	if err := r.writePlaced("sbx_1", placed); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.StopSandbox(ctx, "sbx_1", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.driver.takeEvents("sbx-1")
+	if sb, err = r.CreateSandbox(ctx, machineCreate("sbx_1")); err != nil {
+		t.Fatal(err)
+	}
+	if sb.Status != StatusStopped {
+		t.Fatalf("create of a stopped sandbox under another instance ID = %s, want it left stopped", sb.Status)
 	}
 }
 
@@ -1483,6 +1615,9 @@ type agentDriver struct {
 	agents *fakeMachineAgents
 	// noSystemd is a driver whose base carries no systemd.
 	noSystemd bool
+	// systemdCheckLost has the check for systemd lose its connection to the
+	// guest before it answers.
+	systemdCheckLost atomic.Bool
 	// cannotMountInPlace is an agent from before ADR 26-11-23-458, which
 	// does not wire a running machine in place: asked, it answers its
 	// usage, and the pool restarts the machine onto it.
@@ -1500,9 +1635,6 @@ type agentDriver struct {
 	// inPlaceFailures is how many applies in place to fail, as one cut short
 	// part way through its mounts fails.
 	inPlaceFailures atomic.Int32
-	// upgrades counts the driver's Upgrade calls: the pool asks for none,
-	// and makes a machine again in place on the root it has.
-	upgrades int
 	// shutdownRefused has a machine refuse to power off in order, so its
 	// stop is forced.
 	shutdownRefused atomic.Bool
@@ -1549,6 +1681,11 @@ type agentDriver struct {
 	// startRefused has every start refused, as a provider that will not
 	// resume a paused machine refuses it.
 	startRefused atomic.Bool
+	// stopSkipped has a stop report the machine done without stopping it,
+	// as archil's of a sandbox whose pause is pending does (#2518): its
+	// Done reads closed while it runs on. With stopLeavesPaused, the machine
+	// reads paused from then on, as one whose late pause took effect.
+	stopSkipped, stopLeavesPaused, readsPaused atomic.Bool
 	// pauseRefused has every pause refused, as a provider that fails one
 	// refuses it, leaving the machine running.
 	pauseRefused atomic.Bool
@@ -1558,6 +1695,15 @@ type agentDriver struct {
 	// stateUnknown has every power-state read fail, as a provider that
 	// cannot be asked does.
 	stateUnknown atomic.Bool
+	// pausePending has every pause time out and leave the machine pending,
+	// as archil left a sandbox whose pause did not finish (#2518): until
+	// pending is cleared, its state reads stopped (archil folds pending into
+	// stopped), or running with pendingReadsRunning, and an attach answers
+	// that it is not running, so engine.Stop returns without stopping it.
+	// The machine and its agent run on throughout.
+	pausePending        atomic.Bool
+	pending             atomic.Bool
+	pendingReadsRunning atomic.Bool
 	// resumeLost has a resume of a paused machine end with the machine
 	// stopped, as a host restart or a provider that expired the pause, or
 	// the engine stopping a resume it could not finish, leaves it.
@@ -1682,11 +1828,6 @@ func (d *agentDriver) Listen(ctx context.Context, inst machine.Instance) (string
 	return "tcp:" + strings.TrimPrefix(service.PoolURL, "http://"), err
 }
 
-func (d *agentDriver) Upgrade(ctx context.Context, inst machine.Instance, from *machine.Instance) (machine.Instance, error) {
-	d.upgrades++
-	return d.Driver.Upgrade(ctx, inst, from)
-}
-
 func (d *agentDriver) Start(ctx context.Context, inst machine.Instance, opts machine.BootOptions) (machine.Machine, error) {
 	if d.startRefused.Load() {
 		return nil, fmt.Errorf("start %s: refused: %w", inst.Name, machine.ErrUnavailable)
@@ -1767,6 +1908,9 @@ func (m *agentMachine) agentCheck() string {
 }
 
 func (d *agentDriver) Attach(ctx context.Context, inst machine.Instance) (machine.Machine, error) {
+	if d.pending.Load() {
+		return nil, fmt.Errorf("attach %s: pending: %w", inst.Name, machine.ErrNotRunning)
+	}
 	m, err := d.Driver.Attach(ctx, inst)
 	if err != nil {
 		return nil, err
@@ -1778,6 +1922,25 @@ type agentMachine struct {
 	machine.Machine
 	driver *agentDriver
 	inst   machine.Instance
+}
+
+func (m *agentMachine) Done() <-chan struct{} {
+	if m.driver.stopSkipped.Load() {
+		if m.driver.stopLeavesPaused.Load() {
+			m.driver.readsPaused.Store(true)
+		}
+		done := make(chan struct{})
+		close(done)
+		return done
+	}
+	return m.Machine.Done()
+}
+
+func (m *agentMachine) Err() error {
+	if m.driver.stopSkipped.Load() {
+		return nil
+	}
+	return m.Machine.Err()
 }
 
 func (m *agentMachine) Exec(ctx context.Context, req machine.ExecRequest) (machine.Process, error) {
@@ -1806,6 +1969,9 @@ func (m *agentMachine) Exec(ctx context.Context, req machine.ExecRequest) (machi
 	if slices.Equal(req.Argv, provisioner.SystemdCheck) {
 		// A fake guest's command runs on the host, whose systemd is not the
 		// machine's: the base has it unless the test says otherwise.
+		if m.driver.systemdCheckLost.Load() {
+			return nil, fmt.Errorf("guest of %s: %w", m.inst.Name, machine.ErrUnreachable)
+		}
 		if m.driver.noSystemd {
 			return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"false"}})
 		}
@@ -1916,6 +2082,10 @@ func (m *agentMachine) CopyTo(ctx context.Context, dst string, tree io.Reader) e
 }
 
 func (m *agentMachine) Pause(ctx context.Context) error {
+	if m.driver.pausePending.Load() {
+		m.driver.pending.Store(true)
+		return fmt.Errorf("pause %s: still pending: %w", m.inst.Name, context.DeadlineExceeded)
+	}
 	if m.driver.pauseRefused.Load() {
 		return fmt.Errorf("pause %s: refused: %w", m.inst.Name, machine.ErrUnavailable)
 	}
@@ -1935,6 +2105,15 @@ func (d *agentDriver) State(ctx context.Context, inst machine.Instance) (machine
 	if d.stateHangs.Load() {
 		<-ctx.Done()
 		return "", ctx.Err()
+	}
+	if d.readsPaused.Load() {
+		return machine.StatePaused, nil
+	}
+	if d.pending.Load() {
+		if d.pendingReadsRunning.Load() {
+			return machine.StateRunning, nil
+		}
+		return machine.StateStopped, nil
 	}
 	return d.Driver.State(ctx, inst)
 }
@@ -2045,6 +2224,8 @@ type fakeMachineAgents struct {
 	// unnamed has every agent name no layer on /healthz, as one older than
 	// agentlayer.Health's layer does.
 	unnamed bool
+	// signIns has every agent say on /healthz that it takes sign-ins.
+	signIns bool
 	// healthzHeld, when set, holds every agent's /healthz until it is
 	// closed, as an agent still coming up does; healthzAsked is told of
 	// each request it holds.
@@ -2113,7 +2294,7 @@ func (a *fakeMachineAgents) start(name string, cfg sandboxconfig.Config, layer s
 	if a.unnamed {
 		layer = ""
 	}
-	agent := &fakeMachineAgent{sandboxID: cfg.SandboxID, poolKey: a.poolKey, layer: layer, healthzHeld: a.healthzHeld, healthzAsked: a.healthzAsked}
+	agent := &fakeMachineAgent{sandboxID: cfg.SandboxID, poolKey: a.poolKey, layer: layer, signIns: a.signIns, healthzHeld: a.healthzHeld, healthzAsked: a.healthzAsked}
 	if a.servers == nil {
 		a.servers = map[string]*fakeMachineAgent{}
 	}
@@ -2191,12 +2372,15 @@ type fakeMachineAgent struct {
 	poolKey   ed25519.PublicKey
 	// layer is the agent layer it runs from, which its /healthz names.
 	layer string
-	// healthzHeld and healthzAsked are fakeMachineAgents'.
+	// signIns, healthzHeld and healthzAsked are fakeMachineAgents'.
+	signIns                   bool
 	healthzHeld, healthzAsked chan struct{}
 
 	mu        sync.Mutex
 	delivered []int64
-	clears    int
+	// metadata is the secret metadata of the last document delivered.
+	metadata map[string]sandboxconfig.SecretMetadata
+	clears   int
 	// confirms and resumes are the power-downs it confirmed and the thaws
 	// it was told of (autostop/confirm, autostop/resumed).
 	confirms int
@@ -2249,7 +2433,7 @@ func (a *fakeMachineAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if err := json.NewEncoder(w).Encode(agentlayer.Health{OK: true, Layer: a.layer}); err != nil {
+		if err := json.NewEncoder(w).Encode(agentlayer.Health{OK: true, Layer: a.layer, SignIns: a.signIns}); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 	case r.Method == http.MethodPut && r.URL.Path == prefix+"/runtime-config":
@@ -2264,6 +2448,7 @@ func (a *fakeMachineAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		a.mu.Lock()
 		a.delivered = append(a.delivered, doc.Revision)
+		a.metadata = doc.SecretMetadata
 		a.calls = append(a.calls, "runtime-config")
 		a.mu.Unlock()
 		if err := json.NewEncoder(w).Encode(doc); err != nil {
@@ -2891,4 +3076,130 @@ func TestARefusedResumeIsNoStopAndIsBackedOff(t *testing.T) {
 	if _, resuming := r.resuming.Load("sbx_12"); resuming {
 		t.Fatal("the state poll resumed again within resumeRetryInterval of a refused resume")
 	}
+}
+
+// The first document a box gets names its sign-ins, before the agent's first
+// status report: its first harness launch reads them. An agent whose
+// /healthz does not say it takes them is sent none (ADR 26-12-15-359 §5).
+func TestABoxesFirstDocumentCarriesItsSignIns(t *testing.T) {
+	for _, takes := range []bool{true, false} {
+		t.Run(fmt.Sprint(takes), func(t *testing.T) {
+			f := newMachineFixture(t, nil)
+			f.agents.signIns = takes
+			req := machineCreate("sbx_s")
+			req.SecretMetadata = workerclient.NewOptNilPoolSandboxCreateRequestSecretMetadata(workerclient.PoolSandboxCreateRequestSecretMetadata{
+				"OAUTH_TOKEN": {SignIn: workerclient.NewOptSecretSignIn(workerclient.SecretSignIn{Provider: "vendor", Type: "oauth"})},
+			})
+			if _, err := f.runtime.CreateSandbox(context.Background(), req); err != nil {
+				t.Fatal(err)
+			}
+			agent := f.agents.get(t, "sbx_s")
+			if got := agent.revisions(); len(got) != 1 {
+				t.Fatalf("deliveries = %v, want one", got)
+			}
+			agent.mu.Lock()
+			defer agent.mu.Unlock()
+			if got := agent.metadata["OAUTH_TOKEN"].SignIn; (got != nil) != takes {
+				t.Fatalf("sign-in delivered = %+v to an agent that takes them: %v", got, takes)
+			}
+		})
+	}
+}
+
+// A machine the release before save-back was removed placed keeps the
+// sandbox.json it was built with: its record still holds saveBack and the
+// capture baseline, the pool renders them back, and the placement stays
+// current, so no request restarts the box onto a file its older agent would
+// misread (ADR 26-12-18-506 §6). pkg/sandboxconfig's
+// TestARecordFromBeforeSaveBackRemovalRendersTheSameSandboxJSON checks the
+// rendered bytes against that release's own.
+func TestAMachinePlacedBeforeSaveBackRemovalKeepsItsSandboxJSON(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_1")); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := f.owner.Instance(ctx, "sbx-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The record as the earlier pool wrote it: the same, with saveBack in the
+	// image layer and the capture baseline in the runtime layer.
+	saveBack := `{"version":1,"watch":[".claude.json"],"exportCommand":["node","export.cjs"],"handoffCommand":["node","handoff.cjs"],"providers":[],"settings":[],"credentialFiles":[".claude/.credentials.json"]}`
+	baseline := `{"harnessConfigId":"hc_1","configRevision":3,"manifestDigest":"sha256:abc"}`
+	path := r.machineRecordPath("sbx_1")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	bootstrap := raw["bootstrap"].(map[string]any)
+	image, _ := bootstrap["image"].(map[string]any)
+	if image == nil {
+		image = map[string]any{}
+		bootstrap["image"] = image
+	}
+	image["saveBack"] = json.RawMessage(saveBack)
+	bootstrap["runtime"].(map[string]any)["captureBaseline"] = json.RawMessage(baseline)
+	data, err = json.MarshalIndent(raw, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	record, _, err := r.readMachineRecord("sbx_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, _, digest, err := r.renderBootstrap(ctx, "sbx_1", record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Harness struct {
+			SaveBack        json.RawMessage `json:"saveBack"`
+			CaptureBaseline json.RawMessage `json:"captureBaseline"`
+		} `json:"harness"`
+	}
+	if err := json.Unmarshal(rendered, &file); err != nil {
+		t.Fatal(err)
+	}
+	if !jsonEqual(t, file.Harness.SaveBack, saveBack) || !jsonEqual(t, file.Harness.CaptureBaseline, baseline) {
+		t.Fatalf("rendered harness saveBack = %s, captureBaseline = %s; want the record's", file.Harness.SaveBack, file.Harness.CaptureBaseline)
+	}
+	placed, _, err := r.readPlaced("sbx_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	placed.Bootstrap = digest
+	if err := r.writePlaced("sbx_1", placed); err != nil {
+		t.Fatal(err)
+	}
+
+	// A write of the record by this release keeps both, as every later read
+	// renders them.
+	if err := r.writeMachineRecord("sbx_1", record); err != nil {
+		t.Fatal(err)
+	}
+	if current, err := r.placementCurrent(ctx, "sbx_1", inst.ID); err != nil || !current {
+		t.Fatalf("placementCurrent = %v, %v; want the machine as the earlier pool placed it", current, err)
+	}
+}
+
+func jsonEqual(t *testing.T, got json.RawMessage, want string) bool {
+	t.Helper()
+	var g, w any
+	if err := json.Unmarshal(got, &g); err != nil {
+		return false
+	}
+	if err := json.Unmarshal([]byte(want), &w); err != nil {
+		t.Fatal(err)
+	}
+	return reflect.DeepEqual(g, w)
 }

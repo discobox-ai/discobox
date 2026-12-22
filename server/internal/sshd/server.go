@@ -1,5 +1,5 @@
 // Package sshd is the SSH control-plane ingress ADR 0024 describes, reached
-// only through the /ssh/connect websocket route (ADR 0057) — there is no TCP
+// only through the /api/ssh/connect websocket route (ADR 0057) — there is no TCP
 // listener. It maps SSH session channels onto the existing exec primitive
 // and, for direct-tcpip, a sandbox-agent stream dial endpoint. It authenticates independently of internal/auth's HTTP
 // Authentication/Authorization chain — see DESIGN.md — and, once a
@@ -215,7 +215,9 @@ func grantFromPermissions(perms *ssh.Permissions) grant {
 // DefaultUserAuthenticator); a project-layer grant gets exactly the
 // exec/tcp bundle ADR 0024 §5 describes, scoped to that project by virtue of
 // every subsequent AcquireSandboxHTTPClient call being made with this
-// connection's fixed projectID/sandboxID.
+// connection's fixed projectID/sandboxID. Either way the principal names the
+// key that admitted the connection, for the box to record (ADR 26-12-21-903
+// §2).
 func principalFromPermissions(perms *ssh.Permissions, defaultUserID string) (principal auth.Principal, projectID, sandboxID string) {
 	ext := map[string]string{}
 	if perms != nil {
@@ -228,11 +230,12 @@ func principalFromPermissions(perms *ssh.Permissions, defaultUserID string) (pri
 		userID = defaultUserID
 	}
 	if ext[grantExtension] == grantFile {
-		return auth.Principal{Type: auth.PrincipalTypeUser, UserID: userID, Scopes: []string{auth.ScopeAll}}, projectID, sandboxID
+		return auth.Principal{Type: auth.PrincipalTypeUser, UserID: userID, SSHKey: ext[fingerprintExtension], Scopes: []string{auth.ScopeAll}}, projectID, sandboxID
 	}
 	return auth.Principal{
 		Type:   auth.PrincipalTypeUser,
 		UserID: userID,
+		SSHKey: ext[sshKeyExtension],
 		Scopes: []string{poolagentauth.ScopeExecRead, poolagentauth.ScopeExecWrite, poolagentauth.ScopeTCPConnect, poolagentauth.ScopeUnixConnect},
 	}, projectID, sandboxID
 }

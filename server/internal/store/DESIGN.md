@@ -109,19 +109,19 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   and sequence numbers.
 - An event also carries what raises a console band on the sandbox
   ([ADR 26-12-02-358](../../../docs/adr/26-12-02-358-the-sandbox-event-stream-carries-what-raises-a-console-band.md)):
-  its pending approval requests of every inbox kind (`approvals`), the
-  refusals shown on it (`rejections`), and the harness change its agent
-  status offers (`harnessChanges`, from `agent_status`). The first two live in
-  their own tables, so their writers note the sandboxes they move
+  its pending approval requests of every inbox kind (`approvals`) and the
+  refusals shown on it (`rejections`). Both live in their own tables, so their writers note the sandboxes they move
   (`sandbox_attention.go`): filing a request or closing one notes the sandbox
   that asked (`attentionChanged`; `DenySandboxOpenRequestsTx` also notes the
   requesters of adoptions naming the archived child); a new refusal, one
   moving to another sandbox and a cleared one note every sandbox it shows on
-  (`noteRejectionsTx`: each sandbox on the harness config that owns the
-  secret, else the one that last hit it). A refusal seen again where it was
-  notes nothing. A change to which config owns a secret is not followed:
-  configs gain only secrets they just created, and a reset deletes them,
-  clearing their refusals. Owner and refusal are derived once, here
+  (`noteRejectionsTx`: each sandbox on a harness config that owns the
+  secret, else the one that last hit it). A config owns a secret that its
+  use binding holds at a variable the config declares. A config also owns
+  the secret of a sign-in that names it (ADR 26-12-18-506 §4). A refusal seen
+  again where it was notes nothing. When a binding or a sign-in changes which
+  configs own a secret, the store does not follow the change and notes no
+  sandbox. Owners and refusal are derived once, here
   (`SecretHarnessOwners`, `rejectionShownOn`), and only on a sandbox whose
   desired state is present. A refusal aged out is cleared, and noted, by the
   secrets resource's expiry sweep (`ClearSecretRejectionsSeenBefore`).
@@ -424,10 +424,29 @@ sentinels so store callers can compare errors through this package without
 depending on implementation details. `ErrInUse` is store-owned: a delete
 refused because a live resource still references the target
 (`DeleteHarnessConfig` with sandboxes on it).
+`ErrSandboxNameTaken` is store-owned: `CreateSandbox` refused by
+`idx_sandbox_project_name` because another sandbox in the project holds the
+handle. The sandbox service checks a name first, so the index decides only a
+race between two creates, or a drawn handle that is taken. `ErrPoolNameTaken` is
+store-owned: `CreatePool` or `UpdatePool` refused by `idx_pool_project_name`.
+The pool service checks no name first, so this error is every answer to a
+taken pool name, two concurrent creates included.
+`ErrProviderManaged` is store-owned. `DeleteSandboxProviderInstance` returns
+it when the provider is managed by the other side than the caller named. The
+providers service answers it with a 409.
+`ErrHarnessConfigNameTaken` is store-owned: `CreateHarnessConfig` or
+`UpdateHarnessConfig` refused by `idx_harness_config_project_name`. The harness
+config service checks no name first either.
 
 Map database-specific not-found errors to `ErrNotFound` at the store boundary
 (`mapNotFound`). Use `ErrGenerationConflict` when a generation-guarded or
 otherwise conditional read or write proves the request is stale.
+
+`gormdb.IsUniqueViolation` (in `discobox-ai/x`) is the one place a unique
+index's refusal is recognised, by each driver's error code: Postgres's
+SQLSTATE and constraint name, SQLite's result code, and Turso's constraint
+error, then the columns their message names. The store passes it the index,
+its table and its columns, and maps a refusal to its own error.
 
 ## File Organization
 
@@ -445,11 +464,12 @@ Keep files split by resource area:
 | `sandbox_blocked_wake.go` | Whether any request a sandbox made was answered since a time, across the four request tables, for the power reconcile's wake of a sandbox down for `blocked` (ADR 26-12-02-054 §4). A trust request is dated by its `updated_at`: only the writes that settle one set it. |
 | `sandbox_state_reports.go` | Pool-agent state and provisioning-progress reports (the observed columns' only writer), what each box was made from (`started_from`) among them. |
 | `sandbox_events.go` | Sandbox events: the per-transaction batch and its recording, the stream's reads, retention, which gives SQLite's freed pages back after it removes anything (`IncrementalVacuum`, ADR 26-12-02-624 §3), and the backfill `database.Migrate` runs. |
-| `providers.go` | Provider instance persistence. |
+| `providers.go` | Provider instance persistence. `LockProject` holds the project's row, which the configuration file's apply holds to write its providers. `ConfigManagedProviderNamed` reads, under that lock, whether the file keeps a provider of a name; the providers service refuses an API create or rename onto it (ADR 26-12-21-261 §6). The store itself refuses no name. |
+| `configured_projects.go` | `ResolveConfiguredProjects`, the one owner of the configuration file's project handle rule (ADR 26-10-17-271 §2): the projects the file names by ID, the default project, and those still holding what the file kept. The gateways and providers applies both call it. |
 | `vmproviders.go` | The upgrade of each retired `vm` provider row to its driver's type, and the drop of `deliverProviderKey` from every linked driver's row (`MigrateVMProviders`). |
 | `pools.go` | Pool persistence: CRUD, enrollment (the key a pool's maker read from its box) and heartbeats (the first registers it), telemetry, the schedulable-pool placement gate, and pool-scoped sandbox counts. |
 | `secrets.go` | Secrets (sealed values), secret requests and refresh requests. |
-| `secret_bindings.go`, `effective_bindings.go` | Bindings with their events and cascades, and what applies at a target (narrowest per variable). |
+| `secret_bindings.go`, `effective_bindings.go` | Bindings with their events and cascades, and what applies at a target (narrowest per variable, unless a harness config's sign-in applies there: then the sign-in). |
 | `sandbox_secrets.go` | Sandbox secret assignments: every binding is injected into its sandbox. |
 | `egress.go` | A sandbox's effective egress policy, merged from its four levels (`EffectiveSandboxEgress`), the same merge without the sandbox's own level for provisioning on no sandbox's behalf (`ProvisionEgress`), and the setters that alone write a level (ADR 26-10-01-032). |
 | `project_skills_sources.go` | A project's skills sources, in the order added (`position`, one past the last, not the creation time, which a coarse clock shares between two adds); an add holds the project's row for update and refuses a repeat or a second ref of one repository in the same transaction (ADR 26-10-14-894). |
@@ -473,11 +493,13 @@ use the same health derivation; see [pools](../resources/pools/DESIGN.md).
 
 `UpdateHarnessConfig` compares the caller's `Revision`, advances it on success,
 and returns `ErrGenerationConflict` on a stale snapshot; it never inserts a row
-as a fallback. `CaptureBaseline` records config revision and the identity plus
-`Revision` of every bound secret. Save-back checks it under row locks, so both
-binding replacement and an OAuth refresh invalidate an earlier candidate.
-`HarnessCaptureReceipt` records the accepted baseline under project, sandbox,
-config and opaque candidate ID; it retains no exported credential material.
+as a fallback. It never writes `configured_files` or `configured_secret_ids`,
+the columns that save-back wrote. Only `UpdateHarnessConfigSavedData` writes
+those columns, under the same revision check. It has two callers. One is the
+server job that moves what save-back saved into each config's file overrides
+and bound secrets. The other is a project copy of a config that the job has
+not reached yet (ADR 26-12-18-506 §3). `ListEveryHarnessConfig` reads every
+project's configs for that job.
 
 ## Parent changes
 
@@ -494,6 +516,8 @@ The secret request owner filter reads `parent_sandbox_id`.
 `RouteLists` includes the secret's persisted `RouteConstraints` between its
 original routes and binding/parent restrictions. These lists are enforced
 together on resolve and in pool publication; no flattening or union is safe.
+`SourcedRouteLists` is the same lists with whose each is, for telling a
+sandbox what it is held to. `RouteLists` is built from it, so the two agree.
 `StrandedPlaceBindings` reads, in a secret write's transaction, the live
 bindings whose body or message places that write left no list allowing, for the writer to
 refuse or remove.
@@ -545,6 +569,13 @@ together do not queue, and an edit and a binding write each see the other
 (#1171). Lock order is the binding's target (sandbox or harness config)
 before its secret, as the handoff's sandboxes come before its secret; a
 transaction that locks several secrets locks them in ID order.
+
+## End of provisioning
+
+`provisioning_ended` says that a sandbox's first create has ended. Only
+`EndSandboxProvisioning` writes it, and `UpdateSandbox` omits it, so a stale
+copy of the row cannot unset it. The update matches only a row that is not
+marked yet, so exactly one caller learns that it ended the first create.
 
 ## Upgrade provenance
 

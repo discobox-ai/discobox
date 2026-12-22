@@ -98,3 +98,17 @@ const ErrorTypeSandboxSnapshotPending = "https://discobox.ai/errors/sandbox-snap
 // after all. The control plane records it apart from a failure, settles
 // nothing on it, and asks again.
 const ErrorTypeOperationStalled = "https://discobox.ai/errors/operation-stalled"
+
+// ErrorTypeOperationRunning is the RFC 7807 `type` a pool agent sets on the 503
+// it returns for a start, restart or ensure-running whose call budget ran out
+// after the agent accepted the operation (ADR 26-12-12-825 §3). The operation
+// goes on on the pool: the control plane asks again, and the retry joins it or
+// reads its outcome. It is not call-budget-spent, which is a call that gave up
+// before it was accepted, and not a pool unreachable.
+const ErrorTypeOperationRunning = "https://discobox.ai/errors/operation-running"
+
+// ErrorTypeBehindOperation is the RFC 7807 `type` a pool agent sets on the 503
+// it returns for a stop, archive or removal whose call budget ran out while an
+// accepted operation held the sandbox's power lock (ADR 26-12-12-825 §3). The
+// call did nothing. The detail names the operation.
+const ErrorTypeBehindOperation = "https://discobox.ai/errors/behind-operation"

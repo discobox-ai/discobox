@@ -14,6 +14,7 @@ import (
 	serverapi "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
 	sandboxapi "github.com/discobox-ai/discobox/api/sandboxgen"
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/sandbox"
@@ -32,7 +33,7 @@ func (p *metaAgentProvider) EnsureRunning(context.Context, sandbox.SandboxRef, [
 	return nil
 }
 
-func (p *metaAgentProvider) AcquireHTTPClient(context.Context, sandbox.SandboxRef, []byte, []string, sandbox.Use) (*transport.HTTPClientLease, error) {
+func (p *metaAgentProvider) AcquireHTTPClient(context.Context, sandbox.SandboxRef, []byte, []string, sandbox.Use, execcaller.Caller) (*transport.HTTPClientLease, error) {
 	return transport.NewHTTPClientLeaseWithBaseURL(http.DefaultClient, p.baseURL, func() {}), nil
 }
 

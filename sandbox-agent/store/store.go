@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/discobox-ai/discobox/harness"
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
 	"github.com/discobox-ai/x/gormdb"
 	"github.com/discobox-ai/x/id"
@@ -46,6 +48,17 @@ type Store struct {
 	// notification, as the collector's are the hook wait's.
 	execMu     sync.Mutex
 	execSignal chan struct{}
+	// execRecords and execStates are exec_records and exec_states as this
+	// process wrote them, loaded once (loadExecs) and guarded by execCacheMu.
+	// execWriteMu serializes the writes to those tables, each with its update
+	// of the copy. A read, and an observation that changes nothing, take
+	// execCacheMu alone, so neither waits behind a write's SQL.
+	execLoadMu  sync.Mutex
+	execsLoaded bool
+	execWriteMu sync.Mutex
+	execCacheMu sync.RWMutex
+	execRecords map[string]execs.Exec
+	execStates  map[string]ExecState
 }
 
 type Event struct {
@@ -54,7 +67,9 @@ type Event struct {
 	Type       string         `json:"type"`
 	Message    string         `json:"message,omitempty"`
 	Details    map[string]any `json:"details,omitempty"`
-	CreatedAt  time.Time      `json:"createdAt"`
+	// Caller is who caused the event, zero where none was recorded.
+	Caller    execcaller.Caller `json:"caller,omitzero"`
+	CreatedAt time.Time         `json:"createdAt"`
 }
 
 type ResourceSample struct {
@@ -214,15 +229,22 @@ const deletedExecRecordsPurgedKey = "deleted_exec_records_purged"
 // exec takes its new identity the next time it is deleted and created.
 //
 // It runs once, recorded in agent_state, in one transaction with that marker
-// so an interrupted run is simply run again.
+// so an interrupted run is simply run again. The marker is read before the
+// transaction because beginning one takes the database's write lock, which an
+// exec's shim must not wait for when it opens the store. It is read again
+// inside, because another process may have purged in between.
 func (s *Store) purgeDeletedExecRecords(ctx context.Context) error {
+	purged := func(db *gorm.DB) (bool, error) {
+		var count int64
+		err := db.Model(&AgentState{}).Where("key = ?", deletedExecRecordsPurgedKey).Count(&count).Error
+		return count > 0, err
+	}
+	if done, err := purged(s.write.WithContext(ctx)); err != nil || done {
+		return err
+	}
 	return s.write.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var done int64
-		if err := tx.Model(&AgentState{}).Where("key = ?", deletedExecRecordsPurgedKey).Count(&done).Error; err != nil {
+		if done, err := purged(tx); err != nil || done {
 			return err
-		}
-		if done > 0 {
-			return nil
 		}
 		livedAgain := tx.Model(&ExecEvent{}).Select("1").
 			Table("exec_events AS later").
@@ -288,7 +310,8 @@ func (s *Store) MarkPrimaryTerminalLaunched(ctx context.Context) error {
 	}).Create(&AgentState{Key: primaryTerminalLaunchedKey, Value: "true", UpdatedAt: time.Now().UTC()}).Error
 }
 
-func (s *Store) RecordExecEvent(ctx context.Context, execID, typ, message string, details map[string]any) error {
+// RecordExecEvent records one event on an exec's trail and who caused it.
+func (s *Store) RecordExecEvent(ctx context.Context, execID string, caller execcaller.Caller, typ, message string, details map[string]any) error {
 	if s == nil {
 		return nil
 	}
@@ -310,6 +333,7 @@ func (s *Store) RecordExecEvent(ctx context.Context, execID, typ, message string
 		Type:      typ,
 		Message:   strings.TrimSpace(message),
 		Details:   detailsJSON,
+		Caller:    ExecEventCaller(caller),
 		CreatedAt: time.Now().UTC(),
 	}).Error; err != nil {
 		return err
@@ -318,9 +342,18 @@ func (s *Store) RecordExecEvent(ctx context.Context, execID, typ, message string
 	return nil
 }
 
+// ObserveExec records an exec's observed state, and the events its change
+// means. An observation that matches the recorded state writes nothing: every
+// listing observes every exec in the box's history, so a write per unchanged
+// observation is a write per exec per listing, growing with the box's history
+// rather than with what it does. ExecState.ObservedAt is therefore when the
+// state last changed.
 func (s *Store) ObserveExec(ctx context.Context, current execs.Exec) error {
 	if s == nil || current.ID == "" {
 		return nil
+	}
+	if err := s.loadExecs(ctx); err != nil {
+		return err
 	}
 	now := time.Now().UTC()
 	runtime := current.Runtime
@@ -343,11 +376,22 @@ func (s *Store) ObserveExec(ctx context.Context, current execs.Exec) error {
 		ObservedAt: now,
 		UpdatedAt:  now,
 	}
-	changed := false
+	// The common case, an exec as it was, is answered from the copy alone, so
+	// a listing never waits behind a write that is stalled on SQLite.
+	if s.unchangedExecState(next) {
+		return nil
+	}
+	s.execWriteMu.Lock()
+	defer s.execWriteMu.Unlock()
+	// Read again under the write lock: another observation may have recorded
+	// this state, or another one, since the check above.
+	s.execCacheMu.RLock()
+	previous, hadPrevious := s.execStates[current.ID]
+	s.execCacheMu.RUnlock()
+	if hadPrevious && sameExecState(previous, next) {
+		return nil
+	}
 	err := s.write.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var previous ExecState
-		hadPrevious := tx.First(&previous, "exec_id = ?", current.ID).Error == nil
-		changed = !hadPrevious || !sameExecState(previous, next)
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "exec_id"}},
 			UpdateAll: true,
@@ -370,13 +414,22 @@ func (s *Store) ObserveExec(ctx context.Context, current execs.Exec) error {
 		}
 		return nil
 	})
-	// Every read of the execs observes each one again, so only a difference
-	// is news: signaling an unchanged observation would wake a watcher into
-	// the read that observes it again.
-	if err == nil && changed {
-		s.execChanged()
+	if err != nil {
+		return err
 	}
-	return err
+	s.execCacheMu.Lock()
+	s.execStates[current.ID] = next
+	s.execCacheMu.Unlock()
+	s.execChanged()
+	return nil
+}
+
+// unchangedExecState reports whether the copy already holds next's state.
+func (s *Store) unchangedExecState(next ExecState) bool {
+	s.execCacheMu.RLock()
+	defer s.execCacheMu.RUnlock()
+	previous, ok := s.execStates[next.ExecID]
+	return ok && sameExecState(previous, next)
 }
 
 // sameExecState reports whether two observations of an exec record the same
@@ -432,6 +485,17 @@ func (s *Store) SaveExecRecord(ctx context.Context, current execs.Exec) error {
 	if s == nil || current.ID == "" {
 		return nil
 	}
+	if err := s.loadExecs(ctx); err != nil {
+		return err
+	}
+	s.execWriteMu.Lock()
+	defer s.execWriteMu.Unlock()
+	s.execCacheMu.RLock()
+	_, exists := s.execRecords[current.ID]
+	s.execCacheMu.RUnlock()
+	if exists {
+		return nil
+	}
 	command, err := json.Marshal(current.Command)
 	if err != nil {
 		return err
@@ -448,9 +512,16 @@ func (s *Store) SaveExecRecord(ctx context.Context, current execs.Exec) error {
 		Workdir:   current.Workdir,
 		TTY:       current.TTY,
 		Metadata:  metadata,
+		Caller:    ExecCaller(current.Caller),
 		CreatedAt: current.CreatedAt,
 	}
-	return s.write.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&record).Error
+	if err := s.write.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&record).Error; err != nil {
+		return err
+	}
+	s.execCacheMu.Lock()
+	s.execRecords[current.ID] = recordExec(record)
+	s.execCacheMu.Unlock()
+	return nil
 }
 
 // DeleteExecRecord removes an exec's durable record and observed status
@@ -464,6 +535,11 @@ func (s *Store) DeleteExecRecord(ctx context.Context, execID string) error {
 	if execID == "" {
 		return nil
 	}
+	if err := s.loadExecs(ctx); err != nil {
+		return err
+	}
+	s.execWriteMu.Lock()
+	defer s.execWriteMu.Unlock()
 	if err := s.write.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("exec_id = ?", execID).Delete(&ExecRecord{}).Error; err != nil {
 			return err
@@ -472,55 +548,125 @@ func (s *Store) DeleteExecRecord(ctx context.Context, execID string) error {
 	}); err != nil {
 		return err
 	}
+	s.execCacheMu.Lock()
+	delete(s.execRecords, execID)
+	delete(s.execStates, execID)
+	s.execCacheMu.Unlock()
 	s.execChanged()
 	return nil
 }
 
 // LoadExecRecords returns the durable exec identity records joined with their
 // latest observed status. It lets the manager restore metadata onto live execs
-// (in case a shim write dropped it) and surface execs that outlived their tmpfs
-// runtime files across a reboot.
+// (in case a shim runtime write dropped it) and surface execs that outlived
+// their tmpfs runtime files across a reboot. It is served from memory: see
+// loadExecs.
 func (s *Store) LoadExecRecords(ctx context.Context) ([]execs.Exec, error) {
 	if s == nil {
 		return nil, nil
 	}
+	if err := s.loadExecs(ctx); err != nil {
+		return nil, err
+	}
+	s.execCacheMu.RLock()
+	defer s.execCacheMu.RUnlock()
+	out := make([]execs.Exec, 0, len(s.execRecords))
+	for id, record := range s.execRecords {
+		out = append(out, joinExecState(record, s.execStates[id]))
+	}
+	return out, nil
+}
+
+// LoadExecRecord is LoadExecRecords for one exec, and reports whether it has
+// a record.
+func (s *Store) LoadExecRecord(ctx context.Context, execID string) (execs.Exec, bool, error) {
+	if s == nil {
+		return execs.Exec{}, false, nil
+	}
+	if err := s.loadExecs(ctx); err != nil {
+		return execs.Exec{}, false, err
+	}
+	s.execCacheMu.RLock()
+	defer s.execCacheMu.RUnlock()
+	record, ok := s.execRecords[execID]
+	if !ok {
+		return execs.Exec{}, false, nil
+	}
+	return joinExecState(record, s.execStates[execID]), true, nil
+}
+
+// loadExecs reads exec_records and exec_states into memory, once, on the
+// first call that needs them. From then on the agent's own writes keep the
+// copy current, and reads never scan the tables: the agent is the only
+// process that writes them (an exec-shim or a rex launcher opens this store
+// for the transcript and the events alone), and every write goes through the
+// methods above. It is lazy so that those processes, which never read the
+// execs, do not pay for reading every exec in the box's history.
+func (s *Store) loadExecs(ctx context.Context) error {
+	s.execLoadMu.Lock()
+	defer s.execLoadMu.Unlock()
+	if s.execsLoaded {
+		return nil
+	}
 	var records []ExecRecord
 	if err := s.read.WithContext(ctx).Find(&records).Error; err != nil {
-		return nil, err
+		return err
 	}
 	var states []ExecState
 	if err := s.read.WithContext(ctx).Find(&states).Error; err != nil {
-		return nil, err
+		return err
 	}
-	byID := make(map[string]ExecState, len(states))
-	for _, state := range states {
-		byID[state.ExecID] = state
-	}
-	out := make([]execs.Exec, 0, len(records))
+	byRecord := make(map[string]execs.Exec, len(records))
 	for _, record := range records {
-		exec := execs.Exec{
-			ID:        record.ExecID,
-			Workdir:   record.Workdir,
-			TTY:       record.TTY,
-			CreatedAt: record.CreatedAt,
-		}
-		_ = json.Unmarshal(record.Command, &exec.Command)
-		_ = json.Unmarshal(record.Metadata, &exec.Metadata)
-		if state, ok := byID[record.ExecID]; ok {
-			exec.Unit = state.Unit
-			exec.Runtime = execs.Runtime(state.Runtime)
-			exec.BlockID = state.BlockID
-			exec.Status = execs.Status(state.Status)
-			exec.PID = state.PID
-			exec.ExitCode = state.ExitCode
-			exec.Error = state.Error
-			exec.Stopped = state.Stopped
-			exec.StartedAt = state.StartedAt
-			exec.ExitedAt = state.ExitedAt
-		}
-		out = append(out, exec)
+		byRecord[record.ExecID] = recordExec(record)
 	}
-	return out, nil
+	byState := make(map[string]ExecState, len(states))
+	for _, state := range states {
+		byState[state.ExecID] = state
+	}
+	s.execCacheMu.Lock()
+	s.execRecords, s.execStates = byRecord, byState
+	s.execCacheMu.Unlock()
+	s.execsLoaded = true
+	return nil
+}
+
+// recordExec is an exec's durable record, decoded, without its state.
+func recordExec(record ExecRecord) execs.Exec {
+	exec := execs.Exec{
+		ID:        record.ExecID,
+		Workdir:   record.Workdir,
+		TTY:       record.TTY,
+		Caller:    execcaller.Caller(record.Caller),
+		CreatedAt: record.CreatedAt,
+	}
+	_ = json.Unmarshal(record.Command, &exec.Command)
+	_ = json.Unmarshal(record.Metadata, &exec.Metadata)
+	return exec
+}
+
+// joinExecState is a record with its latest observed state, a copy the caller
+// may change: the record's command and metadata are cloned.
+func joinExecState(record execs.Exec, state ExecState) execs.Exec {
+	exec := record
+	exec.Command = slices.Clone(record.Command)
+	if record.Metadata != nil {
+		exec.Metadata = maps.Clone(record.Metadata)
+	}
+	if state.ExecID == "" {
+		return exec
+	}
+	exec.Unit = state.Unit
+	exec.Runtime = execs.Runtime(state.Runtime)
+	exec.BlockID = state.BlockID
+	exec.Status = execs.Status(state.Status)
+	exec.PID = state.PID
+	exec.ExitCode = state.ExitCode
+	exec.Error = state.Error
+	exec.Stopped = state.Stopped
+	exec.StartedAt = state.StartedAt
+	exec.ExitedAt = state.ExitedAt
+	return exec
 }
 
 // ExecEventFilter narrows ListEvents. A zero field matches everything.
@@ -530,6 +676,8 @@ type ExecEventFilter struct {
 	ID     string
 	ExecID string
 	Type   string
+	// Caller keeps the events execcaller.Caller.Matches selects.
+	Caller string
 	// Since keeps events recorded at or after it, compared in UTC as the
 	// events are recorded.
 	Since time.Time
@@ -543,6 +691,20 @@ type ExecEventFilter struct {
 	Limit     int
 }
 
+// whereCaller keeps the events execcaller.Caller.Matches selects for filter, in
+// the query so a limit counts only them. The columns are NULL on an event that
+// predates them, and an event with no caller matches only the unknown filter.
+func whereCaller(query *gorm.DB, filter string) *gorm.DB {
+	switch filter {
+	case "":
+		return query
+	case execcaller.Unknown:
+		return query.Where("COALESCE(caller_kind, '') = ''")
+	default:
+		return query.Where("COALESCE(caller_kind, '') <> '' AND (caller_kind = ? OR caller_id = ? OR caller_credential = ?)", filter, filter, filter)
+	}
+}
+
 func (s *Store) ListEvents(ctx context.Context, filter ExecEventFilter) ([]Event, error) {
 	if s == nil {
 		return nil, nil
@@ -551,9 +713,11 @@ func (s *Store) ListEvents(ctx context.Context, filter ExecEventFilter) ([]Event
 	if limit <= 0 {
 		limit = 100
 	}
-	order := "created_at DESC, id DESC"
+	// Events recorded within one tick of the host's clock share a timestamp.
+	// rowid is the order the rows were written in. The ID is random.
+	order := "created_at DESC, rowid DESC"
 	if filter.Ascending {
-		order = "created_at ASC, id ASC"
+		order = "created_at ASC, rowid ASC"
 	}
 	query := s.read.WithContext(ctx).Order(order).Limit(limit)
 	if v := strings.TrimSpace(filter.ID); v != "" {
@@ -565,6 +729,7 @@ func (s *Store) ListEvents(ctx context.Context, filter ExecEventFilter) ([]Event
 	if v := strings.TrimSpace(filter.Type); v != "" {
 		query = query.Where("type = ?", v)
 	}
+	query = whereCaller(query, filter.Caller)
 	if !filter.Since.IsZero() {
 		query = query.Where("created_at >= ?", filter.Since.UTC())
 	}
@@ -587,6 +752,7 @@ func (s *Store) ListEvents(ctx context.Context, filter ExecEventFilter) ([]Event
 			Type:       row.Type,
 			Message:    row.Message,
 			Details:    details,
+			Caller:     execcaller.Caller(row.Caller),
 			CreatedAt:  row.CreatedAt,
 		})
 	}
@@ -983,6 +1149,8 @@ func (s *Store) DeleteExecLog(ctx context.Context, execID string) error {
 	return s.write.WithContext(ctx).Where("exec_id = ?", execID).Delete(&ExecLogChunk{}).Error
 }
 
+// createExecEventTx records an event that reports an exec's observed state,
+// which nobody caused as far as the store knows, so it names no caller.
 func createExecEventTx(tx *gorm.DB, execID, typ, message string, details map[string]any) error {
 	detailsJSON, err := json.Marshal(details)
 	if err != nil {

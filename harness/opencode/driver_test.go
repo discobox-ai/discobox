@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -422,6 +423,45 @@ func TestCredentialsSyncRetriesWhatFailed(t *testing.T) {
 	sync.run(t)
 	if got := sync.keys(t); got["cred_discobox_zai"] != "NEW" {
 		t.Fatalf("the next launch left %v, want the replaced credential imported", got)
+	}
+}
+
+// The launcher's guard checks the store against the record sync keeps of
+// the image's own credentials, since a client sign-in is not in the delivered
+// document. So the record is kept after a sync that failed too, from what the
+// store holds then, and after one that succeeded it is what was synced. A
+// sign-in alone, with nothing delivered, is recorded like any other.
+func TestCredentialsSyncRecordsTheImagesCredentialsAfterAFailure(t *testing.T) {
+	sync := newSyncEnv(t)
+	sync.store(t,
+		map[string]any{"id": "cred_hand", "integrationID": "groq", "label": "mine", "active": true, "value": map[string]any{"type": "key", "key": "HAND"}},
+		storeEntry("cred_discobox_openai", "openai", map[string]any{"type": "key", "key": "SIGNED-OUT"}),
+	)
+	writeJSON(t, filepath.Join(sync.home, ".config", "discobox", "opencode-signins.json"), map[string]any{
+		"anthropic": map[string]any{"integrationID": "anthropic", "value": map[string]any{"type": "key", "key": "SIGNED-IN"}},
+	})
+	held := filepath.Join(sync.home, ".local", "state", "discobox", "opencode-credentials.held")
+	if out, err := sync.attempt(t, "STUB_FAIL_LOGOUT=1"); err == nil {
+		t.Fatalf("a sync whose logout failed succeeded:\n%s", out)
+	}
+	ids := func() []string {
+		var entries []map[string]any
+		if err := json.Unmarshal([]byte(readFile(t, held)), &entries); err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, entry := range entries {
+			out = append(out, fmt.Sprintf("%s=%v", entry["id"], entry["value"].(map[string]any)["key"]))
+		}
+		slices.Sort(out)
+		return out
+	}
+	if got, want := ids(), []string{"cred_discobox_anthropic=SIGNED-IN", "cred_discobox_openai=SIGNED-OUT"}; !slices.Equal(got, want) {
+		t.Fatalf("held after a failed sync = %v, want the store's own credentials %v", got, want)
+	}
+	sync.run(t)
+	if got, want := ids(), []string{"cred_discobox_anthropic=SIGNED-IN"}; !slices.Equal(got, want) {
+		t.Fatalf("held after a sync = %v, want %v", got, want)
 	}
 }
 
@@ -1247,5 +1287,35 @@ func TestLaunchPluginSubmitsOnceTheModelIsKnown(t *testing.T) {
 	}
 	if len(run.TUIIdle) != 0 {
 		t.Errorf("TUI half acted with no launch directory: %v", compactJSON(t, run.TUIIdle))
+	}
+}
+
+// A client sign-in's entry, which the launcher's writer keeps in a file of its
+// own, is held in place of the configured entry for its provider, and once it
+// is gone the configured one is held again (ADR 26-12-15-359 §3).
+func TestCredentialsSyncHoldsASignInOverItsProvidersEntry(t *testing.T) {
+	sync := newSyncEnv(t)
+	sync.store(t, map[string]any{"id": "cred_hand", "integrationID": "openai", "label": "mine", "active": true, "value": map[string]any{"type": "key", "key": "HAND"}})
+	sync.deliver(t,
+		storeEntry("cred_discobox_openai", "openai", map[string]any{"type": "key", "key": "CONFIGURED"}),
+		storeEntry("cred_discobox_zai", "zai", map[string]any{"type": "key", "key": "ZAI"}),
+	)
+	signIns := filepath.Join(sync.home, ".config", "discobox", "opencode-signins.json")
+	writeJSON(t, signIns, map[string]any{"openai": map[string]any{"integrationID": "openai", "value": map[string]any{"type": "oauth", "methodID": "chatgpt-browser", "access": "SIGNED-IN", "refresh": "r", "expires": 1}}})
+	sync.run(t)
+	if got, want := sync.keys(t), map[string]string{"cred_hand": "HAND", "cred_discobox_openai": "SIGNED-IN", "cred_discobox_zai": "ZAI"}; !maps.Equal(got, want) {
+		t.Fatalf("store = %v, want %v", got, want)
+	}
+	for _, entry := range sync.entries(t) {
+		if entry["integrationID"] == "openai" && entry["active"] != (entry["id"] == "cred_discobox_openai") {
+			t.Fatalf("openai credential %v: want the sign-in active", entry)
+		}
+	}
+	if err := os.Remove(signIns); err != nil {
+		t.Fatal(err)
+	}
+	sync.run(t)
+	if got := sync.keys(t)["cred_discobox_openai"]; got != "CONFIGURED" {
+		t.Fatalf("after sign-out openai = %q, want the configured entry again", got)
 	}
 }

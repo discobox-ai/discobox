@@ -121,7 +121,7 @@ func TestStorageDirectoriesUseLibkrunNamespaceAndAdoptLegacyState(t *testing.T) 
 // could not start without two locally built artifacts named by hand.
 func TestValidateAcceptsAnEmptyConfiguration(t *testing.T) {
 	requireLinuxHost(t)
-	if err := Validate(json.RawMessage(`{}`)); err != nil {
+	if err := Validate(json.RawMessage(`{}`), false); err != nil {
 		t.Fatalf("validate an unconfigured provider: %v", err)
 	}
 }
@@ -140,7 +140,7 @@ func TestValidateRejectsRelativePaths(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := Validate(data); err == nil || !strings.Contains(err.Error(), "absolute") {
+		if err := Validate(data, false); err == nil || !strings.Contains(err.Error(), "absolute") {
 			t.Fatalf("Validate(%s) error = %v, want an absolute path requirement", data, err)
 		}
 	}
@@ -148,7 +148,7 @@ func TestValidateRejectsRelativePaths(t *testing.T) {
 
 func TestValidateRejectsAnUnparseableImageReference(t *testing.T) {
 	requireLinuxHost(t)
-	if err := Validate(json.RawMessage(`{"kernelImage":"NOT A REFERENCE"}`)); err == nil {
+	if err := Validate(json.RawMessage(`{"kernelImage":"NOT A REFERENCE"}`), false); err == nil {
 		t.Fatal("Validate accepted an unparseable kernel image reference")
 	}
 }
@@ -159,7 +159,7 @@ func TestValidateAcceptsUnixControlPlaneSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Validate(data); err != nil {
+	if err := Validate(data, false); err != nil {
 		t.Fatalf("validate: %v", err)
 	}
 }
@@ -176,7 +176,7 @@ func TestValidateRejectsInvalidSizing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := Validate(data); err == nil {
+		if err := Validate(data, false); err == nil {
 			t.Fatalf("Validate(%s) succeeded", data)
 		}
 	}
@@ -376,4 +376,18 @@ func TestReleaseManifestBypassesLocalGuestAndKernelOverrides(t *testing.T) {
 	if guest.Reference() != m.Images.VM || kernel.Reference() != m.Images.Kernel || guest.LocalDir() != "" || kernel.LocalDir() != "" {
 		t.Fatal("release references did not supersede local overrides")
 	}
+}
+
+// The directory decides where each pool's disks are. If it could change while
+// the provider has pools, they would start on empty disks.
+func TestStateDirIsFixedWhileTheProviderHasPools(t *testing.T) {
+	for _, field := range Definition().ConfigFields {
+		if field.Key == "stateDir" {
+			if !field.Immutable {
+				t.Fatal("stateDir is not Immutable, so an update could separate pools from their disks")
+			}
+			return
+		}
+	}
+	t.Fatal("the definition has no stateDir field")
 }

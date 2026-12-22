@@ -102,6 +102,15 @@ fi
 sudo -n flock /run/lock/discobox-codex-trust.lock \
 	node /usr/local/libexec/discobox/codex-trust.cjs "$PWD"
 
+# A client sign-in (ADR 26-12-15-359 §3) is written into ~/.codex/auth.json
+# before every launch, over any login there, and once it is signed out, what
+# was written for it is taken out. A failure is reported and the launch goes
+# on.
+mkdir -p "$HOME/.config/discobox"
+flock -x "$HOME/.config/discobox/harness-capture.lock" \
+	node /usr/local/libexec/discobox/harness-capture/signin.cjs codex \
+	/usr/local/libexec/discobox/codex-image.json /usr/local/libexec/discobox/codex-signin.cjs || :
+
 # Codex copies to the native clipboard first and writes OSC 52 to its terminal
 # only when it sees an SSH (or tmux) session. The image's DISPLAY=:0 gives it a
 # native clipboard that works — the box's own X server, which nothing outside

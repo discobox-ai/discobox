@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1566,13 +1567,13 @@ func replacementValue(f *form, was Secret) (*SecretValue, string) {
 		}
 		return &value, ""
 	}
-	stored := SecretOAuth{}
+	opened := SecretOAuth{}
 	if was.OAuth != nil {
-		stored = *was.OAuth
+		opened = *was.OAuth
 	}
-	renewalChanged := value.TokenURL != stored.TokenURL ||
-		value.ClientID != stored.ClientID ||
-		strings.Join(value.Scopes, " ") != strings.Join(stored.Scopes, " ")
+	renewalChanged := value.TokenURL != opened.TokenURL ||
+		value.ClientID != opened.ClientID ||
+		strings.Join(value.Scopes, " ") != strings.Join(opened.Scopes, " ")
 	if value.Token == "" && value.RefreshToken == "" && !renewalChanged {
 		return nil, ""
 	}
@@ -1584,7 +1585,31 @@ func replacementValue(f *form, was Secret) (*SecretValue, string) {
 	case value.TokenURL == "":
 		return nil, "an oauth credential needs somewhere to renew"
 	}
+	restoreUnedited(&value, opened)
 	return &value, ""
+}
+
+// restoreUnedited puts back the stored form of each renewal field, and each scope,
+// that value still holds as the card opened it. The card opens on escaped
+// text, and saving that would change a value nobody edited.
+func restoreUnedited(value *SecretValue, opened SecretOAuth) {
+	if value.TokenURL == opened.TokenURL {
+		value.TokenURL = opened.Stored.TokenURL
+	}
+	if value.ClientID == opened.ClientID {
+		value.ClientID = opened.Stored.ClientID
+	}
+	// Whole when the field is unchanged: it splits on spaces, so a stored scope
+	// that holds one matches none of its pieces.
+	if strings.Join(value.Scopes, " ") == strings.Join(opened.Scopes, " ") {
+		value.Scopes = slices.Clone(opened.Stored.Scopes)
+		return
+	}
+	for i, scope := range value.Scopes {
+		if at := slices.Index(opened.Scopes, scope); at >= 0 {
+			value.Scopes[i] = opened.Stored.Scopes[at]
+		}
+	}
 }
 
 // saveSecret writes the edit back and says what it did, naming each part that

@@ -1,5 +1,11 @@
 # Reconcile Engine Review Notes
 
+- `WithErrorType` returns a name from a small fixed set, and never text taken
+  from an error. Why: the name is a metric label, and an error's text holds
+  IDs and paths, so each failure would create a new time series.
+- A reconciler that records a failure on its resource and settles returns it
+  in `Result.Failure`. Why: the engine sees a nil error and would not count
+  the failure.
 - A mark made from observing a resource, not from new intent, is
   `MarkDirtyDrift`: a watcher, a status report, the engine's own periodic
   scan, any loop that re-finds a resource. Why: an intent mark cuts a failing

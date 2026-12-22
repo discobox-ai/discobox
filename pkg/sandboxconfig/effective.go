@@ -1,10 +1,12 @@
 package sandboxconfig
 
 import (
+	"encoding/json"
+	"fmt"
 	"maps"
 
 	"github.com/discobox-ai/discobox/harness"
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/harnesscred"
 )
 
 // Config is the flat, fully-merged shape sandbox-agent decodes. It is
@@ -60,13 +62,18 @@ type Config struct {
 // harness per sandbox, already selected — there is nothing left to resolve
 // at boot.
 type Harness struct {
-	SaveBack        *harnesscapture.Definition `json:"saveBack,omitempty"`
-	CaptureBaseline *harnesscapture.Baseline   `json:"captureBaseline,omitempty"`
-	ID              string                     `json:"id"`
-	Name            string                     `json:"name"`
-	Description     string                     `json:"description,omitempty"`
-	RunCommand      []string                   `json:"runCommand"`
-	RelaunchCommand []string                   `json:"relaunchCommand,omitempty"`
+	// SaveBack and CaptureBaseline are a record's from before save-back was
+	// removed, rendered where that release rendered them, so a box it built
+	// boots on the bytes it was built with (ADR 26-12-18-506 §6).
+	SaveBack        json.RawMessage `json:"saveBack,omitempty"`
+	CaptureBaseline json.RawMessage `json:"captureBaseline,omitempty"`
+	// Declaration is which of the box's files are credential documents.
+	harnesscred.Declaration
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	Description     string   `json:"description,omitempty"`
+	RunCommand      []string `json:"runCommand"`
+	RelaunchCommand []string `json:"relaunchCommand,omitempty"`
 }
 
 // Provenance is diagnostic only: the raw per-layer inputs Effective merged,
@@ -117,7 +124,8 @@ func Effective(doc Document, apiVersion string) (Config, Provenance) {
 
 	cfg.Harness = Harness{
 		SaveBack:        doc.Image.SaveBack,
-		CaptureBaseline: doc.Runtime.CaptureBaseline,
+		CaptureBaseline: legacyCaptureBaseline(doc),
+		Declaration:     doc.Image.Declaration,
 		ID:              doc.Image.HarnessID,
 		Name:            doc.Image.HarnessName,
 		Description:     doc.Image.HarnessDescription,
@@ -128,16 +136,6 @@ func Effective(doc Document, apiVersion string) (Config, Provenance) {
 	cfg.Env = mergeEnv(doc.Image.Env, doc.Runtime.Env)
 	cfg.ProxyEnvs = cloneStrings(doc.Runtime.ProxyEnvs)
 	cfg.Files = mergeFiles(doc.Image.Files, doc.Runtime.Files, doc.Project)
-	if cfg.Harness.CaptureBaseline != nil {
-		baseline := *cfg.Harness.CaptureBaseline
-		baseline.ProjectFiles = nil
-		if doc.Project != nil {
-			for _, f := range doc.Project.FilesAdd {
-				baseline.ProjectFiles = append(baseline.ProjectFiles, f.Path)
-			}
-		}
-		cfg.Harness.CaptureBaseline = &baseline
-	}
 
 	if doc.Project != nil {
 		cfg.WorkingDirectorySubpath = doc.Project.WorkingDirectorySubpath
@@ -243,4 +241,56 @@ func cloneVolumes(in []harness.Volume) []harness.Volume {
 		return nil
 	}
 	return append([]harness.Volume{}, in...)
+}
+
+// legacyCaptureBaseline is a record's capture baseline as the release before
+// save-back was removed rendered it: the stored baseline with projectFiles,
+// its last field, replaced by the paths the project layer adds. The other
+// fields are kept as stored, in their order, so the bytes match.
+func legacyCaptureBaseline(doc Document) json.RawMessage {
+	if len(doc.Runtime.CaptureBaseline) == 0 {
+		return nil
+	}
+	var baseline struct {
+		HarnessConfigID json.RawMessage `json:"harnessConfigId"`
+		ConfigRevision  json.RawMessage `json:"configRevision"`
+		ManifestDigest  json.RawMessage `json:"manifestDigest"`
+		SecretRevisions json.RawMessage `json:"secretRevisions,omitempty"`
+		Files           json.RawMessage `json:"files,omitempty"`
+		ProjectFiles    []string        `json:"projectFiles,omitempty"`
+	}
+	if err := json.Unmarshal(doc.Runtime.CaptureBaseline, &baseline); err != nil {
+		return doc.Runtime.CaptureBaseline
+	}
+	baseline.ProjectFiles = nil
+	if doc.Project != nil {
+		for _, f := range doc.Project.FilesAdd {
+			baseline.ProjectFiles = append(baseline.ProjectFiles, f.Path)
+		}
+	}
+	data, err := json.Marshal(baseline)
+	if err != nil {
+		return doc.Runtime.CaptureBaseline
+	}
+	return data
+}
+
+// CredentialDeclaration is which of the box's files are credential
+// documents: the harness's own declaration, or, in a sandbox.json with none,
+// the credentialFiles and credentialSettings of its saveBack. A box gets
+// such a file when this release's agent boots on a bootstrap an earlier
+// release rendered: a pool not yet upgraded built the box for a server that
+// had already pinned it to this agent, or a machine resumed on its old
+// record. Nothing else is read from saveBack. ADR 26-12-18-506 §6 keeps
+// such a box on its file; reading the declaration from it is the sponsor's
+// decision on PR #2639.
+func (h Harness) CredentialDeclaration() (harnesscred.Declaration, error) {
+	if len(h.CredentialFiles) > 0 || len(h.SaveBack) == 0 {
+		return h.Declaration, nil
+	}
+	var saveBack harnesscred.Declaration
+	if err := json.Unmarshal(h.SaveBack, &saveBack); err != nil {
+		return harnesscred.Declaration{}, fmt.Errorf("read the credential declaration from saveBack: %w", err)
+	}
+	return saveBack, nil
 }

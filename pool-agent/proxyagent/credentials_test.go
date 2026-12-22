@@ -36,6 +36,8 @@ type fakeControlPlane struct {
 	status credentialRequestStatusDoc
 	// listedFor is the sandbox each list named.
 	listedFor []string
+	// listedRoutes is the routes parameter each list carried.
+	listedRoutes []string
 	// refuse, when set, is the status every call is refused with.
 	refuse int
 	// listBody, when set, is the list's answer as bytes, in place of
@@ -59,6 +61,7 @@ func newFakeControlPlane(t *testing.T, credentials []credentialDoc) (*controlPla
 		switch {
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/sandbox-credentials"):
 			fake.listedFor = append(fake.listedFor, r.URL.Query().Get("sandboxId"))
+			fake.listedRoutes = append(fake.listedRoutes, r.URL.Query().Get("routes"))
 			if fake.listBody != nil {
 				_, _ = w.Write(fake.listBody)
 				return
@@ -96,7 +99,7 @@ func TestListReportsTheCredentialsOfTheCertificatesSandbox(t *testing.T) {
 		{Name: "github", Hosts: []string{"github.com"}, SecretID: "sec_1", GrantID: "sgr_2", Purpose: agentcreds.PurposeDelegate},
 	})
 	b := &credentialBroker{sandboxID: "sb-1", controlPlan: plane}
-	got, err := b.List(context.Background())
+	got, err := b.List(context.Background(), agentcreds.ListQuery{})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -273,7 +276,7 @@ func TestListSaysWhichHostsRefuseACredential(t *testing.T) {
 	plane, fake := newFakeControlPlane(t, nil)
 	fake.listBody = body
 	b := &credentialBroker{sandboxID: "sb-1", controlPlan: plane}
-	listed, err := b.List(context.Background())
+	listed, err := b.List(context.Background(), agentcreds.ListQuery{})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -290,7 +293,7 @@ func TestListSaysACredentialIsHeldRaw(t *testing.T) {
 		{Name: "aws", EnvVar: "AWS_SECRET_ACCESS_KEY", Hosts: []string{"amazonaws.com"}, SecretID: "sec_1", Raw: agentcreds.RawFile},
 	})
 	b := &credentialBroker{sandboxID: "sb-1", controlPlan: plane}
-	listed, err := b.List(context.Background())
+	listed, err := b.List(context.Background(), agentcreds.ListQuery{})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -313,7 +316,7 @@ func TestListNamesARawValuesFileVariableAsEnvironmentDoes(t *testing.T) {
 		{Name: "aws", EnvVar: "AWS_KEY", Hosts: []string{"amazonaws.com"}, SecretID: "sec_3", Raw: agentcreds.RawFile},
 	})
 	b := &credentialBroker{sandboxID: "sb-1", controlPlan: plane, policy: appliedPolicy(t, root.ProxySecretsFile(testProjectID, testPoolID))}
-	listed, err := b.List(context.Background())
+	listed, err := b.List(context.Background(), agentcreds.ListQuery{})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -517,7 +520,7 @@ func TestAnUnreachableControlPlaneTellsTheSandboxNoHostDetail(t *testing.T) {
 	}
 	ctx := context.Background()
 	calls := map[string]func() error{
-		"List": func() error { _, err := b.List(ctx); return err },
+		"List": func() error { _, err := b.List(ctx, agentcreds.ListQuery{}); return err },
 		"Request": func() error {
 			_, err := b.Request(ctx, agentcreds.RequestBody{Name: "github", EnvVar: "GH_TOKEN", Hosts: []string{"api.github.com"}})
 			return err
@@ -538,7 +541,7 @@ func TestAnUnreachableControlPlaneTellsTheSandboxNoHostDetail(t *testing.T) {
 			if want := "the control plane is not reachable from the pool right now"; sent != want {
 				t.Errorf("message sent to the sandbox = %q, want %q", sent, want)
 			}
-			for _, leak := range []string{socket, "dial unix", "/pool-agent/"} {
+			for _, leak := range []string{socket, "dial unix", "/api/pool-agent/"} {
 				if strings.Contains(sent, leak) {
 					t.Errorf("message sent to the sandbox = %q, names host detail %q", sent, leak)
 				}
@@ -604,5 +607,48 @@ func TestAnUndecodableAnswerIsNotUnreachable(t *testing.T) {
 	}
 	if logged.Len() != 0 {
 		t.Errorf("pool log = %q, want no 'no answer' line for an answer", logged.String())
+	}
+}
+
+// Routes are asked of the control plane only when the sandbox asked, and reach
+// it as the control plane says them, read from the control plane's own
+// response type so the two ends agree on their shape. A control plane that
+// sends none leaves them unreported.
+func TestListCarriesRoutesOnlyWhenAsked(t *testing.T) {
+	lists := []apimodel.SandboxCredentialRouteList{{Source: agentcreds.RouteSourceSecret, Routes: []string{"api.github.com"}}, {Source: agentcreds.RouteSourceBinding, Routes: []string{}}}
+	answer := apimodel.ListSandboxCredentialsResponse{Credentials: []apimodel.SandboxCredential{
+		{Name: "github", EnvVar: "GH_TOKEN", Hosts: []string{"api.github.com"}, SecretId: "sec_1", BindingId: "b_1",
+			Grants: []apimodel.SandboxCredentialGrant{{BindingId: "b_1", Hosts: []string{"api.github.com"}, RouteLists: lists}}},
+		{Name: "npm", Hosts: []string{"registry.npmjs.org"}, SecretId: "sec_2", BindingId: "b_2", RouteLists: lists[:1],
+			Purpose: apigen.NewOptSandboxCredentialPurpose(apigen.SandboxCredentialPurposeDelegate)},
+		{Name: "old", EnvVar: "OLD", Hosts: []string{"old.example.com"}, SecretId: "sec_3", BindingId: "b_3",
+			Grants: []apimodel.SandboxCredentialGrant{{BindingId: "b_3", Hosts: []string{"old.example.com"}}}},
+	}}
+	body, err := answer.MarshalJSON()
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	plane, fake := newFakeControlPlane(t, nil)
+	fake.listBody = body
+	b := &credentialBroker{sandboxID: "sb-1", controlPlan: plane}
+	listed, err := b.List(context.Background(), agentcreds.ListQuery{Routes: true})
+	if err != nil || len(listed) != 3 {
+		t.Fatalf("list = %+v (%v)", listed, err)
+	}
+	want := []agentcreds.RouteList{{Source: agentcreds.RouteSourceSecret, Routes: []string{"api.github.com"}}, {Source: agentcreds.RouteSourceBinding, Routes: []string{}}}
+	if got := listed[0].Grants[0].RouteLists; !reflect.DeepEqual(got, want) {
+		t.Fatalf("grant's lists = %+v, want %+v", got, want)
+	}
+	if got := listed[1].RouteLists; !reflect.DeepEqual(got, want[:1]) {
+		t.Fatalf("delegation's lists = %+v, want %+v", got, want[:1])
+	}
+	if got := listed[2].Grants[0].RouteLists; got != nil {
+		t.Fatalf("lists = %+v, want none reported", got)
+	}
+	if _, err := b.List(context.Background(), agentcreds.ListQuery{}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"true", ""}; !reflect.DeepEqual(fake.listedRoutes, want) {
+		t.Fatalf("control plane was asked routes %q, want %q", fake.listedRoutes, want)
 	}
 }

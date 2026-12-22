@@ -68,6 +68,16 @@ class BuilderReadinessTest(unittest.TestCase):
         self.assertFalse([args for args in calls if args[:1] == ["docker"] and args[1:2] != ["buildx"]],
                          "the smoke probed Docker's store itself instead of taking the Taskfile's choice")
 
+    def test_base_image_build_gets_the_rest_of_the_run(self):
+        # The base image's build ends in the runner, with its log tails,
+        # before Taskfile's bound on the run ends it (#2635).
+        runner = self.runner
+        with patch.object(runner, "RUN_LIMIT", 1500), patch.object(runner, "STARTED", 1000.0):
+            with patch.object(runner.time, "monotonic", return_value=1240.0):
+                self.assertEqual(runner.base_image_limit(), 1500 - 240 - runner.AFTER_BUILDS)
+            with patch.object(runner.time, "monotonic", return_value=1000.0 + 1500):
+                self.assertEqual(runner.base_image_limit(), 60)
+
     def test_fallback_ready_before_builds(self):
         self.check_builder(containerd=False)
 

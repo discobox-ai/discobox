@@ -51,6 +51,27 @@ const (
 // subscriptionType, as a saved login carries one.
 const ClaimSubscriptionType = "subscriptionType"
 
+// MaxClaimBytes is the longest a claim's value may be. A claim is an
+// identifier or a plan, and it travels into every box in plain text.
+const MaxClaimBytes = 256
+
+// ClaimCarriesCredential reports whether a claim's value may not travel into
+// a box: it is longer than MaxClaimBytes, or holds one of the login's
+// credentials. A bundle declares where a claim is read, so it could point
+// one at a token; the sentinel is the only form a credential reaches a box
+// in.
+func ClaimCarriesCredential(value string, credentials ...string) bool {
+	if len(value) > MaxClaimBytes {
+		return true
+	}
+	for _, credential := range credentials {
+		if credential != "" && strings.Contains(value, credential) {
+			return true
+		}
+	}
+	return false
+}
+
 // The sources a Claim is read from.
 const (
 	// ClaimFromTokenResponse reads Path in the token response's JSON.

@@ -60,6 +60,15 @@ if [ -n "${prompt-}" ]; then
 	export DISCOBOX_OPENCODE_LAUNCH="$launch"
 fi
 
+# A client sign-in (ADR 26-12-15-359 §3) is written before every launch into
+# the file opencode-credentials sync imports from, over the configured entry
+# for its provider; once it is signed out, what was written for it is taken
+# out. A failure is reported and the launch goes on.
+mkdir -p "$HOME/.config/discobox"
+flock -x "$HOME/.config/discobox/harness-capture.lock" \
+	node /usr/local/libexec/discobox/harness-capture/signin.cjs opencode \
+	/usr/local/libexec/discobox/opencode-image.json /usr/local/libexec/discobox/opencode-signin.cjs || :
+
 # The configured credentials live in opencode's database, which only opencode
 # writes (ADR 26-10-15-848 §3). A failure is said and not fatal: opencode still
 # runs, on whatever it already holds or on its free models.

@@ -63,7 +63,7 @@ func TestTheEndpointActsAsItsCaller(t *testing.T) {
 	New(t.Context(), boxes, newMembers("proj_a", "usr_a")).RegisterRoutes(router)
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
-	endpoint := server.URL + "/rex/proj_a"
+	endpoint := server.URL + "/api/rex/proj_a"
 
 	c, welcome := dialControl(t, endpoint, "usr_a", "exec:write sandbox:read", "")
 	sessions := payloadOf(t, c.call("session.list", nil))["sessions"].([]any)

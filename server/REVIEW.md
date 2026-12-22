@@ -25,6 +25,15 @@
   CLI explains only a newer server's. Keep the property, `deprecated` and
   free-form, until no supported server sends it. Save-back's `signIn` was
   first removed outright, which broke `harness ls` against v0.21.0-rc servers.
+- A new field in a response schema with `additionalProperties: false` breaks
+  every client generated before the field existed. The break hits every route
+  that returns the schema. The ogen client rejects the unexpected field and
+  reports only that the server is newer. Send a new field only when it carries
+  information the older fields do not. For example, the server sends
+  `SecretRejection.harnessConfigIds` only for a secret that several configs
+  own. Why: in the review of the save-back removal, a first draft sent the
+  field on every rejection of a harness-owned secret, and an older console
+  then showed an empty rejection list.
 - A test that drives a streaming handler without a server (a recorder over
   `io.Pipe`, as under `testing/synctest`) gives back what the server did: the
   recorder hands bytes to the reader on `Flush`, and when the handler returns
@@ -89,6 +98,14 @@
   helper's stream. Its one frame is the error for a helper that never ran.
   Nothing may run the helper under a shell that prints (a login shell's
   profile): those bytes would precede the first frame.
+- A generated route never sets a status or aborts the connection itself once
+  its body has begun. Its body's read returns the error, and
+  `problemErrorHandler` handles it. `problemErrorHandler` never writes a
+  status for a response that has begun. It returns for a client that went
+  away, and aborts for a body that failed to read. Why: a second status is
+  dropped and logged as a superfluous `WriteHeader` with otelhttp's wrapper
+  as the caller, and an abort for a client that went away skips otelhttp's
+  request metrics.
 - Pool console output errors must fail commands and close both output readers;
   treating a broken driver attach as EOF can hang waiting for a process whose
   output was truncated, or report its later successful status.
@@ -214,3 +231,21 @@
   the conversion decodes through the generated type, which refuses a field
   the schema does not name, so the snapshot `imageUsageRoutes` made every
   harness listing answer 500 until the schema named it.
+- A server log line never carries a credential, a token, a request header, a
+  DSN's password or a URL's query string. Log a URL's path, a DSN through
+  `redactDSN`, and an ID rather than a secret's value. Why: with
+  `OTEL_LOGS_EXPORTER=otlp` and `logOutput` `otlp` or `both`, the default,
+  every `log` and `slog` record, `log.Printf` included, leaves the host for a
+  collector whose readers are not the server's operators. A sweep of the log
+  lines when log export landed found none that broke this.
+- An OpenTelemetry gauge callback never returns an error. It reports the error
+  with `otel.Handle` and returns nil. Why: the SDK's periodic reader exports no
+  metrics at all when a callback returns an error. A stalled database would
+  then also hide the HTTP metrics and the database latency that shows the
+  stall. A test of this needs a periodic reader, because a manual reader
+  returns the metrics beside the error.
+- A logger of its own is built on `log.Writer()`, as iroh's is, unless it is
+  meant to stay off the collector. Why: one built on `os.Stdout` or
+  `os.Stderr` gets past both log export and `logOutput`. The SQL logger does
+  that on purpose, and `server/DESIGN.md` says so; a new one should not do it
+  by accident.

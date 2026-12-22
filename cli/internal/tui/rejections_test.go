@@ -38,8 +38,8 @@ func TestTheRefusedHarnessBandIsAWarningToDismiss(t *testing.T) {
 		t.Fatalf("band = %q, want no call to press", row)
 	}
 	// A box can provoke the refusal, so the band points away from it.
-	if !strings.Contains(row, "sign in again in a new discobox you trust") {
-		t.Fatalf("band = %q, want it to say to sign in again in a box you trust", row)
+	if !strings.Contains(row, "sign in again with discobox admin harness login") {
+		t.Fatalf("band = %q, want it to say to sign in again from a client", row)
 	}
 	if !strings.HasSuffix(strings.TrimRight(row, " "), m.leader()+" "+bannerDismissKey+"  ✕") {
 		t.Fatalf("band = %q, want it to end on the dismiss key and its ✕", row)
@@ -70,7 +70,7 @@ func TestTheRefusedHarnessBandHasNothingToPress(t *testing.T) {
 	if calls := ds.calls(); len(calls) != before {
 		t.Fatalf("calls = %v, want nothing read", calls[before:])
 	}
-	// The refusal key directs the person to a trusted discobox.
+	// The refusal key directs the person to a sign-in from a client.
 	if m.status != signInElsewhere {
 		t.Fatalf("status = %q, want %q", m.status, signInElsewhere)
 	}
@@ -139,6 +139,22 @@ func TestARefusedHarnessCredentialMarksEveryBoxOnThatHarness(t *testing.T) {
 	other := Sandbox{ID: "sbx_other", Name: "codex box", HarnessID: "harness_codex"}
 	if m.hasRejection(other) {
 		t.Fatal("a box on a different harness was marked")
+	}
+}
+
+// A credential every config holding it shares is refused for each of their
+// boxes, as the server's events say, not only for the config the band names.
+func TestARefusedSharedCredentialMarksTheBoxesOfEveryHarnessHoldingIt(t *testing.T) {
+	t.Parallel()
+	rejection := harnessRejection()
+	rejection.HarnessConfigIDs = []string{rejection.HarnessConfigID, "harness_variant"}
+	m, _ := workspaceWithRejection(t, rejection)
+
+	if !m.hasRejection(Sandbox{ID: "sbx_variant", HarnessID: "harness_variant"}) {
+		t.Fatal("a box on a variant holding the credential was not marked")
+	}
+	if m.hasRejection(Sandbox{ID: "sbx_other", HarnessID: "harness_codex"}) {
+		t.Fatal("a box on a harness not holding it was marked")
 	}
 }
 
@@ -229,7 +245,7 @@ func TestTheRefusedBandDoesNotThrob(t *testing.T) {
 }
 
 // On a narrow window the harness band drops its advice whole rather than cut
-// it: "sign in again in…" would point at the box the refusal showed in.
+// it: "sign in again" alone would read as the box the refusal showed in.
 func TestTheRefusedHarnessBandNeverCutsItsAdvice(t *testing.T) {
 	t.Parallel()
 	m, _ := workspaceWithRejection(t, harnessRejection())
@@ -255,27 +271,9 @@ func TestTheRefusedHarnessReportNeverLosesWhereToSignIn(t *testing.T) {
 	t.Parallel()
 	for room := 1; room <= 80; room++ {
 		got := truncateMiddle(signInElsewhere, room)
-		if strings.Contains(got, "sign in again") && !strings.Contains(got, "new discobox you trust") {
+		if strings.Contains(got, "sign in again") && !strings.Contains(got, "harness login") {
 			t.Fatalf("report at %d = %q, want where to sign in kept with it", room, got)
 		}
-	}
-}
-
-// A refused login is the control plane's record, and a pending harness change
-// is the box's own report: the change never takes the refusal down, or a box
-// could turn "your login was refused" into "click to review and save".
-func TestARefusedHarnessLoginStaysUpOverAHarnessChange(t *testing.T) {
-	t.Parallel()
-	m, _ := workspaceWithRejection(t, harnessRejection())
-	boxes := m.list.all
-	boxes[0].HarnessConfigPending, boxes[0].HarnessConfigCandidate = true, "cand_1"
-	m.list.setAll(boxes)
-	if got := m.bannerShowing(); got != bannerRejected {
-		t.Fatalf("banner = %v, want the refused login over the harness change", got)
-	}
-	m.dismissBanner()
-	if got := m.bannerShowing(); got != bannerHarnessChanges {
-		t.Fatalf("banner = %v, want the harness change once the refusal is dismissed", got)
 	}
 }
 
@@ -447,5 +445,52 @@ func TestARejectionOnlyMarksBoxesOnItsOwnServer(t *testing.T) {
 	}
 	if m.hasRejection(onAlpha) {
 		t.Fatal("a box on another server was marked by a harness ID that only means something on beta")
+	}
+}
+
+// A key bound by hand for a provider with routes of a person's own is its
+// harness's all the same, and shows on the harness's boxes, but no sign-in
+// replaces it: its band offers the new value, not a sign-in that refuses the
+// provider. A key at a variable a sign-in covers keeps the sign-in advice.
+func TestTheRemedyFollowsWhatTheRefusedSecretIs(t *testing.T) {
+	t.Parallel()
+	pi := Harness{
+		ID: "harness_claude", Name: "pi",
+		Secrets: []HarnessSecret{{Name: "ANTHROPIC_API_KEY", OneOf: "anthropic"}, {Name: "ANTHROPIC_AUTH_TOKEN", OneOf: "anthropic"}},
+		Providers: []HarnessProvider{
+			{ID: "anthropic", EnvName: "ANTHROPIC_AUTH_TOKEN", Account: "Claude"},
+			{ID: "custom", EnvName: "CUSTOM_API_KEY", Key: true, Manual: true},
+		},
+	}
+	for _, tc := range []struct {
+		name, envName string
+		signIn        bool
+	}{
+		{"a key a sign-in covers", "ANTHROPIC_API_KEY", true},
+		{"its numbered account", "ANTHROPIC_API_KEY_2", true},
+		{"a key for manual routes", "CUSTOM_API_KEY", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rejection := harnessRejection()
+			rejection.EnvName = tc.envName
+			rejection.SandboxID = "sbx_other"
+			m, _ := workspaceWithRejection(t, rejection)
+			m.harnesses.setAll([]Harness{pi})
+
+			if !m.hasRejection(m.paneBox) {
+				t.Fatal("the refusal is not shown on a box of the harness that owns it")
+			}
+			if got := m.signInReplaces(rejection); got != tc.signIn {
+				t.Fatalf("signInReplaces = %v, want %v", got, tc.signIn)
+			}
+			row := ansi.Strip(m.viewRejectedBanner(160))
+			if got := strings.Contains(row, signInElsewhere); got != tc.signIn {
+				t.Fatalf("band = %q, sign-in advice shown %v, want %v", row, got, tc.signIn)
+			}
+			if !tc.signIn && !strings.Contains(row, tc.envName+" refused") {
+				t.Fatalf("band = %q, want it to name the key by its variable", row)
+			}
+		})
 	}
 }

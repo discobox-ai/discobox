@@ -12,11 +12,11 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
-// sshIngress is what GET /ssh serves: the public half of the host key clients
+// sshIngress is what GET /api/ssh serves: the public half of the host key clients
 // pin.
 //
 // There is nothing else to discover. SSH reaches this server one way, over the
-// transport the API already answers on (`GET /ssh/connect`), so every server
+// transport the API already answers on (`GET /api/ssh/connect`), so every server
 // serves it and none of them has an address of its own to advertise
 // (ADR 0057).
 func sshIngress(hostKey ssh.Signer) services.SSHIngress {
@@ -25,7 +25,7 @@ func sshIngress(hostKey ssh.Signer) services.SSHIngress {
 	}
 }
 
-// newSSHServer builds the sshd behind `GET /ssh/connect`.
+// newSSHServer builds the sshd behind `GET /api/ssh/connect`.
 func newSSHServer(dataDir string, hostKey ssh.Signer, appServices services.Services, appStore *store.Store, grants *sshd.Grants) (*sshd.Server, error) {
 	server, err := sshd.NewServer(sshd.Options{
 		HostKey:       hostKey,

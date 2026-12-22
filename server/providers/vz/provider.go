@@ -125,7 +125,12 @@ func Decode(data []byte) (Config, error) {
 	return poolruntime.DecodeConfig[Config](data, ProviderType)
 }
 
-func Validate(data json.RawMessage) error {
+func Validate(data json.RawMessage, strict bool) error {
+	if strict {
+		if err := poolruntime.CheckConfigFields[Config](data, ProviderType); err != nil {
+			return err
+		}
+	}
 	cfg, err := Decode(data)
 	if err != nil {
 		return err
@@ -367,7 +372,7 @@ func Definition() sandbox.ProviderDefinition {
 			{Key: "memoryMiB", Label: "VM Memory (MiB)", Type: "number", Placeholder: strconv.Itoa(defaultMemoryMiB()), Description: "Defaults to half of host memory. A pool's own memoryBytes overrides it for that pool."},
 			{Key: "dataDiskGiB", Label: "Data Disk (GiB)", Type: "number", Placeholder: strconv.FormatInt(defaultDataDiskGiB, 10)},
 			{Key: "cacheDiskGiB", Label: "Cache Disk (GiB)", Type: "number", Placeholder: strconv.FormatInt(defaultCacheDiskGiB, 10)},
-			{Key: "stateDir", Label: "Pool Disk Directory", Type: "string", Placeholder: effectiveStateDir(""), Advanced: true},
+			{Key: "stateDir", Label: "Pool Disk Directory", Type: "string", Placeholder: effectiveStateDir(""), Advanced: true, Immutable: true},
 			{Key: "guestImageCacheDir", Label: "Guest Image Cache", Type: "string", Placeholder: effectiveGuestCacheDir(""), Advanced: true},
 		}, poolruntime.PoolPolicyConfigFields()...),
 	}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/endpoint"
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
@@ -31,6 +32,10 @@ type Principal struct {
 	// IrohPeer is the enrolled iroh identity a user principal was
 	// authenticated by (IrohPeerAuthenticator), when it was. Empty otherwise.
 	IrohPeer string
+	// SSHKey is the key a user principal's SSH connection was admitted by: a
+	// project key's ID, or the fingerprint of a line of the server's
+	// authorized_keys. Empty otherwise.
+	SSHKey string
 	// ProjectRole is the role a person holds in the project the request is
 	// for (ADR 26-12-14-049 §2), and for a sandbox a person created, the role
 	// that person holds in its project. Set by authorization, not
@@ -99,6 +104,7 @@ func WithPrincipal(ctx context.Context, principal Principal) context.Context {
 	principal.ProjectID = strings.TrimSpace(principal.ProjectID)
 	principal.Issuer = strings.TrimSpace(principal.Issuer)
 	principal.IrohPeer = strings.TrimSpace(principal.IrohPeer)
+	principal.SSHKey = strings.TrimSpace(principal.SSHKey)
 	principal.Scopes = normalizeScopes(principal.Scopes)
 	if principal.HeldToRole() {
 		ctx = model.WithPersonWrite(ctx)
@@ -229,6 +235,39 @@ func (p Principal) Actor() string {
 		return p.PoolID
 	}
 	return model.SecretBindingActorSystem
+}
+
+// ExecCaller is the principal as an exec in a box records who acted on it, for
+// reason (ADR 26-12-21-903 §2). Like Actor, it names a sandbox as itself, with
+// the user whose authority it carries beside it. A principal that has no way
+// into a box, a pool's among them, is the zero Caller, which the box records
+// as unknown.
+func (p Principal) ExecCaller(reason string) execcaller.Caller {
+	caller := execcaller.Caller{ID: p.UserID, Reason: reason}
+	switch p.Type {
+	case PrincipalTypeUser:
+		caller.Kind = execcaller.KindUser
+		// A person's SSH key authenticates its owner, whose ID is a person's.
+		if IsPersonID(p.UserID) {
+			caller.Kind = execcaller.KindPerson
+		}
+	case PrincipalTypePerson:
+		caller.Kind = execcaller.KindPerson
+	case PrincipalTypeWorkload:
+		caller.Kind = execcaller.KindWorkload
+	case PrincipalTypeSandbox:
+		caller.Kind = execcaller.KindSandbox
+		caller.ID, caller.User = p.SandboxID, p.UserID
+	default:
+		return execcaller.Caller{}
+	}
+	switch {
+	case p.SSHKey != "":
+		caller.Credential = execcaller.SSHKeyCredential(p.SSHKey)
+	case p.IrohPeer != "":
+		caller.Credential = execcaller.PeerCredential(p.IrohPeer)
+	}
+	return caller
 }
 
 // ActorFromContext is the Actor of the request's principal, or the system's

@@ -1,201 +1,19 @@
 components:
     schemas:
-        HarnessCaptureBaseline:
+        HarnessCredentialSetting:
             additionalProperties: false
-            properties:
-                configRevision:
-                    format: int64
-                    type: integer
-                files:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureFile'
-                    nullable: true
-                    type: array
-                harnessConfigId:
-                    type: string
-                manifestDigest:
-                    type: string
-                projectFiles:
-                    items:
-                        type: string
-                    nullable: true
-                    type: array
-                secretRevisions:
-                    additionalProperties:
-                        type: string
-                    type: object
-            required:
-                - harnessConfigId
-                - configRevision
-                - manifestDigest
-            type: object
-        HarnessCaptureCredential:
-            additionalProperties: false
-            properties:
-                account:
-                    type: string
-                envName:
-                    type: string
-                generation:
-                    type: string
-                keep:
-                    type: boolean
-                localId:
-                    type: string
-                provider:
-                    type: string
-                type:
-                    type: string
-                value:
-                    additionalProperties: true
-                    type: object
-            required:
-                - provider
-                - envName
-                - type
-            type: object
-        HarnessCaptureCredentialPreview:
-            additionalProperties: false
-            properties:
-                account:
-                    type: string
-                envName:
-                    type: string
-                provider:
-                    type: string
-                type:
-                    type: string
-            required:
-                - provider
-                - envName
-                - type
-            type: object
-        HarnessCaptureDiagnostic:
-            additionalProperties: false
-            properties:
-                code:
-                    type: string
-                message:
-                    type: string
-                path:
-                    type: string
-            required:
-                - code
-                - message
-            type: object
-        HarnessCaptureFile:
-            additionalProperties: false
-            properties:
-                content:
-                    type: string
-                createOnly:
-                    type: boolean
-                path:
-                    type: string
-            required:
-                - path
-                - content
-            type: object
-        HarnessCaptureFileChange:
-            additionalProperties: false
-            properties:
-                file:
-                    $ref: '#/components/schemas/HarnessCaptureFile'
-                path:
-                    type: string
-                remove:
-                    type: boolean
-            required:
-                - path
-            type: object
-        HarnessCaptureOAuth:
-            additionalProperties: false
-            properties:
-                clientId:
-                    type: string
-                encoding:
-                    type: string
-                tokenUrl:
-                    type: string
-            required:
-                - tokenUrl
-                - clientId
-            type: object
-        HarnessCaptureProvider:
-            additionalProperties: false
-            properties:
-                envName:
-                    type: string
-                host:
-                    type: string
-                id:
-                    type: string
-                multipleAccounts:
-                    type: boolean
-                oauth:
-                    $ref: '#/components/schemas/HarnessCaptureOAuth'
-                routes:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureRoute'
-                    nullable: true
-                    type: array
-                typeRoutes:
-                    description: Registered destination policy by delivered credential type; overrides common routes.
-                    type: object
-                    additionalProperties:
-                        type: array
-                        items:
-                            $ref: '#/components/schemas/HarnessCaptureRoute'
-                manualRoutes:
-                    description: Why capture requires a person-owned secret with explicit endpoint routes instead.
-                    type: string
-                types:
-                    items:
-                        type: string
-                    nullable: true
-                    type: array
-            required:
-                - id
-                - envName
-                - types
-            type: object
-        HarnessCaptureRoute:
-            additionalProperties: false
-            description: A route a harness's captured secret is bound with, in SentinelRoute's shape.
-            properties:
-                graphql:
-                    $ref: '#/components/schemas/SentinelRouteGraphQL'
-                hosts:
-                    description: "Hosts the route covers, each an exact name, `*.suffix` for every name strictly beneath suffix but not suffix itself, or `*` alone for any host (ADR 26-10-27-939). A :port is dropped, so a host is every port of it. A host covers no host beneath it; `*.h` says that."
-                    items:
-                        type: string
-                    type: array
-                mcp:
-                    $ref: '#/components/schemas/SentinelRouteMCP'
-                methods:
-                    description: HTTP methods the route covers. Every effective method, including applicable overrides, must be known and listed.
-                    items:
-                        type: string
-                    type: array
-                paths:
-                    description: "Path patterns, each matched against the whole request path one segment at a time: `*` is exactly one segment, `**` as the last segment is zero or more, anything else is literal, compared exactly, case and trailing dots included (so /repos/acme/** does not allow /Repos/ACME/...). A trailing / counts: /a does not allow /a/, which /a/ and /a/** do. Under any pattern but /**, a request carries no credential when its path, sent or decoded, holds a character outside ASCII, a control character, a \\, ?, #, space or any other character a path carries only escaped, a ( then a letter then a ( (an ASP.NET cookieless token such as (S(x))), an empty segment, or a segment of dots, spaces and + alone (., .., ..., .+), or when its URL does not parse, since an upstream may read such a path another way. A pattern whose literal segment holds any of these, or a % escape, is refused. Empty is any path."
-                    items:
-                        type: string
-                    type: array
-            required:
-                - hosts
-            type: object
-        HarnessCaptureSetting:
-            additionalProperties: false
+            description: The schema of one credential document the harness declares.
             properties:
                 createOnly:
+                    description: Read from a bundle built before credential documents were declared apart, and meaningless to one.
                     type: boolean
                 exclude:
+                    description: Read from a bundle built before credential documents were declared apart, and meaningless to one.
                     type: array
                     items:
                         type: string
-                    description: Known credential and local paths omitted from ordinary settings; * matches one object path segment and ** any depth.
                 fields:
+                    description: Each leaf the document may hold, a dotted path in which * is any one segment, and its type. Only a leaf typed secret, secret-or-null or secret-or-placeholder resolves a {"$secret":NAME} reference.
                     additionalProperties:
                         type: string
                     type: object
@@ -206,206 +24,6 @@ components:
             required:
                 - path
                 - format
-            type: object
-        HarnessConfigAcknowledgment:
-            additionalProperties: false
-            properties:
-                superseded:
-                    type: boolean
-                baseline:
-                    $ref: '#/components/schemas/HarnessCaptureBaseline'
-                candidateId:
-                    type: string
-                files:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureFile'
-                    nullable: true
-                    type: array
-                sentinels:
-                    additionalProperties:
-                        type: string
-                    type: object
-            required:
-                - candidateId
-                - baseline
-                - files
-                - sentinels
-            type: object
-        HarnessConfigCandidate:
-            additionalProperties: false
-            properties:
-                baseline:
-                    $ref: '#/components/schemas/HarnessCaptureBaseline'
-                credentials:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureCredential'
-                    nullable: true
-                    type: array
-                diagnostics:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureDiagnostic'
-                    nullable: true
-                    type: array
-                files:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureFileChange'
-                    nullable: true
-                    type: array
-                id:
-                    type: string
-                secretRevisions:
-                    additionalProperties:
-                        type: string
-                    type: object
-                writeRevision:
-                    format: int64
-                    type: integer
-            required:
-                - id
-                - baseline
-                - writeRevision
-                - files
-                - credentials
-            type: object
-        HarnessConfigCandidateRequest:
-            additionalProperties: false
-            properties:
-                candidateId:
-                    type: string
-            required:
-                - candidateId
-            type: object
-        HarnessConfigChanges:
-            additionalProperties: false
-            properties:
-                candidateId:
-                    type: string
-                configRevision:
-                    format: int64
-                    type: integer
-                credentials:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureCredentialPreview'
-                    nullable: true
-                    type: array
-                diagnostics:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureDiagnostic'
-                    nullable: true
-                    type: array
-                files:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureFileChange'
-                    nullable: true
-                    type: array
-                harnessConfigId:
-                    type: string
-                state:
-                    type: string
-            required:
-                - harnessConfigId
-                - configRevision
-                - state
-                - files
-                - credentials
-            type: object
-        HarnessConfigReconsideration:
-            additionalProperties: false
-            properties:
-                current:
-                    $ref: '#/components/schemas/HarnessCaptureBaseline'
-                selection:
-                    $ref: '#/components/schemas/HarnessConfigSelection'
-            required:
-                - selection
-                - current
-            type: object
-        HarnessConfigSaveBack:
-            additionalProperties: false
-            properties:
-                credentialFiles:
-                    items:
-                        type: string
-                    nullable: true
-                    type: array
-                credentialSettings:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureSetting'
-                    nullable: true
-                    type: array
-                exportCommand:
-                    items:
-                        type: string
-                    nullable: true
-                    type: array
-                handoffCommand:
-                    items:
-                        type: string
-                    nullable: true
-                    type: array
-                providers:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureProvider'
-                    nullable: true
-                    type: array
-                settings:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureSetting'
-                    nullable: true
-                    type: array
-                version:
-                    format: int64
-                    type: integer
-                watch:
-                    items:
-                        type: string
-                    nullable: true
-                    type: array
-            required:
-                - version
-                - watch
-                - exportCommand
-                - handoffCommand
-                - providers
-                - settings
-            type: object
-        HarnessConfigSaveResult:
-            additionalProperties: false
-            properties:
-                candidateId:
-                    type: string
-                configRevision:
-                    format: int64
-                    type: integer
-                harnessConfigId:
-                    type: string
-                state:
-                    type: string
-            required:
-                - candidateId
-                - harnessConfigId
-                - configRevision
-                - state
-            type: object
-        HarnessConfigSelection:
-            additionalProperties: false
-            properties:
-                candidateId:
-                    type: string
-                keepFiles:
-                    items:
-                        type: string
-                    nullable: true
-                    type: array
-                replaceCredentials:
-                    items:
-                        type: string
-                    nullable: true
-                    type: array
-            required:
-                - candidateId
-                - keepFiles
-                - replaceCredentials
             type: object
         HarnessConfigFile:
             additionalProperties: false
@@ -591,9 +209,36 @@ components:
                     items:
                         type: string
                     type: array
+                signIn:
+                    $ref: '#/components/schemas/SecretSignIn'
+                    description: Set when the credential is a sign-in that applies to the sandbox. Sent only to an agent that declared signIns, since an older one refuses a field it does not know.
                 subscriptionType:
                     description: The plan or account kind the grant belongs to.
                     type: string
+            type: object
+        SecretSignIn:
+            additionalProperties: false
+            description: A bound credential that is a sign-in a person made from a client, which wins over every other login of its provider (ADR 26-12-15-359 §3). It carries no credential. The Go type is sandboxconfig.SecretSignIn.
+            properties:
+                claims:
+                    additionalProperties:
+                        type: string
+                    description: The values the sign-in's declaration names beside the token.
+                    type: object
+                displaces:
+                    description: The variables the sign-in displaces, which no process is given.
+                    items:
+                        type: string
+                    type: array
+                provider:
+                    description: The provider's id in the harness's bundle.
+                    type: string
+                type:
+                    description: The credential's type, token or oauth.
+                    type: string
+            required:
+                - provider
+                - type
             type: object
         SentinelGrant:
             additionalProperties: false
@@ -819,22 +464,31 @@ components:
         ResolvedHarnessConfig:
             additionalProperties: false
             properties:
-                saveBack:
-                    $ref: '#/components/schemas/HarnessConfigSaveBack'
-                captureBaseline:
-                    $ref: '#/components/schemas/HarnessCaptureBaseline'
+                credentialFiles:
+                    description: The files, of those the sandbox is given, that are the harness's credential documents. Only these resolve {"$secret":NAME} references, to the sandbox's sentinels; every other file is literal.
+                    items:
+                        type: string
+                    nullable: true
+                    type: array
+                credentialSettings:
+                    description: The schema of each credential document.
+                    items:
+                        $ref: '#/components/schemas/HarnessCredentialSetting'
+                    nullable: true
+                    type: array
                 files:
                     items:
                         "$ref": "#/components/schemas/HarnessConfigFile"
                     nullable: true
                     type: array
                 configuredFiles:
+                    description: Files a harness config saved from discoboxes before they were kept with a person's own, sent until the server has moved them into fileOverrides. Each wins by path over files.
                     items:
                         "$ref": "#/components/schemas/HarnessConfigFile"
                     nullable: true
                     type: array
                 fileOverrides:
-                    description: A person's files (ADR 26-11-04-028). Each wins by path over configuredFiles and files.
+                    description: A person's files. Each wins by path over configuredFiles and files.
                     items:
                         "$ref": "#/components/schemas/HarnessConfigFile"
                     nullable: true
@@ -2144,7 +1798,7 @@ paths:
             operationId: pool-discover-create-protocol
             description: >-
                 Opens the discobox-create.v1 WebSocket. Its first text message is
-                a stable JSON envelope with integer createRevision (currently 3).
+                a stable JSON envelope with integer createRevision (currently 4).
                 Subsequent binary messages carry HTTP/1.1 create requests and
                 responses on this agent instance only. Reconnect requires fresh
                 discovery. Unknown envelope members must be ignored.

@@ -510,12 +510,6 @@ type Model struct {
 	// out.
 	statusGen int
 
-	// explainHarnessChanges is whether the project has yet to explain saving a
-	// discobox's harness changes: the explainer is owed the first time a
-	// listed box has one. It goes false once the explainer is shown, and is
-	// never set again by this window; see harness_changes.go.
-	explainHarnessChanges bool
-
 	// copySize is the measurement behind the "copy this directory?" question:
 	// the running total, the walk's stop, and the dialog the number is being
 	// written into, which is what says the answer has not been given yet.
@@ -625,7 +619,7 @@ func New(ctx context.Context, ds DataSource, options ...Option) *Model {
 		exec:           tea.Exec,
 		copyOS:         func(text string) error { return osClipboard(ctx, text) },
 		readClipboard:  clipimage.Clipboard,
-		openOS:         func(url string) error { return openURL(context.WithoutCancel(ctx), url) },
+		openOS:         func(url string) error { return OpenURL(context.WithoutCancel(ctx), url) },
 		chromeGrid:     &frameGrid{},
 		noise:          newNoise(),
 		now:            time.Now,
@@ -1334,9 +1328,7 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		m.opts.setSources(m.list.sources())
 		m.openOnList()
 		m.layout()
-		// Last, once the screen the listing leaves up is settled: the
-		// explainer waits for a screen with nothing else in front of it.
-		return tea.Batch(again, m.reportUnreachable(msg.listing.Unreachable, msg.listing.Newer), m.explainHarnessChangesIfOwed(), m.ringForAttention(attentionListing))
+		return tea.Batch(again, m.reportUnreachable(msg.listing.Unreachable, msg.listing.Newer), m.ringForAttention(attentionListing))
 
 	case bindingHistoryMsg:
 		return m.bindingHistoryLoaded(msg)
@@ -1731,12 +1723,17 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		return m.runHarnessVerb(msg.verb, msg.harness, nil)
 
 	case harnessFileMsg:
-		return m.editHarnessFile(msg.harness, msg.path)
+		return m.editHarnessFile(msg.harness, msg.path, msg.create)
+	case harnessNewFileMsg:
+		m.dialog = harnessNewFileDialog(msg.harness)
+		return nil
+	case harnessEnvMsg:
+		return m.editHarnessEnv(msg.harness)
+	case harnessSignInMsg:
+		return m.signInHarness(msg.harness, msg.provider, msg.key)
+	case harnessSignOutMsg:
+		return m.signOutHarness(msg.harness, msg.provider)
 
-	case harnessChangesLoadedMsg:
-		return m.showHarnessChanges(msg)
-	case harnessChangesDoneMsg:
-		return m.harnessChangesDone(msg)
 	case harnessVariantCreatedMsg:
 		return m.harnessVariantCreated(msg)
 	case harnessDoneMsg:
@@ -2060,13 +2057,6 @@ func (m *Model) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 		return cmd
 	}
 
-	// A card that came up unasked over typing takes no answer until the typing
-	// stops: the letter that would answer it was meant for what it covered,
-	// and goes on there.
-	if m.dialog != nil && m.dialog.holdKeys(m.now()) {
-		return m.passHeldKey(msg)
-	}
-
 	// Ctrl-C quits the window, but never from inside a pane: there it belongs
 	// to whatever is running, and a key that sometimes interrupts an agent and
 	// sometimes closes the window it is running in is a key nobody can press
@@ -2196,8 +2186,6 @@ func (m *Model) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 				return m.openCredentialDialog(m.paneBox)
 			case rejectedKey:
 				return m.openRejectedRemedy(m.currentBox())
-			case harnessChangesKey:
-				return m.reviewHarnessChanges(m.currentBox(), false)
 			case bannerDismissKey:
 				return m.dismissBanner()
 			}
@@ -2325,30 +2313,6 @@ func (m *Model) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 	default:
 		return m.updatePrompt(msg)
 	}
-}
-
-// passHeldKey gives a key a held card swallowed (dialog.holdKeys) to what the
-// card came up over, when that is being typed into: the focused terminal, or
-// the composer for an edit of its text. A card that only threw the key away
-// would cost somebody the first words of their prompt, typed straight after
-// signing in. The leader stays held, so a chord cannot open another card over
-// this one; Enter reaches the terminal, where a sign-in needs it, but never
-// sends a prompt nobody can see. A pane showing an issue or a finished command
-// is not being typed into — its keys answer or close it — so it gets nothing.
-func (m *Model) passHeldKey(msg tea.KeyPressMsg) tea.Cmd {
-	if keyName(msg) == m.leader() {
-		return nil
-	}
-	if m.focus == focusPane && m.inPanes() && m.audit == nil {
-		if p := m.focusedPane(); p != nil && p.issue == nil && !p.exited {
-			return m.updatePane(msg)
-		}
-		return nil
-	}
-	if m.optionsOpen || m.submitting || !m.composerHasKeys() || !editsText(msg) {
-		return nil
-	}
-	return m.updatePrompt(msg)
 }
 
 // typingIntoPrompt is whether a key reaches the composer as an edit of its
@@ -2840,7 +2804,6 @@ func (m *Model) actions(targets []Sandbox) []action {
 			why: attachWhy(one, targets)},
 		{key: credentialsKey, press: credentialsKey, label: "answer request", detail: "answer the credential request waiting on the box", enabled: waiting,
 			why: waitingWhy},
-		{key: harnessChangesKey, press: harnessChangesKey, label: "review config", detail: "review and save local settings and logins", enabled: one && targets[0].State == StateRunning, why: "takes one running box"},
 		{key: renameKey, press: renameKey, label: "rename", detail: "type a new name for the box", enabled: renameable,
 			why: renameWhy},
 		{key: settingsKey, press: settingsKey, label: "settings", detail: "edit its configured name, harness, egress and discobox API access", enabled: settable,
@@ -2954,9 +2917,6 @@ func (m *Model) actOn(key string, targets []Sandbox) tea.Cmd {
 	}
 	m.recordConsoleUse(chosen.label)
 
-	if key == harnessChangesKey {
-		return m.reviewHarnessChanges(targets[0], false)
-	}
 	if key == renameKey {
 		return m.askRename(targets[0])
 	}
@@ -5111,9 +5071,6 @@ func (m *Model) paneHints() []hint {
 	// nothing points at is a picker nobody opens.
 	hints = append(hints, pressing(leader+" "+toolsKey+" tools", leader, toolsKey))
 	hints = append(hints, pressing(leader+" "+auditKey+" audit", leader, auditKey))
-	if m.currentBox().HarnessConfigPending {
-		hints = append(hints, pressing(leader+" "+harnessChangesKey+" review config", leader, harnessChangesKey))
-	}
 	// The issue and the pull request are offered where there is one to show:
 	// an issue= or a pr= tag on a GitHub repository.
 	if _, ok := m.currentBox().workNumber(false); ok {
@@ -5270,7 +5227,6 @@ func (m *Model) helpText() string {
 		"           current image, keeping its workspace and changes",
 		"    " + credentialsKey + "      answer the credential request waiting on it",
 		"    " + nextRequestKey + "      to the next discobox with a credential request waiting",
-		"    H      review and save harness settings and logins",
 		"    e      rename          E  settings",
 		"    t      stop            " + pauseKey + "  pause",
 		"    T      start           x  archive (Del too)",
@@ -5551,17 +5507,19 @@ func (m *Model) helpText() string {
 		"                   secret answers each variable it needs, and the",
 		"                   files it carries",
 		"    f              edit one of those files in $EDITOR",
-		"    r              reset it to its bundle's defaults, forgetting",
-		"                   the settings and logins saved to it from",
-		"                   discoboxes. It asks first",
+		"    l              sign in to a provider from here, for every",
+		"                   discobox on it, or sign out",
+		"    r              reset it: sign out of every provider signed",
+		"                   in to from here. It asks first",
 		"    .              every action, as a menu",
 		"    Esc or " + HarnessesKeyName + "      leave this screen",
 		"",
 		"      ★ the project default",
 		"",
-		"  Every harness runs: one with no login starts signed out, and",
-		"  you sign in inside the discobox. What changes there is saved",
-		"  from the green band on that box. The default is listed first.",
+		"  Every harness runs: one with no login starts signed out. A",
+		"  login made inside a discobox stays in that discobox; sign in",
+		"  here to give one to every discobox on the harness. The default",
+		"  is listed first.",
 		"",
 		"───────────────────────────────────────────────────────────────",
 		"The secrets (" + SecretsKeyName + ")",

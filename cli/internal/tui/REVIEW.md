@@ -102,9 +102,10 @@
   a workspace, another dialog — and takes its keys, and clearing `m.busy` on
   the way ends somebody else's line. Put a `statusDialog` up, carry it in the
   answer, and open the result only while `m.dialog` is still it
-  (`askSettings`, the pool cards). `showHarnessChanges` and the harness
-  config card (`harnessCardMsg`) predate this and do not: they are not the
-  pattern to copy, and a new card copied from them twice already.
+  (`askSettings`, the pool cards). The harness config card
+  (`harnessCardMsg`) predates this rule and does not wait behind a status
+  card. Do not copy it. New cards have twice been copied from it and from the
+  harness-changes review card, which has since been removed.
   A status card is not the window's wait unless it is marked `windowWait`:
   the create's narration writes into, and its end takes down, only that one.
   Testing `kind == dlgStatus` instead let a create's progress overwrite the
@@ -206,6 +207,12 @@
   `%q`, never `%s` or `+` (`say` in `boxlinks.go`). Parsing makes it worse,
   not better: `ParseSandboxAddress` percent-decodes the path, so a link that
   is plain printable text turns into an ID carrying a real ESC.
+
+- **A form that opens on escaped text never saves the escapes for a field
+  left alone.** It leaves the field out of the update, or sends the stored
+  value carried beside the shown one (`SecretOAuth.Stored`). Why: the secret
+  card saved a stored client ID's U+200B as the text `\u200b` when only the
+  tokens were replaced.
 
 - **A service's text arrives terminal-safe; keep it that way where it is
   mapped.** Its name, description, status, problem, error and file name, a
@@ -427,19 +434,24 @@
   box it shows on.** A box can provoke it: a status its harness declares
   refuses the login (Claude Code's `403`) is one the agent can draw for a
   model or a policy it may not use (ADR 26-12-01-379). Whatever the band, its
-  press or its command says, the sign-in it points to is in a new discobox the
-  person trusts; a login typed into the box that showed the band is readable
-  by the code there.
+  press, or its command says, it points to a sign-in from a client
+  (`signInElsewhere`). A login typed into the box that showed the band is
+  readable by the code in that box.
 - **Nothing offers to set a harness up.** Every harness runs (ADR
-  26-11-02-152); a harness is signed in inside a discobox and its change saved
-  from the harness-changes band. A new action, card or band that sends somebody
-  to configure a harness out here is the model this replaced; saying what
-  signing in and saving expose is not.
+  26-11-02-152). A new action, card, or band must not send somebody to
+  configure a harness outside a box, because that setup step was removed.
+  The login picker (`l`) is the one exception. It signs in to a provider the
+  bundle declares, and a harness does not need it to run.
+- **Nothing offers to save what a box changed.** A login made in a box stays
+  in that box (ADR 26-12-18-506). A card, band, or help line must not say
+  that a box's settings or login can be reviewed, saved, or shared, because
+  that feature is gone. To share a login with other boxes, a person signs in
+  from here or binds a secret.
 - **A band's leader key is bound in two places**: the pane's prefix bindings
   (`pane.go`) and `updateKey`'s over-the-audit switch, since the audit screen
-  covers the panes but still draws the band. The harness-changes band's H was
-  added to the first and not the second, and over the audit it typed into the
-  search.
+  covers the panes but still draws the band. A band key was once added to the
+  pane's prefix bindings and not to the audit switch, and over the audit
+  screen the key typed into the search.
 - **Moving a command into `actions()` moves its dispatch too.** An action's
   leader key arrives as `paneActionMsg`, which a tool's screen holds back
   (`underScreen`), not as `consoleCommandMsg`, which it does not; and the
@@ -454,37 +466,14 @@
   moved ahead of them, it pushed `C answer request` off at about 100. Moving
   an offer forward is checked against what it pushes out, on a rendered
   frame at the width where they compete.
-- **Nothing unprompted that answers to single letters takes a key typed
-  before it came up.** A card that opens unasked over a focused terminal or the
-  composer holds its keys until the keyboard is quiet
-  (`dialog.holdUntilQuiet`); one that does not lets the letter somebody was
-  typing into their sign-in answer it. The hold reaches every card an unasked
-  card opens: the explainer's review card once took `s` with no hold, so
-  "run tests" typed over the explainer opened the review on `r` and saved the
-  box's harness setup as the project's default on `s`. A hold proves only a
-  pause, not a reading, so a card reached from an unasked one — and every card
-  it reopens, a refresh included — never commits on Enter or a single letter:
-  the explainer's review puts its cursor on Refresh and gives Save and Discard
-  no letter, its cursor moves on the arrow keys only (`dialog.arrowsOnly`: a
-  `k` in "looks ok" walked it onto Save), and Refresh carries all of that on.
-  A letter that moves the cursor is a letter that commits with the next Enter.
-  Three times the guard stopped one step short: at the review, at its
-  refresh, and at j/k. A held key is not
-  thrown away: it goes on to what the card covers (`passHeldKey`), or the
-  first words typed after a sign-in vanish.
-- **A flag the box reports never takes down a refusal the control plane
-  recorded.** `HarnessConfigPending` is the box's word; a refused login
-  standing aside for it once let a box turn the red refusal into the green
-  "review and save" offer.
-- **The harness-changes band's occurrence is its candidate.** Keyed on the box
-  alone, a dismissal would hide every later change; keyed on nothing, it would
-  come back on every listing.
-- **The explainer is recorded whichever way it is answered**, comes up the
-  first listing that reports a change with no other dialog in front — over a
-  terminal too, which is where the person just signed in — and holds its keys
-  until typing stops (`explainHarnessChangesIfOwed`). A path that opens it
-  without the hold, or records it without showing it, loses the one
-  explanation the project gets.
+- **Nothing unprompted that answers to single letters comes up over
+  typing.** A card that opens unasked over a focused terminal or the composer
+  takes the letter somebody was typing as its answer. A first-time explainer
+  card, since removed, once saved a box's harness setup as the project's
+  default when somebody typed "run tests" over it. That card needed two
+  guards. It held keys until the keyboard was quiet, and its cursor moved
+  only on the arrow keys. Both guards were removed with the card. Restore
+  them before adding a new card that opens unasked.
 
 - An addition is promised only when it is granted as one. A use part asked
   as an addition with a secret other than the one delivering its variable is

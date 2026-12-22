@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 
 	"golang.org/x/sync/semaphore"
@@ -101,16 +102,16 @@ func (s *Service) RegisterJobs(concurrency JobConcurrency) error {
 	if s.engine == nil {
 		return errors.New("reconcile engine is required")
 	}
-	if err := s.engine.Register(SandboxResourceType, &sandboxReconcileJob{SandboxReconciler: s.NewSandboxReconciler(), service: s}, reconcile.WithConcurrency(concurrency.Sandbox)); err != nil {
+	if err := s.engine.Register(SandboxResourceType, &sandboxReconcileJob{SandboxReconciler: s.NewSandboxReconciler(), service: s}, reconcile.WithConcurrency(concurrency.Sandbox), reconcile.WithErrorType(sandbox.ReconcileErrorType)); err != nil {
 		return err
 	}
-	if err := s.engine.Register(SentinelsResourceType, s.NewSentinelReconciler(), reconcile.WithPartitionKey(store.SandboxDeliveryPoolKey)); err != nil {
+	if err := s.engine.Register(SentinelsResourceType, s.NewSentinelReconciler(), reconcile.WithPartitionKey(store.SandboxDeliveryPoolKey), reconcile.WithErrorType(sandbox.ReconcileErrorType)); err != nil {
 		return err
 	}
-	if err := s.engine.Register(SandboxProxyPolicyResourceType, &sandboxProxyPolicyReconciler{store: s.store, providers: s.sandboxProviders}, reconcile.WithPartitionKey(store.SandboxDeliveryPoolKey)); err != nil {
+	if err := s.engine.Register(SandboxProxyPolicyResourceType, &sandboxProxyPolicyReconciler{store: s.store, providers: s.sandboxProviders}, reconcile.WithPartitionKey(store.SandboxDeliveryPoolKey), reconcile.WithErrorType(sandbox.ReconcileErrorType)); err != nil {
 		return err
 	}
-	if err := s.engine.Register(SandboxPowerResourceType, &sandboxPowerReconciler{store: s.store, providers: s.sandboxProviders, now: time.Now}, reconcile.WithConcurrency(concurrency.Power)); err != nil {
+	if err := s.engine.Register(SandboxPowerResourceType, &sandboxPowerReconciler{store: s.store, providers: s.sandboxProviders, now: time.Now}, reconcile.WithConcurrency(concurrency.Power), reconcile.WithErrorType(sandbox.ReconcileErrorType)); err != nil {
 		return err
 	}
 	// Applies the sandbox events' retention (ADR 26-10-29-316 §4).
@@ -685,7 +686,10 @@ func (s *Service) AcquireSandboxHTTPClient(ctx context.Context, projectID, sandb
 	if err := s.refuseAnothers(ctx, projectID, sandboxID); err != nil {
 		return nil, nil, err
 	}
-	lease, sb, err := s.acquireForUse(ctx, projectID, sandboxID, scopes, use)
+	// The caller is the principal authorized above, fixed for the lease (ADR
+	// 26-12-21-903 §1).
+	principal, _ := auth.PrincipalFromContext(ctx)
+	lease, sb, err := s.acquireForUse(ctx, projectID, sandboxID, scopes, use, principal.ExecCaller(use.Trigger))
 	if err != nil {
 		return lease, sb, err
 	}
@@ -709,28 +713,30 @@ func (s *Service) AcquireSandboxHTTPClient(ctx context.Context, projectID, sandb
 }
 
 // AcquireSandboxHTTPClientForServer is the same acquire for a call Discobox
-// makes itself rather than on behalf of somebody: acknowledging a committed
-// harness capture receipt (ADR 26-10-26-573). There are no caller scopes to
-// check, because there is no caller — the scopes are this code's own, and the
-// route they reach is the one they name.
+// makes itself rather than on behalf of somebody. Its lease names the server as
+// the caller, with the use's Trigger as the reason (ADR 26-12-21-903). There
+// are no caller scopes to check, because there is no caller. The scopes are
+// this code's own, and the route they reach is the one they name. Nothing in
+// the server calls it since save-back was removed (ADR 26-12-18-506): it is
+// the one way a call the server makes on its own account gets its caller.
 //
 // As an action it waits: a sandbox on a pool the server has not heard from
 // since it started is the ordinary state for the first heartbeat after a
 // restart. The caller bounds the wait with its context.
 func (s *Service) AcquireSandboxHTTPClientForServer(ctx context.Context, projectID, sandboxID string, scopes []string, use services.SandboxUse) (*services.HTTPClientLease, *model.Sandbox, error) {
-	return s.acquireForUse(ctx, projectID, sandboxID, scopes, use)
+	return s.acquireForUse(ctx, projectID, sandboxID, scopes, use, execcaller.Server(use.Trigger))
 }
 
-func (s *Service) acquireForUse(ctx context.Context, projectID, sandboxID string, scopes []string, use services.SandboxUse) (*services.HTTPClientLease, *model.Sandbox, error) {
+func (s *Service) acquireForUse(ctx context.Context, projectID, sandboxID string, scopes []string, use services.SandboxUse, caller execcaller.Caller) (*services.HTTPClientLease, *model.Sandbox, error) {
 	if use.Kind == sandbox.UseAction {
-		return s.acquireForAction(ctx, projectID, sandboxID, scopes, use)
+		return s.acquireForAction(ctx, projectID, sandboxID, scopes, use, caller)
 	}
-	return s.acquireSandboxHTTPClient(ctx, projectID, sandboxID, scopes, use.Kind)
+	return s.acquireSandboxHTTPClient(ctx, projectID, sandboxID, scopes, use.Kind, caller)
 }
 
 // acquireSandboxHTTPClient is one look: the row, its pool, and a lease marked
-// with use. It waits for nothing and starts nothing.
-func (s *Service) acquireSandboxHTTPClient(ctx context.Context, projectID, sandboxID string, scopes []string, use sandbox.Use) (*services.HTTPClientLease, *model.Sandbox, error) {
+// with use, for caller. It waits for nothing and starts nothing.
+func (s *Service) acquireSandboxHTTPClient(ctx context.Context, projectID, sandboxID string, scopes []string, use sandbox.Use, caller execcaller.Caller) (*services.HTTPClientLease, *model.Sandbox, error) {
 	sandboxModel, err := s.store.GetSandbox(ctx, projectID, sandboxID)
 	if err != nil {
 		return nil, nil, apperrors.NotFound(err, "sandbox not found")
@@ -780,7 +786,7 @@ func (s *Service) acquireSandboxHTTPClient(ctx context.Context, projectID, sandb
 	if err != nil {
 		return nil, nil, err
 	}
-	lease, err := provider.AcquireHTTPClient(ctx, sandboxRefFromSandbox(sandboxModel), sandboxModel.ProviderState, scopes, use)
+	lease, err := provider.AcquireHTTPClient(ctx, sandboxRefFromSandbox(sandboxModel), sandboxModel.ProviderState, scopes, use, caller)
 	if err != nil {
 		// The row outlives the host: a pool whose container is being replaced,
 		// or whose agent has not passed its healthcheck yet, still reads ready
@@ -843,8 +849,8 @@ func authorizeRequestedScopes(ctx context.Context, scopes []string) error {
 }
 
 // checkSandboxName refuses a handle (config.name) a create, or an update that
-// edits it, would give a box: a blank one, and one another box of the project
-// already answers to. A create that gives none is drawn one instead. A box's meta name is not this handle and is not checked.
+// edits it, would give a box: a blank one, one services.CheckName refuses, and
+// one another box of the project already answers to. A create that gives none is drawn one instead. A box's meta name is not this handle and is not checked.
 // Names are unique within a project (idx_sandbox_project_name) because they
 // are an addressable handle, not just a label: the CLI takes one wherever it
 // takes a discobox, so a second box answering to the same name would make it
@@ -853,6 +859,9 @@ func authorizeRequestedScopes(ctx context.Context, scopes []string) error {
 func (s *Service) checkSandboxName(ctx context.Context, projectID, name string) error {
 	if strings.TrimSpace(name) == "" {
 		return apperrors.NewStatusError(http.StatusBadRequest, "sandbox name must not be blank")
+	}
+	if err := services.CheckName("sandbox", name); err != nil {
+		return err
 	}
 	taken, err := s.store.SandboxNameTaken(ctx, projectID, name)
 	if err != nil {
@@ -967,7 +976,7 @@ func (s *Service) UpdateSandbox(ctx context.Context, projectID, sandboxID string
 		return nil, err
 	}
 	if change != nil {
-		if _, err := s.NewSandboxReconciler().Reconcile(ctx, SandboxDirtyID(projectID, sandboxID)); err != nil {
+		if err := s.reconcileInline(ctx, projectID, sandboxID); err != nil {
 			if waiting := waitingOnPool("harness change", sandbox.PoolID, err); waiting != nil {
 				return nil, waiting
 			}
@@ -1060,7 +1069,7 @@ func (s *Service) PurgeSandbox(ctx context.Context, projectID, sandboxID string)
 	// The removal is reported as a phase for as long as it runs, as repair's
 	// rebuild is.
 	requestprogress.Report(ctx, "removing "+sandboxID)
-	_, err := s.NewSandboxReconciler().Reconcile(ctx, SandboxDirtyID(projectID, sandboxID))
+	err := s.reconcileInline(ctx, projectID, sandboxID)
 	requestprogress.Report(ctx, "")
 	if err != nil {
 		return purgePending(err.Error(), err)
@@ -1152,6 +1161,11 @@ func (s *Service) RepairSandbox(ctx context.Context, projectID, sandboxID string
 	if err != nil {
 		return nil, err
 	}
+	// The teardown is what a box built before save-back was removed cannot
+	// come back from on its older agent (ADR 26-12-18-506 §6).
+	if err := refuseOlderAgentRebuild(sandbox, repin); err != nil {
+		return nil, err
+	}
 	admitted, err := s.recordSandboxIntent(ctx, projectID, sandboxID, model.DesiredStatePresent, true, func(sb *model.Sandbox) {
 		sb.RepairGeneration = sb.Generation
 		repin.apply(sb)
@@ -1167,7 +1181,7 @@ func (s *Service) RepairSandbox(ctx context.Context, projectID, sandboxID string
 	// for a repair asked from inside a sandbox), so it is reported as a phase,
 	// which the request repeats until it ends.
 	requestprogress.Report(ctx, "rebuilding "+sandboxID)
-	_, err = s.NewSandboxReconciler().Reconcile(ctx, SandboxDirtyID(projectID, sandboxID))
+	err = s.reconcileInline(ctx, projectID, sandboxID)
 	requestprogress.Report(ctx, "")
 	if err != nil {
 		if waiting := waitingOnPool("sandbox repair", sandbox.PoolID, err); waiting != nil {
@@ -1194,6 +1208,25 @@ func (s *Service) RepairSandbox(ctx context.Context, projectID, sandboxID string
 		return sandbox, nil
 	}
 	return s.instructSandbox(ctx, projectID, sandboxID, sandboxStart, &admitted.WakeEpoch)
+}
+
+// reconcileInline runs the sandbox's reconcile in this request, outside the
+// engine, for a caller that has recorded the intent and its mark already. A
+// failure is counted as the engine counts its own: one recorded on the
+// resource here is settled, so no engine run would meet it again. A run that
+// returned an error once the request was over is not counted: the client left
+// or the server is stopping, and the mark is kept, so the engine runs it again
+// and counts what comes of that.
+func (s *Service) reconcileInline(ctx context.Context, projectID, sandboxID string) error {
+	result, err := s.NewSandboxReconciler().Reconcile(ctx, SandboxDirtyID(projectID, sandboxID))
+	failure := err
+	if failure == nil {
+		failure = result.Failure
+	}
+	if err == nil || ctx.Err() == nil {
+		s.engine.CountFailure(ctx, SandboxResourceType, failure)
+	}
+	return err
 }
 
 // waitingOnPool is err, from a reconcile a request ran itself, as the 409 that
@@ -1384,6 +1417,16 @@ func runtimeRefusal(err error, verb string, sb *model.Sandbox) error {
 		// know how it ended, so the box may yet come up, or go down. Asked
 		// again, the pool may know (ADR 26-12-12-853 §3).
 		message = fmt.Sprintf("cannot %s sandbox: %v; try again shortly", verb, err)
+	case errors.Is(err, sandbox.ErrPoolBehindOperation):
+		// A stop, or any call that is one attempt, queued behind a start the
+		// pool accepted and is still running, and nothing of it was done. The
+		// person stops it again once the start ends (ADR 26-12-12-825 §3).
+		message = fmt.Sprintf("cannot %s sandbox: an operation the pool accepted is still running on it, and the %s was not done; %s it again once it ends", verb, verb, verb)
+	case errors.Is(err, sandbox.ErrPoolOperationRunning):
+		// A restart is not sent again: it never joins, so a second one would
+		// queue behind the first and restart the box twice (ADR
+		// 26-12-12-825 §3).
+		message = fmt.Sprintf("the %s of sandbox goes on on its pool, which finishes it whether or not this request waits; the sandbox comes up there on its own", verb)
 	case errors.Is(err, sandbox.ErrPoolNotReachable):
 		// The pool's agent is not there to ask: its container is being
 		// replaced or restarted, as every pool's is by a server upgrade, or
@@ -1452,6 +1495,11 @@ func (s *Service) UpgradeSandbox(ctx context.Context, projectID, sandboxID strin
 	}
 	repin, err := s.currentRepin(ctx, existing)
 	if err != nil {
+		return nil, err
+	}
+	// A harness pin that moved alone would rebuild a box built before
+	// save-back was removed on its older agent (ADR 26-12-18-506 §6).
+	if err := refuseOlderAgentRebuild(existing, repin); err != nil {
 		return nil, err
 	}
 	if !repin.Available {
@@ -1822,11 +1870,16 @@ func (s *Service) latestRelease() services.ReleasePins {
 // which report a sandbox's available upgrade and must give the same answer this
 // service applies. The release's bundles are the ones last resolved, never
 // asked for afresh: a read is not held up by a registry.
+//
+// It reads the configs that hold a sign-in too, which a running box built
+// before save-back was removed is warned against (ADR 26-12-18-506 §6).
 func (s *Service) UpgradeBasis(ctx context.Context, projectID string) (services.SandboxUpgradeBasis, error) {
 	basis := services.SandboxUpgradeBasis{Release: s.latestRelease()}
 	fallback, err := s.fallbackHarnessConfig(ctx, projectID)
 	basis.Fallback = fallback
-	return basis, err
+	signedIn, signedInErr := s.store.SignedInHarnessConfigs(ctx, projectID)
+	basis.SignedIn = signedIn
+	return basis, errors.Join(err, signedInErr)
 }
 
 // CompleteSandboxSourcePush reports that a client finished delivering a
@@ -1980,6 +2033,7 @@ func (s *Service) NewSandboxReconciler() *SandboxReconciler {
 		WithSandboxReconcileEngine(s.engine),
 		WithArchiveRetention(s.archiveRetention),
 		WithServerPeerID(s.serverPeerID),
+		WithBuiltBeforeRepin(s.repinBuiltBeforeForRebuild),
 	)
 }
 

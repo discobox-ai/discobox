@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
@@ -479,6 +480,50 @@ func TestInitializeDefaultsInstallsLateIntoAProjectAlreadySetUp(t *testing.T) {
 	}
 }
 
+// A provider the configuration file keeps holds its name. A later boot that
+// installs the default provider into that project, because the install was
+// off before, takes the next free name rather than failing every start.
+func TestInitializeDefaultsInstallsBesideAConfigManagedProviderOfItsName(t *testing.T) {
+	useDefaultDockerPing(t)
+	t.Setenv("PATH", t.TempDir())
+	if runtime.GOOS != "linux" {
+		t.Skip("default docker provider is installed on linux")
+	}
+	ctx := context.Background()
+	appStore, projectID := newProviderCatalogTestStore(t)
+	// Every name the install picks on linux, so whichever it picks here is
+	// already the file's.
+	for _, name := range []string{"libkrun", "Docker"} {
+		if err := appStore.CreateSandboxProviderInstance(ctx, &model.SandboxProviderInstance{
+			ProjectID: projectID,
+			Type:      "docker",
+			Name:      name,
+			Config:    []byte(`{}`),
+			ManagedBy: model.ProviderManagedByConfig,
+		}); err != nil {
+			t.Fatalf("create the file's %s: %v", name, err)
+		}
+	}
+
+	svc := service.New(appStore, appStore, nil, service.Options{Cluster: testCluster(t), AssetDir: t.TempDir()})
+	if _, err := svc.InitializeDefaults(ctx, service.DefaultUserID); err != nil {
+		t.Fatalf("initialize defaults with the install: %v", err)
+	}
+	providers, err := appStore.ListSandboxProviderInstances(ctx, projectID)
+	if err != nil {
+		t.Fatalf("list providers: %v", err)
+	}
+	var installed []string
+	for _, provider := range providers {
+		if provider.ManagedBy == model.ProviderManagedByAPI {
+			installed = append(installed, provider.Name)
+		}
+	}
+	if len(installed) != 1 || (installed[0] != "libkrun 2" && installed[0] != "Docker 2") {
+		t.Fatalf("installed providers = %q, want one named after a free name", installed)
+	}
+}
+
 // Seeding happens once; afterward the provider instance belongs to the user.
 // The server must never rewrite its config on a later boot, not even to restore
 // a key the user removed.
@@ -696,7 +741,7 @@ func (p *recordingSandboxProvider) EnsureRunning(context.Context, sandboxes.Sand
 	return nil
 }
 
-func (p *recordingSandboxProvider) AcquireHTTPClient(context.Context, sandboxes.SandboxRef, []byte, []string, sandboxes.Use) (*transport.HTTPClientLease, error) {
+func (p *recordingSandboxProvider) AcquireHTTPClient(context.Context, sandboxes.SandboxRef, []byte, []string, sandboxes.Use, execcaller.Caller) (*transport.HTTPClientLease, error) {
 	return transport.NewHTTPClientLease(http.DefaultClient, nil), nil
 }
 

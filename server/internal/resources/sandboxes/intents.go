@@ -203,6 +203,16 @@ func writeSandboxIntent(ctx context.Context, txStore *store.Store, sandbox *mode
 	if sandbox.LastSuccessfulCreate == 0 && sandbox.State == model.SandboxStateReady && sandbox.Converged() && sandbox.ErrorMessage == nil && !awaitingSourcePush(sandbox) {
 		sandbox.LastSuccessfulCreate = sandbox.Generation
 	}
+	// An archive or a delete ends a first create that is still under way. A
+	// sandbox in any state past its first create is marked too, because a
+	// server from before the mark may have settled it without one. This intent
+	// may take the sandbox back to waiting for its source, and from then on its
+	// state does not say that its first create has ended.
+	if desiredState != model.DesiredStatePresent || !sandboxHasNeverRun(sandbox.State) {
+		if _, err := txStore.EndSandboxProvisioning(ctx, projectID, sandboxID); err != nil {
+			return err
+		}
+	}
 	sandbox.IncrementGeneration()
 	sandbox.RecordIntent(desiredState)
 	if desiredState != model.DesiredStatePresent {

@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -98,4 +99,9 @@ func RunUnixDialHelper(path string) error {
 	}
 	defer file.Close()
 	return unix.Sendmsg(3, []byte{0}, unix.UnixRights(int(file.Fd())), nil, 0)
+}
+
+// oneLine flattens a command's complaint into something an error can carry.
+func oneLine(text string) string {
+	return strings.Join(strings.Fields(text), " ")
 }

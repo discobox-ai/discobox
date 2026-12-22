@@ -13,20 +13,22 @@ type UnimplementedHandler struct{}
 
 var _ Handler = UnimplementedHandler{}
 
-// AcknowledgeSandboxHarnessConfig implements acknowledge-sandbox-harness-config operation.
-//
-// Acknowledge sandbox harness config.
-//
-// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-ack
-func (UnimplementedHandler) AcknowledgeSandboxHarnessConfig(ctx context.Context, req *HarnessConfigAcknowledgment, params AcknowledgeSandboxHarnessConfigParams) (r *HarnessConfigChanges, _ error) {
-	return r, ht.ErrNotImplemented
-}
-
 // AttachSandboxExec implements attach-sandbox-exec operation.
 //
 // Opens a websocket carrying the framed bidirectional stream for a running sandbox exec. Input
 // frames write to exec stdin, output frames stream process output, and close-input frames close
-// stdin without detaching output.
+// stdin without detaching output. A client may ask for the websocket subprotocol
+// discobox-exec-keepalive. When the response agrees it, the keepalive travels in the stream itself,
+// queued behind the data like any frame, and neither end sends or answers websocket pings: frame
+// type 15 is a keepalive ping and 16 a keepalive pong, each carrying an 8-byte big-endian counter.
+// Each end sends a ping at least every 30 seconds, and answers a ping with a pong echoing its
+// counter; a pong answers every ping up to its counter. Each end takes the other for gone only when
+// a read has waited 40 seconds with nothing at all arriving, or longer just after its reads were
+// stopped for a while. Once the server has sent the exit frame it sends nothing more but keepalive
+// frames and waits for the client to close the websocket, which the client does once it has read the
+// exit frame. A stream that ends without an exit frame is closed by the server, and the client
+// reconnects. Without the subprotocol the server keeps the websocket alive with pings, which the
+// client answers.
 //
 // GET /api/projects/{projectId}/sandboxes/{sandboxId}/execs/{execId}/attach
 func (UnimplementedHandler) AttachSandboxExec(ctx context.Context, params AttachSandboxExecParams) (r *AttachSandboxExecSwitchingProtocols, _ error) {
@@ -47,15 +49,6 @@ func (UnimplementedHandler) AttachSandboxExec(ctx context.Context, params Attach
 //
 // POST /api/projects/{projectId}/sandboxes/{sandboxId}/execs/{execId}/attach
 func (UnimplementedHandler) AttachSandboxExecOnce(ctx context.Context, req AttachSandboxExecOnceReq, params AttachSandboxExecOnceParams) (r AttachSandboxExecOnceOK, _ error) {
-	return r, ht.ErrNotImplemented
-}
-
-// CaptureSandboxHarnessConfig implements capture-sandbox-harness-config operation.
-//
-// Capture sandbox harness config.
-//
-// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-capture
-func (UnimplementedHandler) CaptureSandboxHarnessConfig(ctx context.Context, req *HarnessConfigCandidateRequest, params CaptureSandboxHarnessConfigParams) (r *HarnessConfigCandidate, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
@@ -113,15 +106,6 @@ func (UnimplementedHandler) CreateSandboxExec(ctx context.Context, req *CreateSa
 // DELETE /api/projects/{projectId}/sandboxes/{sandboxId}/execs/{execId}
 func (UnimplementedHandler) DeleteSandboxExec(ctx context.Context, params DeleteSandboxExecParams) error {
 	return ht.ErrNotImplemented
-}
-
-// DiscardSandboxHarnessConfigChanges implements discard-sandbox-harness-config-changes operation.
-//
-// Discard sandbox harness config changes.
-//
-// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard
-func (UnimplementedHandler) DiscardSandboxHarnessConfigChanges(ctx context.Context, req *HarnessConfigCandidateRequest, params DiscardSandboxHarnessConfigChangesParams) (r *HarnessConfigChanges, _ error) {
-	return r, ht.ErrNotImplemented
 }
 
 // ExportSandboxFiles implements export-sandbox-files operation.
@@ -183,15 +167,6 @@ func (UnimplementedHandler) GetSandboxExecResources(ctx context.Context, params 
 //
 // GET /api/projects/{projectId}/sandboxes/{sandboxId}/execs/{execId}/screen
 func (UnimplementedHandler) GetSandboxExecScreen(ctx context.Context, params GetSandboxExecScreenParams) (r *SandboxExecScreen, _ error) {
-	return r, ht.ErrNotImplemented
-}
-
-// GetSandboxHarnessConfigChanges implements get-sandbox-harness-config-changes operation.
-//
-// Get sandbox harness config changes.
-//
-// GET /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes
-func (UnimplementedHandler) GetSandboxHarnessConfigChanges(ctx context.Context, params GetSandboxHarnessConfigChangesParams) (r *HarnessConfigChanges, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
@@ -394,15 +369,6 @@ func (UnimplementedHandler) PutSandboxRuntimeConfig(ctx context.Context, req *Sa
 //
 // GET /api/projects/{projectId}/sandboxes/{sandboxId}/files/content
 func (UnimplementedHandler) ReadSandboxFile(ctx context.Context, params ReadSandboxFileParams) (r ReadSandboxFileOK, _ error) {
-	return r, ht.ErrNotImplemented
-}
-
-// ReconsiderSandboxHarnessConfig implements reconsider-sandbox-harness-config operation.
-//
-// Reconsider sandbox harness config.
-//
-// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-reconsider
-func (UnimplementedHandler) ReconsiderSandboxHarnessConfig(ctx context.Context, req *HarnessConfigReconsideration, params ReconsiderSandboxHarnessConfigParams) (r *HarnessConfigChanges, _ error) {
 	return r, ht.ErrNotImplemented
 }
 

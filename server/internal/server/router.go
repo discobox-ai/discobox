@@ -30,6 +30,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
 	"github.com/discobox-ai/discobox/server/internal/resources/gateways"
+	"github.com/discobox-ai/discobox/server/internal/resources/providers"
 	"github.com/discobox-ai/discobox/server/internal/rexproject"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/service"
@@ -68,13 +69,13 @@ type AppOptions struct {
 	// SSH host key, which the first start imports into the database.
 	DataDir string
 
-	// ServerPeer is what GET /server/peer serves: this server's own peer ID, which
+	// ServerPeer is what GET /api/server/peer serves: this server's own peer ID, which
 	// every server has (ADR 0117). Resolved by the caller because the identity
 	// is loaded with the iroh configuration, which happens before this
 	// constructor runs (ADR 0098).
 	ServerPeer services.ServerPeer
 
-	// ServerInfo is what GET /server serves: the name this server offers a
+	// ServerInfo is what GET /api/server serves: the name this server offers a
 	// client registering it (ADR 0116 §2).
 	ServerInfo services.ServerInfo
 
@@ -149,6 +150,9 @@ type AppOptions struct {
 	// ConfiguredGateways is the server configuration file's gateways
 	// (ADR 26-10-17-271).
 	ConfiguredGateways gateways.Configured
+	// ConfiguredProviders is the server configuration file's providers, their
+	// secrets read (ADR 26-12-21-261).
+	ConfiguredProviders providers.Configured
 	// ProviderEndpoints is where providers' Privileged endpoints may point
 	// (ADR 26-11-11-080 §3).
 	ProviderEndpoints sandbox.EndpointPolicy
@@ -175,7 +179,8 @@ func DefaultAppOptions() AppOptions {
 // NewRouter creates a chi router backed by the generated OpenAPI server.
 func NewRouter(svc services.Services) (*chi.Mux, error) {
 	router := chi.NewRouter()
-	router.Use(legacyServerRoutes)
+	api := &apiRoutes{handWired: router}
+	router.Use(api.middleware)
 	RegisterHealthRoutes(router)
 	RegisterDocsRoutes(router)
 	registerSandboxGitRoutes(router, svc.Sandboxes)
@@ -199,6 +204,7 @@ func NewRouter(svc services.Services) (*chi.Mux, error) {
 	// http.MaxBytesReader asks the writer it is given, by type assertion, to
 	// close an oversized request's connection, and the progress middleware's
 	// writer would hide that from it.
+	api.generated = generated
 	router.Mount("/", boundInventoryReports(requestprogress.Middleware(generated)))
 	return router, nil
 }
@@ -250,7 +256,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	// Beside the issuer key, and like it after PrepareEncryption: the host key
 	// is a sealed server_state row (ADR 26-12-01-961), re-sealed here if it is
 	// stored unsealed and a provider is now configured. Loaded before the
-	// router is built, because GET /ssh is an ordinary generated handler
+	// router is built, because GET /api/ssh is an ordinary generated handler
 	// reading services.Services. Read through the write handle, which sees
 	// every committed write even where readDB is a Postgres replica that may
 	// lag: a server that loses the race to create the row has to read the
@@ -355,6 +361,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		AuthRequired:                        opts.AuthRequired,
 		RolesChanged:                        personHolds.Recheck,
 		ConfiguredGateways:                  opts.ConfiguredGateways,
+		ConfiguredProviders:                 opts.ConfiguredProviders,
 		ProviderEndpoints:                   opts.ProviderEndpoints,
 		PoolOutbound:                        opts.PoolOutbound,
 		ServerDefaults:                      opts.ServerDefaults,
@@ -412,7 +419,8 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		authenticators = append(authenticators, auth.DefaultUserAuthenticator{UserID: opts.UserID})
 	}
 	router := chi.NewRouter()
-	router.Use(legacyServerRoutes)
+	api := &apiRoutes{handWired: router}
+	router.Use(api.middleware)
 	router.Use(auth.Authentication(authenticators...))
 	// Once the request is a peer's, so revoking the peer ends it even when it
 	// is already open.
@@ -459,6 +467,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	// http.MaxBytesReader asks the writer it is given, by type assertion, to
 	// close an oversized request's connection, and the progress middleware's
 	// writer would hide that from it.
+	api.generated = generated
 	router.Mount("/", boundInventoryReports(requestprogress.Middleware(generated)))
 	// SSH's only front door, on the same router so SSH is reachable wherever
 	// the API is, which is what both `discobox tools ssh` and a written

@@ -79,18 +79,36 @@
 # its target (the ingress URL from a box whose egress does not name its host,
 # say) is CHECK, for a person to read in the evidence, and never PASS.
 #
+# FAIL and CHECK fail the run. GAP does not: the probe reached its target and
+# saw a fault of the provider's own that an open issue tracks. The row links
+# that issue. Only the exact fault the issue describes is GAP.
+#
 # Whatever happens, the evidence is kept and the cleanup runs, in the plan's
 # order: the discoboxes, then the pools (deleting one withdraws its grant of
 # the key), then the provider. disco-vm then lists the pool's scope and the provider's
 # (machines, committed ones among them, and keys issued for the pool);
 # anything still there is reported, then removed. The exit status is 0 only
-# when every check passed and nothing was left.
+# when no step is FAIL or CHECK and nothing was left.
 #
 # $DISCOBOX names the CLI (default: discobox on PATH), $DISCO_VM disco-vm's
 # (default: disco-vm on PATH; it must be the version the server links, which
 # live-run:build builds). Flags the script does not know (--server,
 # --project, ...) go to every discobox call.
 set -euo pipefail
+
+# Bash keeps an inherited variable exported when the script assigns to it. nix
+# develop exports $out and $name, so a long pool journal read into out would be
+# in the environment of every command below, and Linux starts no command whose
+# environment has a string over 128 KiB. The script's variables are lower case,
+# so every inherited lower-case variable stops being exported, except the proxy
+# settings its commands read. awk lists them because the bash in nix develop
+# has no compgen. The list is assigned before the loop reads it: set -e stops
+# the script when the assignment's command fails, and ignores a failure inside
+# a < <(...) substitution.
+inherited=$(LC_ALL=C awk 'BEGIN { for (v in ENVIRON) if (v ~ /^[a-z][A-Za-z0-9_]*$/ && v !~ /_proxy$/) print v }')
+while IFS= read -r var; do
+	[ -z "$var" ] || export -n "${var?}"
+done <<<"$inherited"
 
 driver=
 region=
@@ -261,7 +279,7 @@ clean() { printf '%s' "$1" | LC_ALL=C tr -c ' -~' ' '; }
 # was observed. A failure stays one: it is the script's own.
 record() {
 	local status=$1 detail
-	case $dry:$status in 1:PASS|1:CHECK) status=DRY ;; esac
+	case $dry:$status in 1:PASS|1:CHECK|1:GAP) status=DRY ;; esac
 	detail=$(clean "$3")
 	printf '%s\t%s\t%s\n' "$status" "$2" "$detail" >>"$results"
 	printf '%-5s %s: %s\n' "$status" "$2" "$detail" >&2
@@ -274,6 +292,10 @@ check() { record CHECK "$1" "$2"; }
 # skip is a step the run was told not to make, or cannot make on this driver.
 # Nothing was observed, so it does not pass, and it does not fail the run.
 skip() { record SKIP "$1" "$2"; }
+# gap STEP DETAIL ISSUE_URL is a fault the probe observed in the provider
+# itself, which ISSUE_URL tracks. It does not pass, and it does not fail the
+# run. A probe that observed nothing is a check, never a gap.
+gap() { record GAP "$1" "$2; known provider gap: $3"; }
 note() { printf '      %s\n' "$(clean "$*")" >&2; }
 # field JSON FILTER is FILTER's answer on JSON, or nothing when JSON is not.
 field() { printf '%s' "$1" | jq -r "$2" 2>/dev/null || true; }
@@ -533,11 +555,12 @@ cleanup() {
 }
 
 finish() {
-	local code=$? failed
+	local code=$? failed gaps
 	trap - EXIT INT TERM
 	cleanup
 	failed=$(awk -F'\t' '$1 == "FAIL" || $1 == "CHECK"' "$results" | wc -l | tr -d ' ')
 	skipped=$(awk -F'\t' '$1 == "SKIP"' "$results" | wc -l | tr -d ' ')
+	gaps=$(awk -F'\t' '$1 == "GAP"' "$results" | wc -l | tr -d ' ')
 	{
 		echo "# Live run: $driver"
 		echo
@@ -557,6 +580,9 @@ finish() {
 		echo
 		if [ "$failed" = 0 ] && [ "$code" = 0 ] && [ "$dry" = 1 ]; then
 			echo "**The dry run went through every step**; nothing was observed."
+		elif [ "$failed" = 0 ] && [ "$code" = 0 ] && [ "$gaps" != 0 ]; then
+			echo "**No check failed, and nothing is left.** $gaps step(s) found a known provider gap (GAP); each row links the issue that tracks it."
+			[ "$skipped" = 0 ] || echo "$skipped step(s) were not run (SKIP)."
 		elif [ "$failed" = 0 ] && [ "$code" = 0 ] && [ "$skipped" != 0 ]; then
 			echo "**Every check that ran passed, and nothing is left.** $skipped step(s) were not run (SKIP)."
 		elif [ "$failed" = 0 ] && [ "$code" = 0 ]; then
@@ -687,9 +713,16 @@ elif [ "$harness" = claude-code ]; then
 fi
 
 # The prompt asks for something its own text does not hold, so finding the
-# answer on the screen shows the harness reached its model.
-want=$(printf '%s' "$nonce" | awk '{ s = ""; for (i = length($0); i > 0; i--) s = s substr($0, i, 1); print s }')
-prompt="Reply with the string $nonce written backwards, and nothing else. Do not run any tool."
+# answer on the screen shows the harness reached its model. It is a sum of
+# two six-digit numbers, which a model gets right: the nonce written
+# backwards, asked before, came back wrong (archil, Dec 17, 2026). The sum
+# is larger than either number, so it is no part of the prompt, and at six
+# or seven digits, matched as a whole word, it is unlikely to be any other
+# number on a harness's screen.
+addend1=$((100000 + 16#${nonce:0:6} % 900000))
+addend2=$((100000 + 16#${nonce:6:6} % 900000))
+want=$((addend1 + addend2))
+prompt="Reply with only the sum of $addend1 and $addend2, as a plain number with no commas, spaces or other punctuation. Do not run any tool."
 # run_on POOL sets run_args to start a discobox on POOL running the harness:
 # Claude Code is asked once it is up (ask_harness), any other with the prompt.
 run_args=()
@@ -728,7 +761,7 @@ ask_harness() {
 	case $out in
 	*blocked*) fail "$step" "blocked instead of answering: $out" ;;
 	*)
-		if printf '%s' "$screen" | grep -qF "$want"; then
+		if printf '%s' "$screen" | grep -qwF "$want"; then
 			harness_answered=yes
 			pass "$step" "answered $want"
 		else
@@ -1500,8 +1533,12 @@ else
 fi
 
 if [ "$driver" = archil ]; then
-	echo "--- Archil edge strips the port token (requires Archil rollout)" >&2
+	echo "--- Archil edge strips the port token" >&2
 	step=archil-edge-strips-port-token
+	# This open issue tracks Archil's edge forwarding the token to the guest,
+	# so a token the guest sees is a known gap. When the issue closes, it is a
+	# failure again.
+	edge_issue=https://github.com/discobox-ai/discobox/issues/1527
 	scope_id=$(scope "$pool_id")
 	# Ask for the same credentialed endpoint the pool uses. Never record the
 	# credential or pass it in argv. A failed request cannot prove stripping.
@@ -1513,13 +1550,15 @@ if [ "$driver" = archil ]; then
 		if [[ $endpoint =~ ^https://[a-zA-Z0-9.-]+\.archil\.app$ && $header =~ ^X-Archil-Token:\ [^[:space:]]+$ ]]; then
 			# This disposable sandbox is finished with its normal agent. Run
 			# the probe out of band so stopping the agent cannot cut off exec.
-			# The listener returns only a nonce and a presence bit.
+			# The listener returns only a nonce and a presence bit. It serves
+			# each connection on its own thread: the pool may still dial the
+			# agent's port, and its connection must not hold up the probe's.
 			probe=$(cat <<'PY'
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import sys
 
 class Listener(BaseHTTPRequestHandler):
-    handled = False
+    timeout = 10
 
     def log_message(self, *_):
         pass
@@ -1532,19 +1571,22 @@ class Listener(BaseHTTPRequestHandler):
         self.send_response(200)
         self.end_headers()
         self.wfile.write(f"{sys.argv[1]} {seen}\n".encode())
-        Listener.handled = True
+        self.server.shutdown()
 
-with HTTPServer(("0.0.0.0", 7302), Listener) as server:
+with ThreadingHTTPServer(("0.0.0.0", 7302), Listener) as server:
     print("ready", flush=True)
-    while not Listener.handled:
-        server.handle_request()
+    server.serve_forever()
 PY
 )
+			# The path unit starts the agent whenever it is stopped and its
+			# bootstrap is on disk, so stopping the service alone gives port
+			# 7302 back to the agent before the listener binds it. Starting
+			# the path unit again starts the agent.
 			# shellcheck disable=SC2016 # Positional arguments expand in the guest.
 			dvm 0 ready "$scope_id" exec --user root "$machine" sh -c '
 				set -e
-				trap "systemctl start discobox-sandbox-agent.service" EXIT
-				systemctl stop discobox-sandbox-agent.service
+				trap "systemctl start discobox-sandbox-agent.path" EXIT
+				systemctl stop discobox-sandbox-agent.path discobox-sandbox-agent.service
 				timeout -k 2s 60s python3 -u -c "$1" "$2"
 			' probe "$probe" "$nonce" </dev/null >"$work/archil-listener.out" 2>"$work/archil-listener.err" &
 			listener=$!
@@ -1557,15 +1599,27 @@ PY
 				answer=$(printf '%s\n' "$header" | ext 0 "$nonce absent" curl -q --http1.1 --fail --silent --max-time 20 --max-filesize 256 --header @- "$endpoint/$nonce") || answer=
 				case $answer in
 				"$nonce absent") pass "$step" "authenticated request reached the guest without X-Archil-Token" ;;
-				"$nonce present") fail "$step" "the guest received X-Archil-Token; this check requires Archil's header-stripping rollout" ;;
+				"$nonce present") gap "$step" "the guest received X-Archil-Token, which Archil's edge should strip" "$edge_issue" ;;
 				*) check "$step" "no authenticated response from the guest listener; header stripping was not observed" ;;
 				esac
+				listening=1
 			else
-				check "$step" "the guest listener did not start"
+				listening=0
 			fi
 			# The guest exits after its nonce request or the guest timeout.
 			# Wait for its trap to restore the agent before teardown.
-			wait "$listener" 2>/dev/null || true
+			code=0
+			wait "$listener" 2>/dev/null || code=$?
+			if [ "$listening" = 0 ]; then
+				# The error is the last thing printed, after systemctl's
+				# notices and a traceback, so a long one keeps its end.
+				# disco-vm's own errors are here too, and a failed dial
+				# quotes the signed URL that runs a process in the guest.
+				# The report is public, so every URL is taken out, before
+				# the cut can split one from its scheme.
+				err=$(sed -E 's#[A-Za-z][A-Za-z0-9+.-]*://[^[:space:]"]*#[URL removed]#g' "$work/archil-listener.err" | tail -c 600)
+				check "$step" "the guest listener did not start (exit $code): ${err:-it printed no error}"
+			fi
 		else
 			check "$step" "disco-vm did not return an Archil HTTPS endpoint and port credential"
 		fi

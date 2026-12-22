@@ -49,73 +49,24 @@ func TestADismissedRefusalComesBackOnlyWhenItHappensAgain(t *testing.T) {
 	}
 }
 
-// workspaceWithHarnessChanges is a workspace open on a box whose harness has a
-// change to save, as the listing reports it.
-func workspaceWithHarnessChanges(t *testing.T) (*Model, *fakeSource) {
+// workspaceOnBox is a workspace open on the first test box, with nothing yet
+// raising a band on it.
+func workspaceOnBox(t *testing.T) (*Model, *fakeSource) {
 	t.Helper()
 	boxes := testSandboxes()
 	ds := newFakeSource(boxes...)
 	m := newTestModel(t, ds)
-	boxes[0].HarnessID, boxes[0].HarnessName = "harness_claude", "Claude Code"
-	boxes[0].HarnessConfigPending, boxes[0].HarnessConfigCandidate = true, "cand_1"
 	m.paneBox = boxes[0]
 	m.list.setAll(boxes)
 	m.toolShown = &pane{tool: "diff"}
 	return m, ds
 }
 
-// A dismissed harness change stays down while the box reports the same
-// candidate, and comes back for a different one: the box captured another
-// change, which nobody has seen.
-func TestADismissedHarnessChangeComesBackForANewCandidate(t *testing.T) {
-	t.Parallel()
-	m, _ := workspaceWithHarnessChanges(t)
-	if got := m.bannerShowing(); got != bannerHarnessChanges {
-		t.Fatalf("banner = %v, want the harness change", got)
-	}
-	m.dismissBanner()
-	if got := m.bannerShowing(); got != bannerNone {
-		t.Fatalf("banner = %v, want the harness change dismissed", got)
-	}
-
-	boxes := m.list.all
-	m.list.setAll(boxes)
-	m.pruneDismissed()
-	if got := m.bannerShowing(); got != bannerNone {
-		t.Fatalf("banner = %v, want it to stay dismissed while the candidate is the same", got)
-	}
-
-	boxes[0].HarnessConfigCandidate = "cand_2"
-	m.list.setAll(boxes)
-	m.pruneDismissed()
-	if got := m.bannerShowing(); got != bannerHarnessChanges {
-		t.Fatalf("banner = %v, want the band back for a new candidate", got)
-	}
-}
-
-// The harness change is last: a request, which a person is being waited on
-// for, is drawn over it, and dismissing the request reveals it.
-func TestAHarnessChangeQueuesBehindARequest(t *testing.T) {
-	t.Parallel()
-	m, _ := workspaceWithHarnessChanges(t)
-	req := waitingRequest()
-	req.SandboxID = m.paneBox.ID
-	m.setCredentialRequests([]CredentialRequest{req})
-	if got := m.bannerShowing(); got != bannerCredential {
-		t.Fatalf("banner = %v, want the request over the harness change", got)
-	}
-	m.dismissBanner()
-	if got := m.bannerShowing(); got != bannerHarnessChanges {
-		t.Fatalf("banner = %v, want the harness change once the request is dismissed", got)
-	}
-}
-
 // A dismissal covers the requests it saw. Answering one of them leaves the
 // rest dismissed; a request that arrives after brings the band back.
 func TestADismissedRequestBandReturnsForANewRequest(t *testing.T) {
 	t.Parallel()
-	m, _ := workspaceWithHarnessChanges(t)
-	m.list.all[0].HarnessConfigPending, m.list.all[0].HarnessConfigCandidate = false, ""
+	m, _ := workspaceOnBox(t)
 	first, second := waitingRequest(), waitingRequest()
 	first.ID, second.ID = "req_1", "req_2"
 	for _, req := range []*CredentialRequest{&first, &second} {
@@ -137,19 +88,20 @@ func TestADismissedRequestBandReturnsForANewRequest(t *testing.T) {
 	}
 }
 
-// A band is about one discobox. Dismissing a harness change in one box leaves
-// another box's up, even with the same candidate name.
+// A band is about one discobox. Dismissing a request in one box leaves
+// another box's up.
 func TestADismissalIsForOneDiscobox(t *testing.T) {
 	t.Parallel()
-	m, _ := workspaceWithHarnessChanges(t)
+	m, _ := workspaceOnBox(t)
 	boxes := m.list.all
-	boxes[1].HarnessID, boxes[1].HarnessName = "harness_claude", "Claude Code"
-	boxes[1].HarnessConfigPending, boxes[1].HarnessConfigCandidate = true, "cand_1"
-	m.list.setAll(boxes)
+	first, second := waitingRequest(), waitingRequest()
+	first.ID, first.SandboxID = "req_1", boxes[0].ID
+	second.ID, second.SandboxID = "req_2", boxes[1].ID
+	m.setCredentialRequests([]CredentialRequest{first, second})
 	m.dismissBanner()
 
 	m.paneBox = boxes[1]
-	if got := m.bannerShowing(); got != bannerHarnessChanges {
+	if got := m.bannerShowing(); got != bannerCredential {
 		t.Fatalf("banner = %v, want the other box's band still up", got)
 	}
 }
@@ -190,12 +142,10 @@ func TestTheBandsCloseButtonDismissesIt(t *testing.T) {
 func TestTheLeaderKeyDismissesTheBand(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		boxes := testSandboxes()
-		boxes[0].HarnessName = "Claude Code"
-		boxes[0].HarnessConfigCandidate, boxes[0].HarnessConfigPending = "cand_1", true
-		ds := newFakeSource(boxes...)
+		ds := newFakeSource(testSandboxes()...)
+		ds.requests = []CredentialRequest{waitingRequest()}
 		d, m, _ := openWorkspace(t, ds, "enter")
-		d.wait("the harness change band", func() bool { return m.bannerShowing() == bannerHarnessChanges })
+		d.wait("the request band", func() bool { return m.bannerShowing() == bannerCredential })
 		d.key("ctrl+a")
 		d.key(bannerDismissKey)
 		d.wait("the band dismissed", func() bool { return m.bannerShowing() == bannerNone })

@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/provisionspec"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
 	"github.com/discobox-ai/discobox/sandbox-agent/rexexec"
@@ -110,9 +111,7 @@ func reopenBox(t *testing.T, dir string, feature provisionspec.State) box {
 		// No sweep: the session may be a box agent's, whose blocks are not
 		// this test's to close.
 		Claimed: func(string) bool { return true },
-		RecordInput: func(ctx context.Context, unit string, data []byte) {
-			manager.RecordRexInput(ctx, unit, data)
-		},
+		Record:  func(caller execcaller.Caller) rexexec.ClientRecorder { return manager.RexClient(caller) },
 	})
 	go rex.Run(ctx)
 	manager, err = execs.NewManagerWithConfig(execs.ManagerConfig{
@@ -145,27 +144,27 @@ func (b box) start(t *testing.T, startup ...string) execs.Exec {
 	if len(startup) > 0 {
 		req.Command, req.Shell, req.StartupCommand = nil, true, startup
 	}
-	created, err := b.manager.Create(ctx, req)
+	created, err := b.manager.Create(ctx, testCaller, req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if created.Runtime != execs.RuntimeRex {
 		t.Fatalf("a terminal went to %q, not rex", created.Runtime)
 	}
-	started, err := b.manager.Start(ctx, created.ID)
+	started, err := b.manager.Start(ctx, testCaller, created.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if started.Status != execs.StatusRunning || started.BlockID == "" || started.PID == 0 {
 		t.Fatalf("started: %+v", started)
 	}
-	t.Cleanup(func() { _ = b.manager.Delete(context.WithoutCancel(ctx), created.ID) })
+	t.Cleanup(func() { _ = b.manager.Delete(context.WithoutCancel(ctx), testCaller, created.ID) })
 	return started
 }
 
 func (b box) send(t *testing.T, id string, parts ...shimruntime.InputPart) {
 	t.Helper()
-	if err := b.manager.Input(t.Context(), id, parts); err != nil {
+	if err := b.manager.Input(t.Context(), testCaller, id, parts); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -231,7 +230,7 @@ func TestTerminalUnderRex(t *testing.T) {
 		t.Fatalf("size %dx%d", screen.Rows, screen.Cols)
 	}
 	for i := 0; ; i++ {
-		got, _ := b.manager.Get(run.ID)
+		got, _ := b.manager.Get(context.Background(), run.ID)
 		if got.Title == "rex title" {
 			break
 		}
@@ -314,7 +313,7 @@ func TestStopEndsTheRunsTree(t *testing.T) {
 	if !detachedSleepRuns(t) {
 		t.Fatal("the detached sleep never started")
 	}
-	if _, err := b.manager.Stop(t.Context(), run.ID); err != nil {
+	if _, err := b.manager.Stop(t.Context(), testCaller, run.ID); err != nil {
 		t.Fatal(err)
 	}
 	b.awaitEnd(t, run.ID)
@@ -348,7 +347,7 @@ func TestRunOutlivesTheAgent(t *testing.T) {
 	// The restarted agent provisions again: its runs are read and typed into
 	// while the rex feature is still being provisioned.
 	next := reopenBox(t, dir, provisionspec.StatePending)
-	got, ok := next.manager.Get(run.ID)
+	got, ok := next.manager.Get(context.Background(), run.ID)
 	if !ok || got.Status != execs.StatusRunning || got.BlockID != run.BlockID {
 		t.Fatalf("after the restart: %+v, %v", got, ok)
 	}
@@ -378,12 +377,12 @@ func TestRunOutlivesTheAgent(t *testing.T) {
 // A program the launcher cannot run ends as a shell gives it, without a start.
 func TestNotRunnable(t *testing.T) {
 	b := newBox(t)
-	created, err := b.manager.Create(t.Context(), execs.CreateRequest{Command: []string{"/nonexistent/program"}, TTY: true})
+	created, err := b.manager.Create(t.Context(), testCaller, execs.CreateRequest{Command: []string{"/nonexistent/program"}, TTY: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = b.manager.Delete(context.WithoutCancel(t.Context()), created.ID) })
-	started, err := b.manager.Start(t.Context(), created.ID)
+	t.Cleanup(func() { _ = b.manager.Delete(context.WithoutCancel(t.Context()), testCaller, created.ID) })
+	started, err := b.manager.Start(t.Context(), testCaller, created.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,7 +459,7 @@ func TestRexRestartLosesTheRun(t *testing.T) {
 			}
 			deadline := time.Now().Add(20 * time.Second)
 			for {
-				got, _ := b.manager.Get(run.ID)
+				got, _ := b.manager.Get(context.Background(), run.ID)
 				if got.Status.Ended() {
 					if got.Status != execs.StatusLost {
 						t.Fatalf("ended as %s (%v, %q), not lost", got.Status, got.ExitCode, got.Error)

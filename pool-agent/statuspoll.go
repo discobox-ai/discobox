@@ -304,7 +304,7 @@ func (p *sandboxAgentStatusPoller) pollOne(ctx context.Context, sandboxID, token
 	// the resource reporter differences, and runtimeConfigRevision is what the
 	// sandbox has applied of the pool's runtime-config document.
 	//
-	// autostop.controlPlanePower, rawSecrets and secretMetadata are read too:
+	// autostop.controlPlanePower, rawSecrets, secretMetadata and signIns are read too:
 	// a sandbox that advertises one is handed it through the document
 	// converged below (ADR 26-10-16-337 §8, ADR 26-10-27-840, ADR
 	// 26-12-03-730).
@@ -317,6 +317,7 @@ func (p *sandboxAgentStatusPoller) pollOne(ctx context.Context, sandboxID, token
 		} `json:"autostop"`
 		RawSecrets            bool   `json:"rawSecrets"`
 		SecretMetadata        bool   `json:"secretMetadata"`
+		SignIns               bool   `json:"signIns"`
 		ManagedSkillsRevision *int64 `json:"managedSkillsRevision"`
 	}
 	if err := json.Unmarshal(data, &decoded); err != nil {
@@ -331,6 +332,7 @@ func (p *sandboxAgentStatusPoller) pollOne(ctx context.Context, sandboxID, token
 		ControlPlanePower:     decoded.Autostop.ControlPlanePower,
 		RawSecrets:            decoded.RawSecrets,
 		SecretMetadata:        decoded.SecretMetadata,
+		SignIns:               decoded.SignIns,
 		ManagedSkillsRevision: decoded.ManagedSkillsRevision,
 	})
 	observedAt := decoded.ObservedAt

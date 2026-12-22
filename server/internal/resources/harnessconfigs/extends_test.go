@@ -3,6 +3,7 @@ package harnessconfigs
 import (
 	"context"
 	"errors"
+	"net/http"
 	"reflect"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	apigen "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/harness"
+	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -37,16 +39,14 @@ func TestVariantFollowsWholeSnapshotAndKeepsAccount(t *testing.T) {
 	ctx := context.Background()
 	svc, inspector := bundleService(t)
 	parent := variantRoot(t, svc)
-	parent.ConfiguredFiles = []model.HarnessConfigFile{{Path: "account", Content: "parent"}}
 	parent.FileOverrides = []model.HarnessConfigFile{{Path: "personal", Content: "parent"}}
 	if err := svc.store.UpdateHarnessConfig(ctx, parent); err != nil {
 		t.Fatal(err)
 	}
 	child := newVariant(t, svc, parent, "acme-work")
-	if len(child.ConfiguredFiles) != 0 || len(child.FileOverrides) != 0 {
+	if len(child.FileOverrides) != 0 {
 		t.Fatal("parent personal files inherited")
 	}
-	child.ConfiguredFiles = []model.HarnessConfigFile{{Path: "account", Content: "child"}}
 	child.FileOverrides = []model.HarnessConfigFile{{Path: "personal", Content: "child"}}
 	if err := svc.store.UpdateHarnessConfig(ctx, child); err != nil {
 		t.Fatal(err)
@@ -69,7 +69,7 @@ func TestVariantFollowsWholeSnapshotAndKeepsAccount(t *testing.T) {
 	if got.BundleDigest != child.BundleDigest || got.ManifestDigest == child.ManifestDigest || got.Env["NEW"] != "yes" || !slices.Equal(got.RunCommand, []string{"new-run"}) || len(got.Files) != 1 {
 		t.Fatalf("snapshot not propagated: %+v", got)
 	}
-	if !reflect.DeepEqual(got.ConfiguredFiles, child.ConfiguredFiles) || !reflect.DeepEqual(got.FileOverrides, child.FileOverrides) {
+	if !reflect.DeepEqual(got.FileOverrides, child.FileOverrides) {
 		t.Fatal("child account changed")
 	}
 	if len(runtime.upgraded) != 2 || !slices.Contains(runtime.upgraded, child.ID) {
@@ -111,7 +111,7 @@ func TestVariantConversionDetachAndRelationshipValidation(t *testing.T) {
 		t.Fatal("both sources accepted")
 	}
 	// Detach retains identity and personal data, and the old parent becomes deletable.
-	child.ConfiguredFiles = []model.HarnessConfigFile{{Path: "account", Content: "work"}}
+	child.FileOverrides = []model.HarnessConfigFile{{Path: "account", Content: "work"}}
 	if err := svc.store.UpdateHarnessConfig(ctx, child); err != nil {
 		t.Fatal(err)
 	}
@@ -119,14 +119,14 @@ func TestVariantConversionDetachAndRelationshipValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if detached.ExtendsID != nil || detached.ID != child.ID || !reflect.DeepEqual(detached.ConfiguredFiles, child.ConfiguredFiles) {
+	if detached.ExtendsID != nil || detached.ID != child.ID || !reflect.DeepEqual(detached.FileOverrides, child.FileOverrides) {
 		t.Fatal("detach lost state")
 	}
 	converted, err := svc.UpdateHarnessConfig(ctx, child.ProjectID, child.ID, services.UpdateHarnessConfigBody{Revision: detached.Revision, Extends: apigen.NewOptString(root.ID)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if converted.ExtendsID == nil || *converted.ExtendsID != root.ID || !reflect.DeepEqual(converted.ConfiguredFiles, child.ConfiguredFiles) {
+	if converted.ExtendsID == nil || *converted.ExtendsID != root.ID || !reflect.DeepEqual(converted.FileOverrides, child.FileOverrides) {
 		t.Fatal("conversion lost state")
 	}
 }
@@ -333,5 +333,22 @@ func TestLegacyParentCannotSupplyPersonalFilesToVariant(t *testing.T) {
 	child := newVariant(t, svc, parent, "work")
 	if len(child.FileOverrides) != 0 || slices.ContainsFunc(child.Files, func(f model.HarnessConfigFile) bool { return f.Path == "personal-account" }) {
 		t.Fatal("parent personal file inherited")
+	}
+}
+
+// A variant's name is held to the same check as a root's: what one caller
+// names a harness, another's terminal prints.
+func TestVariantCreateRefusesNameWithControlCharacters(t *testing.T) {
+	ctx := context.Background()
+	svc, _ := bundleService(t)
+	root := variantRoot(t, svc)
+	_, err := svc.CreateHarnessConfig(ctx, root.ProjectID, services.CreateHarnessConfigBody{
+		Extends: apigen.NewOptString(root.ID),
+		Slug:    apigen.NewOptString("bad"),
+		Name:    apigen.NewOptString("Bad\x1b[31mName"),
+	})
+	var status apperrors.StatusError
+	if !errors.As(err, &status) || status.StatusCode() != http.StatusBadRequest || err.Error() != "harness config name holds a control or invisible character" {
+		t.Fatalf("create variant = %v, want a 400 refusing the name", err)
 	}
 }

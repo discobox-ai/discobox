@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/harness"
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/harnesscred"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/sandboxpath"
@@ -101,13 +101,14 @@ type ExecDefaults struct {
 
 // Harness is the sandbox's one effective, fully-resolved harness.
 type Harness struct {
-	SaveBack        *harnesscapture.Definition `json:"saveBack,omitempty"`
-	CaptureBaseline *harnesscapture.Baseline   `json:"captureBaseline,omitempty"`
-	ID              string                     `json:"id"`
-	Name            string                     `json:"name"`
-	Command         []string                   `json:"command"`
-	RelaunchCommand []string                   `json:"relaunchCommand,omitempty"`
-	Files           []HarnessFile              `json:"files,omitempty"`
+	// Declaration is which of Files are credential documents, whose
+	// {"$secret": NAME} leaves resolve to the box's sentinels.
+	harnesscred.Declaration
+	ID              string        `json:"id"`
+	Name            string        `json:"name"`
+	Command         []string      `json:"command"`
+	RelaunchCommand []string      `json:"relaunchCommand,omitempty"`
+	Files           []HarnessFile `json:"files,omitempty"`
 	// FileSecrets names the declared credentials the harness reads from an
 	// installed file, whose sentinel is therefore withheld from the harness's
 	// environment (harness.SecretDeliveryFile).
@@ -156,7 +157,7 @@ func Load(path string) (Config, error) {
 
 func unmarshalConfig(data []byte, cfg *Config) error {
 	var err error
-	data, err = harnesscapture.UpgradeLegacyJSON(data)
+	data, err = harnesscred.UpgradeLegacyJSON(data)
 	if err != nil {
 		return err
 	}
@@ -169,7 +170,14 @@ func unmarshalConfig(data []byte, cfg *Config) error {
 	if !slices.Contains(sandboxconfig.ReadAPIVersions, strings.TrimSpace(effective.APIVersion)) {
 		return fmt.Errorf("apiVersion = %q, want %q", effective.APIVersion, sandboxconfig.APIVersion)
 	}
+	declaration, err := effective.Harness.CredentialDeclaration()
+	if err != nil {
+		return err
+	}
 	*cfg = configFromEffective(effective)
+	if cfg.Harness.ID != "" {
+		cfg.Harness.Declaration = declaration
+	}
 	return nil
 }
 
@@ -211,8 +219,6 @@ func configFromEffective(effective sandboxconfig.Config) Config {
 	if strings.TrimSpace(effective.Harness.ID) != "" {
 		cfg.Harness = Harness{
 			ID:              effective.Harness.ID,
-			SaveBack:        effective.Harness.SaveBack,
-			CaptureBaseline: effective.Harness.CaptureBaseline,
 			Name:            effective.Harness.Name,
 			Command:         cloneCommand(harnessCommand),
 			RelaunchCommand: cloneCommand(effective.Harness.RelaunchCommand),
@@ -340,11 +346,27 @@ func applyDefaults(cfg *Config) {
 	}
 }
 
-// CaptureRecoveryDir stores nonsecret capture checkpoints beside the agent DB.
-// Boot still excludes this path to protect legacy volumes containing old spools.
+// CaptureRecoveryDir is where an agent from before ADR 26-12-18-506 kept
+// save-back's checkpoints, beside its database. A new agent empties it when it
+// starts, and boot still keeps it out of an export, for a box stopped before
+// its agent was upgraded.
 func CaptureRecoveryDir(databasePath string) string {
 	if databasePath == "" {
 		return "/var/lib/discobox/harness-capture"
 	}
 	return filepath.Join(filepath.Dir(databasePath), "harness-capture")
+}
+
+// SentinelHistoryPath is where the agent keeps the sentinels it delivered,
+// beside its database: owned by root, so the run user cannot add a value the
+// restore loop would then overwrite as one of its own.
+func SentinelHistoryPath(databasePath string) string {
+	return filepath.Join(filepath.Dir(databasePath), "harness-sentinels.json")
+}
+
+// InstalledFilesPath is where the agent keeps the digest of each harness file
+// it last wrote, beside its database: owned by root, like the sentinel
+// history.
+func InstalledFilesPath(databasePath string) string {
+	return filepath.Join(filepath.Dir(databasePath), "harness-files.json")
 }

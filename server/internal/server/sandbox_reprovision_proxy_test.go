@@ -34,7 +34,9 @@ func TestReprovisionReachesARunningSandbox(t *testing.T) {
 	if !slices.Equal(stubs.sandboxScopes, []string{poolagentauth.ScopeExecWrite}) {
 		t.Fatalf("scopes = %v", stubs.sandboxScopes)
 	}
-	if !slices.Equal(stubs.sandboxUses, []services.SandboxUse{services.SandboxInspect}) {
+	reprovision := services.SandboxInspect
+	reprovision.Trigger = "reprovision"
+	if !slices.Equal(stubs.sandboxUses, []services.SandboxUse{reprovision}) {
 		t.Fatalf("uses = %+v; want an inspect, which never starts a sandbox", stubs.sandboxUses)
 	}
 }

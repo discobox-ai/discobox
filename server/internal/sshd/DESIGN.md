@@ -7,7 +7,7 @@ the sandbox agent's stream attach endpoints. The sandbox runs no `sshd` — ever
 is translated into the same `execs` primitive and `pkg/execstream/frame` codec the
 CLI already drives.
 
-It binds no listener. The one way in is `GET /ssh/connect` on the API router
+It binds no listener. The one way in is `GET /api/ssh/connect` on the API router
 (ADR 0057); there is no `Serve(net.Listener)` and no port to configure.
 
 That route is authenticated over HTTP first: `auth.SSHConnectAuthorizer`
@@ -33,6 +33,12 @@ session-channel attach and every forwarded stream dial. This is what makes ADR
 0024's "does not skip authorization" true without new authorization logic:
 the scope check inside `AcquireSandboxHTTPClient` cannot tell an SSH-derived
 principal from an HTTP one.
+
+The principal also carries the key that admitted the connection
+(`Principal.SSHKey`): a project key's ID, or the fingerprint of an
+`authorized_keys` line. It authorizes nothing. An exec started over the
+connection records it as its caller's credential
+([ADR 26-12-21-903](../../../docs/adr/26-12-21-903-an-exec-records-its-caller-from-a-claim-the-server-signs.md) §2).
 
 ## Two authorized-key layers
 
@@ -156,6 +162,17 @@ channel data and EOF become `Input`/`CloseInput` one way, and
 channel). `window-change` and `signal` requests become `Resize` and `Signal`
 frames on the same attach connection.
 
+`dialFrameWebSocket` asks for the in-band keepalive (`discobox-exec-keepalive`,
+[ADR 26-11-24-684](../../../docs/adr/26-11-24-684-an-exec-attachs-keepalive-is-a-frame-in-its-own-stream.md) §5).
+An exec attach agrees it, and its frame stream is then a
+`pkg/execstream/keepalive` `Conn`, the CLI's transport: pings every 30s,
+queued pongs, the agent taken for gone only after 40s with nothing arriving
+on a waiting read, and the attach closed once the exit is read. An sftp
+upload or a paste into a command that reads slowly backs up behind the
+command with nothing to time out. An endpoint that does not agree it (the
+tunnel attaches below, an older agent) gets a plain frame stream with the
+websocket's automatic pong and no keepalive of its own.
+
 A session that cannot be started is reported as one that ran and failed:
 accept the request, write the reason to the channel's stderr, and exit
 `sessionSetupExitStatus` (255, ssh's own convention for "the session never
@@ -226,7 +243,7 @@ See `sandbox-agent/DESIGN.md` for the sandbox-side dial and pump, and
 
 ## One front door
 
-`sshd.Server` is fed by one thing: `GET /ssh/connect` (`connect_route.go`'s
+`sshd.Server` is fed by one thing: `GET /api/ssh/connect` (`connect_route.go`'s
 `RegisterConnectRoute`), which accepts a websocket and hands
 `websocket.NetConn`'s byte stream to `handleConn`. `internal/server`'s
 `NewApp` registers it once it has built the services sshd needs, on the same
@@ -256,7 +273,7 @@ path (see "Removing a key ends the connections it admitted").
 
 ## Host key discovery
 
-`GET /ssh` answers one question — what host key to pin. It is an ordinary
+`GET /api/ssh` answers one question — what host key to pin. It is an ordinary
 generated handler (`handlers.GetSSHIngress`) over `services.SSHIngress`, whose
 only field is `HostKey`; `internal/server`'s `NewApp` loads it before the
 router is built, so `discobox admin ssh-config` hard-codes nothing.
@@ -269,7 +286,7 @@ dial, and nothing to enable, because every server serves it.
 `hostkey.go`'s `LoadOrCreateHostKey` keeps the ed25519 host key in
 `server_state` under `ssh_host_key` (ADR 26-12-01-961), the same way
 [`auth/poolagent`](../auth/poolagent/DESIGN.md) keeps its issuer key: the
-public half unsealed, for `GET /ssh`; the PKCS#8 PEM private half sealed with
+public half unsealed, for `GET /api/ssh`; the PKCS#8 PEM private half sealed with
 `encryption.SSHHostKey` in the `server` scope, or unsealed on a server with no
 `encryption.provider`, and sealed again on the first start that has one. A
 sealed key with no provider to open it fails startup; nothing is generated in
@@ -280,7 +297,7 @@ its place. The server’s iroh identity is also kept sealed in the database
   conflicts with another process's row uses that row (first writer wins, as
   `EnsureTrustKey` does). A changed key is a host-key mismatch for tools on an
   ssh_config the CLI has not rewritten since; it locks no one out, because the
-  CLI fetches `GET /ssh` and rewrites its managed `UserKnownHostsFile` each
+  CLI fetches `GET /api/ssh` and rewrites its managed `UserKnownHostsFile` each
   time it writes the config.
 - **The old file is imported, then deleted.** A release before this one kept
   the key at `<data dir>/ssh_host_ed25519_key`. With no row, its key becomes

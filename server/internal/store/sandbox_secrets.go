@@ -8,6 +8,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/discobox-ai/discobox/harness"
+	"github.com/discobox-ai/discobox/pkg/agentcreds"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretformat"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
@@ -247,12 +249,18 @@ func (s *Store) SentinelGenerations(ctx context.Context, projectID string, assig
 }
 
 // SecretMetadata is, per secret-bound variable, what its secret's value
-// records it to be: its scopes and plan (ADR 26-12-03-730). Raw bindings are
-// never delivered into the sandbox, so they have none; nor has a variable
-// whose secret records neither, or is gone. A value that cannot be opened is
-// left out rather than failing the delivery, as describing a secret does: the
-// metadata is advice to the harness, and the sentinel works without it.
-func (s *Store) SecretMetadata(ctx context.Context, projectID string, assignments []model.SandboxSecret) (map[string]sandboxconfig.SecretMetadata, error) {
+// records it to be: its scopes and plan (ADR 26-12-03-730), and, for a
+// sign-in that applies to the sandbox, the sign-in and what it displaces (ADR
+// 26-12-15-359 §3). Raw bindings are never delivered into the sandbox, so they
+// have none; nor has a variable whose secret records none of it, or is gone. A
+// value that cannot be opened has no scopes or plan rather than failing the
+// delivery, as describing a secret does: that is advice to the harness, and
+// the sentinel works without it.
+func (s *Store) SecretMetadata(ctx context.Context, sandbox *model.Sandbox, assignments []model.SandboxSecret, now time.Time) (map[string]sandboxconfig.SecretMetadata, error) {
+	effective, err := s.ResolveSandboxBindings(ctx, sandbox, now)
+	if err != nil {
+		return nil, err
+	}
 	out := map[string]sandboxconfig.SecretMetadata{}
 	secrets := map[string]*model.Secret{}
 	for _, assignment := range assignments {
@@ -262,7 +270,7 @@ func (s *Store) SecretMetadata(ctx context.Context, projectID string, assignment
 		secret, ok := secrets[assignment.SecretID]
 		if !ok {
 			var err error
-			secret, err = s.GetSecret(ctx, projectID, assignment.SecretID)
+			secret, err = s.GetSecret(ctx, sandbox.ProjectID, assignment.SecretID)
 			if errors.Is(err, ErrNotFound) {
 				secret = nil
 			} else if err != nil {
@@ -273,15 +281,44 @@ func (s *Store) SecretMetadata(ctx context.Context, projectID string, assignment
 		if secret == nil {
 			continue
 		}
+		var metadata sandboxconfig.SecretMetadata
 		value, err := s.OpenSecretValue(ctx, secret)
-		if err != nil || value == nil {
-			continue
+		if err == nil && value != nil {
+			metadata.Scopes, metadata.SubscriptionType = value.Scopes, value.SubscriptionType
 		}
-		if len(value.Scopes) > 0 || value.SubscriptionType != "" {
-			out[assignment.EnvName] = sandboxconfig.SecretMetadata{Scopes: value.Scopes, SubscriptionType: value.SubscriptionType}
+		for _, signIn := range effective.SignIns {
+			// A row may lag its binding: it is the sign-in only once it
+			// delivers it.
+			if signIn.Binding.ID != assignment.BindingID {
+				continue
+			}
+			metadata.SignIn = &sandboxconfig.SecretSignIn{
+				Provider: signIn.Secret.SignInProvider, Type: signIn.Secret.Type, Claims: deliverableClaims(signIn.Secret.Claims, value),
+				Displaces: signIn.displaces(assignments),
+			}
+		}
+		if !metadata.Equal(sandboxconfig.SecretMetadata{}) {
+			out[assignment.EnvName] = metadata
 		}
 	}
 	return out, nil
+}
+
+// deliverableClaims are a sign-in's claims that may go into a box: none that
+// holds its current credentials. The sign-in route refuses such a claim; this
+// holds a value stored before it did, or one a renewal made a credential of.
+// With the value unreadable, no claim goes.
+func deliverableClaims(claims map[string]string, value *model.SecretValue) map[string]string {
+	if len(claims) == 0 || value == nil {
+		return nil
+	}
+	out := map[string]string{}
+	for name, claim := range claims {
+		if !harness.ClaimCarriesCredential(claim, value.Token, value.RefreshToken) {
+			out[name] = claim
+		}
+	}
+	return out
 }
 
 // SentinelGrantsFor are the grants one row's sentinel is held to, as
@@ -379,12 +416,32 @@ func (s *Store) bindingGrant(ctx context.Context, projectID, bindingID, secretID
 // binding's and the parent's when they have any. It is the one builder of
 // them: what the pool is sent, what resolve checks, and what a listing shows.
 func RouteLists(secret *model.Secret, binding, parent *model.SecretBinding) [][]secretroute.Route {
-	lists := append([][]secretroute.Route{secret.Routes}, secret.RouteConstraints...)
+	sourced := SourcedRouteLists(secret, binding, parent)
+	lists := make([][]secretroute.Route, len(sourced))
+	for i, list := range sourced {
+		lists[i] = list.Routes
+	}
+	return lists
+}
+
+// SourcedRouteList is one of RouteLists' lists and whose it is.
+type SourcedRouteList struct {
+	// Source is one of agentcreds.RouteSourceSecret and its siblings.
+	Source string
+	Routes []secretroute.Route
+}
+
+// SourcedRouteLists are RouteLists, in the same order, each with whose it is.
+func SourcedRouteLists(secret *model.Secret, binding, parent *model.SecretBinding) []SourcedRouteList {
+	lists := []SourcedRouteList{{Source: agentcreds.RouteSourceSecret, Routes: secret.Routes}}
+	for _, constraint := range secret.RouteConstraints {
+		lists = append(lists, SourcedRouteList{Source: agentcreds.RouteSourceConstraint, Routes: constraint})
+	}
 	if len(binding.Routes) > 0 {
-		lists = append(lists, binding.Routes)
+		lists = append(lists, SourcedRouteList{Source: agentcreds.RouteSourceBinding, Routes: binding.Routes})
 	}
 	if parent != nil && len(parent.Routes) > 0 {
-		lists = append(lists, parent.Routes)
+		lists = append(lists, SourcedRouteList{Source: agentcreds.RouteSourceParent, Routes: parent.Routes})
 	}
 	return lists
 }

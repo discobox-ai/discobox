@@ -109,7 +109,7 @@ func TestPrimaryReadsBeforeRecordAndShim(t *testing.T) {
 			t.Fatalf("before record: %d %s", resp.Code, resp.Body.String())
 		}
 	}
-	e, err := built.execs.Create(t.Context(), execs.CreateRequest{Command: []string{"sh"}, TTY: true, Metadata: map[string]string{"primary": "true", "harnessId": "shell"}})
+	e, err := built.execs.Create(t.Context(), testCaller, execs.CreateRequest{Command: []string{"sh"}, TTY: true, Metadata: map[string]string{"primary": "true", "harnessId": "shell"}})
 	if err != nil {
 		t.Fatal(err)
 	}

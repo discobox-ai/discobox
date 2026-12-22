@@ -15,9 +15,9 @@ allow-list's `assets` action takes up to three trailing segments
 
 | Route | Answers |
 |---|---|
-| `GET /pool-agent/{poolId}/assets/{name}` | The manifest a name in scope is pinned to now (`ResolveAssetName`). 404 for no such pin, 409 when two pins in scope share the name |
-| `GET /pool-agent/{poolId}/assets/{name}/manifests/{digest}` | A pinned manifest, or one a pinned index lists, under its pin's name |
-| `GET /pool-agent/{poolId}/assets/blobs/{digest}` | A config or layer some manifest in scope references |
+| `GET /api/pool-agent/{poolId}/assets/{name}` | The manifest a name in scope is pinned to now (`ResolveAssetName`). 404 for no such pin, 409 when two pins in scope share the name |
+| `GET /api/pool-agent/{poolId}/assets/{name}/manifests/{digest}` | A pinned manifest, or one a pinned index lists, under its pin's name |
+| `GET /api/pool-agent/{poolId}/assets/blobs/{digest}` | A config or layer some manifest in scope references |
 
 - **A name** is the last component of a reference's repository:
   `ghcr.io/discobox-ai/discobox-platform:v1` and a development build's
@@ -161,8 +161,8 @@ flowchart LR
 - **Out:** every body is re-hashed as it is served. A blob or manifest whose
   bytes on disk are not its digest's is removed — a blob when the read that
   would end it fails, a manifest when it is read, and then fetched again — so
-  the next read fetches it rather than failing the same way. The handler
-  aborts the response (`http.ErrAbortHandler`) rather than letting the
-  encoder's error be written into a body already begun, so the client sees a
+  the next read fetches it rather than failing the same way. The body's read
+  fails, and the generated routes' error handler aborts a response already
+  begun ([server design](../../../DESIGN.md#api-boundary)), so the client sees a
   response cut short of its `Content-Length`, never a complete one that is not
   the blob.

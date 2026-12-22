@@ -35,16 +35,14 @@ func TestPurgeDuringAHandoverIsRunAgainOnceTheGateOpens(t *testing.T) {
 		ListenAddress: "127.0.0.1:0",
 		CertDir:       prepared.Bundle.Dir,
 		DatabaseDSN:   dsn,
-		Recording: RecordingConfig{
-			Enabled: true,
-			SweepGate: func(ctx context.Context) error {
-				select {
-				case <-exited:
-					return nil
-				case <-ctx.Done():
-					return ctx.Err()
-				}
-			},
+		Recording:     RecordingConfig{Enabled: true},
+		SweepGate: func(ctx context.Context) error {
+			select {
+			case <-exited:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		},
 	}, prepared.Bundle, nil)
 	if err != nil {

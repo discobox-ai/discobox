@@ -56,7 +56,7 @@ func TestUpdatingAProviderConfigCutsItsPoolsFailureBackoff(t *testing.T) {
 		VALUES (?, ?, 1, ?, 7, 'credential refused', ?, ?, ?)`, pools.PoolResourceType, id, backoff, time.Now(), time.Now(), time.Now()).Error; err != nil {
 		t.Fatalf("seed failing row: %v", err)
 	}
-	svc := resourceproviders.NewService(st, catalog{manager: manager}, pools.NewControlPlane(st, manager, engine))
+	svc := resourceproviders.NewService(st, catalog{manager: manager}, pools.NewControlPlane(st, manager, engine), resourceproviders.Configured{}, "user-1")
 
 	if _, err := svc.UpdateSandboxProviderInstance(ctx, "project-1", "provider-1", services.UpdateSandboxProviderInstanceBody{
 		Config: []byte(`{"endpoint":"b"}`),

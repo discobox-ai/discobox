@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/requestprogress"
 
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
@@ -88,10 +89,10 @@ var sandboxStallRetryInterval = 10 * time.Second
 // still mid-provisioning or mid-source-delivery, and its container is there.
 // What the sandbox agent is doing is not observable from here, and is waited
 // on by the tiers that can see it.
-func (s *Service) acquireForAction(ctx context.Context, projectID, sandboxID string, scopes []string, use services.SandboxUse) (*services.HTTPClientLease, *model.Sandbox, error) {
+func (s *Service) acquireForAction(ctx context.Context, projectID, sandboxID string, scopes []string, use services.SandboxUse, caller execcaller.Caller) (*services.HTTPClientLease, *model.Sandbox, error) {
 	var lease *services.HTTPClientLease
 	sandboxModel, err := s.awaitUsable(ctx, projectID, sandboxID, use, waitFromTheStart, func(ctx context.Context, _ *useWaitBudget) (*model.Sandbox, error) {
-		acquired, sandboxModel, err := s.acquireSandboxHTTPClient(ctx, projectID, sandboxID, scopes, use.Kind)
+		acquired, sandboxModel, err := s.acquireSandboxHTTPClient(ctx, projectID, sandboxID, scopes, use.Kind, caller)
 		if err != nil {
 			return sandboxModel, err
 		}
@@ -268,8 +269,14 @@ func (s *Service) awaitUsable(ctx context.Context, projectID, sandboxID string, 
 			if budget.poolSince.IsZero() {
 				budget.poolSince = sandboxWaitNow()
 			}
-		} else if wait == waitForStartPool && errors.Is(err, sandbox.ErrPoolNotReachable) && sandboxModel != nil && sandboxModel.DesiredState == model.DesiredStatePresent {
+		} else if wait == waitForStartPool && (errors.Is(err, sandbox.ErrPoolNotReachable) || errors.Is(err, sandbox.ErrPoolOperationRunning)) && sandboxModel != nil && sandboxModel.DesiredState == model.DesiredStatePresent {
 			waiting = true
+		} else if wait == waitOnceRebuilding && errors.Is(err, sandbox.ErrPoolOperationRunning) {
+			// A restart the pool goes on with is answered, not asked again:
+			// restarts never join, so another would restart the sandbox twice
+			// (ADR 26-12-12-825 §3). Only a start and an action's wait go on
+			// waiting for it.
+			return sandboxModel, err
 		} else if !waiting || (wait == waitForStartPool && !hasRebuild) || !sandboxCanBecomeReachable(err, sandboxModel) {
 			return sandboxModel, err
 		}
@@ -292,6 +299,15 @@ func (s *Service) awaitUsable(ctx context.Context, projectID, sandboxID string, 
 				return sandboxModel, waitEnded(err)
 			}
 			report(fmt.Sprintf("%s (pool %s): %s", sandboxID, sandboxModel.PoolID, stallAccount(err)))
+		} else if errors.Is(err, sandbox.ErrPoolOperationRunning) {
+			// The pool accepted the start and is going on with it: the attempt
+			// ended, not the operation, and the retry joins it. Neither the
+			// pool-host ceiling, which is for a pool that does not answer, nor
+			// the stall ceiling starts: this wait ends when its stall deadline
+			// does, as long after the sandbox's progress mark last moved (ADR
+			// 26-12-12-825 §3).
+			budget.poolSince = time.Time{}
+			report(fmt.Sprintf("%s (pool %s): starting on the pool", sandboxID, sandboxModel.PoolID))
 		} else if errors.Is(err, sandbox.ErrPoolNotReachable) || errors.Is(err, sandbox.ErrPoolProtocolTransition) {
 			if budget.poolSince.IsZero() {
 				budget.poolSince = sandboxWaitNow()
@@ -458,6 +474,7 @@ func sandboxCanBecomeReachable(err error, sb *model.Sandbox) bool {
 	if !errors.Is(err, sandbox.ErrNotFound) &&
 		!errors.Is(err, sandbox.ErrPoolNotReachable) &&
 		!errors.Is(err, sandbox.ErrPoolOperationStalled) &&
+		!errors.Is(err, sandbox.ErrPoolOperationRunning) &&
 		!errors.Is(err, ErrSandboxProvisioning) {
 		return false
 	}

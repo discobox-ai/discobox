@@ -32,9 +32,9 @@ nested_login_socket() {
 api() {
 	if [ $# -ge 3 ]; then
 		printf '%s' "$3" | curl -sS --unix-socket "$SOCKET" -X "$1" -H 'Content-Type: application/json' \
-			--data-binary @- -w '\n%{http_code}' "http://discobox.local/projects/$PROJECT$2"
+			--data-binary @- -w '\n%{http_code}' "http://discobox.local/api/projects/$PROJECT$2"
 	else
-		curl -sS --unix-socket "$SOCKET" -X "$1" -w '\n%{http_code}' "http://discobox.local/projects/$PROJECT$2"
+		curl -sS --unix-socket "$SOCKET" -X "$1" -w '\n%{http_code}' "http://discobox.local/api/projects/$PROJECT$2"
 	fi
 }
 
@@ -66,8 +66,8 @@ apply_nested_login() {
 		# Named after the harness and its variable, so a rerun finds it again.
 		name=$(printf '%s-%s' "$HARNESS" "$env" | tr '[:upper:]_' '[:lower:]-')
 		# Where the bundle says the harness sends this credential; a variable
-		# it declares no routes for goes anywhere, as a save would route it.
-		# Its bindings never lapse, as a save's don't: the server's default
+		# it declares no routes for goes anywhere.
+		# Its bindings never lapse: the server's default
 		# limit is an hour, and a harness binding that lapses leaves every new
 		# box with a credentials file whose binding has no sentinel.
 		routes=$(printf '%s' "$config" | jq -c --arg env "$env" \
@@ -89,13 +89,13 @@ apply_nested_login() {
 		i=$((i + 1))
 	done
 
-	# The files join the saved overlay, replacing only the paths they name, at
-	# the revision just read: a save that lands in between is a conflict, not
-	# something to overwrite.
+	# The files join the config's file overrides, replacing only the paths they
+	# name, at the revision just read: a write that lands in between is a
+	# conflict, not something to overwrite.
 	files=$(printf '%s' "$config" | jq -c --argjson add "$(printf '%s' "$output" | jq -c '.files')" '
 		($add | map(.path)) as $paths
-		| [(.configuredFiles // [])[] | select(.path as $p | $paths | index($p) | not) | {path, content}] + $add')
+		| [(.fileOverrides // [])[] | select(.path as $p | $paths | index($p) | not) | {path, content}] + $add')
 	revision=$(printf '%s' "$config" | jq -er .revision) || die "the $HARNESS harness reports no revision"
 	api_ok PATCH "/harness-configs/$harness_id" "$(jq -nc --argjson files "$files" --argjson revision "$revision" \
-		'{revision: $revision, configuredFiles: $files}')" >/dev/null
+		'{revision: $revision, fileOverrides: $files}')" >/dev/null
 }

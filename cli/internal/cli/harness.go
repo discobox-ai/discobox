@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"slices"
@@ -40,7 +41,6 @@ type harnessUpdateOptions struct {
 func (a *App) newHarnessCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "harness", Aliases: []string{"harnesses"}, Short: "Manage harness configs"}
 	cmd.AddCommand(a.newHarnessListCommand())
-	cmd.AddCommand(a.newHarnessChangesCommand(), a.newHarnessSaveCommand(), a.newHarnessDiscardCommand(), a.newHarnessReconsiderCommand())
 	cmd.AddCommand(a.newHarnessGetCommand())
 	cmd.AddCommand(a.newHarnessCreateCommand())
 	cmd.AddCommand(a.newHarnessResetCommand())
@@ -51,6 +51,7 @@ func (a *App) newHarnessCommand() *cobra.Command {
 	cmd.AddCommand(a.newHarnessUnsetDefaultCommand())
 	cmd.AddCommand(a.newHarnessDeleteCommand())
 	cmd.AddCommand(a.newHarnessSecretsCommand())
+	cmd.AddCommand(a.newHarnessLoginCommand(), a.newHarnessLogoutCommand())
 	return cmd
 }
 
@@ -216,21 +217,19 @@ func (a *App) newHarnessCreateCommand() *cobra.Command {
 	return cmd
 }
 
-// newHarnessResetCommand returns a harness config to its bundle's defaults
-// (ADR 26-11-02-152 §3): the files and logins saved from discoboxes' harness
-// changes go, and the bundle's own baseline is what every box gets again.
+// newHarnessResetCommand signs a harness config out of every provider and,
+// with --include-overrides, returns its files and environment to the bundle's
+// (ADR 26-12-18-506 §4).
 func (a *App) newHarnessResetCommand() *cobra.Command {
 	var includeOverrides bool
 	cmd := &cobra.Command{
 		Use:   "reset HARNESS",
-		Short: "Forget a harness's saved settings and logins",
-		Long: "Return the harness to its bundle's defaults: remove the settings files saved\n" +
-			"from discoboxes' harness changes, and the logins those saves created along with\n" +
-			"their bindings. Secrets you bound to the harness by hand are kept, and so are\n" +
-			"the files you added or overrode and the environment variables you set yourself,\n" +
-			"unless --include-overrides is given.\n" +
-			"New discoboxes on the harness start from the bundle's defaults, signed out; a\n" +
-			"login made in one of them can be saved again.",
+		Short: "Sign a harness out of every provider",
+		Long: "Sign the harness out of every provider 'discobox admin harness login' signed it\n" +
+			"in to, removing those logins and their bindings. Secrets you bound to the\n" +
+			"harness with 'discobox admin secret bind' are kept. So are the files you added\n" +
+			"or overrode and the environment variables you set, unless --include-overrides\n" +
+			"is given: then they go too, and the harness is left with only its bundle's.",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeHarnessConfigs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -267,8 +266,8 @@ func (a *App) newHarnessRefreshImageCommand() *cobra.Command {
 			"tag keeps describing a bundle that no longer exists under it — and its discoboxes\n" +
 			"never report an available upgrade. Built-in harnesses refresh themselves on\n" +
 			"server start; harnesses registered from your own bundle need this. A harness\n" +
-			"registered before bundles needs one first: `update --bundle`. Saved settings\n" +
-			"and logins are kept.",
+			"registered before bundles needs one first: `update --bundle`. Your files,\n" +
+			"environment variables and logins are kept.",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeHarnessConfigs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -377,7 +376,7 @@ func (a *App) newHarnessSetDefaultCommand() *cobra.Command {
 			return err
 		}
 		if a.output == "json" {
-			return writeJSON(cmd.OutOrStdout(), project)
+			return writeTerminalSafeJSON(cmd.OutOrStdout(), project)
 		}
 		_, err = cmd.OutOrStdout().Write([]byte("default harness config set to " + harnessID + "\n"))
 		return err
@@ -412,7 +411,7 @@ disabling that harness. With no default set, it changes nothing.`, Args: cobra.N
 			}
 		}
 		if a.output == "json" {
-			return writeJSON(cmd.OutOrStdout(), project)
+			return writeTerminalSafeJSON(cmd.OutOrStdout(), project)
 		}
 		_, err = cmd.OutOrStdout().Write([]byte("default harness config cleared\n"))
 		return err
@@ -608,19 +607,15 @@ func updateHarnessEnv(cmd *cobra.Command, opts harnessUpdateOptions, current *ap
 	}
 	for _, value := range opts.env {
 		name, val, ok := strings.Cut(value, "=")
-		name, forcePlain := strings.CutSuffix(name, "!")
-		if !ok || strings.TrimSpace(name) == "" {
+		if !ok || strings.TrimSpace(strings.TrimSuffix(name, "!")) == "" {
 			// Unlike run's --env, a bare NAME is not read from this shell:
 			// the value is stored on the harness for every project member's
 			// boxes, which a value in a local environment rarely means.
 			return fmt.Errorf("--env must be NAME=VALUE, got %q; a harness stores the value, so it is never read from this shell", value)
 		}
-		// A credential written here would be stored as plain text, shown by
-		// harness get to the whole project and given to every box as the
-		// real value. The name rule is run's --env's, where such a name
-		// becomes a secret; here it is refused unless forced plain.
-		if !forcePlain && sandboxcreate.KeyLooksSecret(name) {
-			return fmt.Errorf("--env %s: the name looks like a credential, and a harness stores its environment as plain text for everyone in the project; bind it with \"discobox secret bind SECRET --harness %s --as %s\", or write %s!=VALUE to store a plain value", name, cmp.Or(current.Slug, current.ID), name, name)
+		name, err := harnessEnvName(name, current)
+		if err != nil {
+			return fmt.Errorf("--env %w", err)
 		}
 		if slices.Contains(opts.removeEnv, name) {
 			return fmt.Errorf("--env and --remove-env both name %q", name)
@@ -629,6 +624,80 @@ func updateHarnessEnv(cmd *cobra.Command, opts harnessUpdateOptions, current *ap
 	}
 	body.SetEnvOverrides(apiclientgen.NewOptNilUpdateHarnessConfigBodyEnvOverrides(env))
 	return nil
+}
+
+// harnessEnvName is the variable NAME or NAME! sets. A credential written
+// to a harness's environment would be stored as plain text, shown by harness
+// get to the whole project and given to every box as the real value. The
+// name rule is run's --env's, where such a name becomes a secret; here it is
+// refused unless forced plain with the !.
+func harnessEnvName(name string, current *apimodel.HarnessConfig) (string, error) {
+	name, forcePlain := strings.CutSuffix(name, "!")
+	if !forcePlain && sandboxcreate.KeyLooksSecret(name) {
+		return "", fmt.Errorf("%s: the name looks like a credential, and a harness stores its environment as plain text for everyone in the project; bind it with \"discobox secret bind SECRET --harness %s --as %s\", or write %s!=VALUE to store a plain value", name, cmp.Or(current.Slug, current.ID), name, name)
+	}
+	return name, nil
+}
+
+// harnessEnvText is the environment a person set on cfg as the editor shows
+// it. A name that looks like a credential was stored forced plain, so it is
+// written NAME!=VALUE, which saves again as it is.
+func harnessEnvText(cfg *apimodel.HarnessConfig) string {
+	current := cfg.EnvOverrides.Or(nil)
+	var text strings.Builder
+	fmt.Fprintf(&text, "# The environment variables you set on %s, one NAME=VALUE a line.\n", harnessDisplayName(*cfg))
+	text.WriteString("# Each reaches every discobox on it, over the bundle's value of the name.\n")
+	text.WriteString("# A credential belongs in a bound secret: a name that looks like one is\n")
+	text.WriteString("# refused unless written NAME!=VALUE. Lines starting with # are ignored.\n")
+	for _, name := range slices.Sorted(maps.Keys(current)) {
+		mark := ""
+		if sandboxcreate.KeyLooksSecret(name) {
+			mark = "!"
+		}
+		fmt.Fprintf(&text, "%s%s=%s\n", name, mark, current[name])
+	}
+	return text.String()
+}
+
+// editHarnessEnv opens the environment a person set on cfg in the user's
+// editor, one NAME=VALUE a line, and saves it whole when it changed.
+func editHarnessEnv(ctx context.Context, client *apiclientgen.Client, projectID string, cfg *apimodel.HarnessConfig, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
+	current := cfg.EnvOverrides.Or(nil)
+	edited, changed, err := editInEditor(ctx, "environment.env", harnessEnvText(cfg), stdin, stdout, stderr)
+	if err != nil || !changed {
+		return false, err
+	}
+	env := apiclientgen.UpdateHarnessConfigBodyEnvOverrides{}
+	for i, line := range strings.Split(edited, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		name, value, ok := strings.Cut(line, "=")
+		name = strings.TrimSpace(name)
+		if !ok || strings.TrimSuffix(name, "!") == "" {
+			return false, fmt.Errorf("line %d is not NAME=VALUE; nothing was saved", i+1)
+		}
+		name, err := harnessEnvName(name, cfg)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w; nothing was saved", i+1, err)
+		}
+		if _, dup := env[name]; dup {
+			return false, fmt.Errorf("line %d sets %s again; nothing was saved", i+1, name)
+		}
+		env[name] = value
+	}
+	if maps.Equal(env, apiclientgen.UpdateHarnessConfigBodyEnvOverrides(current)) {
+		return false, nil
+	}
+	body := &apimodel.UpdateHarnessConfigBody{Revision: cfg.Revision.Or(0)}
+	body.SetEnvOverrides(apiclientgen.NewOptNilUpdateHarnessConfigBodyEnvOverrides(env))
+	res, err := client.UpdateHarnessConfig(ctx, body, apiclientgen.UpdateHarnessConfigParams{ProjectId: projectID, HarnessConfigId: cfg.ID})
+	if err != nil {
+		return false, err
+	}
+	_, err = expectResponse[apimodel.HarnessConfig](res)
+	return err == nil, err
 }
 
 func parseHarnessFileFlags(values []string, createOnlyFiles []string) ([]apimodel.HarnessConfigFile, error) {

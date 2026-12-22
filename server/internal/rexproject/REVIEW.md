@@ -13,3 +13,8 @@
   and has no snapshot to wait for. Why: output written before rex takes the
   snapshot is inside the snapshot, not in the raw bytes after it, so on a
   loaded box a read for the output never matches and times out.
+- A box's Rex route is `/rex/...` on the box. Only the server's endpoint is
+  under `/api/rex/{projectId}`. The live tests' fake box strips `/rex` from the
+  path it is dialed with. Why: a path rewrite changed that to `/api/rex`, and
+  the live tests skip without `DISCOBOX_TEST_REX`, so only CI's `rex` job saw
+  it.

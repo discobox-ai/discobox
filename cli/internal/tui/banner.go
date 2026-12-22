@@ -13,16 +13,14 @@ import (
 // The workspace's attention band: the one thing this screen draws that is not
 // the terminal you came here to watch.
 //
-// There are three of them and they are the same object — a bar painted across
+// There are two of them and they are the same object — a bar painted across
 // the window, under the header and again above the keys (only under the header
 // on a short window: bannerBottom), that says one thing and does that one thing
 // when it is pressed. A credential request is a person
 // being waited on (credentials.go); a refused credential is one that has to be
-// replaced (rejections.go); and a harness change is settings or a login this
-// box made that can be saved for every box on its harness
-// (harness_changes.go). What they share is the geometry, the rule that the
-// key is pinned and the subject gives way, and everything but the color, so
-// they share the code for all three: bars that drift apart in where they sit
+// replaced (rejections.go). What they share is the geometry, the rule that the
+// key is pinned and the subject gives way, and everything else, so they share
+// the code: bars that drift apart in where they sit
 // are bars that put the hardware cursor in different wrong places.
 
 // bannerKind is which band the workspace is showing. The order is the
@@ -46,14 +44,10 @@ import (
 // the secrets screen still lists them. Only the bar prioritizes.
 type bannerKind int
 
-// **A harness change is last.** It is an offer, not a problem: nothing stops
-// while it waits, and it is still there to save once whatever outranks it is
-// dealt with.
 const (
 	bannerNone bannerKind = iota
 	bannerRejected
 	bannerCredential
-	bannerHarnessChanges
 )
 
 // bannerSpan is where the band sits on screen, in absolute cells, both ends
@@ -83,7 +77,7 @@ type bannerSpan struct {
 }
 
 // bannerKinds is every band, in the order of precedence bannerKind states.
-var bannerKinds = []bannerKind{bannerRejected, bannerCredential, bannerHarnessChanges}
+var bannerKinds = []bannerKind{bannerRejected, bannerCredential}
 
 // bannerShowing is the band the workspace has, if any: the first that has
 // something to say and has not been dismissed. Dismissing one shows what was
@@ -103,20 +97,12 @@ func (m *Model) bannerShowing() bannerKind {
 
 // bannerWanted is whether a band has something to say about this discobox on
 // the screen as it is now.
-//
-// A refusal stays up over the harness-changes band, a refused harness login
-// included. The refusal is the control plane's record; a pending change is the
-// box's own report, and a box that could take a refusal down by reporting one
-// would turn "your login was refused" into "click to review and save" in front
-// of the person it wants to sign in.
 func (m *Model) bannerWanted(kind bannerKind, box Sandbox) bool {
 	switch kind {
 	case bannerRejected:
 		return m.hasRejection(box)
 	case bannerCredential:
 		return len(m.pendingFor(box)) > 0
-	case bannerHarnessChanges:
-		return box.HarnessConfigPending
 	}
 	return false
 }
@@ -127,10 +113,8 @@ func (m *Model) bannerWanted(kind bannerKind, box Sandbox) bool {
 // refused credential must not hide the next one, nor a request the one that
 // arrives after it. So each band names its occurrence (bannerInstance) — the
 // refusal by the credential, host and when it was first seen; a request by the
-// requests waiting; a harness change by the candidate the box captured — and a
-// dismissal holds the band down only while that is still what it would say. A
-// box that captures another change has a new candidate, and the band comes
-// back for it.
+// requests waiting — and a dismissal holds the band down only while that is
+// still what it would say. A new refusal or request brings the band back.
 //
 // What it covered is forgotten the moment the window reads that it is over
 // (pruneDismissed). What is read once a poll can miss a change and its
@@ -181,10 +165,6 @@ func (m *Model) bannerInstance(kind bannerKind, box Sandbox) []string {
 			names = append(names, rejection.occurrence())
 		}
 		return names
-	case bannerHarnessChanges:
-		if box.HarnessConfigCandidate != "" {
-			return []string{box.HarnessConfigCandidate}
-		}
 	case bannerCredential:
 		var ids []string
 		for _, req := range m.pendingFor(box) {
@@ -336,9 +316,7 @@ func (m *Model) viewBanner(width int) string {
 	case bannerRejected:
 		row = m.viewRejectedBanner(width)
 		rejection, ok := m.shownRejection(m.currentBox())
-		m.banner.inert = ok && rejection.harnessOwned()
-	case bannerHarnessChanges:
-		row = m.viewHarnessChangesBanner(width)
+		m.banner.inert = ok && m.signInReplaces(rejection)
 	case bannerCredential:
 		row = m.viewCredentialBanner(width)
 	}
@@ -363,8 +341,6 @@ func (m *Model) pressBanner() tea.Cmd {
 	switch m.banner.kind {
 	case bannerRejected:
 		return m.openRejectedRemedy(m.currentBox())
-	case bannerHarnessChanges:
-		return m.reviewHarnessChanges(m.currentBox(), false)
 	case bannerCredential:
 		return m.openCredentialDialog(m.currentBox())
 	}
@@ -435,26 +411,11 @@ func (m *Model) advanceBannerPulse(msg bannerPulseMsg) tea.Cmd {
 	return bannerPulseTick(m.pulseGen)
 }
 
-// bannerPalette is a band's paint: its mark, the mark's color and the field the
-// bar is painted in. The alert's is every band that is something to deal with;
-// the offer's is the harness change, which is something to take or leave.
-type bannerPalette struct {
-	mark      string
-	markStyle func(*styles) lipgloss.Style
-	bg        string
-}
-
-var (
-	alertPalette = bannerPalette{mark: "⚠", markStyle: func(st *styles) lipgloss.Style { return st.attentionMark }, bg: colAlertBG}
-	offerPalette = bannerPalette{mark: "✎", markStyle: func(st *styles) lipgloss.Style { return st.offerMark }, bg: colOfferBG}
-)
-
 // bannerRow paints one band: the mark and its sentence on the left, the call to
 // action centered in the window, the key that acts pinned to the right.
 //
-// The alert bands are drawn alike — the amber ⚠ on colAlertBG — because each
-// is something to deal with; which one it is, the sentence says. The harness
-// change is the offer's green, because it is not (offerPalette). The bar is
+// Every band is drawn alike, the amber ⚠ on colAlertBG, because each is
+// something to deal with; which one it is, the sentence says. The bar is
 // painted and the text keeps its own colors over it — the mark that catches the
 // eye, the subject, the call, and the key — because a whole bar drawn in
 // reverse video is a slab at a glance and a struggle to read at a sentence.
@@ -474,8 +435,8 @@ var (
 // The key's "or" goes with it, because it is the chip the key is the other way
 // of doing. The two cells of band in front of the key are part of the right, so
 // the gap survives a subject long enough to be cut back against it.
-func bannerRow(st *styles, palette bannerPalette, width int, subject, call, key string, minSubjectWidth int) string {
-	head, keyed, bare := bannerEnds(st, palette, key)
+func bannerRow(st *styles, width int, subject, call, key string, minSubjectWidth int) string {
+	head, keyed, bare := bannerEnds(st, key)
 	right := st.attentionHint.Render("  or  ") + keyed
 	// The mark whole, two cells of air, the chip, and a cell before the key's
 	// own gap — spreadCenterPin keeps each of them — then the key. Less room
@@ -484,14 +445,14 @@ func bannerRow(st *styles, palette bannerPalette, width int, subject, call, key 
 	if call == "" || lipgloss.Width(head)+3+lipgloss.Width(call)+lipgloss.Width(right)+minSubjectWidth > width {
 		call, right = "", bare
 	}
-	return highlight(st, padANSI(spreadCenterPin(head+subject, call, right, width), width), palette.bg)
+	return highlight(st, padANSI(spreadCenterPin(head+subject, call, right, width), width), colAlertBG)
 }
 
 // bannerEnds is a band's pinned ends: the mark, the key with its ✕, and the
 // right end of a band with no call, which is that key behind its two cells of
 // band.
-func bannerEnds(st *styles, palette bannerPalette, key string) (head, keyed, bare string) {
-	head = palette.markStyle(st).Render(" " + palette.mark + "  ")
+func bannerEnds(st *styles, key string) (head, keyed, bare string) {
+	head = st.attentionMark.Render(" ⚠  ")
 	keyed = st.attentionText.Render(key) + st.attentionHint.Render(" ") + st.attentionText.Render(bannerClose)
 	return head, keyed, st.attentionHint.Render("  ") + keyed
 }
@@ -500,8 +461,8 @@ func bannerEnds(st *styles, palette bannerPalette, key string) (head, keyed, bar
 // row less the two ends bannerRow pins there. A subject composed of parts
 // drops them whole to fit it (fitFields), rather than leaving bannerRow to
 // cut one mid-word.
-func bannerSubjectRoom(st *styles, palette bannerPalette, width int, key string) int {
-	head, _, bare := bannerEnds(st, palette, key)
+func bannerSubjectRoom(st *styles, width int, key string) int {
+	head, _, bare := bannerEnds(st, key)
 	return width - lipgloss.Width(head) - lipgloss.Width(bare)
 }
 

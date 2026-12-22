@@ -6,6 +6,8 @@
 - A credential stored for an address is not kept when a person changes the
   address. Why: keeping it sends one admin's credential wherever another points
   the pool's outbound proxy.
-- A name a person writes is checked on create and on update
-  (`services.CheckName`), and escaped where a terminal prints it. Why: anyone
-  who signs in can name what other people list.
+- A stored name copied through a create that checks it (a provider's or a
+  pool's) passes through `services.CopiedName` first. Why: a row from before
+  the check can hold a name its create refuses, which fails the whole copy,
+  and an escaped name can pass the API's length limit, which fails a client's
+  whole listing.

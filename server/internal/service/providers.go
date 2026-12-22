@@ -52,7 +52,7 @@ func (s *Service) enqueueProviderPools(ctx context.Context, projectID, providerI
 
 func (s *Service) providers() *providers.Service {
 	if s.providerService == nil {
-		return providers.NewService(s.store, nil, s.poolControlPlane)
+		return providers.NewService(s.store, nil, s.poolControlPlane, providers.Configured{}, DefaultUserID)
 	}
 	return s.providerService
 }

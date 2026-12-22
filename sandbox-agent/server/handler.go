@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	sandboxapi "github.com/discobox-ai/discobox/api/sandboxgen"
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
 	"github.com/discobox-ai/discobox/pkg/provisionspec"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
@@ -24,6 +26,7 @@ import (
 	"github.com/discobox-ai/discobox/sandbox-agent/files"
 	"github.com/discobox-ai/discobox/sandbox-agent/intake"
 	"github.com/discobox-ai/discobox/sandbox-agent/meta"
+	"github.com/discobox-ai/discobox/sandbox-agent/monitors"
 	"github.com/discobox-ai/discobox/sandbox-agent/oomwatch"
 	"github.com/discobox-ai/discobox/sandbox-agent/ports"
 	"github.com/discobox-ai/discobox/sandbox-agent/provision"
@@ -34,10 +37,14 @@ import (
 	"github.com/discobox-ai/discobox/sandbox-agent/statuswait"
 	"github.com/discobox-ai/discobox/sandbox-agent/store"
 	"github.com/discobox-ai/discobox/sandbox-agent/terminal"
+	"github.com/discobox-ai/x/pkg/sharedrun"
 	"github.com/go-faster/jx"
 )
 
 type handler struct {
+	// statusRuns is the one status computation in flight, which the status
+	// polls that overlap it share.
+	statusRuns        sharedrun.Group[*sandboxapi.SandboxAgentStatusResponse]
 	identity          Identity
 	execs             *execs.Manager
 	terminals         *terminal.Service
@@ -140,15 +147,17 @@ const terminalReadyTimeout = 90 * time.Second
 // terminal resumes it in place rather than addressing a dead record
 // (terminal.Relaunches). Plain (non-terminal) exec ids pass through unchanged. Use it for attach/start,
 // where resuming is the goal.
-func (h *handler) resolveExecID(ctx context.Context, execID string) (string, error) {
+//
+// A launch it begins is caller's.
+func (h *handler) resolveExecID(ctx context.Context, caller execcaller.Caller, execID string) (string, error) {
 	// Provisioning waits for its outcome on the request context, before the startup
 	// budget. A live terminal remains usable while a new run provisions.
 	needsLaunch := execID == terminal.PrimaryExecID
 	if needsLaunch {
-		if current, ok := h.terminals.CurrentPrimary(); ok && current.Status == execs.StatusRunning {
+		if current, ok := h.terminals.CurrentPrimary(ctx); ok && current.Status == execs.StatusRunning {
 			needsLaunch = false
 		}
-	} else if current, ok := h.execs.Get(execID); ok {
+	} else if current, ok := h.execs.Get(ctx, execID); ok {
 		needsLaunch = h.terminals.Relaunches(current)
 	}
 	if needsLaunch && h.provision != nil {
@@ -162,14 +171,14 @@ func (h *handler) resolveExecID(ctx context.Context, execID string) (string, err
 	ctx, cancel := context.WithTimeout(ctx, terminalReadyTimeout)
 	defer cancel()
 	if execID == terminal.PrimaryExecID {
-		exec, err := h.terminals.ResolvePrimary(ctx)
+		exec, err := h.terminals.ResolvePrimary(ctx, caller)
 		if err != nil {
 			return "", err
 		}
 		return exec.ID, nil
 	}
-	if exec, ok := h.execs.Get(execID); ok && terminal.HarnessID(exec) != "" && exec.Status.Ended() {
-		if _, err := h.terminals.Revive(ctx, execID); err != nil {
+	if exec, ok := h.execs.Get(ctx, execID); ok && terminal.HarnessID(exec) != "" && exec.Status.Ended() {
+		if _, err := h.terminals.Revive(ctx, caller, execID); err != nil {
 			return "", err
 		}
 	}
@@ -179,11 +188,11 @@ func (h *handler) resolveExecID(ctx context.Context, execID string) (string, err
 // resolveExecIDReadOnly maps the virtual primary exec id to the current primary
 // terminal without relaunching it. Use it for status reads so a client's attach
 // done-check observes a real exit instead of triggering a resume.
-func (h *handler) resolveExecIDReadOnly(execID string) (string, error) {
+func (h *handler) resolveExecIDReadOnly(ctx context.Context, execID string) (string, error) {
 	if execID != terminal.PrimaryExecID {
 		return execID, nil
 	}
-	exec, ok := h.terminals.CurrentPrimary()
+	exec, ok := h.terminals.CurrentPrimary(ctx)
 	if !ok {
 		message := "discobox primary terminal is not available; it may still be preparing; retry or attach to start it"
 		if h.provision != nil && h.provision.Status().Error != "" {
@@ -198,7 +207,7 @@ func (h *handler) resolveExecIDReadOnly(execID string) (string, error) {
 // by terminal clients) replays the shim's buffered output on connect.
 func (h *handler) attachExecHTTP(w http.ResponseWriter, r *http.Request, execID string) {
 	replay, _ := strconv.ParseBool(r.URL.Query().Get("replay"))
-	execID, err := h.resolveExecID(r.Context(), execID)
+	execID, err := h.resolveExecID(r.Context(), requestCaller(r.Context()), execID)
 	if err != nil {
 		writeExecResolveError(w, err)
 		return
@@ -207,20 +216,20 @@ func (h *handler) attachExecHTTP(w http.ResponseWriter, r *http.Request, execID 
 	// held here rather than left to the shim's count, which ends with the
 	// exec (ADR 0108 §2).
 	release := h.autostop.Hold("attach to exec " + execID)
-	if err := h.execs.Attach(r.Context(), w, r, execID, replay, release); err != nil {
-		h.writeAttachError(w, execID, err)
+	if err := h.execs.Attach(r.Context(), requestCaller(r.Context()), w, r, execID, replay, release); err != nil {
+		h.writeAttachError(r.Context(), w, execID, err)
 	}
 }
 
 // writeAttachError answers an attach, or a one-shot's, that could not
 // connect: an exec that is gone is not found, and one whose session ended is
 // a conflict.
-func (h *handler) writeAttachError(w http.ResponseWriter, execID string, err error) {
+func (h *handler) writeAttachError(ctx context.Context, w http.ResponseWriter, execID string, err error) {
 	switch {
 	case errors.Is(err, execs.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, sandboxapi.ErrorResponse{Error: "sandbox exec not found"})
 	case errors.Is(err, execs.ErrSessionGone):
-		writeJSON(w, http.StatusConflict, sandboxapi.ErrorResponse{Error: h.sessionGoneMessage(execID)})
+		writeJSON(w, http.StatusConflict, sandboxapi.ErrorResponse{Error: h.sessionGoneMessage(ctx, execID)})
 	default:
 		writeJSON(w, http.StatusInternalServerError, sandboxapi.ErrorResponse{Error: err.Error()})
 	}
@@ -230,9 +239,9 @@ func (h *handler) writeAttachError(w http.ResponseWriter, execID string, err err
 // and points at the recovery: a terminal that relaunches revives under its own
 // id on the next attach (ADR 0038) — reaching here means this one's revive
 // failed — while a plain exec has to be recreated.
-func (h *handler) sessionGoneMessage(execID string) string {
+func (h *handler) sessionGoneMessage(ctx context.Context, execID string) string {
 	message := "sandbox exec " + execID + " has ended"
-	exec, ok := h.execs.Get(execID)
+	exec, ok := h.execs.Get(ctx, execID)
 	if ok {
 		if exec.ExitCode != nil {
 			message += fmt.Sprintf(" with exit code %d", *exec.ExitCode)
@@ -258,7 +267,7 @@ func (h *handler) sessionGoneMessage(execID string) string {
 // the exec record afterward rather than encoded here — the body is the output as
 // the exec produced it, nothing more.
 func (h *handler) oneShotExecHTTP(w http.ResponseWriter, r *http.Request, execID string) {
-	execID, err := h.resolveExecID(r.Context(), execID)
+	execID, err := h.resolveExecID(r.Context(), requestCaller(r.Context()), execID)
 	if err != nil {
 		writeExecResolveError(w, err)
 		return
@@ -274,13 +283,13 @@ func (h *handler) oneShotExecHTTP(w http.ResponseWriter, r *http.Request, execID
 	// broadcast as it happens, and a fast command finishes (and broadcasts its
 	// exit) before a late attacher would register, losing it. Connect first,
 	// start second, then run the attach to completion.
-	oneShot, err := h.execs.ConnectOneShot(r.Context(), execID)
+	oneShot, err := h.execs.ConnectOneShot(r.Context(), requestCaller(r.Context()), execID)
 	if err != nil {
-		h.writeAttachError(w, execID, err)
+		h.writeAttachError(r.Context(), w, execID, err)
 		return
 	}
 	defer oneShot.Close()
-	if _, err := h.startExec(r.Context(), execID); err != nil {
+	if _, err := h.startExec(r.Context(), requestCaller(r.Context()), execID); err != nil {
 		if errors.Is(err, execs.ErrNotFound) {
 			writeJSON(w, http.StatusNotFound, sandboxapi.ErrorResponse{Error: "sandbox exec not found"})
 			return
@@ -326,12 +335,12 @@ func execResolveStatusError(err error) error {
 }
 
 func (h *handler) startExecHTTP(w http.ResponseWriter, r *http.Request, execID string) {
-	execID, err := h.resolveExecID(r.Context(), execID)
+	execID, err := h.resolveExecID(r.Context(), requestCaller(r.Context()), execID)
 	if err != nil {
 		writeExecResolveError(w, err)
 		return
 	}
-	exec, err := h.startExec(r.Context(), execID)
+	exec, err := h.startExec(r.Context(), requestCaller(r.Context()), execID)
 	if err != nil {
 		if errors.Is(err, execs.ErrNotFound) {
 			writeJSON(w, http.StatusNotFound, sandboxapi.ErrorResponse{Error: "sandbox exec not found"})
@@ -344,11 +353,26 @@ func (h *handler) startExecHTTP(w http.ResponseWriter, r *http.Request, execID s
 	writeJSON(w, http.StatusOK, &out)
 }
 
+// agentMetadata are the metadata keys the agent tags its own execs with and
+// knows them by afterwards. What it then does to such an exec it records as its
+// own, for a reason read from them, so a client that could set one would have
+// the agent recorded for what the client did (ADR 26-12-21-903 §1).
+var agentMetadata = []string{
+	terminal.MetadataHarnessID, terminal.MetadataPrimary,
+	services.MetadataServiceID, services.MetadataServiceName,
+	monitors.MetadataMonitorID, monitors.MetadataMonitorName, monitors.MetadataMonitorInstance,
+}
+
 // CreateSandboxExec creates a plain exec (command) or, when harnessId is set, an
 // harness terminal (an exec created in harness mode via the terminal layer).
 func (h *handler) CreateSandboxExec(ctx context.Context, req *sandboxapi.CreateSandboxExecRequest, _ sandboxapi.CreateSandboxExecParams) (*sandboxapi.CreateSandboxExecResponse, error) {
 	if req == nil {
 		req = &sandboxapi.CreateSandboxExecRequest{}
+	}
+	for _, key := range agentMetadata {
+		if _, ok := req.Metadata.Or(nil)[key]; ok {
+			return nil, statusError{status: http.StatusBadRequest, message: fmt.Sprintf("metadata key %q is the sandbox agent's own; no request may set it", key)}
+		}
 	}
 	harnessID := strings.TrimSpace(req.HarnessId.Or(""))
 	shell := req.Shell.Or(false)
@@ -371,7 +395,7 @@ func (h *handler) CreateSandboxExec(ctx context.Context, req *sandboxapi.CreateS
 		}
 		waiting, cancel := context.WithTimeout(ctx, terminalReadyTimeout)
 		defer cancel()
-		created, err := h.terminals.Create(waiting, terminal.CreateRequest{
+		created, err := h.terminals.Create(waiting, requestCaller(ctx), terminal.CreateRequest{
 			HarnessID: harnessID,
 			Prompt:    req.Prompt.Or(""),
 			Workdir:   req.Workdir.Or(""),
@@ -399,7 +423,7 @@ func (h *handler) CreateSandboxExec(ctx context.Context, req *sandboxapi.CreateS
 			return nil, statusError{status: http.StatusConflict, message: message}
 		}
 	}
-	created, err := h.execs.Create(ctx, execs.CreateRequest{
+	created, err := h.execs.Create(ctx, requestCaller(ctx), execs.CreateRequest{
 		Command:          append([]string{}, req.Command...),
 		Shell:            shell,
 		ShellCommandLine: req.ShellCommandLine.Or(""),
@@ -421,7 +445,7 @@ func (h *handler) CreateSandboxExec(ctx context.Context, req *sandboxapi.CreateS
 }
 
 func (h *handler) DeleteSandboxExec(ctx context.Context, params sandboxapi.DeleteSandboxExecParams) error {
-	execID, err := h.resolveExecIDReadOnly(params.ExecId)
+	execID, err := h.resolveExecIDReadOnly(ctx, params.ExecId)
 	if err != nil {
 		return execResolveStatusError(err)
 	}
@@ -431,7 +455,7 @@ func (h *handler) DeleteSandboxExec(ctx context.Context, params sandboxapi.Delet
 	if h.terminals != nil {
 		remove = h.terminals.Delete
 	}
-	if err := remove(ctx, execID); err != nil {
+	if err := remove(ctx, requestCaller(ctx), execID); err != nil {
 		if errors.Is(err, execs.ErrNotFound) {
 			return statusError{status: http.StatusNotFound, message: "sandbox exec not found"}
 		}
@@ -440,12 +464,12 @@ func (h *handler) DeleteSandboxExec(ctx context.Context, params sandboxapi.Delet
 	return nil
 }
 
-func (h *handler) GetSandboxExec(_ context.Context, params sandboxapi.GetSandboxExecParams) (*sandboxapi.SandboxExec, error) {
-	execID, err := h.resolveExecIDReadOnly(params.ExecId)
+func (h *handler) GetSandboxExec(ctx context.Context, params sandboxapi.GetSandboxExecParams) (*sandboxapi.SandboxExec, error) {
+	execID, err := h.resolveExecIDReadOnly(ctx, params.ExecId)
 	if err != nil {
 		return nil, execResolveStatusError(err)
 	}
-	exec, ok := h.execs.Get(execID)
+	exec, ok := h.execs.Get(ctx, execID)
 	if !ok {
 		return nil, statusError{status: http.StatusNotFound, message: "sandbox exec not found"}
 	}
@@ -453,19 +477,19 @@ func (h *handler) GetSandboxExec(_ context.Context, params sandboxapi.GetSandbox
 	return &out, nil
 }
 
-func (h *handler) startExec(ctx context.Context, id string) (execs.Exec, error) {
-	if existing, ok := h.execs.Get(id); ok && terminal.HarnessID(existing) != "" {
-		return h.terminals.Start(ctx, id)
+func (h *handler) startExec(ctx context.Context, caller execcaller.Caller, id string) (execs.Exec, error) {
+	if existing, ok := h.execs.Get(ctx, id); ok && terminal.HarnessID(existing) != "" {
+		return h.terminals.Start(ctx, caller, existing)
 	}
-	return h.execs.Start(ctx, id)
+	return h.execs.Start(ctx, caller, id)
 }
 
 func (h *handler) StartSandboxExec(ctx context.Context, params sandboxapi.StartSandboxExecParams) (*sandboxapi.SandboxExec, error) {
-	execID, err := h.resolveExecID(ctx, params.ExecId)
+	execID, err := h.resolveExecID(ctx, requestCaller(ctx), params.ExecId)
 	if err != nil {
 		return nil, execResolveStatusError(err)
 	}
-	exec, err := h.startExec(ctx, execID)
+	exec, err := h.startExec(ctx, requestCaller(ctx), execID)
 	if err != nil {
 		if errors.Is(err, execs.ErrNotFound) {
 			return nil, statusError{status: http.StatusNotFound, message: "sandbox exec not found"}
@@ -476,19 +500,33 @@ func (h *handler) StartSandboxExec(ctx context.Context, params sandboxapi.StartS
 	return &out, nil
 }
 
-func (h *handler) ListSandboxExecs(context.Context, sandboxapi.ListSandboxExecsParams) (*sandboxapi.SandboxExecsResponse, error) {
-	items := h.execs.List()
+func (h *handler) ListSandboxExecs(ctx context.Context, params sandboxapi.ListSandboxExecsParams) (*sandboxapi.SandboxExecsResponse, error) {
+	items := h.execs.List(ctx)
 	response := sandboxapi.SandboxExecsResponse{
-		Execs: make([]sandboxapi.SandboxExec, 0, len(items)),
+		Execs:        make([]sandboxapi.SandboxExec, 0, len(items)),
+		CallerFilter: params.Caller,
 	}
+	filter, filtered := params.Caller.Get()
+	unknown := 0
 	for _, item := range items {
+		if !item.Caller.Known() {
+			unknown++
+		}
+		if filtered && !item.Caller.Matches(filter) {
+			continue
+		}
 		response.Execs = append(response.Execs, h.sandboxExec(item))
+	}
+	if filtered {
+		// So a reader looking for somebody knows how much of the listing
+		// cannot say whether it was them.
+		response.UnknownCallers = sandboxapi.NewOptInt(unknown)
 	}
 	return &response, nil
 }
 
 func (h *handler) ListSandboxExecLogs(ctx context.Context, params sandboxapi.ListSandboxExecLogsParams) (*sandboxapi.SandboxExecLogsResponse, error) {
-	execID, err := h.resolveExecIDReadOnly(params.ExecId)
+	execID, err := h.resolveExecIDReadOnly(ctx, params.ExecId)
 	if err != nil {
 		return nil, execResolveStatusError(err)
 	}
@@ -507,18 +545,18 @@ func (h *handler) ListSandboxExecLogs(ctx context.Context, params sandboxapi.Lis
 }
 
 func (h *handler) ListSandboxExecEvents(ctx context.Context, params sandboxapi.ListSandboxExecEventsParams) (*sandboxapi.SandboxExecEventsResponse, error) {
-	execID, err := h.resolveExecIDReadOnly(params.ExecId)
+	execID, err := h.resolveExecIDReadOnly(ctx, params.ExecId)
 	if err != nil {
 		return nil, execResolveStatusError(err)
 	}
-	if _, ok := h.execs.Get(execID); !ok {
+	if _, ok := h.execs.Get(ctx, execID); !ok {
 		return nil, statusError{status: http.StatusNotFound, message: "sandbox exec not found"}
 	}
-	events, err := h.listEvents(ctx, execID, params.Limit.Or(100))
+	events, err := h.listEvents(ctx, store.ExecEventFilter{ExecID: execID, Caller: params.Caller.Or(""), Limit: params.Limit.Or(100)})
 	if err != nil {
 		return nil, statusError{status: http.StatusInternalServerError, message: err.Error()}
 	}
-	response := sandboxapi.SandboxExecEventsResponse{Events: make([]sandboxapi.SandboxExecEvent, 0, len(events))}
+	response := sandboxapi.SandboxExecEventsResponse{Events: make([]sandboxapi.SandboxExecEvent, 0, len(events)), CallerFilter: params.Caller}
 	for _, event := range events {
 		response.Events = append(response.Events, sandboxExecEvent(event))
 	}
@@ -530,7 +568,7 @@ func (h *handler) ListSandboxExecEvents(ctx context.Context, params sandboxapi.L
 // audit read asks about execs that may have ended and been removed, and their
 // events outlive them in the store.
 func (h *handler) ListExecEvents(ctx context.Context, params sandboxapi.ListExecEventsParams) (*sandboxapi.SandboxExecEventsResponse, error) {
-	response := sandboxapi.SandboxExecEventsResponse{Events: []sandboxapi.SandboxExecEvent{}}
+	response := sandboxapi.SandboxExecEventsResponse{Events: []sandboxapi.SandboxExecEvent{}, CallerFilter: params.Caller}
 	if h.store == nil {
 		return &response, nil
 	}
@@ -538,6 +576,7 @@ func (h *handler) ListExecEvents(ctx context.Context, params sandboxapi.ListExec
 		ID:        params.ID.Or(""),
 		ExecID:    params.ExecId.Or(""),
 		Type:      params.Type.Or(""),
+		Caller:    params.Caller.Or(""),
 		Since:     params.Since.Or(time.Time{}),
 		Until:     params.Until.Or(time.Time{}),
 		Ascending: params.Order.Or(sandboxapi.ListExecEventsOrderDesc) == sandboxapi.ListExecEventsOrderAsc,
@@ -564,7 +603,7 @@ func (h *handler) GetSandboxExecResources(ctx context.Context, params sandboxapi
 }
 
 func (h *handler) ListSandboxExecResourceHistory(ctx context.Context, params sandboxapi.ListSandboxExecResourceHistoryParams) (*sandboxapi.ResourceHistoryResponse, error) {
-	if _, ok := h.execs.Get(params.ExecId); !ok {
+	if _, ok := h.execs.Get(ctx, params.ExecId); !ok {
 		return nil, statusError{status: http.StatusNotFound, message: "sandbox exec not found"}
 	}
 	samples, err := h.listResourceSamples(ctx, params.ExecId, params.Limit.Or(100))
@@ -579,7 +618,7 @@ func (h *handler) ListSandboxExecResourceHistory(ctx context.Context, params san
 }
 
 func (h *handler) StreamSandboxExecResources(ctx context.Context, params sandboxapi.StreamSandboxExecResourcesParams) (sandboxapi.StreamSandboxExecResourcesOK, error) {
-	if _, ok := h.execs.Get(params.ExecId); !ok {
+	if _, ok := h.execs.Get(ctx, params.ExecId); !ok {
 		return sandboxapi.StreamSandboxExecResourcesOK{}, statusError{status: http.StatusNotFound, message: "sandbox exec not found"}
 	}
 	reader, writer := io.Pipe()
@@ -612,14 +651,14 @@ func (h *handler) ListHarnessHooks(ctx context.Context, params sandboxapi.ListHa
 }
 
 // WaitSandboxAgentStatus answers with the version of what wakes the pool — the
-// listening ports, the harness configuration capture, the state of the box's
-// provisioning and its features, and its out-of-memory kills — holding a
-// caller that names the current one until any changes (ADR 26-11-03-815 §2,
-// ADR 26-11-09-062, ADR 26-11-11-560 §6, ADR 26-12-01-242 §3). The hold is the agent's to bound, and the request's context
+// listening ports, the state of the box's provisioning and its features, and
+// its out-of-memory kills — holding a caller that names the current one until
+// any changes (ADR 26-11-03-815 §2, ADR 26-11-11-560 §6, ADR 26-12-01-242 §3).
+// A harness change no longer wakes it (ADR 26-12-18-506 §1). The hold is the agent's to bound, and the request's context
 // ends it early when the pool hangs up. The field keeps its ports name so a
 // pool and agent upgraded apart still read each other.
 func (h *handler) WaitSandboxAgentStatus(ctx context.Context, params sandboxapi.WaitSandboxAgentStatusParams) (*sandboxapi.SandboxAgentStatusWaitResponse, error) {
-	version := statuswait.Wait(ctx, params.After.Or(""), statuswait.Hold, h.ports.Changes(), h.terminals.HarnessConfigChangeSignal(), h.provision.Changes(), h.oomKills.Changes())
+	version := statuswait.Wait(ctx, params.After.Or(""), statuswait.Hold, h.ports.Changes(), h.provision.Changes(), h.oomKills.Changes())
 	return &sandboxapi.SandboxAgentStatusWaitResponse{PortsVersion: version}, nil
 }
 
@@ -629,12 +668,28 @@ func (h *handler) WaitSandboxAgentStatus(ctx context.Context, params sandboxapi.
 // ports are the exception — they are read from the standing watcher's snapshot,
 // because establishing what a port speaks means connecting to it and that is
 // not something to redo on every poll (ADR 0046).
+//
+// One computation runs at a time, shared by the polls that overlap it, and it
+// is canceled once they have all gone. The pool polls on a deadline, and a
+// computation that outlasted it would otherwise still be running when the
+// next poll started another beside it, each slowing the other until none
+// finished in time.
 func (h *handler) GetSandboxAgentStatus(ctx context.Context, _ sandboxapi.GetSandboxAgentStatusParams) (*sandboxapi.SandboxAgentStatusResponse, error) {
+	status, err := h.statusRuns.Do(ctx, h.agentStatus)
+	if panicked, ok := errors.AsType[*sharedrun.PanicError](err); ok {
+		slog.Error("sandbox agent status computation panicked", "panic", panicked.Value, "stack", string(panicked.Stack))
+	}
+	return status, err
+}
+
+// agentStatus is one computation of GetSandboxAgentStatus's answer. It has
+// nothing to commit: stopping it part way leaves nothing half done.
+func (h *handler) agentStatus(ctx context.Context, _ func() bool) (*sandboxapi.SandboxAgentStatusResponse, error) {
 	observedAt := time.Now().UTC()
 	sources := agentstatus.ComputeGitStatus(ctx, h.sources, h.execUser)
 	var terminals []execs.Exec
 	if h.terminals != nil {
-		terminals = h.terminals.List()
+		terminals = h.terminals.List(ctx)
 	}
 	// The meta file is read on every poll, like git status: it is the system
 	// of record and the agent in the sandbox edits it directly, so this report
@@ -676,11 +731,6 @@ func (h *handler) GetSandboxAgentStatus(ctx context.Context, _ sandboxapi.GetSan
 	} else {
 		response.Meta = sandboxapi.NewOptSandboxMeta(sandboxAgentMeta(meta))
 	}
-	if h.terminals != nil {
-		preview := h.terminals.HarnessConfigStatus()
-		response.HarnessConfigCandidate = sandboxapi.NewOptString(preview.CandidateID)
-		response.HarnessConfigState = sandboxapi.NewOptString(preview.State)
-	}
 	for _, source := range sources {
 		response.Sources = append(response.Sources, sandboxAgentGitSourceStatus(source))
 	}
@@ -690,7 +740,7 @@ func (h *handler) GetSandboxAgentStatus(ctx context.Context, _ sandboxapi.GetSan
 	for _, port := range listening {
 		response.Ports = append(response.Ports, sandboxAgentListeningPort(port))
 	}
-	if state, ok := h.autostop.Status(); ok {
+	if state, ok := h.autostop.Status(ctx); ok {
 		response.Autostop = sandboxapi.NewOptSandboxAgentAutostopStatus(sandboxAgentAutostopStatus(state))
 	}
 	// The revision rides the poll the pool already runs, which is how it
@@ -719,6 +769,9 @@ func (h *handler) GetSandboxAgentStatus(ctx context.Context, _ sandboxapi.GetSan
 	// It takes the per-variable secret metadata too, so the pool may send it
 	// (ADR 26-12-03-730).
 	response.SecretMetadata = sandboxapi.NewOptBool(true)
+	// And what that metadata says of sign-ins (ADR 26-12-15-359 §5), as
+	// /healthz says too.
+	response.SignIns = sandboxapi.NewOptBool(true)
 	if kills, ok := sandboxAgentOOMKills(h.oomKills.Kills(), terminals); ok {
 		response.OomKills = sandboxapi.NewOptSandboxAgentOOMKills(kills)
 	}
@@ -833,8 +886,8 @@ func sandboxAgentAutostopStatus(in autostop.State) sandboxapi.SandboxAgentAutost
 // power-down it is about to carry out (ADR 26-10-16-337 §5): 409 when the
 // sandbox no longer sees the reason it reported, and otherwise its earliest
 // pending wake.
-func (h *handler) ConfirmSandboxAutostop(_ context.Context, req *sandboxapi.SandboxAutostopConfirmRequest, _ sandboxapi.ConfirmSandboxAutostopParams) (*sandboxapi.SandboxAutostopConfirmation, error) {
-	wake, err := h.autostop.Confirm(autostop.Reason(req.Reason))
+func (h *handler) ConfirmSandboxAutostop(ctx context.Context, req *sandboxapi.SandboxAutostopConfirmRequest, _ sandboxapi.ConfirmSandboxAutostopParams) (*sandboxapi.SandboxAutostopConfirmation, error) {
+	wake, err := h.autostop.Confirm(ctx, autostop.Reason(req.Reason))
 	switch {
 	case errors.Is(err, autostop.ErrNotConfirmed):
 		return nil, statusError{status: http.StatusConflict, message: err.Error()}
@@ -1155,6 +1208,7 @@ func (h *handler) sandboxExec(in execs.Exec) sandboxapi.SandboxExec {
 		Tty:       in.TTY,
 		CreatedAt: in.CreatedAt,
 	}
+	out.Caller = sandboxExecCaller(in.Caller)
 	if len(in.StartupCommand) > 0 {
 		out.StartupCommand = append([]string{}, in.StartupCommand...)
 	}
@@ -1195,6 +1249,27 @@ func (h *handler) sandboxExec(in execs.Exec) sandboxapi.SandboxExec {
 		out.Primary = sandboxapi.NewOptBool(true)
 	}
 	return out
+}
+
+// sandboxExecCaller is a recorded caller, absent when nobody was recorded: a
+// reader shows that as unknown, and never as the agent.
+func sandboxExecCaller(in execcaller.Caller) sandboxapi.OptSandboxExecCaller {
+	if !in.Known() {
+		return sandboxapi.OptSandboxExecCaller{}
+	}
+	optional := func(value string) sandboxapi.OptString {
+		if value == "" {
+			return sandboxapi.OptString{}
+		}
+		return sandboxapi.NewOptString(value)
+	}
+	return sandboxapi.NewOptSandboxExecCaller(sandboxapi.SandboxExecCaller{
+		Kind:       in.Kind,
+		ID:         optional(in.ID),
+		User:       optional(in.User),
+		Credential: optional(in.Credential),
+		Reason:     optional(in.Reason),
+	})
 }
 
 func execUserFromAPI(opt sandboxapi.OptSandboxUser) *execs.User {
@@ -1263,6 +1338,7 @@ func sandboxExecEvent(in store.Event) sandboxapi.SandboxExecEvent {
 		Type:      in.Type,
 		CreatedAt: in.CreatedAt,
 	}
+	out.Caller = sandboxExecCaller(in.Caller)
 	if in.TerminalID != "" {
 		out.ExecId = sandboxapi.NewOptString(in.TerminalID)
 	}
@@ -1316,7 +1392,7 @@ func resourceSnapshot(in store.ResourceSample) *sandboxapi.ResourceSnapshot {
 }
 
 func (h *handler) collectResourceSample(ctx context.Context, execID string) (store.ResourceSample, error) {
-	exec, ok := h.execs.Get(execID)
+	exec, ok := h.execs.Get(ctx, execID)
 	if !ok {
 		return store.ResourceSample{}, execs.ErrNotFound
 	}
@@ -1330,11 +1406,11 @@ func (h *handler) collectResourceSample(ctx context.Context, execID string) (sto
 	return h.store.RecordResourceSample(ctx, sample, h.resourceRetention)
 }
 
-func (h *handler) listEvents(ctx context.Context, execID string, limit int) ([]store.Event, error) {
+func (h *handler) listEvents(ctx context.Context, filter store.ExecEventFilter) ([]store.Event, error) {
 	if h.store == nil {
 		return nil, nil
 	}
-	return h.store.ListEvents(ctx, store.ExecEventFilter{ExecID: execID, Limit: limit})
+	return h.store.ListEvents(ctx, filter)
 }
 
 func (h *handler) listResourceSamples(ctx context.Context, execID string, limit int) ([]store.ResourceSample, error) {

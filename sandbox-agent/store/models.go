@@ -65,31 +65,57 @@ type ExecState struct {
 
 func (ExecState) TableName() string { return "exec_states" }
 
+// ExecCaller is who created an exec, as columns of its record. Every column is
+// empty, or NULL on a row that predates them, where no caller was recorded.
+// None is indexed: the exec listing reads every record and filters in memory.
+type ExecCaller struct {
+	Kind       string `json:"kind,omitempty"`
+	ID         string `json:"id,omitempty"`
+	User       string `json:"user,omitempty"`
+	Credential string `json:"credential,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+}
+
+// ExecEventCaller is who caused an event, in ExecCaller's columns. The three a
+// filter matches are indexed, because the events listing filters by them in
+// SQL, before its limit (ADR 26-12-21-903 §5, whereCaller).
+type ExecEventCaller struct {
+	Kind       string `gorm:"index" json:"kind,omitempty"`
+	ID         string `gorm:"index" json:"id,omitempty"`
+	User       string `json:"user,omitempty"`
+	Credential string `gorm:"index" json:"credential,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+}
+
 // ExecRecord is the durable, immutable identity/metadata of an exec, written
 // once at create. systemd + the shim remain the source of truth for live state
 // (ExecState); this record survives reboots (tmpfs runtime files and transient
 // units do not) so metadata like harnessId/primary and the command are never lost
 // — including when a shim runtime write drops the metadata field.
 type ExecRecord struct {
-	ExecID    string    `gorm:"primaryKey" json:"execId"`
-	HarnessID string    `gorm:"index" json:"harnessId,omitempty"`
-	Primary   bool      `json:"primary,omitempty"`
-	Command   []byte    `gorm:"type:json" json:"-"`
-	Workdir   string    `json:"workdir,omitempty"`
-	TTY       bool      `json:"tty,omitempty"`
-	Metadata  []byte    `gorm:"type:json" json:"-"`
-	CreatedAt time.Time `json:"createdAt"`
+	ExecID    string `gorm:"primaryKey" json:"execId"`
+	HarnessID string `gorm:"index" json:"harnessId,omitempty"`
+	Primary   bool   `json:"primary,omitempty"`
+	Command   []byte `gorm:"type:json" json:"-"`
+	Workdir   string `json:"workdir,omitempty"`
+	TTY       bool   `json:"tty,omitempty"`
+	Metadata  []byte `gorm:"type:json" json:"-"`
+	// Caller is who created the exec.
+	Caller    ExecCaller `gorm:"embedded;embeddedPrefix:caller_" json:"caller,omitzero"`
+	CreatedAt time.Time  `json:"createdAt"`
 }
 
 func (ExecRecord) TableName() string { return "exec_records" }
 
 type ExecEvent struct {
-	ID        string    `gorm:"primaryKey" json:"id"`
-	ExecID    string    `gorm:"index" json:"execId,omitempty"`
-	Type      string    `gorm:"index" json:"type"`
-	Message   string    `json:"message,omitempty"`
-	Details   []byte    `gorm:"type:json" json:"-"`
-	CreatedAt time.Time `gorm:"index" json:"createdAt"`
+	ID      string `gorm:"primaryKey" json:"id"`
+	ExecID  string `gorm:"index" json:"execId,omitempty"`
+	Type    string `gorm:"index" json:"type"`
+	Message string `json:"message,omitempty"`
+	Details []byte `gorm:"type:json" json:"-"`
+	// Caller is who caused the event, empty on one that reports what happened.
+	Caller    ExecEventCaller `gorm:"embedded;embeddedPrefix:caller_" json:"caller,omitzero"`
+	CreatedAt time.Time       `gorm:"index" json:"createdAt"`
 }
 
 func (ExecEvent) TableName() string { return "exec_events" }

@@ -1,17 +1,13 @@
 
-## Harness capture bootstrap
+## Harness credential declaration
 
-The resolved harness config carries its registered save-back definition and the
-control plane's delivery baseline. Writing the sandbox document validates the
-definition and places it on the image layer, with baseline revisions on the
-runtime layer. The pool does not receive captured credentials; private capture
-requests pass through to the agent under explicit control-plane scopes.
-
-`buildSandboxDocument` owns this conversion and can fail before any manifest is
-written. A capture-enabled harness requires a baseline for the same config ID,
-with a positive revision and manifest digest. The serialized sandbox document
-contains the effective config (not the raw layers); its harness retains the
-config-owned baseline while project-owned additions remain protected.
+The resolved harness config carries the bundle's credential declaration, its
+`credentialFiles` and `credentialSettings` (ADR 26-12-18-506 §2).
+`buildSandboxDocument` places the declaration on the image layer and validates
+it before any manifest is written. A declaration that does not validate fails
+the build of the sandbox document, because the box would otherwise install
+those documents as literal files. The pool receives no credential values and
+reads nothing out of a box.
 
 ## Machine agent endpoints
 
@@ -36,8 +32,12 @@ the pause, is what makes a paused machine `StatusSuspended` instead of a pause
 its provider made (`StatusPaused`). Every start thaws it with `engine.Start`,
 detached, then runs `afterThaw`, which it shares with the Docker runtime's
 unpause. The state poll settles a frozen machine that something else resumed or
-stopped (`settleFrozen`). See `pool-agent/DESIGN.md`, machine runtime, and ADR
-26-11-21-395.
+stopped (`settleFrozen`). The record's `PoweredDown` field, written before a
+confirmed power-down on the sandbox's own request and left by a stop, makes the
+next start hand over the wakes even when it finds the machine running in the
+boot it slept in; the state poll's resume of such a machine, paused with no
+freeze recorded, leaves it for the wake's start. See `pool-agent/DESIGN.md`,
+machine runtime, and ADR 26-11-21-395.
 
 ## Managed skills
 

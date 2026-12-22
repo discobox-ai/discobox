@@ -31,9 +31,12 @@ func aptGetRetryScript(t *testing.T) string {
 // apt-helper stubbed. apt-get's attempts exit with statuses in turn (the last
 // one repeating), "sleep" standing for an attempt that stalls; apt-helper
 // serves every mirror but http://down, or none with APT_STUB_ALL_DOWN set in
-// the test's environment. It returns apt-get's calls, each its
-// arguments and the mirror list it saw, and the script's stderr.
-func aptRetryRun(t *testing.T, statuses []string, args ...string) (calls []string, stderr string, err error) {
+// the test's environment. Each step is one apt-get-retry call, as a
+// Dockerfile RUN chains `apt-get-retry update && apt-get-retry install`, run
+// in turn until one fails: one mirror list, one record of failed mirrors, and
+// one apt-get stub counting its calls across them. It returns apt-get's calls,
+// each its arguments and the mirror list it saw, and the script's stderr.
+func aptRetryRun(t *testing.T, statuses []string, steps ...[]string) (calls []string, stderr string, err error) {
 	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("apt-get-retry runs in the Linux image build, with coreutils' timeout")
@@ -72,17 +75,23 @@ for a; do case "$a" in http://down/*) exit 100 ;; esac; done
 	if err := os.WriteFile(script, []byte(aptGetRetryScript(t)), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), script, args...)
-	cmd.Env = append(os.Environ(),
-		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"APT_RETRY_LIST="+list,
-		"APT_RETRY_HELPER="+filepath.Join(bin, "apt-helper"),
-		"APT_RETRY_WAIT=0",
-		"APT_RETRY_LIMIT=2",
-	)
+	failed := filepath.Join(dir, "failed")
 	var out strings.Builder
-	cmd.Stderr = &out
-	err = cmd.Run()
+	for _, args := range steps {
+		cmd := exec.CommandContext(t.Context(), script, args...)
+		cmd.Env = append(os.Environ(),
+			"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"APT_RETRY_LIST="+list,
+			"APT_RETRY_HELPER="+filepath.Join(bin, "apt-helper"),
+			"APT_RETRY_WAIT=0",
+			"APT_RETRY_LIMIT=2",
+			"APT_RETRY_FAILED="+failed,
+		)
+		cmd.Stderr = &out
+		if err = cmd.Run(); err != nil {
+			break
+		}
+	}
 	if got, readErr := os.ReadFile(list); readErr != nil || string(got) != aptMirrorList {
 		t.Fatalf("mirror list after the run = %q, %v; want it as it was", got, readErr)
 	}
@@ -101,7 +110,7 @@ for a; do case "$a" in http://down/*) exit 100 ;; esac; done
 // mirror, so InRelease and its indexes come from one host, and succeeds. A
 // mirror that does not answer is left out, for the attempt only.
 func TestAptGetRetryRepeatsAFailedUpdateLeavingADownMirrorOut(t *testing.T) {
-	calls, stderr, err := aptRetryRun(t, []string{"100", "0"}, "update")
+	calls, stderr, err := aptRetryRun(t, []string{"100", "0"}, []string{"update"})
 	if err != nil {
 		t.Fatalf("apt-get-retry update: %v\n%s", err, stderr)
 	}
@@ -126,7 +135,7 @@ func TestAptGetRetryRepeatsAFailedUpdateLeavingADownMirrorOut(t *testing.T) {
 // An update that keeps failing fails the step after the last attempt, with
 // apt-get's status.
 func TestAptGetRetryGivesUpAfterItsAttempts(t *testing.T) {
-	calls, stderr, err := aptRetryRun(t, []string{"100"}, "update")
+	calls, stderr, err := aptRetryRun(t, []string{"100"}, []string{"update"})
 	var exit *exec.ExitError
 	if err == nil || !errors.As(err, &exit) || exit.ExitCode() != 100 {
 		t.Fatalf("apt-get-retry update = %v, want exit status 100\n%s", err, stderr)
@@ -141,7 +150,7 @@ func TestAptGetRetryGivesUpAfterItsAttempts(t *testing.T) {
 // read another's), and then installs once from what was downloaded, with the
 // mirror list as the image keeps it.
 func TestAptGetRetryRetriesAnInstallsDownloadAndInstallsOnce(t *testing.T) {
-	calls, stderr, err := aptRetryRun(t, []string{"sleep", "0", "0"}, "install", "-y", "jq")
+	calls, stderr, err := aptRetryRun(t, []string{"sleep", "0", "0"}, []string{"install", "-y", "jq"})
 	if err != nil {
 		t.Fatalf("apt-get-retry install: %v\n%s", err, stderr)
 	}
@@ -164,7 +173,7 @@ func TestAptGetRetryRetriesAnInstallsDownloadAndInstallsOnce(t *testing.T) {
 // its attempt reads, before it downloads; an update that fails there fails the
 // attempt, and says so.
 func TestAptGetRetryReadsTheIndexesAgainBeforeRetryingAnInstall(t *testing.T) {
-	calls, stderr, err := aptRetryRun(t, []string{"100", "100", "0", "0", "0"}, "install", "-y", "dbus-x11")
+	calls, stderr, err := aptRetryRun(t, []string{"100", "100", "0", "0", "0"}, []string{"install", "-y", "dbus-x11"})
 	if err != nil {
 		t.Fatalf("apt-get-retry install: %v\n%s", err, stderr)
 	}
@@ -191,7 +200,7 @@ func TestAptGetRetryReadsTheIndexesAgainBeforeRetryingAnInstall(t *testing.T) {
 // Once an install has read the indexes again, a download that then times out
 // keeps them: the next attempt retries the download alone.
 func TestAptGetRetryKeepsReadIndexesWhenADownloadTimesOut(t *testing.T) {
-	calls, stderr, err := aptRetryRun(t, []string{"100", "0", "sleep", "0", "0"}, "install", "-y", "dbus-x11")
+	calls, stderr, err := aptRetryRun(t, []string{"100", "0", "sleep", "0", "0"}, []string{"install", "-y", "dbus-x11"})
 	if err != nil {
 		t.Fatalf("apt-get-retry install: %v\n%s", err, stderr)
 	}
@@ -214,7 +223,7 @@ func TestAptGetRetryKeepsReadIndexesWhenADownloadTimesOut(t *testing.T) {
 // says so.
 func TestAptGetRetryReadsEveryMirrorWhenNoneAnswers(t *testing.T) {
 	t.Setenv("APT_STUB_ALL_DOWN", "1")
-	calls, stderr, err := aptRetryRun(t, []string{"0"}, "update")
+	calls, stderr, err := aptRetryRun(t, []string{"0"}, []string{"update"})
 	if err != nil {
 		t.Fatalf("apt-get-retry update: %v\n%s", err, stderr)
 	}
@@ -223,5 +232,27 @@ func TestAptGetRetryReadsEveryMirrorWhenNoneAnswers(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "no mirror served") || !strings.Contains(stderr, "attempt 1 reads them all") || strings.Contains(stderr, "leaves it out") {
 		t.Errorf("stderr does not say the attempt reads every mirror:\n%s", stderr)
+	}
+}
+
+// A mirror that serves InRelease within 5s but trickles everything else stalls
+// an update past its limit, and the retry moves on to another mirror. The
+// install that follows in the same stage must not go back to it: ux-smoke's
+// base image spent 150s on the stalled update and then downloaded its packages
+// from that same mirror at about 20 seconds a package.
+func TestAptGetRetryInstallDoesNotReturnToTheMirrorAnUpdateStalledOn(t *testing.T) {
+	calls, stderr, err := aptRetryRun(t, []string{"sleep", "0", "0", "0"},
+		[]string{"update"}, []string{"install", "-y", "jq"})
+	if err != nil {
+		t.Fatalf("apt-get-retry update && install: %v\n%s", err, stderr)
+	}
+	want := []string{
+		"update --error-on=any | http://first/ubuntu http://third/ubuntu",
+		"update --error-on=any | http://third/ubuntu http://first/ubuntu",
+		"install --download-only -y jq | http://third/ubuntu http://first/ubuntu",
+		"install -y jq | http://first/ubuntu http://down/ubuntu http://third/ubuntu",
+	}
+	if strings.Join(calls, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("apt-get calls:\n%s\nwant:\n%s", strings.Join(calls, "\n"), strings.Join(want, "\n"))
 	}
 }

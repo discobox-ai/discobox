@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 
 	"github.com/discobox-ai/discobox/pkg/platform"
@@ -284,18 +285,18 @@ func TestProviderManagerValidatesOnlyResolvableTypes(t *testing.T) {
 	})
 	manager.RegisterProvider("local", &fakeProvider{})
 	manager.RegisterProviderDefinition("described", sandbox.ProviderDefinition{Name: "Described"})
-	manager.RegisterProviderConfigValidator("remote", func(json.RawMessage) error {
+	manager.RegisterProviderConfigValidator("remote", func(json.RawMessage, bool) error {
 		return errors.New("bad config")
 	})
 
-	if err := manager.ValidateProviderConfig("local", nil); err != nil {
+	if err := manager.ValidateProviderConfig("local", nil, false); err != nil {
 		t.Errorf("validate registered provider type: %v", err)
 	}
-	if err := manager.ValidateProviderConfig("remote", nil); err == nil || err.Error() != "bad config" {
+	if err := manager.ValidateProviderConfig("remote", nil, false); err == nil || err.Error() != "bad config" {
 		t.Errorf("validate factory type = %v, want its validator's error", err)
 	}
 	for _, providerType := range []string{"described", "missing", ""} {
-		if err := manager.ValidateProviderConfig(providerType, nil); err == nil {
+		if err := manager.ValidateProviderConfig(providerType, nil, false); err == nil {
 			t.Errorf("validate %q succeeded, want unknown type", providerType)
 		}
 	}
@@ -441,7 +442,7 @@ func (p *fakeProvider) EnsureRunning(context.Context, sandbox.SandboxRef, []byte
 	return nil
 }
 
-func (p *fakeProvider) AcquireHTTPClient(context.Context, sandbox.SandboxRef, []byte, []string, sandbox.Use) (*transport.HTTPClientLease, error) {
+func (p *fakeProvider) AcquireHTTPClient(context.Context, sandbox.SandboxRef, []byte, []string, sandbox.Use, execcaller.Caller) (*transport.HTTPClientLease, error) {
 	return transport.NewHTTPClientLease(http.DefaultClient, nil), nil
 }
 func (p *fakeProvider) Check(context.Context) error { return nil }

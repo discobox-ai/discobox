@@ -15,22 +15,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-func encodeAcknowledgeSandboxHarnessConfigResponse(response *HarnessConfigChanges, w http.ResponseWriter, span trace.Span) error {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(200)
-	span.SetStatus(codes.Ok, http.StatusText(200))
-
-	e := new(jx.Encoder)
-	response.Encode(e)
-	if _, err := e.WriteTo(w); err != nil {
-		return errors.Wrap(err, "write")
-	}
-
-	return nil
-}
-
 func encodeAttachSandboxExecResponse(response *AttachSandboxExecSwitchingProtocols, w http.ResponseWriter, span trace.Span) error {
-	w.Header().Set("Access-Control-Expose-Headers", "Connection,Upgrade")
+	w.Header().Set("Access-Control-Expose-Headers", "Connection,Sec-Websocket-Protocol,Upgrade")
 	// Encoding response headers.
 	{
 		h := uri.NewHeaderEncoder(w.Header())
@@ -47,6 +33,21 @@ func encodeAttachSandboxExecResponse(response *AttachSandboxExecSwitchingProtoco
 				return nil
 			}); err != nil {
 				return errors.Wrap(err, "encode Connection header")
+			}
+		}
+		// Encode "Sec-WebSocket-Protocol" header.
+		{
+			cfg := uri.HeaderParameterEncodingConfig{
+				Name:    "Sec-WebSocket-Protocol",
+				Explode: false,
+			}
+			if err := h.EncodeParam(cfg, func(e uri.Encoder) error {
+				if val, ok := response.SecWebSocketProtocol.Get(); ok {
+					return e.EncodeValue(conv.StringToString(val))
+				}
+				return nil
+			}); err != nil {
+				return errors.Wrap(err, "encode Sec-WebSocket-Protocol header")
 			}
 		}
 		// Encode "Upgrade" header.
@@ -81,20 +82,6 @@ func encodeAttachSandboxExecOnceResponse(response AttachSandboxExecOnceOK, w htt
 		defer closer.Close()
 	}
 	if _, err := io.Copy(writer, response); err != nil {
-		return errors.Wrap(err, "write")
-	}
-
-	return nil
-}
-
-func encodeCaptureSandboxHarnessConfigResponse(response *HarnessConfigCandidate, w http.ResponseWriter, span trace.Span) error {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(200)
-	span.SetStatus(codes.Ok, http.StatusText(200))
-
-	e := new(jx.Encoder)
-	response.Encode(e)
-	if _, err := e.WriteTo(w); err != nil {
 		return errors.Wrap(err, "write")
 	}
 
@@ -160,20 +147,6 @@ func encodeCreateSandboxExecResponse(response *CreateSandboxExecResponse, w http
 func encodeDeleteSandboxExecResponse(response *DeleteSandboxExecNoContent, w http.ResponseWriter, span trace.Span) error {
 	w.WriteHeader(204)
 	span.SetStatus(codes.Ok, http.StatusText(204))
-
-	return nil
-}
-
-func encodeDiscardSandboxHarnessConfigChangesResponse(response *HarnessConfigChanges, w http.ResponseWriter, span trace.Span) error {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(200)
-	span.SetStatus(codes.Ok, http.StatusText(200))
-
-	e := new(jx.Encoder)
-	response.Encode(e)
-	if _, err := e.WriteTo(w); err != nil {
-		return errors.Wrap(err, "write")
-	}
 
 	return nil
 }
@@ -251,20 +224,6 @@ func encodeGetSandboxExecResourcesResponse(response *ResourceSnapshot, w http.Re
 }
 
 func encodeGetSandboxExecScreenResponse(response *SandboxExecScreen, w http.ResponseWriter, span trace.Span) error {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(200)
-	span.SetStatus(codes.Ok, http.StatusText(200))
-
-	e := new(jx.Encoder)
-	response.Encode(e)
-	if _, err := e.WriteTo(w); err != nil {
-		return errors.Wrap(err, "write")
-	}
-
-	return nil
-}
-
-func encodeGetSandboxHarnessConfigChangesResponse(response *HarnessConfigChanges, w http.ResponseWriter, span trace.Span) error {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(200)
 	span.SetStatus(codes.Ok, http.StatusText(200))
@@ -540,20 +499,6 @@ func encodeReadSandboxFileResponse(response ReadSandboxFileOK, w http.ResponseWr
 		defer closer.Close()
 	}
 	if _, err := io.Copy(writer, response); err != nil {
-		return errors.Wrap(err, "write")
-	}
-
-	return nil
-}
-
-func encodeReconsiderSandboxHarnessConfigResponse(response *HarnessConfigChanges, w http.ResponseWriter, span trace.Span) error {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(200)
-	span.SetStatus(codes.Ok, http.StatusText(200))
-
-	e := new(jx.Encoder)
-	response.Encode(e)
-	if _, err := e.WriteTo(w); err != nil {
 		return errors.Wrap(err, "write")
 	}
 

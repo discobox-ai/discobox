@@ -152,7 +152,7 @@ filesystem finds the files where the test wrote them; with one, only paths
 under the root are translated.
 
 From then on, the pool host reports scheduling status every 30s
-(`/pool-agent/{poolId}/status`). It sets `ready`, `schedulable`, and `degraded`
+(`/api/pool-agent/{poolId}/status`). It sets `ready`, `schedulable`, and `degraded`
 booleans for control-plane scheduling, with available CPU, memory, and storage
 measured per report. Each report checks that the host can still write its
 disk (`hostcheck.go`,
@@ -263,7 +263,7 @@ the reaper collects only the agent's own children.
 ## Resource Accounting
 
 The agent answers "what is using this pool" on its own channel
-(`/pool-agent/{poolId}/resources`, every 30s), because the question needs three
+(`/api/pool-agent/{poolId}/resources`, every 30s), because the question needs three
 things only this component holds together: the pool's own totals, every
 sandbox's counters, and the disk under all of them
 ([ADR 0071](../docs/adr/0071-resource-accounting-is-a-pool-agent-differenced-report.md)).
@@ -582,7 +582,7 @@ flowchart LR
   `discobox.dev/sandbox/v1`), recorded beside the tree in
   `sandbox-config.json` with an agent layer known to read it and the newest
   that layer reads, so the bundle's config is fetched only for a layer new to
-  the sandbox; where that fetch fails for a box from before the record, the
+  the sandbox. Where that fetch fails for a box from before the record, the
   layer last placed in it booted on the legacy value, which is written again
   (ADR 26-11-24-519). A version no agent reads is
   refused before the container it replaces is removed. No private key, no secret, no idle timeout. It is
@@ -954,8 +954,13 @@ the `autostop/resumed` body (`afterThaw`, `tellResumed`). A boot sends it to
 the agent's pool-only `POST .../autostop/woken` once the agent answers,
 before the runtime-config document (`finishBoot`, `tellWoken`). The sandbox
 then sets aside the wake its own clock, if behind the control plane's, has
-not reached. A start that finds the sandbox running sends neither, and an
-agent that answers 404 has nothing to do. Neither call is the start's to
+not reached. A start that finds the sandbox running sends neither, but on a
+machine the pool powered down on the sandbox's own confirmed request
+(`machineRecord.PoweredDown`, under the machine runtime below), whose guest
+nothing has told it resumed: that start sends `autostop/resumed`, naming the
+wake if it was made for one
+([ADR 26-12-19-095](../docs/adr/26-12-19-095-a-start-for-a-machine-the-pool-powered-down-hands-over-its-wakes-whatever-state-it-finds.md) §2, amending 903 §3). An agent that answers
+404 has nothing to do. Neither call is the start's to
 fail.
 
 **The control plane decides what starts a sandbox, and this agent carries it
@@ -1045,7 +1050,7 @@ Archived sandboxes are exempt from that latch and fail those routes with 409.
 only once the work is done rather than accepting it: each is a destructive act
 on state only this agent can see, and for `delete` the control plane removes
 its row on the strength of the response (ADR 0022 §§3, 5-6). They wait for that
-lock only while their request lives (`lockPower` takes the request's context): the
+lock only while their request lives (`lockPowerOp` takes the request's context): the
 server stops waiting for a teardown's answer after a deadline, and a teardown
 queued behind a start that never finishes would otherwise run later, unasked,
 once for every retry the server sent (ADR 26-11-24-783 §3). Every holder names
@@ -1064,7 +1069,9 @@ does not carry the server's going away (an edge in front of the agent) would
 otherwise leave the call queued on the lock after the server cut it, to run
 after the retry the server sends and undo what that retry delivered. A
 request without the header (a create, a read, an older server) is served as
-it came.
+it came. A start, restart or ensure-running accepted before its budget ended
+is not cut by it: the answer is 503 `operation-running`, and the operation goes on
+([An accepted power operation outlives its request](#an-accepted-power-operation-outlives-its-request)).
 
 - `archive` removes the container and the sandbox's proxy material, keeps
   `data/config/secrets/sources`, and writes a `.discobox-archived` marker.
@@ -1093,7 +1100,16 @@ stalled unless the machine or container is then read stopped by a read that
 proves it: a container's (the daemon's), or that of a machine driver whose
 read is the host's own view of the machine (`stoppedReadProves`: libkrun,
 vz, disco-vm's docker and fake). Archil's read of stopped can be a stop
-still stuck, and no other driver is trusted until shown not to be (#2476). It answers 503 typed `operation-stalled`. A refusal, a
+still stuck, and no other driver is trusted until shown not to be (#2476).
+A machine stop the driver reports done is stalled too when the machine then
+reads running or paused (`stopContradicted`, at both stop sites). A stalled
+stop answers 503 typed `operation-stalled`. The check catches a stop that
+did nothing because the driver answered that the machine is not running,
+which makes `engine.Stop` return nil. It does not catch #2518's case:
+disco-vm's archil driver answers not running for a sandbox whose pause is
+pending (its `Attach`), and reads pending as stopped too. That driver is to
+be fixed in discobox-ai/vm (discobox-ai/vm#362). Until then the next start's
+handover covers it (`machineRecord.PoweredDown`, below). A refusal, a
 known exit and the sandbox agent's own wait (`errAgentNeverUp`) are failed
 whatever else they carry, and an error nothing classifies stays failed, so
 a new error shape joins the stalled list on purpose. A verdict that needs a
@@ -1104,6 +1120,69 @@ stopped answering while its init was awaited. A stalled step lets go of the
 power lock when it returns, as a failed one does. Every step keeps a fixed
 bound but a placement's apply and its imported tree's copy, which are cut
 on silence, under `placeApplyCeiling`.
+
+### An accepted power operation outlives its request
+
+A start, admitted start, restart, ensure-running and create is an operation the
+agent owns once it accepts it (ADR 26-12-12-825): a server restart that ends the
+request does not cut it. `runOp` (`sandboxruntime/operation.go`) takes each
+through acceptance, the same for both runtimes. The request registers on the
+sandbox's record, waits for the start gate and the power lock, and is accepted
+once the fence under the lock passes: the start epoch's authorization, and for a
+create its early snapshot question (a create still waiting on it answers
+"pending" and was never accepted). The body then runs on a context made with
+`context.WithoutCancel`, holding the lock until it ends, and counted in the
+runtime's background set. A create's source pull (`WithSourcePull`) starts at
+acceptance, beside the create, and its deliveries are on the create's answer.
+
+The record is one per sandbox, in memory:
+
+```mermaid
+flowchart TD
+    R[request] --> B{begin, under the record's mutex}
+    B -- kept failure for its admission --> K[answer the kept outcome]
+    B -- same kind, nothing queued behind --> J[join the operation in flight]
+    B -- otherwise --> W[register as a waiter]
+    W --> L[wait for the lock, on the request's context]
+    L --> F{fence}
+    F -- refused or pending --> X[answer it, run nothing]
+    F -- passed --> A[accepted: run on the agent's own context]
+    A --> O[outcome: kept if succeeded-create or failed-with-admission, never if stalled]
+    J --> O
+```
+
+- **Admission** says which request a retry is of: an admitted start's epoch and
+  wake time, a create's digest of what decides what is built (never its
+  credentials or egress, which the server delivers again). A start without an
+  epoch, a restart and an ensure-running have none, and never read a kept
+  outcome.
+- **A join needs nothing queued behind the operation.** Every power operation
+  registers before it waits for the lock (`runOp` does it for the four it
+  accepts, `lockPowerOp` for the rest; housekeeping takes `lockPower`, which
+  neither blocks a join nor drops a kept outcome), so a stop queued behind a start keeps a later start from joining.
+  Every way a waiter leaves removes its registration.
+- **A call whose wait ends after acceptance** is answered 503 `operation-running`
+  (a start, restart or ensure-running; a create has no budget). A stop,
+  archive or removal whose wait for the lock ends behind an accepted operation
+  is answered 503 `behind-operation`; `call-budget-spent` stays for a request
+  that gave up before it was accepted.
+- **Bounds.** A step only its request bounded keeps that bound: the request's
+  deadline travels on the operation's context (`requestBound`) to
+  `awaitAbandoned`, `driveDown`, and the steps before a boot on both runtimes
+  (`finishSuspend`, `powerTarget`, `stopLocked` of a restart, a resume, the
+  machine's `awaitSandboxMachine`). Steps with a window of their own keep it. A
+  cleanup that runs because that deadline passed (a machine stopped after a
+  failed start, a boot's wait for its agent) is cut loose from it with `detach`,
+  or it would be abandoned at once. An operation whose context ends is stalled,
+  and a panic in its body is its failed outcome.
+- **A create's digest** is built from `optJSON` parts and `canonicalJSON`: the
+  generated request types write nothing for an unset optional and marshal maps in
+  random order, and either would key no create, or a different one each time.
+- **Exit.** A drain waits for the background set after the connections drain,
+  then ends the operations' contexts (`CancelOperations`), as does an exit with
+  no handover, beside the front's shutdown so its bound is not added to the
+  shutdown's. `CancelOperations` waits only for the operations it ended, and a
+  request that reaches acceptance after it began is refused. A new agent of a handover cannot join the old one's operation.
 
 ### The durable tree travels
 
@@ -1199,7 +1278,7 @@ against the control plane's answer, never against containers
 which sandboxes exist: a missing container is what a failed rebuild, a settled
 failure awaiting repair, and an archive all look like. Every ten minutes it
 lists its trees, then asks the control plane which sandboxes it holds on this
-pool (`GET /pool-agent/{pool_id}/sandboxes`) — every row in any state, archived,
+pool (`GET /api/pool-agent/{pool_id}/sandboxes`) — every row in any state, archived,
 failed and mid-delete included. A tree outside that set gets a
 `.discobox-unheld-at` marker, is reaped once that is 24h old, and has the
 marker cleared if it comes back into the set; a held tree is kept indefinitely.
@@ -1231,14 +1310,14 @@ A standing poller (`startSandboxAgentStatusPoller`, `statuspoll.go`) checks
 every currently-running hosted sandbox's sandbox-agent status endpoint (git
 status, terminal sessions, active connections) on a 15s interval and
 pushes a batch of what it collected to the control plane
-(`/pool-agent/{pool_id}/sandbox-agent-status`). One loop reports every sandbox,
+(`/api/pool-agent/{pool_id}/sandbox-agent-status`). One loop reports every sandbox,
 so each sandbox's reports arrive in the order they were observed. A
 `discobox.harness_mode` label or machine-record `harnessMode` left by a pool
 from before configure was removed is ignored (ADR 26-11-02-152). One unreachable or erroring
 sandbox is skipped, never blocking or failing the rest of the tick, and a poll
 or push failure never affects sandbox lifecycle. The bearer token for each
 sandbox-agent call is a short-lived, `status:read`-only token the control
-plane mints on request (`/pool-agent/{pool_id}/sandbox-agent-status-tokens`)
+plane mints on request (`/api/pool-agent/{pool_id}/sandbox-agent-status-tokens`)
 and the poller caches per sandbox, refreshing before expiry. Cache fills are
 serialized across ticks and port waiters, so concurrent misses reuse the
 first mint; the shared state mutex is released during the mint request. Pool-agent holds
@@ -1257,12 +1336,11 @@ started the moment the state watch reports a sandbox running (and stopped when
 it leaves running), and the tick starts and prunes them as a backstop — except
 for a sandbox whose state changed after the tick listed, which its list is
 older than. The
-first call names no version and is answered at once; each after names the
-last one seen and is held by the agent until its ports, its harness
-configuration capture or a feature's provisioning state change, or an
-out-of-memory kill is recorded in it, or its 25s
-hold is up; the version is opaque and
-the pool never learns which moved it. A changed version — the first answer
+first call names no version, and the agent answers it at once. Each later call
+names the last version seen. The agent holds that call until the sandbox's
+ports change, a feature's provisioning state changes, an out-of-memory kill is
+recorded in the sandbox, or 25s pass. The version is opaque, and the pool never
+learns which change moved it. A changed version — the first answer
 included, since a port may have been bound before the waiter connected — wakes the loop, which polls and
 pushes that sandbox's status then, on the same loop as the tick so reports
 stay ordered; queued wakes are drained into one batch. Wakes for one sandbox
@@ -1276,7 +1354,7 @@ The standing tick also reads each sandbox's **inventory** (`inventorypoll.go`,
 [ADR 26-10-11-657](../docs/adr/26-10-11-657-a-stopped-discobox-is-read-from-what-it-last-posted.md) §2) — what its exec, service and tool lists and its terminals' screens
 answer — with the same token, which carries `inventory:read` beside
 `status:read`, and posts what it read to
-`/pool-agent/{pool_id}/sandbox-inventories`. An inventory is sent in full only
+`/api/pool-agent/{pool_id}/sandbox-inventories`. An inventory is sent in full only
 when it changed: the sandbox agent is asked with the digest the control plane
 last took (`?known=`) and answers "unchanged" to it, and the entry then
 carries the digest alone, which moves the stored inventory's observation time
@@ -1480,6 +1558,19 @@ flowchart LR
   leaves no machine. From the create until its start takes over, the
   sandbox is marked booting, and a create that fails in between stops the
   machine, as a failed start does.
+- **A retried create starts a machine whose first start never finished**
+  (`resumeCreate`). When the first start fails, the pool stops the machine,
+  and the server may send the create again. The power state cannot tell this
+  machine from one someone stopped, because both read `stopped`. The pool
+  reads `agent-placed.json` instead. If the file names the machine, a start
+  placed an agent in it, and the create leaves the machine stopped. If it does
+  not, no placement is recorded, and a create that asks for a start starts the
+  machine. A placement can go unrecorded after a forced stop ("Every start
+  places", below), and such a machine is started too. So is a machine that a
+  person stopped after its first start failed and before the retry, because
+  the pool sees only the stop (#2734). If the driver gave the machine another
+  instance ID, the file names the old one and proves nothing, so the create
+  leaves a stopped machine stopped.
 - **A machine first placed on is refused when its base carries no
   systemd** (`provisioner.RequireSystemd`), before anything is placed: every
   unit below runs under it ([ADR 26-11-16-619](../docs/adr/26-11-16-619-a-pool-on-a-driver-with-no-networks-fences-each-sandbox-at-the-providers-edge-and-starts-systemd-in-the-guest.md)
@@ -1638,6 +1729,38 @@ flowchart LR
   A teardown whose wait outlives its request is unanswered, not refused, so
   the server retries it (ADR 26-11-24-783 §2). Both the abandon and the
   call's eventual return are logged.
+- **The driver decides how long a forced stop may take.** When a machine does
+  not shut down in order, disco-vm's engine kills it and waits up to the
+  driver's `Capabilities.KillLimit`: 11 minutes on archil, 6 on boxd, and 1 on
+  a driver that reports none. What waits for the kill depends on the caller:
+  - A sandbox's stop goes through `driveDown`, so its caller stops waiting when
+    its own context ends. The cleanup after a failed start or create gives its
+    stop two minutes (`machineStopTimeout` plus one), which is shorter than a
+    kill may take on archil or boxd. The cleanup then abandons the stop and lets
+    go of the power lock while the provider may still be stopping the machine.
+    After a failed start, the sandbox is reported stopped at that point. The
+    next start, resume, freeze, or removal waits for the abandoned stop. Another
+    stop waits too, unless the machine already reads stopped.
+  - A start whose guest cannot be told where its service listens kills the
+    machine inside `engine.Start`, which is never abandoned (deferred by ADR
+    26-12-02-430). On archil one `engine.Start` call may take 21 minutes: 10 for
+    the start (`machineStartTimeout`) and 11 for the kill. The 21 minutes are
+    per call, and one operation may make several of these calls while it holds
+    the sandbox's power lock. For example, when the first call was resuming a
+    paused machine and its kill leaves the machine stopped, `startLocked` boots
+    the machine fresh with a second call. Those two calls may hold the power
+    lock for about 42 minutes. `startLocked` makes one more call when it has to
+    restart the machine onto what it placed, which adds to the hold.
+  - A snapshot build stops its machine with a direct `engine.Stop` call, which
+    may take 12 minutes on archil: 1 for the orderly stop
+    (`snapshotStopTimeout`) and 11 for the kill. When that stop fails, the
+    build's cleanup removes the machine under the same build lock. If archil
+    still reports the machine running, `engine.Remove` stops it again, with 30
+    seconds for the orderly stop and 11 minutes for the kill. The two stops may
+    hold the build lock for about 23 minutes, plus the time archil takes to
+    delete the machine. The build has already held the lock since it began. A
+    cache clear waits for that lock. `driveDown` would not free the lock sooner,
+    because the removal waits for an abandoned stop to return.
 - **A sleep and a suspend freeze the machine where its driver can**
   ([ADR 26-11-21-395](../docs/adr/26-11-21-395-a-machine-pool-freezes-a-sleeping-sandbox-where-its-driver-can-and-stops-it-where-it-cannot.md)),
   as a container is paused: on a driver that reports `Capabilities.Pause`
@@ -1657,6 +1780,49 @@ flowchart LR
     pause its provider made, above. Running and frozen was thawed outside the
     pool (Archil, for a request with its port token): the state poll runs its
     after-thaw steps (`settleFrozen`). Stopped clears the record.
+  - **The pool records a power-down on the sandbox's own request**
+    (`machineRecord.PoweredDown`, [ADR 26-12-19-095](../docs/adr/26-12-19-095-a-start-for-a-machine-the-pool-powered-down-hands-over-its-wakes-whatever-state-it-finds.md) §1), a confirmed one only, before the freeze
+    or the stop. The after-thaw steps clear it wherever they run, the
+    settle's of a thaw outside the pool included, which names no wake
+    (#2618); so does a start that finishes, and one that boots the machine
+    however it ends; the state poll's resume of it, below, is the one start
+    that leaves it. A stop leaves it, as it does not leave `Frozen`: a
+    freeze that timed out and a stop the driver reported done can both
+    leave the guest in the boot it slept in (#2518). A start that finds a
+    machine with the record running is its wake all the same, and hands
+    over the wakes as a thaw does, naming the
+    wake the start was made for: the runtime-config document and
+    `autostop/resumed` (`tellThawed`), or `autostop/resumed` once an agent
+    restarted in place answers. `tellThawed` records no `AgentRunStarted`,
+    since nothing booted or thawed; the agent restarted in place records
+    one, as any start of the agent does (`beginBoot`). A start that boots
+    the machine clears the record however it ends, since its boot hands
+    over the wakes due, detached when its caller leaves (`finishBoot`). A
+    power-down that ends in neither a freeze nor a stop clears a record it
+    wrote itself when the machine then reads running: that machine never
+    froze as far as the pool can tell, and gets no wake start. A record an
+    earlier power-down left stays, owed its wake start. A
+    machine found paused is resumed, and gets
+    `afterThaw` whole, as a sleep's thaw (ADR 26-11-21-395 §5): with no
+    freeze recorded it is the pool's power-down all the same, not its
+    provider's pause (ADR 26-12-19-095 §3, amending 395 §4). A use goes
+    through that start too (`answersRunning`
+    and `startUnlessRunning` read the record), and ends the sleep, its wake
+    left as ADR 26-10-16-337 §7 leaves a wake in a sandbox started early by
+    use. The record says what a start owes, never how a machine reads: a
+    paused machine with no freeze recorded (its freeze timed out, or
+    `settleFrozen` cleared it on a stopped read, archil's for a sandbox
+    pending or resuming) is still its provider's pause, which the state poll
+    resumes long before the wake (#2585). That resume is the one start
+    nobody asked for, and the rule is what made the start, not what it
+    finds: the poll's resume (`resumePaused`, `pollResume`) gives it its
+    document alone, as a provider's pause (ADR 26-11-21-395 §4), and leaves
+    the record (`pausedSleep`), so the wake's start hands the wake over.
+    Told it resumed with no wake, the guest would set aside only the wakes
+    due by then, and the wake's start would find nothing owed (#2518). A
+    resume that restarts the machine boots it, and its boot hands over the
+    wakes due and clears the record: the wake not yet due stays pending,
+    and costs one sleep (#2585).
   - **Every start thaws it** through the one resume a provider's pause has
     (`resumeLocked`: `engine.Start`, detached). It is then a running machine:
     one that holds what it boots on now gets `afterThaw`, shared with the
@@ -1704,9 +1870,9 @@ flowchart LR
   the bootstrap was not made with — is always in place: a new bootstrap, the
   same disk, a restart if it ran, since the disk is all the sandbox has
   (ADR 26-10-27-345 §1's in-place mode; its volume mode went with disco-vm's
-  data volumes). The pool never asks the driver for a new root
-  (`engine.Upgrade`). A `machine.json` from an older pool that still asks for
-  one (`newRoot`, `newRootSnapshot`, `newRootAsked`,
+  data volumes). The pool never asks the driver for a new root, and disco-vm
+  has no call for one (disco-vm ADR 26-12-17-654). A `machine.json` from an
+  older pool that still asks for one (`newRoot`, `newRootSnapshot`, `newRootAsked`,
   `dataAndWorkingRootOnVolume`) is read without those keys, and that machine
   is rebuilt in place as any other. An archil upgrade that older pool began
   and did not finish is left to disco-vm: the machine starts on whichever
@@ -1878,8 +2044,9 @@ forwards the request and waits; it records no state and orchestrates nothing.
 
 Each cache is cleared the way its owner survives while it keeps serving, and
 one failing does not stop the others. The steps that wait on another process
-(the prune, the image pass) are bounded, because the start gate stays closed
-until they return:
+(the prune, the image pass, the snapshot clear) are each bounded on their own,
+because the start gate stays closed until they return and a slow image pass
+must not use up the snapshot clear's time (#1699):
 
 | Cache | How |
 | --- | --- |
@@ -2354,7 +2521,7 @@ flowchart LR
   cache --> rec{"in this sandbox's<br/>delivery.json bundles?"}
   rec -->|no| nf["404, the server never asked"]
   rec -->|yes| store[("blob store<br/>PoolBuild/assets")]
-  store -.->|missing, one fetch per digest| server["server<br/>/pool-agent/{pool}/assets/…"]
+  store -.->|missing, one fetch per digest| server["server<br/>/api/pool-agent/{pool}/assets/…"]
 ```
 
 - **The record** (`assetcache.WriteRecord`) is `sandboxes/{sandbox}/delivery.json`,
@@ -2435,7 +2602,24 @@ flowchart LR
   start. Either way, a create whose agent does not read the `apiVersion`
   the container's `sandbox.json` was written with (`agentReadsWritten`)
   rebuilds the container, running or stopped, so the new file is one it
-  reads (ADR 26-11-24-519 §3).
+  reads (ADR 26-11-24-519 §3). A container whose `sandbox.json` an older pool
+  wrote keeps that file when its pins move in place. That file declares the
+  harness's credential files only in `saveBack`, and this release's agent
+  reads them from there when the file declares none of its own, so the box
+  still writes its credential documents with its sign-ins. The container gets
+  a file this release writes at its next rebuild
+  ([ADR 26-12-18-506](../docs/adr/26-12-18-506-save-back-is-removed-and-what-it-saved-stays-with-its-config.md) §6).
+- **A machine keeps the `sandbox.json` it was built with.** A machine pool
+  renders a machine's `sandbox.json` from the bootstrap in its record at every
+  placement, and restarts a running machine whose rendered file's digest
+  differs from the one it recorded (`placementCurrent`). A record an earlier
+  release wrote holds that release's `saveBack` and capture baseline, which
+  the document carries as raw JSON, so the record renders the bytes it
+  rendered before and the box is not restarted onto a file without `saveBack`
+  ([`pkg/sandboxconfig`](../pkg/sandboxconfig/DESIGN.md), ADR 26-12-18-506
+  §6). A create with an unchanged spec fingerprint resumes the record, so the
+  machine keeps that file until a create with a changed fingerprint makes it
+  again. The agent reads the credential files from `saveBack` meanwhile.
 - **Export** runs the base image with the extracted agent bound read-only at
   `exportAgentPath`: the export container is not the box, and nothing in the
   sandbox reaches the pool's copy.
@@ -2595,7 +2779,8 @@ restarts its units as it did then (`poolruntime.unitsCommand`).
   over starts its sweeps only once the mark is free (`sweepsAfterDrain`: the
   image, snapshot-build and agent sweep, the tree and orphan reapers, the
   proxy-material reaper, the asset sweep; the proxy's retention and spool
-  budget through `RecordingConfig.SweepGate`). A sweep judges what to remove
+  budget, and its response cache's removal of incomplete entries, through
+  `Config.SweepGate`). A sweep judges what to remove
   by what its own process holds, and would otherwise remove a snapshot build,
   a fetch or a stream spool the draining one still writes.
 - **`units apply`** is idempotent. It fingerprints what the slot starts
@@ -2855,8 +3040,8 @@ flowchart LR
   place on the root it has, so a create that finds one waits for nothing. A Docker pool decides it, for a new container or one whose spec changed, under the sandbox's lock before the
   record is written, and puts the record back if the decision made where the
   container is built is a wait after all. Both runtimes answer the wait
-  ahead of the create (`Runtime.AwaitSnapshot`) so the handler pulls no source
-  for a create that will wait. A cache clear forgets every plan's wait with
+  at the create's acceptance, before its source pull starts, so a create that
+  will wait pulls no source (ADR 26-12-12-825 §1). A cache clear forgets every plan's wait with
   its failures. A build's
   timeout runs from its start, never its request. In-place provisioning under the box's own level
   (`snapshot: false` steps, a reprovision, a Docker pin move) is unchanged.
@@ -2914,9 +3099,13 @@ for a build's progress, the build's own word, which nothing acts on
   (`base`, or `snapshot:<key>`), which every event and every sync reads off
   the container. A box made from the base though its own egress restricts it
   also carries why (`reason`: a machine record's `StartedReason`, a Docker
-  container's `discobox.started_from_reason` label). A container made before the label says nothing, never
-  guessed as `base`; nor does a destroy event or a power operation's own
-  report, and the control plane keeps what it last heard.
+  container's `discobox.started_from_reason` label). The report a create or a
+  power operation sends itself (`publishSandboxState`) carries `startedFrom`
+  too. The control plane shows a box as running when that report arrives, and
+  the next report that carries `startedFrom` may be a poll or a sync away. A
+  container made before the label leaves `startedFrom` out, and is never
+  guessed as `base`. A destroy event and a machine archive's `stopping` report
+  also leave it out. The control plane then keeps what it last heard.
 
 ### Reaching a build
 
@@ -3315,7 +3504,7 @@ flowchart LR
   one starts working again
   ([ADR 0132](../docs/adr/0132-a-credential-rejected-after-its-retry-is-recorded-against-its-secret.md)).
   A rejection names the sentinel and goes to
-  `POST /pool-agent/{pool}/sandbox-secret-rejections` under the same
+  `POST /api/pool-agent/{pool}/sandbox-secret-rejections` under the same
   `secret:resolve` scope. A resolve answer's `reportScope` is handed to the
   proxy unread: which requests answer for a credential is the control plane's
   to say and the proxy's to apply
@@ -3395,7 +3584,17 @@ flowchart LR
   kept in the pool's own record, `secret-metadata.json` beside the sandbox's
   tree, and the runtime-config document carries them
   (`RuntimeConfig.SecretMetadata`) only to a sandbox whose status advertised
-  `secretMetadata`, as `rawSecrets` is gated. The resolve answer names the generation
+  `secretMetadata`, as `rawSecrets` is gated. An entry's `signIn` (ADR
+  26-12-15-359 §5) goes further only to a sandbox whose agent advertised
+  `signIns`. Its status says so, and before the first document reaches a new
+  box the pool asks the agent's `/healthz` when a record holds a sign-in.
+  A probe with no answer leaves what the agent last said. Before either has
+  reached a pool agent that just started, a sandbox whose recorded document
+  carried a sign-in keeps it, since only an agent that takes one was sent
+  it. Any other sandbox gets the entry without it. The pool declares `signIns` to
+  the control plane, which sends a sign-in to no pool that has not. A
+  credential environment the pool publishes leaves out a displaced variable.
+  The resolve answer names the generation
   of the value it hands out, and a rejection report names it back. The watcher stages the new lists
   beside those of any sentinel leaving before it moves the sentinel set, so no
   sentinel is ever swappable without its lists. `Authorize` holds the request
@@ -3502,8 +3701,10 @@ like any other
 The one exception is a raw binding's, on a route outside the protocol (below).
 
 - `list`, `request`, and a request's status are relayed to the control plane
-  for the certificate's sandbox (`/pool-agent/{poolId}/sandbox-credentials`,
-  `/sandbox-credential-requests`). A request has a use part, a delegate part,
+  for the certificate's sandbox (`/api/pool-agent/{poolId}/sandbox-credentials`,
+  `/sandbox-credential-requests`). A list asks the control plane for route
+  lists only when the sandbox did, and passes them on as they came; none came
+  from a control plane that predates them. A request has a use part, a delegate part,
   or both, and the broker passes on what was sent: each policy document as
   the bytes the sandbox sent, since the server parses it once and a copy
   re-encoded here would be a second reading
@@ -3549,7 +3750,7 @@ The one exception is a raw binding's, on a route outside the protocol (below).
   sandbox — variable and delivery — with the value the proxy holds to watch
   its requests for (`proxy.Server.RawSecrets`), resolved from the control
   plane by the sentinel (`secretResolver.ResolveRaw`,
-  `/pool-agent/{poolId}/resolve-sandbox-raw-secret`) and never written. One the
+  `/api/pool-agent/{poolId}/resolve-sandbox-raw-secret`) and never written. One the
   control plane denies is left out. `Environment` names a file-delivered one
   by its path (`sandboxconfig.RawSecretPath`), and an env-delivered one's
   path in `agentcreds.RawFileVar`'s variable, so a running harness's tool
@@ -3596,7 +3797,7 @@ The one exception is a raw binding's, on a route outside the protocol (below).
   same rule for a sandbox with no container. A header taken from the server's
   environment is recorded by its variable's name; the proxy asks the control
   plane for the value through `secretResolver.ResolveGatewayHeaders`
-  (`/pool-agent/{poolId}/resolve-gateway-headers`), with the resolve token, so
+  (`/api/pool-agent/{poolId}/resolve-gateway-headers`), with the resolve token, so
   no value is ever on the pool's disk.
 - **Host trust** (`trusts.go`, [ADR 0149](../docs/adr/0149-a-host-certificate-is-trusted-for-one-sandbox-when-a-person-pins-it.md))
   is the protocol's trust verb. `RequestTrust` probes the host through the
@@ -3607,7 +3808,7 @@ The one exception is a raw binding's, on a route outside the protocol (below).
   only be trusted at the outermost proxy; checks a supplied CA against the observed chain; and only then
   records the ask with that chain on the control plane. `hostTrusts` keeps the
   proxy's pins in step with the pool's live trusts
-  (`GET /pool-agent/{poolId}/sandbox-host-trusts`): at start, every 30 seconds,
+  (`GET /api/pool-agent/{poolId}/sandbox-host-trusts`): at start, every 30 seconds,
   on every `trusts` list, and — before it answers — on a poll that reads
   `granted`, so the agent's next request finds the pin in force. A trust the
   proxy would refuse is reported and skipped, never allowed to fail the rest.
@@ -3927,9 +4128,23 @@ The same loop sweeps what an interrupted snapshot build left.
 
 The pool proxy applies the pool's destination rule to what goes through it. Two
 things leave a pool without it: `buildkitd` with its build steps, and the
-agent's `git fetch`. An nftables table on the pool holds them to the same rule
-(ADR 26-12-14-049 §6), refusing every address that is not public except the
-operator's allowed ones and the pool's name servers on port 53. An upstream
+agent's `git fetch`. An nftables table on the pool blocks their connections:
+
+- On every pool, the table blocks link-local and cloud metadata addresses
+  (`publicaddr.LinkLocalOrMetadata`). These are the addresses the proxy blocks
+  for a sandbox (#2573). No address the operator allows lifts this block.
+- On a pool held to public addresses, the table also blocks every address
+  that is not public, except the addresses the operator allows. ADR
+  26-12-14-049 §6 is the decision that limits a person's discoboxes to public
+  addresses.
+- The table lets the pool's name servers through on port 53 before either
+  block. A cloud's name server can be link-local: Google Cloud's is at
+  `169.254.169.254`. The agent reads the name servers from `/etc/resolv.conf`
+  and from systemd-resolved's `/run/systemd/resolve/resolv.conf`. When
+  `/etc/resolv.conf` names systemd-resolved's local stub, BuildKit gives build
+  steps the servers in the second file instead.
+
+An upstream
 proxy on a private address is refused like anything else unless the operator
 allows it, since a build step that reached it could ask it for any address it
 reaches.
@@ -3944,11 +4159,14 @@ The agent loads the table when it starts and each time a sandbox's destination
 rule is written or removed, and a create or update fails if a restricting rule cannot be
 loaded. A create loads its rule (`Runtime.FenceDestinations`) before it pulls
 a source, since the Git fetch runs beside the create and the create loads the
-rule only when it stages the sandbox. A running builder whose cgroup cannot be
-matched (cgroup v1) is refused the same way: the rule is not loaded without it. The builder's unit loads it again as an `ExecStartPre`
+rule only when it stages the sandbox. On a pool held to public addresses, a
+running builder whose cgroup the table cannot match (cgroup v1) is also an
+error, and the agent does not load the rule without that match. The builder's unit loads it again as an `ExecStartPre`
 (`destination-fence`), because a restart gives the unit a new cgroup, and fails
 if the rules restrict and there is no cgroup v2 to match. A pool
-with no restriction has no table. Allowed host names are resolved when the
+with no restriction loads only the link-local and metadata block. If that pool
+has no `nft`, has no permission to load rules, or cannot match the builder's
+cgroup, the agent logs a warning and the pool keeps running without the block. Allowed host names are resolved when the
 table is loaded.
 
 A builder that sends through an allowed upstream proxy is not held to the rule

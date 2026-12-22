@@ -4,12 +4,12 @@
 membership boundary every other resource is scoped to, and the default-project
 flag the `default` alias resolves.
 
-- `/projects` admits any authenticated principal. A person lists the projects
+- `/api/projects` admits any authenticated principal. A person lists the projects
   they hold a role in. The operator, a non-user principal, and a person
   discobot asserted list every project (ADR 26-10-07-005 §2).
 - Create requires the operator or a person, and set-default the operator,
   checked in the service. The creator owns the project and is its first
-  `project_admin`. Every `/projects/{id}` route reaches this package already
+  `project_admin`. Every `/api/projects/{id}` route reaches this package already
   authorized: `auth.PersonAuthorizer` holds a person to their role, and
   `auth.ProjectAuthorizer` admits the operator and resolves `default` to the
   operator's default project. People are refused that alias.
@@ -26,8 +26,8 @@ flag the `default` alias resolves.
   unambiguously; create and rename check it first to report a conflict rather
   than an index violation. There is no slug (ADR 0023 §5).
 - `UpdateProject` edits only the project's own settings: name,
-  `ArchiveRetentionSeconds`, `SandboxUpgradePolicy` (`automatic` or `manual`),
-  and `HarnessChangesExplained`. Zero retention and an empty policy are values, not absence:
+  `ArchiveRetentionSeconds` and `SandboxUpgradePolicy` (`automatic` or
+  `manual`). Zero retention and an empty policy are values, not absence:
   they restore the server default, which the project then tracks (ADR 0022 §4,
   ADR 0082 §3). Membership and ownership are not editable here.
 - `UpdateProject` also sets the project's egress level (`Project.Egress`,
@@ -41,18 +41,27 @@ flag the `default` alias resolves.
   harness config.
 - `SetDefaultProject` moves the flag; there is no unset, since `default` is the
   CLI's `--project` default and must always resolve. The move is one
-  transaction, and in it the gateways service (`Gateways`) applies the server
-  configuration file's gateways again, since its `default` entry follows the
-  flag (ADR 26-10-17-271 §4): a move whose apply fails does not happen.
+  transaction. In it the gateways service (`Gateways`) applies the server
+  configuration file's gateways again (ADR 26-10-17-271 §4), and the
+  providers service (`ProviderInstances`) applies its providers again (ADR
+  26-12-21-261 §7), because each file's `default` entry follows the flag. A
+  move whose apply fails does not happen. A provider entry under `default`
+  that conflicts with what the new default project holds refuses the move
+  with a 409 naming the entry. Before the move writes anything it locks the
+  old and new default and every project the two applies lock
+  (`ConfiguredProjectsTx`), all in ID order, the order a startup apply on
+  another server takes them in.
 - `DeleteProject` refuses the default project and any project still holding
   sandboxes or pools; those own runtime that has to drain through its own
   reconcilers. Once empty, `store.DeleteProject` removes the project's own
   configuration rows, including enrolled SSH keys, in one transaction. The
   store checks the default flag and remaining project references in that
   transaction. The service reports a blocker as a 409 conflict.
-- `Project.HarnessChangesExplained` records that the console has explained saving
-  harness changes, once per project across client machines. `UpdateProject` can
-  set or clear it so the explanation can be shown again.
+- `Project.HarnessChangesExplained` is deprecated. The server returns it as
+  true for every project and no longer stores it. An older console therefore
+  never shows its explanation of saving harness changes, a feature that no
+  longer exists. `UpdateProject` accepts the field and ignores it (ADR
+  26-12-18-506 §7).
 - The default project itself is created by `internal/service`'s
   `InitializeDefaults`, which is startup policy: it also owns the one-time
   provider/pool installation gated on `server_state`.
@@ -89,7 +98,7 @@ copies from the project their assertion names, and only that one. See
 for what is copied and why.
 
 - The copy plan is resolved and authorized before the project row is written.
-  `copyFromProjectId` accepts `default`, resolved here because `POST /projects`
+  `copyFromProjectId` accepts `default`, resolved here because `POST /api/projects`
   has no project path for the authorizer to resolve. Selecting pools implies
   providers: a pool binds to a provider instance in its own project.
 - Provider instances and pools are created through the owning services
@@ -97,18 +106,28 @@ for what is copied and why.
   resource packages) so create-time behavior still runs: provider config
   validation and instance resolution, pool reconcile scheduling. Built-in
   seeding goes through `HarnessConfigs.SeedBuiltIns`.
+- A provider instance or pool named before names were checked can hold a
+  character `services.CheckName` refuses. Its copy is named by
+  `services.CopiedName`, which writes such a character as its Go escape, so the
+  create accepts it, and cuts the result to the API's 200 characters. The source keeps its name.
 - A disabled provider instance is copied disabled, and its pools are left
   behind: it takes no new pools, and the pool service would refuse them
   (ADR 26-11-22-507 §1).
 - Harness config copies, their secrets, and the bindings on them and on the
   project are written through the store, each recorded as the system's copy. A seeded built-in takes only the
-  source's saved overlay and egress level, never its bundle; a user-created config is copied
-  whole. Each secret is opened and re-sealed under a new ID, once per copy.
+  source's file overrides, environment overrides, and egress level, never its bundle; a user-created config is copied
+  whole. A server job moves what save-back saved into each config's file
+  overrides and bound secrets. If that job has not yet reached the source
+  config, the copy is made as the job would leave it (`TakeSavedData`). The
+  source's saved files join the copy's file overrides, and the secrets that
+  save-back saved are copied with their bindings (ADR 26-12-18-506 §3). A
+  source config that is not yet split has no file override set of its own
+  (`FileOverrides` is nil). Its saved files are copied unchanged, and the job
+  moves them out of the copy later. Each secret is opened and re-sealed under a new ID, once per copy.
   A sign-in from a client is not copied, and neither is any binding of it.
   Two copies of one rotating refresh token would each invalidate the other on
-  renewal. The copied config also drops the saved credential entries that
-  reference the sign-in's variable (ADR 26-12-15-359 §2). Reads come straight
-  from the store.
+  renewal. A copied file keeps its entries for the sign-in's variable. No box
+  installs those entries while nothing binds the variable. Reads come straight from the store.
 
 Ordering is load-bearing: providers and harnesses are database-only and roll
 the project back on failure, so pools — which schedule real hosts — run last. A

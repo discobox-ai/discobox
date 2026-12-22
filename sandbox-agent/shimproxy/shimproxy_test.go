@@ -12,12 +12,14 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 	"github.com/discobox-ai/x/shorttmp"
+
+	"github.com/discobox-ai/discobox/pkg/execstream/frame"
+	"github.com/discobox-ai/discobox/pkg/execstream/keepalive"
 )
 
 type halfCloseProxyHarness struct {
@@ -276,23 +278,25 @@ func TestStatusBoundsTheWholeExchange(t *testing.T) {
 	}
 }
 
-// testPingInterval and testPingTimeout are a keepalive fast enough that a
-// test's pause outlasts many unanswered pings in seconds rather than the
-// minutes the real timing takes.
-const (
-	testPingInterval = 300 * time.Millisecond
-	testPingTimeout  = 200 * time.Millisecond
-)
+// testKeepalive is a keepalive fast enough that a test's pause outlasts many
+// pings and silences in seconds rather than the minutes the real timing
+// takes: the in-band one's, and the websocket ping's for a client that did
+// not agree it.
+var testKeepalive = Keepalive{
+	InBand:       keepalive.Timing{Interval: 300 * time.Millisecond, Silence: time.Second, MaxGrace: 10 * time.Second},
+	PingInterval: 300 * time.Millisecond,
+	PingTimeout:  200 * time.Millisecond,
+}
 
 // testKeepalivePause outlasts the test keepalive many times, and the five
 // seconds the websocket gives a ping or pong to take its writer and be
 // written, which a paused client holds behind a pending output write.
 const testKeepalivePause = 8 * time.Second
 
-// websocketAttach serves one websocket attach, with the test keepalive, of a shim
-// that runs shim once the attach is upgraded, and dials it. proxyErr has the
+// websocketAttach serves one websocket attach, with timing, of a shim that
+// runs shim once the attach is upgraded, and dials it. proxyErr has the
 // attach's result once it ends.
-func websocketAttach(t *testing.T, opts *websocket.DialOptions, shim func(*net.UnixConn, *bufio.Reader)) (ws *websocket.Conn, proxyErr <-chan error) {
+func websocketAttach(t *testing.T, opts *websocket.DialOptions, timing Keepalive, shim func(*net.UnixConn, *bufio.Reader)) (ws *websocket.Conn, proxyErr <-chan error) {
 	t.Helper()
 	requireUnixHalfClose(t)
 	socketPath := filepath.Join(shorttmp.Dir(t), "shim.sock")
@@ -319,7 +323,7 @@ func websocketAttach(t *testing.T, opts *websocket.DialOptions, shim func(*net.U
 
 	result := make(chan error, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		result <- AttachWebSocket(r.Context(), w, r, socketPath, "test-exec", false, testPingInterval, testPingTimeout)
+		result <- AttachWebSocket(r.Context(), w, r, socketPath, "test-exec", false, timing)
 	}))
 	t.Cleanup(server.Close)
 
@@ -335,84 +339,257 @@ func websocketAttach(t *testing.T, opts *websocket.DialOptions, shim func(*net.U
 	return ws, result
 }
 
-// A websocket attach whose client pauses reading, long enough for the agent's
-// output write to back up past a keepalive ping, must hold the exec back the
-// way a pipe does and deliver every byte once the client reads again, not
-// end the attach because the ping went unanswered (#1408).
-func TestAttachWebSocketHoldsAPausedClient(t *testing.T) {
-	const outputSize = 8 << 20
-	ws, _ := websocketAttach(t, nil, func(conn *net.UnixConn, _ *bufio.Reader) {
-		_, _ = conn.Write(bytes.Repeat([]byte("x"), outputSize))
-		_, _ = io.WriteString(conn, "END")
-		_ = conn.CloseWrite()
-	})
-
-	// The client's consumer pauses: nothing reads the socket. Its own
-	// keepalive goes on pinging the agent, as the CLI's does, so the agent
-	// has pongs to answer behind its pending output.
-	pingClient(t, ws, testKeepalivePause)
-
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	output, err := io.ReadAll(websocket.NetConn(ctx, ws, websocket.MessageBinary))
-	if len(output) != outputSize+len("END") || !bytes.HasSuffix(output, []byte("END")) {
-		t.Fatalf("read %d bytes (err %v) after a %s pause, want %d ending in END: the agent ended the attach",
-			len(output), err, testKeepalivePause, outputSize+len("END"))
+// framedAttach is websocketAttach for a client that asks for the in-band
+// keepalive, as the CLI and the SSH server do. It fails the test unless the
+// agent agreed it.
+func framedAttach(t *testing.T, timing Keepalive, shim func(*net.UnixConn, *bufio.Reader)) (ws *websocket.Conn, proxyErr <-chan error) {
+	t.Helper()
+	ws, proxyErr = websocketAttach(t, &websocket.DialOptions{
+		Subprotocols:   []string{keepalive.Subprotocol},
+		OnPingReceived: func(context.Context, []byte) bool { return false },
+	}, timing, shim)
+	if got := ws.Subprotocol(); got != keepalive.Subprotocol {
+		t.Fatalf("agent agreed subprotocol %q, want %q", got, keepalive.Subprotocol)
 	}
+	return ws, proxyErr
 }
 
-// pingClient pings the agent from the client every testPingInterval for d,
-// as the CLI's keepalive does, without reading: the pongs are left unread.
-func pingClient(t *testing.T, ws *websocket.Conn, d time.Duration) {
+// keepaliveClient is the client's end of a framedAttach, with the in-band
+// keepalive running, as the CLI's is.
+func keepaliveClient(t *testing.T, ws *websocket.Conn, timing keepalive.Timing) *keepalive.Conn {
 	t.Helper()
-	end := time.Now().Add(d)
-	for time.Now().Before(end) {
-		ctx, cancel := context.WithTimeout(t.Context(), testPingInterval)
-		_ = ws.Ping(ctx)
-		cancel()
+	client := keepalive.New(t.Context(), websocket.NetConn(t.Context(), ws, websocket.MessageBinary), keepalive.Client, timing)
+	t.Cleanup(func() { _ = client.Close() })
+	return client
+}
+
+func writeExit(conn net.Conn) {
+	payload, _ := frame.EncodeExit("exited", nil, "")
+	_ = frame.Write(conn, frame.Exit, payload)
+}
+
+// A websocket attach whose client pauses reading, long enough for the agent's
+// output to fill every buffer toward it and for any control frame behind that
+// to outlive coder/websocket's five seconds, must hold the exec back the way
+// a pipe does and deliver every byte and the exit once the client reads
+// again, not end the attach (#1408, #1695). The keepalive is in the attach's
+// own frames, so it queues behind the output with no deadline of its own.
+func TestAttachWebSocketHoldsAPausedClient(t *testing.T) {
+	const outputSize = 8 << 20
+	ws, proxyErr := framedAttach(t, testKeepalive, func(conn *net.UnixConn, _ *bufio.Reader) {
+		chunk := bytes.Repeat([]byte("x"), 1<<20)
+		for range outputSize / len(chunk) {
+			_ = frame.Write(conn, frame.Stdout, chunk)
+		}
+		writeExit(conn)
+		_ = conn.CloseWrite()
+	})
+	client := keepaliveClient(t, ws, testKeepalive.InBand)
+
+	// The client's consumer pauses: nothing reads the socket. Its keepalive
+	// goes on pinging the agent, as the CLI's does, so the agent has pongs to
+	// queue behind its pending output.
+	time.Sleep(testKeepalivePause)
+
+	var got int
+	for {
+		next, err := client.ReadFrame()
+		if err != nil {
+			t.Fatalf("read %d bytes (err %v) after a %s pause, want %d and the exit: the agent ended the attach (%s)",
+				got, err, testKeepalivePause, outputSize, peekResult(proxyErr))
+		}
+		if next.Type == frame.Exit {
+			break
+		}
+		if next.Type != frame.Stdout {
+			t.Fatalf("read frame type %d, want Stdout", next.Type)
+		}
+		got += len(next.Payload)
+	}
+	if got != outputSize {
+		t.Fatalf("read %d bytes before the exit, want %d", got, outputSize)
+	}
+	// The client closed the attach once it read the exit, and the agent then
+	// ends it.
+	select {
+	case err := <-proxyErr:
+		if err != nil {
+			t.Fatalf("attach ended with %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the attach did not end after the client closed it")
 	}
 }
 
 // An attach whose shim is not reading its input, with the client's input
-// backed up behind it, leaves the agent not reading the client, so the
-// client's pongs go unread: that holds the attach back too, and is not a
-// dead client.
+// backed up behind it, leaves the agent not reading the client: that holds
+// the attach back too, and is not a dead client. No keepalive frame reaches
+// the shim.
 func TestAttachWebSocketHoldsAnInputBackedUpBehindTheShim(t *testing.T) {
 	const inputSize = 8 << 20
-	var writing atomic.Bool
-	opts := &websocket.DialOptions{
-		// An automatic pong would wait behind the blocked input write and
-		// close the test client on its own control-frame deadline.
-		OnPingReceived: func(context.Context, []byte) bool { return !writing.Load() },
-	}
-	ws, _ := websocketAttach(t, opts, func(conn *net.UnixConn, reader *bufio.Reader) {
+	ws, proxyErr := framedAttach(t, testKeepalive, func(conn *net.UnixConn, reader *bufio.Reader) {
 		// The command reads no input until the pause is over.
 		time.Sleep(testKeepalivePause)
-		n, _ := io.Copy(io.Discard, io.LimitReader(reader, inputSize))
-		_, _ = fmt.Fprintf(conn, "read %d", n)
+		var n int
+		for n < inputSize {
+			next, err := frame.Read(reader)
+			if err != nil {
+				_ = frame.Write(conn, frame.Stdout, fmt.Appendf(nil, "read %d, then %v", n, err))
+				return
+			}
+			if next.Type != frame.Input {
+				_ = frame.Write(conn, frame.Stdout, fmt.Appendf(nil, "read frame type %d", next.Type))
+				return
+			}
+			n += len(next.Payload)
+		}
+		_ = frame.Write(conn, frame.Stdout, fmt.Appendf(nil, "read %d", n))
+		writeExit(conn)
 		_ = conn.CloseWrite()
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	client := websocket.NetConn(ctx, ws, websocket.MessageBinary)
-	writing.Store(true)
+	client := keepaliveClient(t, ws, testKeepalive.InBand)
 	go func() {
-		defer writing.Store(false)
-		_, _ = client.Write(bytes.Repeat([]byte("i"), inputSize))
+		chunk := bytes.Repeat([]byte("i"), 64*1024)
+		for range inputSize / len(chunk) {
+			if client.WriteFrame(frame.Input, chunk) != nil {
+				return
+			}
+		}
 	}()
 
-	output, err := io.ReadAll(client)
-	if want := fmt.Sprintf("read %d", inputSize); string(output) != want {
-		t.Fatalf("got %q (err %v), want %q: the agent ended the attach while its shim was not reading", output, err, want)
+	next, err := client.ReadFrame()
+	if want := fmt.Sprintf("read %d", inputSize); err != nil || string(next.Payload) != want {
+		t.Fatalf("got %q (err %v), want %q: the agent ended the attach while its shim was not reading (%s)", next.Payload, err, want, peekResult(proxyErr))
 	}
 }
 
-// A client that stops answering while its attach is idle (a dead peer: no
-// output is pending and the agent is waiting on the client) is found by the
-// keepalive, which ends the attach and closes the shim's end.
+// A client that agreed the in-band keepalive and then sends nothing at all,
+// while the agent waits on it, is gone: the agent ends the attach once the
+// silence has passed, and closes the shim's end.
+func TestAttachWebSocketEndsAnAttachWhoseClientIsSilent(t *testing.T) {
+	shimEOF := make(chan struct{})
+	_, proxyErr := framedAttach(t, testKeepalive, func(_ *net.UnixConn, reader *bufio.Reader) {
+		_, _ = io.Copy(io.Discard, reader)
+		close(shimEOF)
+	})
+	select {
+	case err := <-proxyErr:
+		if err != nil {
+			t.Fatalf("attach ended with %v", err)
+		}
+	case <-time.After(testKeepalive.InBand.Silence + 5*time.Second):
+		t.Fatal("the attach of a client that sends nothing was not ended")
+	}
+	select {
+	case <-shimEOF:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the attach ended without closing the shim's end")
+	}
+}
+
+// Once the agent has written the shim's exit frame, it leaves the closing to
+// the client: its own close is a control write with five seconds, which a
+// paused client's queued output would outlast.
+func TestAttachWebSocketLeavesTheCloseToTheClientAfterTheExit(t *testing.T) {
+	quiet := testKeepalive
+	quiet.InBand.Silence = time.Minute
+	ws, proxyErr := framedAttach(t, quiet, func(conn *net.UnixConn, _ *bufio.Reader) {
+		_ = frame.Write(conn, frame.Stdout, []byte("out"))
+		writeExit(conn)
+		_ = conn.Close()
+	})
+	// A raw client, not a keepalive.Conn, which would close on the exit.
+	raw := websocket.NetConn(t.Context(), ws, websocket.MessageBinary)
+	for _, want := range []byte{frame.Stdout, frame.Exit} {
+		next, err := readSkippingKeepalive(raw)
+		if err != nil || next.Type != want {
+			t.Fatalf("read frame type %d (err %v), want %d", next.Type, err, want)
+		}
+	}
+	select {
+	case err := <-proxyErr:
+		t.Fatalf("the agent ended the attach after the exit, before the client closed it (%v)", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	_ = ws.Close(websocket.StatusNormalClosure, "")
+	select {
+	case <-proxyErr:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the attach did not end after the client closed it")
+	}
+}
+
+// A shim stream that ends without an exit frame (a viewer the shim detached
+// for falling behind, or a shim that died) is closed at once, so the client
+// reconnects.
+func TestAttachWebSocketClosesAStreamThatEndsWithoutAnExit(t *testing.T) {
+	quiet := testKeepalive
+	quiet.InBand.Silence = time.Minute
+	ws, proxyErr := framedAttach(t, quiet, func(conn *net.UnixConn, _ *bufio.Reader) {
+		_ = frame.Write(conn, frame.Stdout, []byte("out"))
+		_ = conn.Close()
+	})
+	raw := websocket.NetConn(t.Context(), ws, websocket.MessageBinary)
+	if next, err := readSkippingKeepalive(raw); err != nil || next.Type != frame.Stdout {
+		t.Fatalf("read frame type %d (err %v), want Stdout", next.Type, err)
+	}
+	read := make(chan error, 1)
+	go func() {
+		_, err := readSkippingKeepalive(raw)
+		read <- err
+	}()
+	select {
+	case err := <-read:
+		if err == nil {
+			t.Fatal("read another frame after the stream ended")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the attach was not closed when the shim's stream ended without an exit (%s)", peekResult(proxyErr))
+	}
+}
+
+// A shim that stops taking input before it has sent the rest of its output
+// ends only the agent's forwarding of input: the client's frames are still
+// read, and it gets every frame the shim sends after.
+func TestAttachWebSocketWithKeepaliveDeliversOutputAfterTheShimStopsTakingInput(t *testing.T) {
+	inputRefused := make(chan struct{})
+	ws, _ := framedAttach(t, testKeepalive, func(conn *net.UnixConn, _ *bufio.Reader) {
+		_ = conn.CloseRead()
+		<-inputRefused
+		_ = frame.Write(conn, frame.Stdout, []byte("END"))
+		writeExit(conn)
+		_ = conn.CloseWrite()
+	})
+	client := keepaliveClient(t, ws, testKeepalive.InBand)
+	for range 20 {
+		_ = client.WriteFrame(frame.Input, []byte("input"))
+		time.Sleep(25 * time.Millisecond)
+	}
+	close(inputRefused)
+	next, err := client.ReadFrame()
+	if err != nil || string(next.Payload) != "END" {
+		t.Fatalf("got %q (err %v), want END: the attach ended when the shim stopped taking input", next.Payload, err)
+	}
+}
+
+// readSkippingKeepalive reads the next frame from an attach that agreed the
+// in-band keepalive, passing over the agent's keepalive frames.
+func readSkippingKeepalive(r io.Reader) (frame.Frame, error) {
+	for {
+		next, err := frame.Read(r)
+		if err != nil || (next.Type != frame.KeepalivePing && next.Type != frame.KeepalivePong) {
+			return next, err
+		}
+	}
+}
+
+// A client that did not agree the in-band keepalive and stops answering while
+// its attach is idle (a dead peer: no output is pending and the agent is
+// waiting on the client) is found by the websocket keepalive, which ends the
+// attach and closes the shim's end.
 func TestAttachWebSocketEndsAnIdleAttachWhoseClientIsGone(t *testing.T) {
 	shimEOF := make(chan struct{})
-	_, proxyErr := websocketAttach(t, nil, func(_ *net.UnixConn, reader *bufio.Reader) {
+	_, proxyErr := websocketAttach(t, nil, testKeepalive, func(_ *net.UnixConn, reader *bufio.Reader) {
 		// A command that is running and quiet; the attach is idle until the
 		// agent hangs up.
 		_, _ = io.Copy(io.Discard, reader)
@@ -420,7 +597,7 @@ func TestAttachWebSocketEndsAnIdleAttachWhoseClientIsGone(t *testing.T) {
 	})
 	// The client never reads again, so it answers no ping: to the agent it
 	// is gone.
-	deadline := time.After(testPingInterval + testPingTimeout + 5*time.Second)
+	deadline := time.After(testKeepalive.PingInterval + testKeepalive.PingTimeout + 5*time.Second)
 	select {
 	case err := <-proxyErr:
 		if err != nil {
@@ -439,11 +616,12 @@ func TestAttachWebSocketEndsAnIdleAttachWhoseClientIsGone(t *testing.T) {
 // A shim that stops taking input before it has sent the rest of its output
 // (its command's input closed, its exit frame still to come) fails the
 // agent's input copy on a write to the shim, not on a read of the client:
-// that must not end the attach, and the client still gets every byte the
-// shim sends after.
+// on an attach that did not agree the in-band keepalive that must not end
+// the attach either, and the client still gets every byte the shim sends
+// after.
 func TestAttachWebSocketDeliversOutputAfterTheShimStopsTakingInput(t *testing.T) {
 	inputRefused := make(chan struct{})
-	ws, _ := websocketAttach(t, nil, func(conn *net.UnixConn, _ *bufio.Reader) {
+	ws, _ := websocketAttach(t, nil, testKeepalive, func(conn *net.UnixConn, _ *bufio.Reader) {
 		_ = conn.CloseRead()
 		<-inputRefused
 		_, _ = io.WriteString(conn, "END")

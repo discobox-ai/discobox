@@ -338,7 +338,16 @@ func TestReplacingAnOAuthValueTakesAllOfIt(t *testing.T) {
 	ds.projectSecrets = []Secret{{
 		ID: "sec_oauth", Name: "claude", Type: "oauth", Routes: []secretroute.Route{{Hosts: []string{"api.anthropic.com"}}},
 		//nolint:gosec // A token endpoint, which is a URL rather than a credential.
-		OAuth: &SecretOAuth{TokenURL: "https://console.anthropic.com/v1/oauth/token"},
+		OAuth: &SecretOAuth{
+			TokenURL: "https://console.anthropic.com/v1/oauth/token",
+			ClientID: `client\u200b`,
+			Scopes:   []string{"user:profile", `user\u202e:file read`},
+			Stored: SecretRenewal{
+				TokenURL: "https://console.anthropic.com/v1/oauth/token",
+				ClientID: "client\u200b",
+				Scopes:   []string{"user:profile", "user\u202e:file read"},
+			},
+		},
 	}}
 	ds.mu.Unlock()
 	send(t, m, keyPress("r"))
@@ -366,6 +375,28 @@ func TestReplacingAnOAuthValueTakesAllOfIt(t *testing.T) {
 	// replaced whole and they are part of it.
 	if got.TokenURL != "https://console.anthropic.com/v1/oauth/token" {
 		t.Fatalf("value = %#v, want where it renews carried through", got)
+	}
+	// As it is stored, not as the card spells it.
+	if got.ClientID != "client\u200b" || !slices.Equal(got.Scopes, []string{"user:profile", "user\u202e:file read"}) {
+		t.Fatalf("value = %#v, want the client and scopes as stored", got)
+	}
+}
+
+// Editing one renewal field sends that edit, and the stored form of the rest.
+func TestAnEditedScopeLeavesTheOthersAsStored(t *testing.T) {
+	t.Parallel()
+	//nolint:gosec // A token endpoint, which is a URL rather than a credential.
+	opened := SecretOAuth{
+		TokenURL: "https://example.com/token",
+		ClientID: `client\u200b`,
+		Scopes:   []string{`a\u200b`, "b"},
+		Stored:   SecretRenewal{TokenURL: "https://example.com/token", ClientID: "client\u200b", Scopes: []string{"a\u200b", "b"}},
+	}
+	//nolint:gosec // A token endpoint, which is a URL rather than a credential.
+	value := SecretValue{TokenURL: "https://example.com/other", ClientID: `client\u200b`, Scopes: []string{"c", `a\u200b`}}
+	restoreUnedited(&value, opened)
+	if value.TokenURL != "https://example.com/other" || value.ClientID != "client\u200b" || !slices.Equal(value.Scopes, []string{"c", "a\u200b"}) {
+		t.Fatalf("value = %#v, want the edits and the stored client and scope", value)
 	}
 }
 

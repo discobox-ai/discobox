@@ -1,7 +1,7 @@
 // Package projects owns the Project resource: the ownership and membership
 // boundary every other resource is scoped to. A project is also the unit a
 // user switches between, so exactly one of a user's projects carries the
-// default flag that `/projects/default` resolves.
+// default flag that `/api/projects/default` resolves.
 package projects
 
 import (
@@ -35,6 +35,15 @@ type ProviderInstances interface {
 	// CopyDefaultProviderInstance gives a project a copy of an instance the
 	// operator marked default.
 	CopyDefaultProviderInstance(ctx context.Context, source model.SandboxProviderInstance, projectID string) (*model.SandboxProviderInstance, error)
+	// ApplyConfiguredProvidersTx keeps the server configuration file's
+	// providers on the project its default entry names, which moves with the
+	// default project, in the transaction that moves it, and refuses the
+	// move when they conflict with what the new default holds (ADR
+	// 26-12-21-261 §7).
+	ApplyConfiguredProvidersTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB) error
+	// ConfiguredProjectsTx lists the projects that apply locks besides the
+	// default project, for the move to lock first, in ID order.
+	ConfiguredProjectsTx(ctx context.Context, txStore *store.Store) ([]string, error)
 }
 
 type Pools interface {
@@ -56,6 +65,9 @@ type Sandboxes interface {
 // transaction that moves it (ADR 26-10-17-271 §4).
 type Gateways interface {
 	ApplyConfiguredGatewaysTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB) error
+	// ConfiguredProjectsTx lists the projects that apply locks besides the
+	// default project, for the move to lock first, in ID order.
+	ConfiguredProjectsTx(ctx context.Context, txStore *store.Store) ([]string, error)
 }
 
 type Service struct {
@@ -224,11 +236,8 @@ func (s *Service) UpdateProject(ctx context.Context, projectID string, input ser
 		}
 		project.SandboxUpgradePolicy = value
 	}
-	if explained, ok := input.HarnessChangesExplained.Get(); ok {
-		// Settable both ways: the console sets it once it has
-		// explained saving harness changes, and clearing it explains again.
-		project.HarnessChangesExplained = explained
-	}
+	// HarnessChangesExplained is accepted and ignored: there are no harness
+	// changes to explain any more (ADR 26-12-18-506 §7).
 	egressChanged := false
 	if level, ok := input.Egress.Get(); ok {
 		if project.Egress, err = services.EgressPolicyToModel(level); err != nil {
@@ -269,7 +278,7 @@ func (s *Service) DeleteProject(ctx context.Context, projectID string) error {
 }
 
 // SetDefaultProject moves the calling user's default-project flag. There is no
-// unset: the flag is what `/projects/default` resolves, so a user always has
+// unset: the flag is what `/api/projects/default` resolves, so a user always has
 // exactly one default.
 func (s *Service) SetDefaultProject(ctx context.Context, projectID string) (*model.Project, error) {
 	userID, err := auth.UserID(ctx)
@@ -299,11 +308,25 @@ func (s *Service) SetDefaultProject(ctx context.Context, projectID string) (*mod
 	}
 	var project *model.Project
 	err = s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
-		var err error
-		if project, err = txStore.SetDefaultProjectForUser(ctx, userID, projectID); err != nil {
+		// Every project the two applies lock is locked with the old and new
+		// default, in ID order, before the move writes either: a startup
+		// apply on another server takes them in that order, and any other
+		// order deadlocks with it on PostgreSQL.
+		gatewayProjects, err := s.gateways.ConfiguredProjectsTx(ctx, txStore)
+		if err != nil {
+			return err
+		}
+		providerProjects, err := s.providers.ConfiguredProjectsTx(ctx, txStore)
+		if err != nil {
+			return err
+		}
+		if project, err = txStore.SetDefaultProjectForUser(ctx, userID, projectID, append(gatewayProjects, providerProjects...)); err != nil {
 			return apperrors.NotFound(err, "project not found")
 		}
-		return s.gateways.ApplyConfiguredGatewaysTx(ctx, txStore, txDB)
+		if err := s.gateways.ApplyConfiguredGatewaysTx(ctx, txStore, txDB); err != nil {
+			return err
+		}
+		return s.providers.ApplyConfiguredProvidersTx(ctx, txStore, txDB)
 	})
 	if err != nil {
 		return nil, err

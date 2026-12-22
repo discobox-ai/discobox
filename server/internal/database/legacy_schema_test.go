@@ -71,6 +71,13 @@ func testMigrateFromRelease(t *testing.T, release string) {
 			"name": sb.name, "desired_state": "present", "state": "ready", "runtime_state": sb.runtime,
 			"agent_status": `{"autostop":{"idle":true}}`, "created_at": now, "updated_at": now})
 	}
+	// Two wait for their source: sbx_3 for the first time, and sbx_4 again,
+	// after a repair.
+	for id, repaired := range map[string]int{"sbx_3": 0, "sbx_4": 2} {
+		insert("sandboxes", map[string]any{"id": id, "project_id": "prj_1", "created_by_user_id": "usr_1", "pool_id": "pool_1",
+			"name": id, "desired_state": "present", "state": "awaiting_source", "runtime_state": "", "generation": 2,
+			"repair_generation": repaired, "created_at": now, "updated_at": now})
+	}
 	for id, name := range map[string]string{"sec_use": "github", "sec_judged": "uploads"} {
 		insert("secrets", map[string]any{"id": id, "project_id": "prj_1", "name": name, "type": "token", "host": name + ".example.com",
 			"unique_key": id, "default_grant_ttl_seconds": 7200, "max_grant_ttl_seconds": 7200, "created_at": now, "updated_at": now})
@@ -123,8 +130,15 @@ func testMigrateFromRelease(t *testing.T, release string) {
 	if err := db.Write.Select("id", "parent_sandbox_id").Find(&sandboxes).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(sandboxes) != 2 || sandboxes[0].ParentSandboxID != nil || sandboxes[1].ParentSandboxID != nil {
+	if len(sandboxes) != 4 || slices.ContainsFunc(sandboxes, func(sb model.Sandbox) bool { return sb.ParentSandboxID != nil }) {
 		t.Fatalf("sandboxes: %+v", sandboxes)
+	}
+	var provisioned []string
+	if err := db.Write.Model(&model.Sandbox{}).Where("provisioning_ended").Order("id").Pluck("id", &provisioned).Error; err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"sbx_1", "sbx_2", "sbx_4"}; !slices.Equal(provisioned, want) {
+		t.Fatalf("sandboxes whose first create ended: %v, want %v", provisioned, want)
 	}
 	earlierRun := map[string]bool{}
 	var runs []model.Sandbox
@@ -149,11 +163,11 @@ func testMigrateFromRelease(t *testing.T, release string) {
 		if err := db.Write.First(&login, "id = ?", "sec_login").Error; err != nil {
 			t.Fatal(err)
 		}
-		if login.MaxBindingTTL != 0 || login.SavedEnvName != "CLAUDE_CODE_OAUTH_TOKEN" {
-			t.Fatalf("saved login: limit %d, variable %q, want no limit and CLAUDE_CODE_OAUTH_TOKEN", login.MaxBindingTTL, login.SavedEnvName)
+		if login.MaxBindingTTL != 0 {
+			t.Fatalf("saved login: limit %d, want no limit", login.MaxBindingTTL)
 		}
 	}
-	// The harness's binding is the saved login's, checked above by its variable.
+	// The harness's binding is the saved login's.
 	var bindings []model.SecretBinding
 	if err := db.Write.Where("target_kind <> ?", model.SecretBindingTargetHarnessConfig).Find(&bindings).Error; err != nil {
 		t.Fatal(err)
@@ -276,8 +290,8 @@ func TestMigrateSavedLoginFromAReleaseWithBindings(t *testing.T) {
 	if err := db.Write.First(&login, "id = ?", "sec_login").Error; err != nil {
 		t.Fatal(err)
 	}
-	if login.MaxBindingTTL != 0 || login.SavedEnvName != "CLAUDE_CODE_OAUTH_TOKEN" {
-		t.Fatalf("saved login: limit %d, variable %q, want no limit and CLAUDE_CODE_OAUTH_TOKEN", login.MaxBindingTTL, login.SavedEnvName)
+	if login.MaxBindingTTL != 0 {
+		t.Fatalf("saved login: limit %d, want no limit", login.MaxBindingTTL)
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/execstream"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
 	"github.com/discobox-ai/discobox/pkg/execstream/host"
@@ -137,10 +138,12 @@ func (m *Manager) loadRexRun(run *rexRun, id, unit string) {
 
 // rexAttach is one client's attach to a run on rex.
 type rexAttach struct {
-	m    *Manager
-	id   string
-	unit string
-	run  *rexRun
+	m *Manager
+	// caller is who is attached, on whose word its signals are sent.
+	caller execcaller.Caller
+	id     string
+	unit   string
+	run    *rexRun
 	// ctx ends once the attach is over.
 	ctx    context.Context //nolint:containedctx // The attach's own life, which its frame callbacks run in.
 	cancel context.CancelFunc
@@ -176,9 +179,9 @@ type rexAttach struct {
 // newRexAttach prepares an attach to an exec's current run. It is made before
 // the client is told it is connected: a client that then starts the exec
 // misses none of the output. close ends it.
-func (m *Manager) newRexAttach(ctx context.Context, exec Exec) *rexAttach {
+func (m *Manager) newRexAttach(ctx context.Context, caller execcaller.Caller, exec Exec) *rexAttach {
 	a := &rexAttach{
-		m: m, id: exec.ID, unit: unitBaseName(exec.Unit),
+		m: m, caller: caller, id: exec.ID, unit: unitBaseName(exec.Unit),
 		joined: make(chan struct{}), repaint: make(chan struct{}, 1), up: make(chan struct{}),
 		forget: func() {},
 	}
@@ -702,7 +705,7 @@ func (a *rexAttach) signal(name string) error {
 		defer stop()
 		exec, _ := a.m.readRuntime(a.id)
 		typ, message, details := signalEvent(delivery, err)
-		if recordErr := a.m.recordEvent(record, exec, typ, message, details); recordErr != nil {
+		if recordErr := a.m.recordEvent(record, exec, a.caller, typ, message, details); recordErr != nil {
 			slog.Error("record exec signal", "execID", a.id, "signal", name, "error", recordErr)
 		}
 	}
@@ -715,9 +718,9 @@ func (a *rexAttach) signal(name string) error {
 
 // pipeAttach connects a one-shot attach to a run on rex over an in-memory
 // connection.
-func (m *Manager) pipeAttach(ctx context.Context, exec Exec) net.Conn {
+func (m *Manager) pipeAttach(ctx context.Context, caller execcaller.Caller, exec Exec) net.Conn {
 	client, server := net.Pipe()
-	attach := m.newRexAttach(context.WithoutCancel(ctx), exec)
+	attach := m.newRexAttach(context.WithoutCancel(ctx), caller, exec)
 	go func() {
 		defer attach.close()
 		_ = attach.serve(shimruntime.FrameConn(server, bufio.NewReadWriter(bufio.NewReader(server), bufio.NewWriter(server))), false)

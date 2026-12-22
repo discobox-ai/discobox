@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	resourceproviders "github.com/discobox-ai/discobox/server/internal/resources/providers"
@@ -85,8 +84,9 @@ func TestCreateSandboxProviderInstanceRemovesInstanceThatDoesNotResolve(t *testi
 	}
 }
 
-// A field that decides what made a pool's host cannot change under the
-// pools it made, and the refusal names it; everything else still can.
+// An immutable field cannot change or be dropped while the provider has pools,
+// and the refusal names it. Every other field still can. Each provider's own
+// tests check which of its fields are immutable.
 func TestUpdateRefusesAnImmutableFieldWhileTheProviderHasPools(t *testing.T) {
 	svc, appStore := newImmutableFixture(t)
 	pool := &model.Pool{ID: "pool-1", ProjectID: "project-1", PoolManifest: model.PoolManifest{Name: "pool-1", ProviderInstanceID: "provider-1"}}
@@ -95,13 +95,14 @@ func TestUpdateRefusesAnImmutableFieldWhileTheProviderHasPools(t *testing.T) {
 		t.Fatalf("create pool: %v", err)
 	}
 
-	err := update(svc, `{"driver":"vz","size":"s"}`)
-	var status apperrors.StatusError
-	if !errors.As(err, &status) || status.StatusCode() != http.StatusConflict || !strings.Contains(err.Error(), "driver") {
-		t.Fatalf("changing driver with a pool = %v, want 409 naming driver", err)
-	}
-	if err := update(svc, `{"size":"s"}`); err == nil {
-		t.Fatal("dropping driver with a pool was accepted; absent is a change too")
+	for name, config := range map[string]string{
+		"changing": `{"driver":"vz","size":"s"}`,
+		"dropping": `{"size":"s"}`,
+	} {
+		err := update(svc, config)
+		if statusOf(err) != http.StatusConflict || !strings.Contains(err.Error(), "driver") {
+			t.Fatalf("%s driver with a pool = %v, want 409 naming driver", name, err)
+		}
 	}
 	if err := update(svc, `{ "driver" : "boxd", "size": "m" }`); err != nil {
 		t.Fatalf("changing only a mutable field, with the immutable one reformatted, = %v", err)
@@ -184,7 +185,7 @@ func newCatalogService(t *testing.T, items []resourceproviders.SandboxProviderCa
 
 	st := store.New(db.Write, db.Read)
 	manager := sandbox.NewProviderManager(st)
-	return resourceproviders.NewService(st, catalog{manager: manager, items: items}, nil), st, manager
+	return resourceproviders.NewService(st, catalog{manager: manager, items: items}, nil, resourceproviders.Configured{}, "user-1"), st, manager
 }
 
 // newKeyedFixture is a provider type with a secret field, whose factory

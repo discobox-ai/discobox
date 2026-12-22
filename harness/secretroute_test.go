@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
-
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 )
 
 // A secret an image declares reads its routes in the shape routes have now,
@@ -17,12 +15,12 @@ import (
 func TestADeclaredSecretReadsItsRoutes(t *testing.T) {
 	for _, tc := range []struct {
 		declared string
-		want     []harnesscapture.Route
+		want     []Route
 	}{
 		{`[{"hosts":["githubcopilot.com"],"paths":["/mcp/**"]}]`,
-			[]harnesscapture.Route{{Hosts: []string{"githubcopilot.com"}, Paths: []string{"/mcp/**"}}}},
+			[]Route{{Hosts: []string{"githubcopilot.com"}, Paths: []string{"/mcp/**"}}}},
 		{`[{"host":"githubcopilot.com","path":"/mcp"}, {"host":"github.com"}]`,
-			[]harnesscapture.Route{
+			[]Route{
 				{Hosts: []string{"*.githubcopilot.com", "githubcopilot.com"}, Paths: []string{"/mcp/**"}},
 				{Hosts: []string{"*.github.com", "github.com"}},
 			}},
@@ -37,8 +35,8 @@ func TestADeclaredSecretReadsItsRoutes(t *testing.T) {
 	}
 }
 
-// A missing static declaration must not hide a captured provider. Every
-// credential type needs registered policy or an explicit refusal to capture.
+// A missing static declaration must not hide a provider. Every credential
+// type needs registered policy or an explicit refusal to route it.
 func TestBuiltInCredentialDestinationInventory(t *testing.T) {
 	paths, err := filepath.Glob("*/image.json")
 	if err != nil {
@@ -51,24 +49,24 @@ func TestBuiltInCredentialDestinationInventory(t *testing.T) {
 		}
 		var manifest struct {
 			Harness struct {
-				Secrets  []Secret                   `json:"secrets"`
-				SaveBack *harnesscapture.Definition `json:"saveBack"`
+				Secrets   []Secret   `json:"secrets"`
+				Providers []Provider `json:"providers"`
 			} `json:"harness"`
 		}
 		if err := json.Unmarshal(raw, &manifest); err != nil {
 			t.Fatal(err)
 		}
 		if filepath.Dir(path) == "shell" {
-			if len(manifest.Harness.Secrets) > 0 || manifest.Harness.SaveBack != nil {
+			if len(manifest.Harness.Secrets) > 0 || len(manifest.Harness.Providers) > 0 {
 				t.Fatal("shell now collects credentials: add explicit policy")
 			}
 			continue
 		}
-		d := manifest.Harness.SaveBack
-		if d == nil || len(d.Providers) == 0 {
+		providers := manifest.Harness.Providers
+		if len(providers) == 0 {
 			t.Fatalf("%s: coding harness has no credential inventory", path)
 		}
-		for _, p := range d.Providers {
+		for _, p := range providers {
 			for _, kind := range p.Types {
 				if len(p.CredentialRoutes(kind)) == 0 && p.ManualRoutes == "" {
 					t.Errorf("%s: %s/%s has no destination policy", path, p.ID, kind)
@@ -87,7 +85,7 @@ func TestBuiltInCredentialDestinationInventory(t *testing.T) {
 				t.Errorf("%s: static secret %s has no routes", path, s.Name)
 			}
 			found := false
-			for _, p := range d.Providers {
+			for _, p := range providers {
 				if p.EnvName == s.Name {
 					found = true
 					for _, kind := range p.Types {
@@ -98,7 +96,7 @@ func TestBuiltInCredentialDestinationInventory(t *testing.T) {
 				}
 			}
 			if !found {
-				t.Errorf("%s: secret %s has no capture policy", path, s.Name)
+				t.Errorf("%s: secret %s has no provider policy", path, s.Name)
 			}
 		}
 	}

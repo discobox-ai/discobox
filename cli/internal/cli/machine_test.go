@@ -266,7 +266,7 @@ func TestRunMachineAsksTheHarness(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			serveSSH := preparePromptCreateSSHSync(t)
 			const projectPath = "/projects/project-1"
-			const project = `{"id":"project-1","name":"P","ownerUserId":"user-1","default":true,"defaultPoolId":"pool_default","harnessChangesExplained":true,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`
+			const project = `{"id":"project-1","name":"P","ownerUserId":"user-1","default":true,"defaultPoolId":"pool_default","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`
 			var setDefault, created bool
 			server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")

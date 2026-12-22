@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -70,6 +71,46 @@ func readInventory(t *testing.T, service *Service, read services.InventoryRead) 
 		t.Fatalf("decode %s: %v", body, err)
 	}
 	return out
+}
+
+// A stopped box's execs are filtered here, by the rule its agent would have
+// used, and the answer says so. An exec posted with no caller, as every one an
+// older agent posted, counts as unknown and is selected by nothing else (ADR
+// 26-12-21-903 §§5, 7).
+func TestAStoppedSandboxsExecsAreFilteredByCaller(t *testing.T) {
+	service, _, observedAt := inventoryFixture(t)
+	const posted = `{"execs": [
+		{"id": "exec-1", "caller": {"kind": "agent", "reason": "primary terminal"}, "fromTheFuture": 1},
+		{"id": "exec-2", "caller": {"kind": "sandbox", "id": "sb_2", "user": "user-1", "reason": "exec create"}},
+		{"id": "exec-3", "caller": {"kind": "user", "id": "user-1", "credential": "peer:p1"}},
+		{"id": "exec-4"}
+	]}`
+	if err := service.store.PutSandboxInventory(context.Background(), "project-1", "pool-1", "sb-1", "sha256:two", []byte(posted), observedAt.Add(time.Second)); err != nil {
+		t.Fatalf("put inventory: %v", err)
+	}
+	for filter, want := range map[string]string{
+		"agent": "[exec-1]", "sandbox": "[exec-2]", "sb_2": "[exec-2]", "user-1": "[exec-3]", "peer:p1": "[exec-3]", "unknown": "[exec-4]", "nobody": "[]",
+	} {
+		out := readInventory(t, service, services.InventoryRead{Part: services.InventoryExecs, Caller: filter})
+		var execs []struct{ ID string }
+		if err := json.Unmarshal(out["execs"], &execs); err != nil || execs == nil {
+			t.Fatalf("caller=%s: execs %s: %v", filter, out["execs"], err)
+		}
+		ids := []string{}
+		for _, exec := range execs {
+			ids = append(ids, exec.ID)
+		}
+		if got := fmt.Sprint(ids); got != want {
+			t.Errorf("caller=%s: %s, want %s", filter, got, want)
+		}
+		if string(out["callerFilter"]) != `"`+filter+`"` || string(out["unknownCallers"]) != "1" {
+			t.Errorf("caller=%s: the answer names filter %s and %s unknown callers", filter, out["callerFilter"], out["unknownCallers"])
+		}
+	}
+	unfiltered := readInventory(t, service, services.InventoryRead{Part: services.InventoryExecs})
+	if _, ok := unfiltered["callerFilter"]; ok || !strings.Contains(string(unfiltered["execs"]), "fromTheFuture") {
+		t.Fatalf("an unfiltered listing answered %v", unfiltered)
+	}
 }
 
 func wantStatus(t *testing.T, err error, status int, contains string) {

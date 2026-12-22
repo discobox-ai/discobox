@@ -21,7 +21,7 @@ import (
 // and buffer. It is a person's, as the console is: a discobox's role reaches no
 // pool route but the pool's own record.
 func registerPoolPprofRoutes(router chi.Router, service services.PoolService) {
-	router.Method(http.MethodGet, "/projects/{projectId}/pools/{poolId}/pprof/{process}/{profile}", poolPprofHandler(service))
+	router.Method(http.MethodGet, "/api/projects/{projectId}/pools/{poolId}/pprof/{process}/{profile}", poolPprofHandler(service))
 }
 
 func poolPprofHandler(service services.PoolService) http.Handler {

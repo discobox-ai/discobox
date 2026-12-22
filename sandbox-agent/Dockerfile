@@ -53,6 +53,7 @@ COPY api ./api
 COPY pkg/auditid ./pkg/auditid
 COPY pkg/copyarchive ./pkg/copyarchive
 COPY pkg/declared ./pkg/declared
+COPY pkg/execcaller ./pkg/execcaller
 COPY pkg/execstream ./pkg/execstream
 COPY pkg/fsdurable ./pkg/fsdurable
 COPY pkg/gitbackend ./pkg/gitbackend
@@ -60,7 +61,7 @@ COPY pkg/gitprogress ./pkg/gitprogress
 COPY harness ./harness
 COPY pkg/hostport ./pkg/hostport
 COPY pkg/hostscope ./pkg/hostscope
-COPY pkg/harnesscapture ./pkg/harnesscapture
+COPY pkg/harnesscred ./pkg/harnesscred
 COPY pkg/imagecache ./pkg/imagecache
 COPY pkg/modelusage ./pkg/modelusage
 COPY internal/filelock ./internal/filelock
@@ -158,6 +159,7 @@ COPY pkg/controlplane ./pkg/controlplane
 COPY pkg/credentialpolicy ./pkg/credentialpolicy
 COPY pkg/declared ./pkg/declared
 COPY pkg/endpoint ./pkg/endpoint
+COPY pkg/execcaller ./pkg/execcaller
 COPY pkg/execstream ./pkg/execstream
 COPY pkg/fsdurable ./pkg/fsdurable
 COPY pkg/genfile ./pkg/genfile
@@ -165,7 +167,7 @@ COPY harness ./harness
 COPY pkg/health ./pkg/health
 COPY pkg/hostport ./pkg/hostport
 COPY pkg/hostscope ./pkg/hostscope
-COPY pkg/harnesscapture ./pkg/harnesscapture
+COPY pkg/harnesscred ./pkg/harnesscred
 COPY pkg/imagecache ./pkg/imagecache
 COPY pkg/modelusage ./pkg/modelusage
 COPY internal ./internal
@@ -174,6 +176,7 @@ COPY pkg/poolhealth ./pkg/poolhealth
 COPY pkg/programstatus ./pkg/programstatus
 COPY pkg/programresume ./pkg/programresume
 COPY pkg/provisionspec ./pkg/provisionspec
+COPY pkg/publicaddr ./pkg/publicaddr
 COPY pkg/randomname ./pkg/randomname
 COPY pkg/releasemanifest ./pkg/releasemanifest
 COPY pkg/sandboxconfig ./pkg/sandboxconfig
@@ -184,6 +187,7 @@ COPY pkg/sandboxshell ./pkg/sandboxshell
 COPY pkg/sandboxuser ./pkg/sandboxuser
 COPY pkg/secretformat ./pkg/secretformat
 COPY pkg/secretroute ./pkg/secretroute
+COPY pkg/serverroutes ./pkg/serverroutes
 COPY pkg/serverstage ./pkg/serverstage
 COPY pkg/sourcecache ./pkg/sourcecache
 COPY pkg/sourceref ./pkg/sourceref

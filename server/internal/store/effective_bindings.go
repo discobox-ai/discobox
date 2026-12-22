@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -29,8 +31,9 @@ type EffectiveBinding struct {
 }
 
 // EffectiveBindings are what applies at a target (ADR 26-10-27-880 §2): per
-// variable, the plain use binding on the narrowest level that has one with
-// the additions that stack on it (ADR 26-11-03-329 §2), and every delegate
+// variable, the sign-in that applies there (ADR 26-12-15-359 §3), else the
+// plain use binding on the narrowest level that has one, with the additions
+// that stack on it (ADR 26-11-03-329 §2), and every delegate
 // binding on any level. A binding that has lapsed, or whose parent has gone
 // or lapsed, is not there.
 type EffectiveBindings struct {
@@ -38,7 +41,7 @@ type EffectiveBindings struct {
 	Use []EffectiveBinding
 	// Delegate is narrowest first.
 	Delegate []EffectiveBinding
-	// Unapplied are live additions that do not apply, each with why: their
+	// Unapplied are the bindings a sign-in beats, and live additions that do not apply, each with why: their
 	// variable is delivered by a binding of another secret, or by one that
 	// hands over the value itself, which nothing stacks on (ADR 26-11-03-329
 	// Deferred). They stand, and apply again should that change within their
@@ -47,6 +50,49 @@ type EffectiveBindings struct {
 	// was refused: they never apply, and a delegate one among them is in
 	// Delegate as well.
 	Unapplied []EffectiveBinding
+	// SignIns are the sign-ins that apply (ADR 26-12-15-359 §3), at most one
+	// per oneOfGroup. Each is in Use at its variable, whatever narrower
+	// binding is there, and the bindings it beats are in Unapplied.
+	SignIns []AppliedSignIn
+}
+
+// AppliedSignIn is a sign-in that applies at a target, on the harness config
+// it was made for.
+type AppliedSignIn struct {
+	Binding model.SecretBinding
+	Secret  model.Secret
+	Config  model.HarnessConfig
+}
+
+// Displaces reports whether the sign-in displaces envName: another variable
+// of its oneOfGroup, or a numbered form of its own variable or theirs. A
+// sentinel bound there is still delivered to the box, whose agent withholds
+// it; a raw value is not sent at all (sandboxes' withholdDisplacedRaw).
+func (a AppliedSignIn) Displaces(envName string) bool {
+	return envName != a.Binding.EnvName && a.Config.SignInCovers(a.Binding.EnvName, envName)
+}
+
+// displaces names the variables the sign-in displaces, sorted: those its
+// config declares, bound or not, and the numbered forms among rows.
+func (a AppliedSignIn) displaces(rows []model.SandboxSecret) []string {
+	var out []string
+	for _, secret := range a.Config.Secrets {
+		if a.Displaces(secret.Name) {
+			out = append(out, secret.Name)
+		}
+	}
+	for _, row := range rows {
+		if a.Displaces(row.EnvName) {
+			out = append(out, row.EnvName)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// Displaced reports whether a sign-in that applies displaces envName.
+func (e EffectiveBindings) Displaced(envName string) bool {
+	return slices.ContainsFunc(e.SignIns, func(a AppliedSignIn) bool { return a.Displaces(envName) })
 }
 
 // UseFor is the use binding delivering envName, if one applies.
@@ -74,6 +120,12 @@ func BindingTargetsAt(projectID, kind, targetID string) []BindingTarget {
 
 // ResolveBindings reads what applies at targets, narrowest first, at now.
 func (s *Store) ResolveBindings(ctx context.Context, projectID string, targets []BindingTarget, now time.Time) (EffectiveBindings, error) {
+	return s.resolveBindings(ctx, projectID, targets, now, true)
+}
+
+// resolveBindings reads what applies at targets, or, with signIns false, what
+// would were every sign-in that applies signed out.
+func (s *Store) resolveBindings(ctx context.Context, projectID string, targets []BindingTarget, now time.Time, signIns bool) (EffectiveBindings, error) {
 	bindings, err := s.ListBindingsOnTargets(ctx, projectID, targets)
 	if err != nil {
 		return EffectiveBindings{}, err
@@ -88,7 +140,76 @@ func (s *Store) ResolveBindings(ctx context.Context, projectID string, targets [
 	if err != nil {
 		return EffectiveBindings{}, err
 	}
-	return resolveBindings(bindings, parents, targets, now), nil
+	applied, err := s.appliedSignIns(ctx, projectID, targets, bindings, now)
+	if err != nil {
+		return EffectiveBindings{}, err
+	}
+	if !signIns && len(applied) > 0 {
+		bindings = slices.DeleteFunc(bindings, func(binding model.SecretBinding) bool {
+			return slices.ContainsFunc(applied, func(a AppliedSignIn) bool { return a.Binding.ID == binding.ID })
+		})
+		applied = nil
+	}
+	return resolveBindings(bindings, parents, targets, applied, now), nil
+}
+
+// appliedSignIns are the sign-ins that apply at targets. For each oneOfGroup
+// the first harness config, in the targets' order, that binds any variable of
+// it decides: its sign-in applies when that is what it binds there, so a
+// sign-in on an attached config never overrides what the box's own binds.
+func (s *Store) appliedSignIns(ctx context.Context, projectID string, targets []BindingTarget, bindings []model.SecretBinding, now time.Time) ([]AppliedSignIn, error) {
+	var configIDs []string
+	for _, target := range targets {
+		if target.Kind == model.SecretBindingTargetHarnessConfig {
+			configIDs = append(configIDs, target.ID)
+		}
+	}
+	if len(configIDs) == 0 {
+		return nil, nil
+	}
+	read, err := s.getRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var secrets []model.Secret
+	if err := read.Where("project_id = ? AND sign_in_harness_config_id IN ?", projectID, configIDs).Find(&secrets).Error; err != nil {
+		return nil, err
+	}
+	if len(secrets) == 0 {
+		return nil, nil
+	}
+	var configs []model.HarnessConfig
+	if err := read.Where("project_id = ? AND id IN ?", projectID, configIDs).Find(&configs).Error; err != nil {
+		return nil, err
+	}
+	// The variables the configs read so far bind, narrowest config first.
+	var bound []string
+	var out []AppliedSignIn
+	for _, configID := range configIDs {
+		at := slices.IndexFunc(configs, func(c model.HarnessConfig) bool { return c.ID == configID })
+		var mine []string
+		for _, binding := range bindings {
+			if binding.TargetKind != model.SecretBindingTargetHarnessConfig || binding.TargetID != configID ||
+				!binding.Use || !binding.Live(now) || strings.TrimSpace(binding.EnvName) == "" || sandboxconfig.RuntimeEnvVar(binding.EnvName) {
+				continue
+			}
+			mine = append(mine, binding.EnvName)
+			secretAt := slices.IndexFunc(secrets, func(secret model.Secret) bool {
+				return secret.ID == binding.SecretID && secret.SignInHarnessConfigID == configID
+			})
+			if at < 0 || secretAt < 0 {
+				continue
+			}
+			signIn := AppliedSignIn{Binding: binding, Secret: secrets[secretAt], Config: configs[at]}
+			decided := slices.ContainsFunc(bound, func(env string) bool { return signIn.Config.SignInCovers(binding.EnvName, env) }) ||
+				slices.ContainsFunc(out, func(a AppliedSignIn) bool { return a.Config.SignInCovers(a.Binding.EnvName, binding.EnvName) })
+			if !decided {
+				out = append(out, signIn)
+			}
+		}
+		bound = append(bound, mine...)
+	}
+	return out, nil
 }
 
 // ResolveSandboxBindings reads what applies to a sandbox at now.
@@ -96,8 +217,17 @@ func (s *Store) ResolveSandboxBindings(ctx context.Context, sandbox *model.Sandb
 	return s.ResolveBindings(ctx, sandbox.ProjectID, SandboxBindingTargets(sandbox), now)
 }
 
-// resolveBindings picks what applies from the bindings on targets.
-func resolveBindings(bindings []model.SecretBinding, parents map[string]model.SecretBinding, targets []BindingTarget, now time.Time) EffectiveBindings {
+// ResolveSandboxBindingsBeneathSignIns reads what would apply to a sandbox
+// were every sign-in that applies signed out: what a write of the sandbox's
+// own bindings is judged against, since a sign-in refuses none of them (ADR
+// 26-12-15-359 §3).
+func (s *Store) ResolveSandboxBindingsBeneathSignIns(ctx context.Context, sandbox *model.Sandbox, now time.Time) (EffectiveBindings, error) {
+	return s.resolveBindings(ctx, sandbox.ProjectID, SandboxBindingTargets(sandbox), now, false)
+}
+
+// resolveBindings picks what applies from the bindings on targets, given the
+// sign-ins that apply there.
+func resolveBindings(bindings []model.SecretBinding, parents map[string]model.SecretBinding, targets []BindingTarget, signIns []AppliedSignIn, now time.Time) EffectiveBindings {
 	level := func(binding model.SecretBinding) (int, bool) {
 		for i, target := range targets {
 			if target.Kind == binding.TargetKind && target.ID == binding.TargetID {
@@ -106,7 +236,7 @@ func resolveBindings(bindings []model.SecretBinding, parents map[string]model.Se
 		}
 		return -1, false
 	}
-	var out EffectiveBindings
+	out := EffectiveBindings{SignIns: signIns}
 	use := map[string]EffectiveBinding{}
 	additions := map[string][]EffectiveBinding{}
 	for _, binding := range bindings {
@@ -135,6 +265,15 @@ func resolveBindings(bindings []model.SecretBinding, parents map[string]model.Se
 			// on still is, since a delegation delivers nothing here.
 			unapplied := effective
 			unapplied.NotApplied = binding.EnvName + " is a variable the discobox runs on, so no credential is delivered in it"
+			out.Unapplied = append(out.Unapplied, unapplied)
+			if binding.Delegate && !binding.Adds && !useOnly {
+				out.Delegate = append(out.Delegate, effective)
+			}
+			continue
+		}
+		if signIn, beaten := beatenBySignIn(signIns, binding); beaten {
+			unapplied := effective
+			unapplied.NotApplied = fmt.Sprintf("%s is delivered by the sign-in on harness config %s, and applies again once that is signed out", binding.EnvName, signIn.Config.Slug)
 			out.Unapplied = append(out.Unapplied, unapplied)
 			if binding.Delegate && !binding.Adds && !useOnly {
 				out.Delegate = append(out.Delegate, effective)
@@ -189,6 +328,21 @@ func resolveBindings(bindings []model.SecretBinding, parents map[string]model.Se
 	sort.Slice(out.Use, func(i, j int) bool { return out.Use[i].Binding.EnvName < out.Use[j].Binding.EnvName })
 	sort.SliceStable(out.Delegate, func(i, j int) bool { return out.Delegate[i].Level < out.Delegate[j].Level })
 	return out
+}
+
+// beatenBySignIn is the sign-in that beats binding: a sign-in beats every use
+// binding at its variable outside the harness configs, whatever its level or
+// delivery (ADR 26-12-15-359 §3). The configs were ordered by appliedSignIns.
+func beatenBySignIn(signIns []AppliedSignIn, binding model.SecretBinding) (AppliedSignIn, bool) {
+	if !binding.Use || binding.TargetKind == model.SecretBindingTargetHarnessConfig {
+		return AppliedSignIn{}, false
+	}
+	for _, signIn := range signIns {
+		if signIn.Binding.EnvName == binding.EnvName {
+			return signIn, true
+		}
+	}
+	return AppliedSignIn{}, false
 }
 
 // sortAdditions orders additions oldest first, ties by ID.

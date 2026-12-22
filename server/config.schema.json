@@ -577,6 +577,16 @@
         "null"
       ]
     },
+    "logOutput": {
+      "default": "both",
+      "description": "Where the server's log records go when otelLogsEnabled is on: console (standard error, and the server.log a launched server writes), otlp (the collector only), or both. With otelLogsEnabled off, records go to the console whatever this says, and otlp is refused. Slow and failed SQL statements stay on the console in every case. Collect one of the two: a log agent that also reads the console or server.log of a server sending both gets every record twice. Environment: DISCOBOX_LOG_OUTPUT (takes precedence over this file).",
+      "enum": [
+        "console",
+        "otlp",
+        "both"
+      ],
+      "type": "string"
+    },
     "name": {
       "description": "What this server calls itself: the name a client registering it is offered. Defaults to this machine's hostname. Environment: DISCOBOX_SERVER_NAME (takes precedence over this file).",
       "examples": [
@@ -587,14 +597,22 @@
         "null"
       ]
     },
+    "otelLogsEnabled": {
+      "description": "Export the server's log records over OTLP/HTTP, to the collector the standard OTEL_EXPORTER_OTLP_ENDPOINT environment variable names, such as http://otel-collector:4318. A record logged while serving a traced request carries that request's trace and span IDs. logOutput says whether the console keeps them too. The OTEL_LOGS_EXPORTER=otlp environment variable sets this too.",
+      "type": "boolean"
+    },
     "otelMetricExportInterval": {
-      "default": "1s",
+      "default": "60s",
       "description": "How often metrics are exported. The OTEL_METRIC_EXPORT_INTERVAL environment variable sets this too, in milliseconds, as the OpenTelemetry specification defines it.",
       "pattern": "^\\d+(\\.\\d+)?(ns|us|ms|s|m|h)([0-9.]+(ns|us|ms|s|m|h))*$",
       "type": "string"
     },
     "otelMetricsEnabled": {
       "description": "Export OpenTelemetry metrics over OTLP/HTTP, to the collector the standard OTEL_EXPORTER_OTLP_ENDPOINT environment variable names, such as http://otel-collector:4318. The OTEL_METRICS_EXPORTER=otlp environment variable sets this too.",
+      "type": "boolean"
+    },
+    "otelTracesEnabled": {
+      "description": "Export OpenTelemetry traces over OTLP/HTTP, to the collector the standard OTEL_EXPORTER_OTLP_ENDPOINT environment variable names, such as http://otel-collector:4318. An incoming W3C traceparent header continues its trace, and the standard OTEL_TRACES_SAMPLER and OTEL_TRACES_SAMPLER_ARG environment variables choose which traces are kept. The OTEL_TRACES_EXPORTER=otlp environment variable sets this too.",
       "type": "boolean"
     },
     "overlayDir": {
@@ -928,7 +946,71 @@
               },
               "type": "object"
             },
-            "description": "Gateways the server keeps on the project, by name: a DNS label, unique in the project. Each is a PUT /projects/{id}/gateways/{name} body. The server creates or replaces each one at startup and refuses API changes to it; a gateway of the project the file does not name is left to the API.",
+            "description": "Gateways the server keeps on the project, by name: a DNS label, unique in the project. Each is a PUT /api/projects/{id}/gateways/{name} body. The server creates or replaces each one at startup and refuses API changes to it; a gateway of the project the file does not name is left to the API.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "providers": {
+            "additionalProperties": {
+              "additionalProperties": false,
+              "properties": {
+                "config": {
+                  "description": "The provider's configuration, as the API's config field takes it, without its secret fields. A field the provider does not read stops the server.",
+                  "type": "object"
+                },
+                "defaultForNewProjects": {
+                  "description": "Copy the provider into every project a person creates. A copy is managed through the API, and a later change here does not reach it.",
+                  "type": "boolean"
+                },
+                "disabled": {
+                  "description": "Close the provider to new pools. Its existing pools keep working.",
+                  "type": "boolean"
+                },
+                "secrets": {
+                  "additionalProperties": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "valueFrom": {
+                        "additionalProperties": false,
+                        "description": "Where the value is read from, once, when the server starts: exactly one of file and env.",
+                        "properties": {
+                          "env": {
+                            "description": "A variable of the server's environment, named DISCOBOX_PROVIDER_SECRET_\u003cNAME\u003e.",
+                            "pattern": "^DISCOBOX_PROVIDER_SECRET_[A-Z0-9_]+$",
+                            "type": "string"
+                          },
+                          "file": {
+                            "description": "A file on the server's machine, its content trimmed of surrounding white space.",
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "valueFrom"
+                    ],
+                    "type": "object"
+                  },
+                  "description": "The provider's secret fields, by the key discobox admin provider create --secret takes, each read from a file or a variable when the server starts and sealed in the provider's row. A secret is never written in this file.",
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "type": {
+                  "description": "The provider's type, as discobox admin provider catalog lists it.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "description": "Providers the server keeps on the project, by name. At startup the server makes each one match its entry, taking over a provider of that name the API made, and refuses API changes to it. A provider the file stops naming is deleted, or, while it has pools, kept and left to the API.",
             "type": [
               "object",
               "null"
@@ -956,6 +1038,23 @@
                 },
                 "target": "https://gateway.example.com/anthropic/v1"
               }
+            },
+            "providers": {
+              "boxd": {
+                "config": {
+                  "driver": {
+                    "region": "fra"
+                  }
+                },
+                "secrets": {
+                  "driver.apiKey": {
+                    "valueFrom": {
+                      "file": "/run/secrets/boxd-api-key"
+                    }
+                  }
+                },
+                "type": "boxd"
+              }
             }
           }
         }
@@ -966,7 +1065,7 @@
       ]
     },
     "providerEndpoints": {
-      "description": "Endpoints a provider may send its key to beyond public https hosts, private ones included: each a HOST (every port) or HOST:PORT. A provider's endpoint fields, such as boxd's addr and tokenUrl, otherwise name only a public host over TLS. It also lists the private addresses that what signed-in people set, and their discoboxes on this machine, may reach. The environment variable takes a comma-separated list. Environment: DISCOBOX_PROVIDER_ENDPOINTS (takes precedence over this file).",
+      "description": "Endpoints a provider may send its key to beyond public https hosts, private ones included: each a HOST (every port) or HOST:PORT. A provider's endpoint fields, such as boxd's addr and tokenUrl, otherwise name only a public host over TLS. It also lists the private addresses that what signed-in people set, and their discoboxes on this machine, may reach. A link-local address (169.254.0.0/16, fe80::/10), or the cloud metadata addresses fd00:ec2::254, fd20:ce::254 and 100.100.100.200, is never reached by a discobox, whether it is listed or not. The environment variable takes a comma-separated list. Environment: DISCOBOX_PROVIDER_ENDPOINTS (takes precedence over this file).",
       "examples": [
         [
           "boxd.internal.example.com",

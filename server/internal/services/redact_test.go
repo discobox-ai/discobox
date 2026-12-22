@@ -2,6 +2,7 @@ package services
 
 import (
 	"net/url"
+	"strings"
 	"testing"
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
@@ -48,10 +49,35 @@ func TestANameHoldsNothingATerminalActsOn(t *testing.T) {
 		if err := CheckName("project", name); err != nil {
 			t.Errorf("CheckName(%q) = %v", name, err)
 		}
+		if got := PrintableName(name); got != name {
+			t.Errorf("PrintableName(%q) = %q, want it unchanged", name, got)
+		}
 	}
 	for _, name := range []string{"a\x1b[2J", "a\nb", "a\u202eb", "a\u200bb"} {
 		if err := CheckName("project", name); err == nil {
 			t.Errorf("CheckName(%q) was accepted", name)
+		}
+		if err := CheckName("project", PrintableName(name)); err != nil {
+			t.Errorf("CheckName(PrintableName(%q)) = %v", name, err)
+		}
+	}
+}
+
+// The API holds a name to 200 characters, and an escape is longer than what it
+// stands for.
+func TestACopiedNameFitsTheAPIsLimit(t *testing.T) {
+	for name, want := range map[string]string{
+		"Bad\x1bName":                           `Bad\x1bName`,
+		strings.Repeat("é", 200):                strings.Repeat("é", 200),
+		strings.Repeat("a", 196) + "\x1b":       strings.Repeat("a", 196) + `\x1b`,
+		strings.Repeat("a", 197) + "\x1b" + "b": strings.Repeat("a", 197),
+	} {
+		got := CopiedName(name)
+		if got != want {
+			t.Errorf("CopiedName(%q) = %q, want %q", name, got, want)
+		}
+		if err := CheckName("pool", got); err != nil {
+			t.Errorf("CheckName(%q) = %v", got, err)
 		}
 	}
 }

@@ -148,7 +148,9 @@ whether it holds the value raw, as a sentinel, or not at all itself; the
 secret must allow raw.
 
 For one discobox and one variable, the narrowest binding wins: a discobox's own
-over its harness config's, and that over the project's.
+over its harness config's, and that over the project's. A harness login made
+with 'discobox admin harness login' is the exception: at its variable it wins
+over all of them.
 
 ` + routeHelp,
 		Example: `  discobox secret bind github mybox --as GH_TOKEN
@@ -226,7 +228,7 @@ over its harness config's, and that over the project's.
 					return err
 				}
 				if app.output == "json" {
-					return writeJSON(cmd.OutOrStdout(), receipt)
+					return writeTerminalSafeJSON(cmd.OutOrStdout(), receipt)
 				}
 				return writeGrantReceipt(cmd.OutOrStdout(), *receipt)
 			}
@@ -239,7 +241,7 @@ over its harness config's, and that over the project's.
 				return err
 			}
 			if app.output == "json" {
-				return writeJSON(cmd.OutOrStdout(), binding)
+				return writeTerminalSafeJSON(cmd.OutOrStdout(), binding)
 			}
 			secret, err := app.getSecret(cmd.Context(), client, projectID, binding.SecretId)
 			if err != nil {
@@ -473,7 +475,7 @@ give on are listed too.`,
 			}
 			bound := body.GetBoundSecrets()
 			if app.output == "json" {
-				return writeJSON(cmd.OutOrStdout(), map[string]any{"boundSecrets": bound})
+				return writeTerminalSafeJSON(cmd.OutOrStdout(), map[string]any{"boundSecrets": bound})
 			}
 			if len(bound) == 0 {
 				_, err := fmt.Fprintf(cmd.OutOrStdout(), "Nothing is bound to %s.\n", t.said)

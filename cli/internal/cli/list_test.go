@@ -406,3 +406,31 @@ func TestSandboxNameFromAServerBeforeName(t *testing.T) {
 		t.Fatalf("bare: sandboxName = %q, want the ID", got)
 	}
 }
+
+// A warning the server gives about a running box, such as a sign-in its agent
+// may not honor, is said with the box wherever the box is shown: under one
+// box's details, and as its row's message in the console when it has no
+// error.
+func TestABoxsWarningIsShownWithIt(t *testing.T) {
+	var sandbox apimodel.Sandbox
+	sandbox.ID = "sbx_warned"
+	sandbox.Warnings = []string{"stop the discobox and start it again\x1b[2J"}
+	app := &App{output: "table"}
+	cmd := &cobra.Command{}
+	var out, errOut strings.Builder
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	if err := app.writeSandbox(cmd, &sandbox); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errOut.String(), "warning: stop the discobox and start it again") || strings.Contains(errOut.String(), "\x1b") {
+		t.Fatalf("stderr = %q, want the warning, escaped", errOut.String())
+	}
+	if row := toTUISandbox(sandbox, ""); !strings.Contains(row.Message, "stop the discobox and start it again") || strings.Contains(row.Message, "\x1b") {
+		t.Fatalf("console message = %q, want the warning, escaped", row.Message)
+	}
+	sandbox.Runtime.ErrorMessage = apiclientgen.NewOptString("the build failed")
+	if row := toTUISandbox(sandbox, ""); row.Message != "the build failed" {
+		t.Fatalf("console message = %q, want the error before the warning", row.Message)
+	}
+}

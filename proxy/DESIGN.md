@@ -336,7 +336,7 @@ proxy (ADR 26-11-26-536 §3; [Draining](#draining)): SQLite's write lock and
 writer of its own queue. A proxy's schema only adds at open. The columns it
 retires it drops before it serves when it writes the database alone, and
 otherwise once no draining proxy writes with an older schema
-(`DropRetiredColumns`, behind `RecordingConfig.SweepGate`, which the pool
+(`DropRetiredColumns`, behind `Config.SweepGate`, which the pool
 proxy sets only when another proxy is active or draining as it starts), since that
 one's inserts would fail on a column gone. The drop then rewrites the table
 while this proxy serves, once per release that retires a column, and writes
@@ -535,7 +535,7 @@ flowchart TD
 A reader is told what it is reading. A cut file is served with
 `X-Discobox-Audit-Truncated: <original size>`, which the pool agent and the
 server relay. A file a row names that is gone, or a cache entry the cache has
-evicted, answers `410 Gone` rather than 404, because the artifact was recorded
+evicted or deleted, answers `410 Gone` rather than 404, because the artifact was recorded
 and has since been reclaimed.
 
 ## Model Usage
@@ -613,7 +613,7 @@ flowchart LR
   (`proxy.audit.usage.read`) and the row stays pending for the next pass; a
   response that cannot be parsed is marked read, `none`, with the reason.
 - **Start and stop.** The extractor passes over the records and trees every
-  proxy on the database shares, so it starts behind `RecordingConfig.SweepGate`
+  proxy on the database shares, so it starts behind `Config.SweepGate`
   with the sweeper (`StartUsage`), and stops at `Drain` (`StopUsage`).
   It starts once the handover's purges have been run again
   (`finishHandover`), so its first pass, which reads every row still
@@ -636,10 +636,11 @@ an upgraded stream, runs until it ends. The retention sweeper and the usage
 extractor stop at once, a sweep pass under way included (it stops between
 batches, or interrupts one), since the new proxy sweeps and reads the same
 database, trees and records; the new proxy's first pass of each waits on
-`RecordingConfig.SweepGate` until the draining one has exited, since a budget
+`Config.SweepGate` until the draining one has exited, since a budget
 pass would cut a stream spool it is still writing, and two extractors would
 read the same records. What the draining one's writer still writes pending,
-the new extractor's first pass reads. `Close` afterwards cuts what is
+the new extractor's first pass reads. The new proxy's response cache waits on the
+same gate to read its directory again ([Response Cache](#response-cache)). `Close` afterwards cuts what is
 left and flushes the audit, for a bounded time (above).
 
 ## Upgraded Streams
@@ -933,9 +934,12 @@ Key properties:
   `PoolClientHeader` of its own only by the loopback refusal below; a listener
   that decides on that header alone belongs on a socket, which no egress can
   name.
-- **No sandbox reaches the pool's own loopback through the proxy**
-  (`destinationDialer`, `dial.go`;
-  [ADR 26-10-29-160](../docs/adr/26-10-29-160-a-sandbox-reaches-its-pools-build-registry-at-a-host-its-pool-proxy-answers.md) §3).
+- **No sandbox reaches the pool's own loopback, a link-local address, or a
+  cloud metadata address through the proxy** (`destinationDialer`,
+  `dial.go`).
+  [ADR 26-10-29-160](../docs/adr/26-10-29-160-a-sandbox-reaches-its-pools-build-registry-at-a-host-its-pool-proxy-answers.md) §3
+  decides the loopback block, and #2573 decides the link-local and metadata
+  block.
   The proxy shares the pool's network namespace with services that listen on
   its loopback for the pool alone — the build registry, which the pool hosts
   front. Every upstream a client's request is dialed to — HTTP, a MITM'd or
@@ -943,16 +947,43 @@ Key properties:
   clones of the proxy's own — is refused when the address the dialer actually
   connects to, after resolution, is loopback or unspecified in either family
   (IPv4-mapped included), so a name that resolves there is refused as surely
-  as the literal. An HTTP request is answered 403 and audited once as blocked;
-  a SOCKS connect fails. The upstream proxy's own hop is exempt: in a pool
+  as the literal.
+
+  The dialer blocks link-local addresses (`169.254.0.0/16`, `fe80::/10`) the
+  same way. It also blocks three cloud metadata addresses outside those
+  ranges: AWS's `fd00:ec2::254`, Google Cloud's `fd20:ce::254`, and Alibaba
+  Cloud's `100.100.100.200`. The block covers these addresses written
+  IPv4-mapped or in the well-known NAT64 prefix. `publicaddr.LinkLocalOrMetadata`
+  holds the list, and the dialer's error is `errLinkLocalOrMetadata`. A cloud
+  machine's metadata service is at `169.254.169.254`. Other private ranges stay reachable,
+  because a pool's own networks are on them. Nothing in a pool's
+  configuration turns off the loopback block or the link-local and metadata
+  block.
+
+  The proxy answers a blocked HTTP request with a 403 and audits it once as
+  blocked (`refuseDestination`). A blocked SOCKS connect fails.
+
+  Behind an upstream proxy, `refuseNamed` blocks a link-local or metadata IP
+  literal, in any spelling, before it hands the request on. It does this on
+  every pool. It does not resolve hostnames for this check, because the
+  upstream proxy resolves names on its own network. The upstream proxy's
+  operator blocks link-local addresses there.
+
+  The image builder and Git fetches don't go through the proxy.
+  `pool-agent/destfence` blocks the same addresses for them on every pool
+  that can load its nftables rules. See "Destinations past the proxy" in
+  `pool-agent/DESIGN.md`.
+
+  The upstream proxy's own hop is exempt: in a pool
   nested in a sandbox it is that sandbox's forwarder on loopback, and what
   goes through it is resolved there. A client naming the hop's address is
   refused it (`refuseHop`), and SOCKS, which never dials through it, dials
   with no exemption at all (`DialDestination`), so an upstream set by a name
   that resolves to loopback is refused on the address connected to. The pool hosts and the gate dial their
   own upstreams on transports of their own. `Config.AllowLoopbackDestinations`
-  turns the refusal off, for tests whose upstreams are on loopback; a pool
-  never sets it.
+  turns off the loopback block for tests whose upstreams are on loopback, and
+  a pool never sets it. The link-local and metadata block stays on when
+  `AllowLoopbackDestinations` is set.
 - **A pool held to public addresses** (`Config.Destinations`, ADR
   26-12-14-049 §6) is refused the others by the same dialer, on the address
   connected to, but for what the server's operator lists. An upstream proxy
@@ -1391,25 +1422,96 @@ in the request's path, and the stored `Content-Type` only when it is a Docker or
 OCI media type or `application/octet-stream`, without its parameters. That
 media type is the one header the filling origin still picks, and only among a
 registry's. Nothing else is written to disk, so an honest origin's `Set-Cookie`
-is not replayed to the next sandbox either. An entry on disk from before this
-rule holds the origin's status and headers. One that admission would refuse now,
-because it is not a `200` or it is encoded, is dropped on read, files and all.
-The rest are read as the fixed shape, so no migration runs at startup.
+is not replayed to the next sandbox either.
+
+**An entry cut short on disk is never served.** A hit does not hash the body
+again, so the cache relies on the file holding every byte that was verified when
+it was stored. Two rules protect that:
+
+- `Commit` syncs the entry and its sidecar through `pkg/fsdurable`. A hard stop
+  of the pool's host after `Commit` cannot lose their data. The sync runs before
+  the client that filled the entry receives the end of its response, so that
+  client waits for it. `Commit` syncs the entry's data before it takes the cache
+  lock, because a large layer synced under the lock would hold up every lookup.
+- The header line at the start of an entry records the length of the body.
+  Startup, a hit, and an audit read each compare that length with the file. If
+  they differ, startup and a hit delete the entry, and the next request fetches
+  the content from the origin.
+
+The proxy writes the header line before it knows the length of the body, then
+overwrites the line at commit. The line is padded so that its length does not
+change. The length is not in the sidecar because all stores of one key share one
+sidecar.
+
+An entry written by a release that did not record the length is deleted at
+startup. The first start after an upgrade from such a release therefore empties
+the cache. Hashing each old entry against its digest could save the whole ones,
+but it would read up to the full size of the cache at startup, or hold back the
+first byte of a hit until the whole layer was read. The proxy fetches the content
+again instead.
+
+Older releases read the entries that this one writes. That happens after a
+rollback, and while an older proxy drains during an upgrade. Releases up to
+v0.21.0-rc.2 answer a hit with the status in the header line, so the line always
+records `200`, although this release does not read it.
+
+If the proxy cannot open or read an entry's file during a hit, for example
+because it has no file descriptors left, the entry stays in the cache and the
+request goes to the origin. A proxy that starts alone deletes an entry that it
+cannot open or read.
 
 The cache is bounded by an LRU byte ceiling (`Cache.MaxSizeBytes`, 20 GiB by
 default) rather than by time, which only holds while every file on disk is
 described by the index. Three kinds of file
-outlive a crash and are not: a `.tmp-*` entry whose writer is gone, an entry
+outlive a crash and are not: a staged file whose writer is gone, an entry
 whose `.meta` sidecar was never written, and a sidecar whose entry was never
 renamed into place. The middle one is the dangerous one — the index is keyed by
 the cache key that only the sidecar holds, and the entry's filename is a hash of
 that key, so such an entry can never be found, counted against the ceiling, or
 evicted. `Commit` therefore writes the sidecar *before* renaming the entry into
 place, which turns that leak into a stray sidecar of a few dozen bytes, and
-`loadIndex` reclaims all three at startup — the one moment nothing is in flight,
-so an incomplete entry is known to be abandoned rather than pending. Startup
-also evicts down to the ceiling, so a ceiling lowered between runs is honored
-without waiting for a store that may never come.
+`loadIndex` reclaims all three at startup. A proxy that starts alone has nothing
+in flight, so it deletes every incomplete entry. It also deletes an entry when
+the key in its sidecar does not hash to the entry's filename, because no lookup
+can find that entry. Startup also evicts down to the ceiling, so a
+ceiling lowered between runs is honored without waiting for a store that may
+never come.
+
+Several requests can miss on one key at once, and each then stores an entry of
+its own. The entry that commits last replaces the earlier one on disk, and the
+index counts its size in place of the earlier one's. `Commit` renames the file
+and records its size under one lock, so within one proxy process the recorded
+size is that of the file whose rename came last. The stores of one key also
+share its sidecar, so a store that fails leaves the sidecar in place. The next
+start deletes the sidecar if it has no entry. `Commit` can also fail after the
+rename, when the directory cannot be synced. The entry is then in place and
+whole, so the cache counts it.
+
+While a pool hands over from one proxy to the next ([Draining](#draining)), both
+proxies use the same cache directory, and each has its own lock and index. The
+new proxy reads the directory twice:
+
+- **At startup.** The new proxy indexes the complete entries. It deletes an
+  entry whose body is not the recorded length, or that records no length, but
+  keeps that entry's sidecar. An entry under its final name is no longer being
+  written, and deleting it at once keeps an upgrade from holding two full caches
+  on disk. The new proxy also evicts down to the ceiling, as any start does.
+  It deletes nothing else yet. A staged file, a sidecar, an entry whose sidecar
+  is missing or holds another key, and an entry it cannot open may each belong
+  to a store the draining proxy has not finished.
+- **After the draining proxy has exited.** `Config.SweepGate` opens, and
+  `FinishHandover` reads the directory again. It counts the entries the draining
+  proxy stored, forgets the ones the draining proxy evicted, and deletes the
+  incomplete ones the draining proxy left. A draining proxy of a release that
+  records no length leaves entries that the second read deletes, sidecars
+  included. The next request for one of them goes to the origin, and an audit
+  read of one answers `410 Gone`. The new proxy keeps a list of the
+  files it is writing itself, and does not delete them.
+
+Until the second read, the new proxy can't serve an entry the draining proxy
+stored after the first read, or return that entry as an audit body. The
+directory can also exceed the ceiling until then. The draining proxy exits
+within `handover.DrainBound` (30 minutes).
 
 The directory can also be emptied underneath a running proxy: the pool agent
 does it when it clears a pool's caches. An indexed entry whose file is gone is
@@ -1483,7 +1585,8 @@ The control plane decides them; the filter holds them beside the allow list
 - **The splice** (`passthrough.go`) takes the connection through goproxy's
   `ConnectHijack`. It dials as any tunnel is dialed — `ConnectDial` behind an
   upstream proxy, honoring its exemptions, otherwise the destination dialer
-  that refuses the pool's own loopback — answers `200` (or `502` when the dial
+  that blocks the pool's own loopback, link-local addresses, and cloud
+  metadata addresses — answers `200` (or `502` when the dial
   fails), and copies bytes each way, half-closing where the connection can.
   goproxy's constructor points `ConnectDial` at `HTTPS_PROXY` on its own,
   ignoring `NO_PROXY`; `newHTTPProxy` clears it so the upstream is this
@@ -1818,7 +1921,8 @@ The policy of a sandbox may limit where the proxy connects for it
 (`egress.Destinations`, [ADR 26-12-14-049](../docs/adr/26-12-14-049-a-person-signs-in-through-an-identity-provider-and-a-projects-admins-grant-their-role.md) §6).
 With `PublicOnly`, the proxy refuses any destination that resolves to an address
 that is not public (`pkg/publicaddr`), unless `Allowed` names its host and
-port. The check runs on the resolved address at dial time, as the loopback
+port. An `Allowed` entry never unblocks a link-local or cloud metadata
+address. Every pool blocks those addresses. The check runs on the resolved address at dial time, as the loopback
 refusal does, so a DNS name that resolves to a private address is refused too.
 Through the pool's own upstream proxy, the upstream resolves the name again, so
 this proxy refuses what it can read before handing it over: an address that is

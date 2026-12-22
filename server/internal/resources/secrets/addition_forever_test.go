@@ -139,7 +139,7 @@ func TestPermanentAdditionOutlivesFiniteGrantsAndCanBeRevoked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listed, err := svc.ListSandboxCredentials(ctx, testPoolID, testSandboxID)
+	listed, err := svc.ListSandboxCredentials(ctx, testPoolID, testSandboxID, false)
 	if err != nil || len(listed) != 1 || len(listed[0].Grants) != 3 || listed[0].ExpiresAt != nil {
 		t.Fatalf("listed = %+v, %v", listed, err)
 	}

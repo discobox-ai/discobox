@@ -86,6 +86,46 @@ someone who had that key. To allow a private endpoint, such as your own boxd
 cluster, the server's operator lists it in `providerEndpoints`
 (`DISCOBOX_PROVIDER_ENDPOINTS`).
 
+### Or name it in server.yaml
+
+A server that is set up without anyone running commands can name the
+provider in its configuration file instead:
+
+```yaml
+projects:
+  default:
+    providers:
+      boxd:
+        type: boxd
+        config:
+          driver:
+            region: fra
+        secrets:
+          driver.apiKey:
+            valueFrom: {file: /run/secrets/boxd-api-key}
+```
+
+The server reads the key from the file when it starts, and seals it in the
+provider's row. `valueFrom: {env: DISCOBOX_PROVIDER_SECRET_BOXD}` reads it
+from a variable instead. The variable's name must start with
+`DISCOBOX_PROVIDER_SECRET_`. The file never holds the key itself.
+
+Each start makes the provider match its entry. A start with an unchanged
+file changes nothing. If a provider named `boxd` already exists, the server
+takes it over and keeps its pools and boxes. If that provider has pools,
+the entry must state its config as it is. Otherwise the server leaves the
+provider alone, and warns which fields differ.
+
+After that, `discobox admin provider update` and `rm` refuse to change the
+provider. To change it, or to rotate its key, edit the entry or the key's
+file, and restart the server. `discobox admin provider get boxd` shows
+`MANAGED BY config`. If the server could not apply the entry, it also shows
+why, under `CONFIG CONFLICT`. If you remove the entry, the server deletes the
+provider when it has no pools. A provider that has pools is kept, with its
+key, and you change it with the CLI again.
+
+You still create the pool after the server starts, as below.
+
 ## Create a pool and run a box
 
 ```sh
@@ -164,7 +204,9 @@ org, then:
 discobox admin provider update boxd --secret driver.apiKey=@new-boxd-key
 ```
 
-The server takes the new key on its next call to boxd, with no restart. Pools
+The server takes the new key on its next call to boxd, with no restart. For a
+provider named in `server.yaml`, replace the key in its file or variable and
+restart the server instead. Pools
 keep running, since their machines authenticate as themselves. Then revoke
 the old key in boxd. A key of another member or another org cannot see the
 pools' machines. The server makes new ones, and the old ones keep running in

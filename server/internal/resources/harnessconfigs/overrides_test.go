@@ -131,22 +131,18 @@ func TestAnOverrideOfABundlePathSurvivesARefresh(t *testing.T) {
 	wantFiles(t, "overrides", got.FileOverrides, []model.HarnessConfigFile{{Path: ".claude/settings.json", Content: `{"mine":true}`}})
 }
 
-// A plain reset takes back what boxes saved, not a person's files; asked to,
-// it clears those too, to an empty set rather than nil, which would read as
-// a config not yet split (ADR 26-11-04-711 §1).
+// A plain reset keeps a person's files, the ones the move put there
+// included; asked to, it clears those too, to an empty set rather than nil,
+// which would read as a config not yet split (ADR 26-11-04-711 §1, ADR
+// 26-12-18-506 §4).
 func TestResetKeepsAPersonsFilesUnlessAsked(t *testing.T) {
 	ctx := context.Background()
 	svc, _, config := seededClaude(t)
 	config = setOverrides(t, svc, config, apimodel.HarnessConfigFile{Path: ".config/x.txt", Content: "mine"})
-	config.ConfiguredFiles = []model.HarnessConfigFile{{Path: ".claude/settings.json", Content: `{"saved":true}`}}
-	if err := svc.store.UpdateHarnessConfig(ctx, config); err != nil {
-		t.Fatal(err)
-	}
 	got, err := svc.ResetHarnessConfig(ctx, "project-1", config.ID, false)
 	if err != nil {
 		t.Fatalf("reset: %v", err)
 	}
-	wantFiles(t, "saved files", got.ConfiguredFiles, nil)
 	wantFiles(t, "overrides", got.FileOverrides, []model.HarnessConfigFile{{Path: ".config/x.txt", Content: "mine"}})
 
 	got, err = svc.ResetHarnessConfig(ctx, "project-1", config.ID, true)
@@ -327,65 +323,4 @@ func TestCreateTakesAPersonsFilesAsItsFirstOverrides(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 	wantFiles(t, "overrides", config.FileOverrides, []model.HarnessConfigFile{{Path: ".acme", Content: "mine", CreateOnly: true}})
-}
-
-// A save never writes a person's file (ADR 26-11-04-711 §2): a path a person
-// overrode is saved to the saved set beneath the override, where a plain reset
-// can take it back, and the override is left as the person wrote it.
-func TestCaptureSavesAnOverriddenPathBeneathTheOverride(t *testing.T) {
-	s, cfg, c := captureFixture(t)
-	ctx := context.Background()
-	cfg.ConfiguredFiles = []model.HarnessConfigFile{{Path: "~/.fixture", Content: `{"model":"configured"}`}}
-	cfg.FileOverrides = []model.HarnessConfigFile{{Path: "~/.fixture", Content: `{"model":"mine"}`}}
-	if err := s.store.UpdateHarnessConfig(ctx, cfg); err != nil {
-		t.Fatal(err)
-	}
-	c.WriteRevision = cfg.Revision
-	baseline, err := s.store.CaptureBaseline(ctx, cfg.ProjectID, cfg.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := len(baseline.Files); n != 1 || baseline.Files[0].Content != `{"model":"mine"}` {
-		t.Fatalf("baseline files = %+v, want the override on top", baseline.Files)
-	}
-	c.Baseline, c.SecretRevisions = baseline, baseline.SecretRevisions
-	if _, err := s.commitCapture(ctx, cfg.ProjectID, "sbx-capture", cfg.ID, c); err != nil {
-		t.Fatal(err)
-	}
-	stored, err := s.store.GetHarnessConfig(ctx, cfg.ProjectID, cfg.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantFiles(t, "overrides", stored.FileOverrides, []model.HarnessConfigFile{{Path: "~/.fixture", Content: `{"model":"mine"}`}})
-	wantFiles(t, "saved files", stored.ConfiguredFiles, []model.HarnessConfigFile{{Path: "~/.fixture", Content: `{"model":"local"}`}})
-
-	reset, err := s.ResetHarnessConfig(ctx, cfg.ProjectID, cfg.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantFiles(t, "saved files after reset", reset.ConfiguredFiles, nil)
-	wantFiles(t, "overrides after reset", reset.FileOverrides, []model.HarnessConfigFile{{Path: "~/.fixture", Content: `{"model":"mine"}`}})
-}
-
-// A removal in a preview falls back to what a box is given once the saved
-// file is gone: a person's override, which a save never touches, else the
-// bundle's file.
-func TestFileBeneathASavedFileIsTheOverrideElseTheBundles(t *testing.T) {
-	cfg := &model.HarnessConfig{
-		Files:           []model.HarnessConfigFile{{Path: "a", Content: "bundle"}, {Path: "b", Content: "bundle-b"}},
-		ConfiguredFiles: []model.HarnessConfigFile{{Path: "a", Content: "configured"}, {Path: "b", Content: "saved-b"}},
-		FileOverrides:   []model.HarnessConfigFile{{Path: "a", Content: "mine"}},
-	}
-	for path, want := range map[string]string{"a": "mine", "b": "bundle-b", "c": ""} {
-		got, ok := fileBeneath(cfg, path)
-		if want == "" {
-			if ok {
-				t.Errorf("beneath %s = %+v, want nothing", path, got)
-			}
-			continue
-		}
-		if !ok || got.Content != want {
-			t.Errorf("beneath %s = %+v, want %q", path, got, want)
-		}
-	}
 }

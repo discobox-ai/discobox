@@ -243,7 +243,7 @@ func encodeAssignSandboxHarnessSecretsResponse(response AssignSandboxHarnessSecr
 func encodeAttachSandboxExecResponse(response AttachSandboxExecRes, w http.ResponseWriter, span trace.Span) error {
 	switch response := response.(type) {
 	case *AttachSandboxExecSwitchingProtocols:
-		w.Header().Set("Access-Control-Expose-Headers", "Connection,Upgrade")
+		w.Header().Set("Access-Control-Expose-Headers", "Connection,Sec-Websocket-Protocol,Upgrade")
 		// Encoding response headers.
 		{
 			h := uri.NewHeaderEncoder(w.Header())
@@ -260,6 +260,21 @@ func encodeAttachSandboxExecResponse(response AttachSandboxExecRes, w http.Respo
 					return nil
 				}); err != nil {
 					return errors.Wrap(err, "encode Connection header")
+				}
+			}
+			// Encode "Sec-WebSocket-Protocol" header.
+			{
+				cfg := uri.HeaderParameterEncodingConfig{
+					Name:    "Sec-WebSocket-Protocol",
+					Explode: false,
+				}
+				if err := h.EncodeParam(cfg, func(e uri.Encoder) error {
+					if val, ok := response.SecWebSocketProtocol.Get(); ok {
+						return e.EncodeValue(conv.StringToString(val))
+					}
+					return nil
+				}); err != nil {
+					return errors.Wrap(err, "encode Sec-WebSocket-Protocol header")
 				}
 			}
 			// Encode "Upgrade" header.
@@ -2162,51 +2177,6 @@ func encodeDenyTrustRequestResponse(response DenyTrustRequestRes, w http.Respons
 	}
 }
 
-func encodeDiscardSandboxHarnessConfigChangesResponse(response DiscardSandboxHarnessConfigChangesRes, w http.ResponseWriter, span trace.Span) error {
-	switch response := response.(type) {
-	case *HarnessConfigChanges:
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(200)
-		span.SetStatus(codes.Ok, http.StatusText(200))
-
-		e := new(jx.Encoder)
-		response.Encode(e)
-		if _, err := e.WriteTo(w); err != nil {
-			return errors.Wrap(err, "write")
-		}
-
-		return nil
-
-	case *ErrorResponseStatusCode:
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		code := response.StatusCode
-		if code == 0 {
-			// Set default status code.
-			code = http.StatusOK
-		}
-		w.WriteHeader(code)
-		if st := http.StatusText(code); code >= http.StatusBadRequest {
-			span.SetStatus(codes.Error, st)
-		} else {
-			span.SetStatus(codes.Ok, st)
-		}
-
-		e := new(jx.Encoder)
-		response.Response.Encode(e)
-		if _, err := e.WriteTo(w); err != nil {
-			return errors.Wrap(err, "write")
-		}
-
-		if code >= http.StatusInternalServerError {
-			return errors.Wrapf(ht.ErrInternalServerErrorResponse, "code: %d, message: %s", code, http.StatusText(code))
-		}
-		return nil
-
-	default:
-		return errors.Errorf("unexpected response type: %T", response)
-	}
-}
-
 func encodeDismissSecretRefreshRequestResponse(response DismissSecretRefreshRequestRes, w http.ResponseWriter, span trace.Span) error {
 	switch response := response.(type) {
 	case *SecretRefreshRequest:
@@ -3297,51 +3267,6 @@ func encodeGetSandboxExecResourcesResponse(response GetSandboxExecResourcesRes, 
 func encodeGetSandboxExecScreenResponse(response GetSandboxExecScreenRes, w http.ResponseWriter, span trace.Span) error {
 	switch response := response.(type) {
 	case *SandboxExecScreen:
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(200)
-		span.SetStatus(codes.Ok, http.StatusText(200))
-
-		e := new(jx.Encoder)
-		response.Encode(e)
-		if _, err := e.WriteTo(w); err != nil {
-			return errors.Wrap(err, "write")
-		}
-
-		return nil
-
-	case *ErrorResponseStatusCode:
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		code := response.StatusCode
-		if code == 0 {
-			// Set default status code.
-			code = http.StatusOK
-		}
-		w.WriteHeader(code)
-		if st := http.StatusText(code); code >= http.StatusBadRequest {
-			span.SetStatus(codes.Error, st)
-		} else {
-			span.SetStatus(codes.Ok, st)
-		}
-
-		e := new(jx.Encoder)
-		response.Response.Encode(e)
-		if _, err := e.WriteTo(w); err != nil {
-			return errors.Wrap(err, "write")
-		}
-
-		if code >= http.StatusInternalServerError {
-			return errors.Wrapf(ht.ErrInternalServerErrorResponse, "code: %d, message: %s", code, http.StatusText(code))
-		}
-		return nil
-
-	default:
-		return errors.Errorf("unexpected response type: %T", response)
-	}
-}
-
-func encodeGetSandboxHarnessConfigChangesResponse(response GetSandboxHarnessConfigChangesRes, w http.ResponseWriter, span trace.Span) error {
-	switch response := response.(type) {
-	case *HarnessConfigChanges:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(200)
 		span.SetStatus(codes.Ok, http.StatusText(200))
@@ -6362,51 +6287,6 @@ func encodeReconcileSandboxResponse(response ReconcileSandboxRes, w http.Respons
 	}
 }
 
-func encodeReconsiderSandboxHarnessConfigChangesResponse(response ReconsiderSandboxHarnessConfigChangesRes, w http.ResponseWriter, span trace.Span) error {
-	switch response := response.(type) {
-	case *HarnessConfigChanges:
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(200)
-		span.SetStatus(codes.Ok, http.StatusText(200))
-
-		e := new(jx.Encoder)
-		response.Encode(e)
-		if _, err := e.WriteTo(w); err != nil {
-			return errors.Wrap(err, "write")
-		}
-
-		return nil
-
-	case *ErrorModelStatusCode:
-		w.Header().Set("Content-Type", "application/problem+json")
-		code := response.StatusCode
-		if code == 0 {
-			// Set default status code.
-			code = http.StatusOK
-		}
-		w.WriteHeader(code)
-		if st := http.StatusText(code); code >= http.StatusBadRequest {
-			span.SetStatus(codes.Error, st)
-		} else {
-			span.SetStatus(codes.Ok, st)
-		}
-
-		e := new(jx.Encoder)
-		response.Response.Encode(e)
-		if _, err := e.WriteTo(w); err != nil {
-			return errors.Wrap(err, "write")
-		}
-
-		if code >= http.StatusInternalServerError {
-			return errors.Wrapf(ht.ErrInternalServerErrorResponse, "code: %d, message: %s", code, http.StatusText(code))
-		}
-		return nil
-
-	default:
-		return errors.Errorf("unexpected response type: %T", response)
-	}
-}
-
 func encodeRefreshHarnessConfigImageResponse(response RefreshHarnessConfigImageRes, w http.ResponseWriter, span trace.Span) error {
 	switch response := response.(type) {
 	case *HarnessConfig:
@@ -7417,51 +7297,6 @@ func encodeRestartSandboxServiceResponse(response RestartSandboxServiceRes, w ht
 
 	case *ErrorResponseStatusCode:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		code := response.StatusCode
-		if code == 0 {
-			// Set default status code.
-			code = http.StatusOK
-		}
-		w.WriteHeader(code)
-		if st := http.StatusText(code); code >= http.StatusBadRequest {
-			span.SetStatus(codes.Error, st)
-		} else {
-			span.SetStatus(codes.Ok, st)
-		}
-
-		e := new(jx.Encoder)
-		response.Response.Encode(e)
-		if _, err := e.WriteTo(w); err != nil {
-			return errors.Wrap(err, "write")
-		}
-
-		if code >= http.StatusInternalServerError {
-			return errors.Wrapf(ht.ErrInternalServerErrorResponse, "code: %d, message: %s", code, http.StatusText(code))
-		}
-		return nil
-
-	default:
-		return errors.Errorf("unexpected response type: %T", response)
-	}
-}
-
-func encodeSaveSandboxHarnessConfigChangesResponse(response SaveSandboxHarnessConfigChangesRes, w http.ResponseWriter, span trace.Span) error {
-	switch response := response.(type) {
-	case *HarnessConfigSaveResult:
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(200)
-		span.SetStatus(codes.Ok, http.StatusText(200))
-
-		e := new(jx.Encoder)
-		response.Encode(e)
-		if _, err := e.WriteTo(w); err != nil {
-			return errors.Wrap(err, "write")
-		}
-
-		return nil
-
-	case *ErrorModelStatusCode:
-		w.Header().Set("Content-Type", "application/problem+json")
 		code := response.StatusCode
 		if code == 0 {
 			// Set default status code.

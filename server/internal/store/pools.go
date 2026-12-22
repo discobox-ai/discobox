@@ -10,6 +10,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/discobox-ai/x/gormdb"
+
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/poolauth"
 	"github.com/discobox-ai/discobox/pkg/poolhealth"
@@ -49,8 +51,20 @@ func (s *Store) CreatePool(ctx context.Context, pool *model.Pool) error {
 	if err != nil {
 		return err
 	}
-	return write.Create(pool).Error
+	if err := write.Create(pool).Error; err != nil {
+		if gormdb.IsUniqueViolation(err, "idx_pool_project_name", "pools", "project_id", "name") {
+			return ErrPoolNameTaken
+		}
+		return err
+	}
+	return nil
 }
+
+// ErrPoolNameTaken is CreatePool's and UpdatePool's refusal of a name another
+// pool in the project holds, by idx_pool_project_name. The index is the
+// authority on a pool name's uniqueness, two concurrent creates included, so
+// the service checks no name first.
+var ErrPoolNameTaken = errors.New("a pool in this project already holds that name")
 
 func (s *Store) GetPool(ctx context.Context, projectID, poolID string) (*model.Pool, error) {
 	read, err := s.getRead(ctx)
@@ -90,6 +104,9 @@ func (s *Store) UpdatePool(ctx context.Context, pool *model.Pool) error {
 		}
 		result := tx.Model(pool).Select("proxy_intent", "proxy_bootstrap", "person_set_proxy", "name", "cpu_vcpus", "memory_bytes", "storage_bytes", "pool_machine_cpu_vcpus", "pool_machine_memory_bytes", "disable_agent_endpoint_tls", "profiling", "egress", "updated_at").Updates(pool)
 		if result.Error != nil {
+			if gormdb.IsUniqueViolation(result.Error, "idx_pool_project_name", "pools", "project_id", "name") {
+				return ErrPoolNameTaken
+			}
 			return result.Error
 		}
 		if result.RowsAffected != 0 && referenceChanged {
@@ -392,6 +409,7 @@ func (s *Store) UpdatePoolStatus(ctx context.Context, poolID string, hosts platf
 		stored.SourceDefaultBranch = takes.SourceDefaultBranch
 		stored.PoolSyncListAge = takes.PoolSyncListAge
 		stored.SecretMetadata = takes.SecretMetadata
+		stored.SignIns = takes.SignIns
 		stored.WakeStarts = takes.WakeStarts
 		stored.UsageRoutes = takes.UsageRoutes
 		stored.DestinationRules = takes.DestinationRules
@@ -455,6 +473,9 @@ type AgentDeclarations struct {
 	// and plan (ADR 26-12-03-730). They ride with the sentinels, so a change
 	// of it sends them again.
 	SecretMetadata bool
+	// SignIns: it takes what that metadata says of a sign-in (ADR
+	// 26-12-15-359 §5). It rides with the sentinels too.
+	SignIns bool
 	// WakeStarts: it takes a scheduled wake's start with the wake's time
 	// (ADR 26-12-05-903 §1). It is read when a wake is sent, so a change of
 	// it resends nothing.
@@ -477,7 +498,7 @@ func (d AgentDeclarations) sentinelShapeChanged(stored *model.Pool) bool {
 		stored.SentinelBodyPlaces != d.BodyPlaces || stored.SentinelWebSocket != d.WebSocket ||
 		stored.SentinelFormPlaces != d.FormPlaces || stored.SentinelGrantMarks != d.GrantMarks ||
 		stored.SentinelStrictMethods != d.StrictMethods ||
-		stored.SecretMetadata != d.SecretMetadata
+		stored.SecretMetadata != d.SecretMetadata || stored.SignIns != d.SignIns
 }
 
 // RecordPoolProvisionProgress stores what a provider driver is doing to bring a
@@ -567,6 +588,24 @@ func recordPoolPlatform(pool *model.Pool, hosts platform.Platform) bool {
 	return true
 }
 
+// ListPoolCapacityReports returns every project's pools whose agent has
+// reported their capacity, with only the columns that say what it was and
+// whether it still counts (model.Pool.Health, TakesSandboxes). A revoked
+// pool's host is gone, and its last report with it.
+func (s *Store) ListPoolCapacityReports(ctx context.Context) ([]model.Pool, error) {
+	read, err := s.getRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var pools []model.Pool
+	err = read.
+		Select("id", "desired_state", "state", "ready", "schedulable", "created_at", "health_check_started_at", "status_reported_at", "health_conditions",
+			"available_cpu_vcpus", "available_memory_bytes", "available_storage_bytes").
+		Where("status_reported_at IS NOT NULL AND revoked_at IS NULL").
+		Find(&pools).Error
+	return pools, err
+}
+
 // recordPoolImageKind records the kind of image a pool's agent declared it runs,
 // inside the registration or heartbeat that carried it (ADR 26-10-09-106 §4).
 //
@@ -612,7 +651,7 @@ func (s *Store) SchedulablePoolForSandbox(ctx context.Context, sandbox *model.Sa
 	if err != nil {
 		return nil, err
 	}
-	if !pool.InService() || !pool.IsReady() || !pool.Schedulable {
+	if !pool.TakesSandboxes(time.Now()) {
 		return nil, ErrNotFound
 	}
 	// A pool whose agent has declared nothing — one from before platforms —

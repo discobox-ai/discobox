@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/discobox-ai/discobox/pkg/agentsummary"
 	"github.com/discobox-ai/discobox/pkg/requestprogress"
 
 	tea "charm.land/bubbletea/v2"
@@ -75,10 +74,9 @@ that sends Alt as Meta (an Escape before the key): on a Mac, set Terminal's
 "Use Option as Meta key", or iTerm2's Option key to "Esc+".
 
 F3 opens the harnesses — the same screen "discobox configure" opens — where a
-harness is made the project default, has its files edited, or is reset to its
-bundle's defaults. A discobox whose harness changed its settings or signed in
-shows a green band; saving that change shares it with every discobox on the
-harness.
+harness is made the project default, has its files edited, is signed in to a
+provider for every discobox on it, or is reset. A login made inside a discobox
+stays in that discobox.
 
 In a terminal that resumes programs (OSC 7577), the console tells it the
 command that opens it again, with the server, project and leader chosen for
@@ -157,14 +155,6 @@ func (a *App) runConsole(cmd *cobra.Command, leaderFlag string, resumeArgv []str
 		tui.WithConsoleResume(func() string { return resume.sequence(consoleArgv) }),
 	}, options...)
 
-	// Read the once-per-project harness explainer state before the first listing.
-	project, err := a.getProject(cmd.Context(), client, projectID)
-	if err != nil {
-		return err
-	}
-	if !project.HarnessChangesExplained {
-		options = append(options, tui.WithHarnessChangesUnexplained())
-	}
 	// The window's own loop does not wait for the commands it has in flight
 	// when it quits, and one of them may be a push that cannot be interrupted
 	// (App.waitForPushes). Leaving without it would end a transfer between
@@ -323,8 +313,10 @@ const unreachableServerRetry = 10 * time.Second
 // still being asked for the life of the window, and it would never be asked
 // again.
 //
-// A command that spans servers is the other way round — someone is waiting on
-// it — and keeps the much shorter registeredServerTimeout.
+// A command that spans servers has someone waiting on it, so it drops a
+// registered server silent for registeredServerTimeout. Its total limit,
+// registeredServerTotalTimeout, is longer than this one, because it only ends
+// a server that is still sending, whose answer the person waiting wants.
 const pollTimeout = 2 * time.Minute
 
 // listPatience is how long one poll waits for the servers it asked. A request
@@ -554,19 +546,6 @@ func (d *apiDataSource) Session(ctx context.Context) (tui.Session, error) {
 		d.mu.Unlock()
 	}
 	return session, nil
-}
-
-// MarkHarnessChangesExplained records on the project that saving a discobox's
-// harness changes has been explained, through the same project update
-// project commands use.
-func (d *apiDataSource) MarkHarnessChangesExplained(ctx context.Context) error {
-	body := &apimodel.UpdateProjectBody{HarnessChangesExplained: apiclientgen.NewOptBool(true)}
-	res, err := d.client.UpdateProject(ctx, body, apiclientgen.UpdateProjectParams{ProjectId: d.projectID})
-	if err != nil {
-		return err
-	}
-	_, err = expectResponse[apimodel.Project](res)
-	return err
 }
 
 // SaveDraft keeps the composer's contents for the next window.
@@ -826,7 +805,6 @@ func (d *apiDataSource) listHere(ctx context.Context, focus string) ([]tui.Sandb
 	for _, sb := range sandboxes {
 		out = append(out, toTUISandbox(sb, hostID))
 	}
-	d.refreshHarnessChanges(ctx, out, read)
 	d.attachLoginPlans(ctx, out, read)
 	return out, nil
 }
@@ -962,9 +940,8 @@ func (d *apiDataSource) readSandbox(ctx context.Context, id string) (*apimodel.S
 //
 // read is the boxes this listing read from the server, nil when it read them
 // all. A whole listing reads every secret in one listing. A followed beat
-// reads only the logins of the rows it read, a secret each, as
-// refreshHarnessChanges reads their harness changes (one deadline, a few at
-// a time), and every other login keeps the plan last read for it. Nothing
+// reads only the logins of the rows it read, a secret each (one deadline, a
+// few at a time), and every other login keeps the plan last read for it. Nothing
 // marks a box when its usage is reported (usage is not on the event stream),
 // so a login only boxes out of focus spend lags as their other unmarked
 // fields do, until the next whole listing (relistEvery). A read that fails
@@ -1245,7 +1222,7 @@ func toTUISandbox(sb apimodel.Sandbox, hostID string) tui.Sandbox {
 		// is no name at all. Trimmed the way the
 		// server trims it before falling back, so blank and unset are the
 		// same answer on both ends.
-		ConfigName: strings.TrimSpace(sb.Config.Name),
+		ConfigName: terminalSafe(strings.TrimSpace(sb.Config.Name)),
 		State:      toTUIState(string(sb.Runtime.DisplayState.Or(""))),
 		// The presence of runtimeState is the signal, not its value: the API
 		// omits the field entirely until the pool agent has reported on this
@@ -1256,6 +1233,12 @@ func toTUISandbox(sb apimodel.Sandbox, hostID string) tui.Sandbox {
 		Message:    sandboxReconcileMessage(sb),
 		Down:       downSentence(sb),
 		Created:    sb.CreatedAt,
+	}
+	// A box with nothing wrong may still carry a warning that holds while it
+	// runs, such as a sign-in its agent may not honor, and the row says it
+	// where it says an error.
+	if row.Message == "" && len(sb.Warnings) > 0 {
+		row.Message = terminalSafeMultiline(strings.Join(sb.Warnings, "\n"))
 	}
 	row.PoolID = sb.PoolId.Or("")
 	if pool, ok := sb.Pool.Get(); ok {
@@ -1364,9 +1347,6 @@ func toTUISandbox(sb apimodel.Sandbox, hostID string) tui.Sandbox {
 	// focus's detail read replaces it (Sandbox.mergeDetail).
 	if text, oomKill := sandboxErrorColumn(sb); oomKill && sb.Runtime.RuntimeState.Or("") == apiclientgen.SandboxRuntimeRuntimeStateRunning {
 		row.Message = text
-	}
-	if summary, ok := agentsummary.Of(sb); ok {
-		row.HarnessConfigCandidate = terminalSafe(summary.HarnessConfigCandidate.Or(""))
 	}
 	row.AgentObservedAt = sb.Runtime.AgentStatusObservedAt.Or(time.Time{})
 	// A summary listing's row carries agentSummary in place of the report

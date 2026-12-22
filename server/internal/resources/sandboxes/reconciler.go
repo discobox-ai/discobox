@@ -22,6 +22,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
 	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/store"
+	"go.opentelemetry.io/otel/metric"
 	"gorm.io/gorm"
 )
 
@@ -69,7 +70,9 @@ func (r *SandboxReconciler) Reconcile(ctx context.Context, id string) (reconcile
 }
 
 // sandboxReconcileJob admits deferred upgrades before handing the recorded
-// spec to the runtime executor. Inline reconciles execute existing intent.
+// spec to the runtime executor. Inline reconciles execute existing intent,
+// except that ensure re-pins a box built before save-back was removed before
+// it builds one (ADR 26-12-18-506 §6).
 type sandboxReconcileJob struct {
 	*SandboxReconciler
 	service *Service
@@ -111,9 +114,19 @@ func (r *SandboxReconciler) reconcileLoaded(ctx context.Context, sandbox *model.
 	if err == nil {
 		return result, nil
 	}
-	if current, gerr := r.store.GetSandbox(ctx, sandbox.ProjectID, sandbox.ID); gerr == nil &&
+	// Read whether or not the run was canceled since: a failure already
+	// recorded is settled, and no later run would report it.
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if current, gerr := r.store.GetSandbox(readCtx, sandbox.ProjectID, sandbox.ID); gerr == nil &&
 		current.ErrorMessage != nil && current.Converged() {
-		return reconcile.Result{}, nil // failure recorded on the resource: converged until new intent
+		// Another run of the same generation can have recorded it: a repair's
+		// request reconciles beside the engine. A run canceled before it could
+		// record its own error has none to report.
+		if ctx.Err() != nil && *current.ErrorMessage != err.Error() {
+			return reconcile.Result{}, nil
+		}
+		return reconcile.Result{Failure: err}, nil // failure recorded on the resource: converged until new intent
 	}
 	return reconcile.Result{}, err
 }
@@ -174,6 +187,13 @@ type SandboxReconciler struct {
 	// serverPeerID names this server in the address each sandbox is started
 	// with. Empty starts sandboxes with no address.
 	serverPeerID string
+	// provisionDuration records each sandbox's first create once, as it
+	// settles (settleCreate).
+	provisionDuration metric.Float64Histogram
+	// repinBuiltBefore re-pins a box built before save-back was removed onto
+	// the release's agent before ensure builds it (Service.
+	// repinBuiltBeforeForRebuild). Nil refuses every such build.
+	repinBuiltBefore func(context.Context, *model.Sandbox) (bool, error)
 }
 
 // SandboxReconcilerOption configures a sandbox reconciler.
@@ -181,7 +201,8 @@ type SandboxReconcilerOption func(*SandboxReconciler)
 
 func NewSandboxReconciler(store *store.Store, options ...SandboxReconcilerOption) *SandboxReconciler {
 	reconciler := &SandboxReconciler{
-		store: store,
+		store:             store,
+		provisionDuration: newProvisionDuration(),
 	}
 	for _, option := range options {
 		if option != nil {
@@ -239,6 +260,14 @@ func WithServerPeerID(id string) SandboxReconcilerOption {
 	}
 }
 
+// WithBuiltBeforeRepin is how ensure moves a box built before save-back was
+// removed onto the release's agent before it builds it.
+func WithBuiltBeforeRepin(repin func(context.Context, *model.Sandbox) (bool, error)) SandboxReconcilerOption {
+	return func(reconciler *SandboxReconciler) {
+		reconciler.repinBuiltBefore = repin
+	}
+}
+
 // ReconcileSandbox converges the given (freshly loaded) sandbox toward its
 // desired state. The sandbox's current generation guards every write, so newer
 // intent arriving mid-run surfaces as a Superseded error, which the reconciler
@@ -279,6 +308,8 @@ func (r *SandboxReconciler) ReconcileSandbox(ctx context.Context, sandbox *model
 //
 // The spec is taken as it stands. Nothing here advances the image pin: a
 // sandbox runs what it is pinned to until an upgrade re-pins it (ADR 0021 §2).
+// The one exception is a box built before save-back was removed, which is
+// re-pinned before it is built (ADR 26-12-18-506 §6).
 func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, generation int64) (reconcile.Result, error) {
 	// A settled failure is converged by design and needs new intent, not another
 	// attempt (ADR 0017 §4). Anything else gets the idempotent ensure below,
@@ -287,6 +318,59 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 	// generations already in agreement.
 	if sandbox.Converged() && sandbox.ErrorMessage != nil {
 		return reconcile.Result{}, nil
+	}
+	// A box built before save-back was removed is never built on its older
+	// agent (ADR 26-12-18-506 §6). The older agent gets no saveBack, so it
+	// would write the harness's credential documents as literal files, over
+	// any login made in the box. Every build of the box reaches this check:
+	// new intent, such as a start, a harness change, or an unarchive, and
+	// the reconcile that follows a stop or a lost container.
+	if sandbox.BuiltBeforeSaveBackRemoval() {
+		// A converged box that is live (model.SandboxIsLive: starting,
+		// running, stopping, suspended, or awaiting its source) is left
+		// alone, and the create below never runs for it. Building it would
+		// first re-pin it onto the current release. A Docker pool restarts a
+		// running container whose bundle pins moved, and rebuilds one whose
+		// new agent can't read its sandbox.json. A machine pool restarts a
+		// running machine whose delivered pins moved, its agent included.
+		// Either would stop the person's session. A forced reconcile reaches
+		// such a box, and so does the retry of a build refused while the box
+		// was stopped, if a start has run it since. The box's next stop marks
+		// it again, and that reconcile re-pins it.
+		//
+		// A box parked for its client's source push still gives up on the
+		// push at its deadline. The create path enforces that deadline in
+		// parkForSourcePush, so this branch calls it too. Before the
+		// deadline, the box keeps its timer. After it, the box fails with
+		// the timeout, as it would have in the create.
+		if sandbox.Converged() && model.SandboxIsLive(sandbox) {
+			if !awaitingSourcePush(sandbox) {
+				return reconcile.Result{}, nil
+			}
+			if err := parkForSourcePush(sandbox); err != nil {
+				// Settled as the create path settles a failed create, so the
+				// box's provisioning ends here too. Whether it had never run
+				// is read before the failure changes its state.
+				firstCreate := sandboxHasNeverRun(sandbox.State)
+				sandbox.ObservedGeneration = generation
+				sandbox.RecordFailure(model.SandboxStateFailed, err.Error(), failureReason(err))
+				if updateErr := r.settleCreate(ctx, sandbox, generation, firstCreate, provisionFailed); updateErr != nil {
+					return reconcile.Result{}, updateErr
+				}
+				return reconcile.Result{}, err
+			}
+			return armSourceAwaitTimeout(sandbox), nil
+		}
+		// Any other box is re-pinned onto the release's agent first, and the
+		// new generation is what is built. While the server can't resolve
+		// that agent, the build is refused, and the engine retries it.
+		if r.repinBuiltBefore == nil {
+			return reconcile.Result{}, errBuiltBeforeAgentUnresolved
+		}
+		if _, err := r.repinBuiltBefore(ctx, sandbox); err != nil {
+			return reconcile.Result{}, err
+		}
+		return reconcile.RequeueAfter(0), nil
 	}
 
 	firstCreate := sandboxHasNeverRun(sandbox.State)
@@ -352,7 +436,7 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 		}
 		sandbox.ObservedGeneration = generation
 		sandbox.RecordFailure(model.SandboxStateFailed, err.Error(), failureReason(err))
-		if updateErr := r.updateAfterCreate(ctx, sandbox, generation); updateErr != nil {
+		if updateErr := r.settleCreate(ctx, sandbox, generation, firstCreate, provisionFailed); updateErr != nil {
 			return reconcile.Result{}, updateErr
 		}
 		return reconcile.Result{}, err
@@ -383,7 +467,7 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 	// in place, and reported as still provisioning.
 	if awaitingSourcePush(sandbox) {
 		sandbox.ObservedGeneration = generation
-		if err := r.updateAfterCreate(ctx, sandbox, generation); err != nil {
+		if err := r.updateAfterCreate(ctx, sandbox, generation, nil); err != nil {
 			return reconcile.Result{}, err
 		}
 		return armSourceAwaitTimeout(sandbox), nil
@@ -408,7 +492,7 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 		landed := time.Now().UTC()
 		repair.LandedAt = &landed
 	}
-	if err := r.updateAfterCreate(ctx, sandbox, generation); err != nil {
+	if err := r.settleCreate(ctx, sandbox, generation, firstCreate, provisionReady); err != nil {
 		return reconcile.Result{}, err
 	}
 	return reconcile.Result{}, nil
@@ -613,8 +697,15 @@ func (r *SandboxReconciler) softDelete(ctx context.Context, sandbox *model.Sandb
 // this is what saves the provider state the push finds the pool by: queued any
 // earlier, it could run first, find no provider state, and settle as though
 // the sandbox were not yet built.
-func (r *SandboxReconciler) updateAfterCreate(ctx context.Context, sandbox *model.Sandbox, generation int64) error {
+//
+// within, when not nil, runs first in the same transaction.
+func (r *SandboxReconciler) updateAfterCreate(ctx context.Context, sandbox *model.Sandbox, generation int64, within func(*store.Store) error) error {
 	if err := r.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+		if within != nil {
+			if err := within(txStore); err != nil {
+				return err
+			}
+		}
 		if err := txStore.UpdateSandbox(ctx, sandbox, store.WithGeneration(generation)); err != nil {
 			return err
 		}
@@ -949,33 +1040,25 @@ func (r *SandboxReconciler) createOptionsFromSandbox(ctx context.Context, sb *mo
 		if err != nil {
 			return CreateOptions{}, fmt.Errorf("resolve harness config %s for sandbox %s: %w", *sb.HarnessConfigID, sb.ID, err)
 		}
-		{
-			baseline, err := r.store.CaptureBaseline(ctx, sb.ProjectID, cfg.ID)
-			if err != nil {
-				return opts, err
-			}
-			if cfg.Revision != baseline.ConfigRevision {
-				return opts, store.ErrGenerationConflict
-			}
-			// Its harness's usage routes go to the pool proxy with its
-			// egress, so its first model response is counted (ADR
-			// 26-12-01-953 §3).
-			opts.UsageRoutes = cfg.ImageUsageRoutes
-			opts.ResolvedHarnessConfig = &ResolvedHarnessConfig{
-				SaveBack:         cfg.SaveBack,
-				CaptureBaseline:  &baseline,
-				ID:               cfg.ID,
-				Name:             cfg.Name,
-				RunCommand:       cfg.RunCommand,
-				RelaunchCommand:  cfg.RelaunchCommand,
-				Files:            cfg.Files,
-				ConfiguredFiles:  cfg.ConfiguredFiles,
-				FileOverrides:    cfg.FileOverrides,
-				Secrets:          cfg.Secrets,
-				Env:              cfg.EffectiveEnv(),
-				Volumes:          cfg.Volumes,
-				AdditionalGroups: cfg.AdditionalGroups,
-			}
+		// Its harness's usage routes go to the pool proxy with its egress,
+		// so its first model response is counted (ADR 26-12-01-953 §3).
+		opts.UsageRoutes = cfg.ImageUsageRoutes
+		// A config the move has not reached yet still delivers what
+		// save-back saved, over its Files, with the credential documents
+		// it saved them under (ADR 26-12-18-506 §3); a moved one has none.
+		opts.ResolvedHarnessConfig = &ResolvedHarnessConfig{
+			Credentials:      cfg.CredentialDeclaration(),
+			ID:               cfg.ID,
+			Name:             cfg.Name,
+			RunCommand:       cfg.RunCommand,
+			RelaunchCommand:  cfg.RelaunchCommand,
+			Files:            cfg.Files,
+			ConfiguredFiles:  cfg.SavedFiles,
+			FileOverrides:    cfg.FileOverrides,
+			Secrets:          cfg.Secrets,
+			Env:              cfg.EffectiveEnv(),
+			Volumes:          cfg.Volumes,
+			AdditionalGroups: cfg.AdditionalGroups,
 		}
 	}
 	opts.SpecFingerprint = sourceDataFingerprint(specFingerprint(sb), opts.SourceDataKey, opts.SourceCodeReferenceDataKeys)

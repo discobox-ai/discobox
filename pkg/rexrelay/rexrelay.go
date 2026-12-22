@@ -34,7 +34,7 @@ const (
 	TerminalDataProtocol = "rex.data.terminal.v1"
 
 	// ControlPath and DataPath are the box's Rex route below a sandbox's
-	// agent routes, and the project endpoint's below /rex/{projectId}: a
+	// agent routes, and the project endpoint's below /api/rex/{projectId}: a
 	// Rex client takes a server's address and appends them.
 	ControlPath = "/rex/api/control"
 	DataPath    = "/rex/api/data"

@@ -94,7 +94,7 @@
   tokens are still in the rollup, and recording it again counts them twice.
 - Anything that passes over the audit database or spool trees every proxy on
   them shares (the sweeper, the budget pass, the usage extractor) stops at
-  `Drain` and starts behind `RecordingConfig.SweepGate`, and anything it holds
+  `Drain` and starts behind `Config.SweepGate`, and anything it holds
   in memory that the next proxy needs is derived from the database instead
   (`pendingUsageBodies`). Two proxies run on one database during a handover.
 - Do not spool a response body the cache stores or serves. The cache entry is
@@ -187,10 +187,66 @@
 - Do not sweep the response cache by age. Its entries are content-addressed and
   bounded by the LRU byte ceiling; anything that puts a file in the cache
   directory must be describable by the index, or it leaks past that ceiling.
+- Treat a response cache entry and its `.meta` sidecar as shared by every store
+  of their key. Several stores of one key can run at once, in one proxy or in
+  the two proxies of a handover. A store must replace the size already counted
+  for the key, not add to it. A store that fails must not delete the sidecar,
+  because another store may have published an entry, and the next start deletes
+  an entry that has no sidecar. The cache lock covers one process only, so it
+  orders nothing between the two proxies of a handover.
+- Do not delete a staged file, a sidecar whose entry this proxy has not indexed,
+  an entry with no usable sidecar, or an entry that cannot be opened from the
+  response cache at a start while another proxy may write the directory. Each
+  may be part of that proxy's store in progress. Delete them at a start with no
+  `Config.SweepGate`, or in `FinishHandover`, which runs after the gate opens and
+  skips the files this process is writing (`Cache.staged`). Eviction down to the
+  ceiling still runs at every start, and deletes an indexed entry with its
+  sidecar. That costs one fetch again, as a hit on an entry that is not whole
+  does below.
+- Do delete a response cache entry whose body is not the recorded length at a
+  start, even while another proxy writes the directory, and leave its sidecar.
+  The entry is under its final name, so no store is writing it. Keeping such
+  entries until the draining proxy exits would hold two full caches on disk
+  during an upgrade.
+- A hit on an entry that is not whole deletes the entry and its sidecar, during
+  a handover too. If the draining proxy is about to publish an entry of the same
+  key, that entry is left without a sidecar. `FinishHandover` deletes it, and
+  the next request fetches it again. That costs one fetch, so the hit does not
+  need to know whether a handover is under way.
+- Do not serve a response cache entry without comparing its body to the length
+  its header line records (`openEntry`). A hit sends the digest of the full body
+  and does not hash the file, so a file that a hard stop cut short would reach
+  the client as a complete `200`.
+- Do not remove or change a field in a response cache entry's header line
+  without reading how released versions use it (`git show
+  <tag>:proxy/internal/cache/cache.go`). An older release reads new entries
+  after a rollback and while it drains. Leaving out `StatusCode` made v0.20.0
+  answer every hit with status 0.
+- Apply any limit on reading a response cache entry when the entry is stored
+  too. A stored response is not spooled, so an entry that no read can open
+  leaves its audit row with no body, and a sandbox's own origin picks the
+  `Content-Type` in the header line.
+- Handle a failure of `fsdurable.File.Commit` in a response cache store as one
+  that can come after the rename. The directory sync is the last step, so the
+  entry can be in place while `Commit` returns an error. Count that entry, or its
+  file is on disk with nothing counting it.
+- Sync a response cache entry's data before taking the cache lock. Every lookup
+  takes that lock, so syncing a large layer under it holds up every hit.
 - Every dial to a client's destination goes through `destinationDialer`
   (`httpProxy.destinations`), never a `net.Dialer` of its own: it is what keeps
-  a sandbox off the pool's own loopback (ADR 26-10-29-160 §3). A transport for
+  a sandbox off the pool's own loopback (ADR 26-10-29-160 §3). It also blocks
+  link-local and cloud metadata addresses (`publicaddr.LinkLocalOrMetadata`).
+  A transport for
   client traffic is a clone of the proxy's `Tr`, which carries it.
+- Do not add a way to lift the block on link-local and cloud metadata
+  addresses. `AllowLoopbackDestinations` does not lift it. A `PublicOnly`
+  pool's `Allowed` list does not lift it. No pool setting or environment
+  variable may lift it. `pool-agent/destfence` blocks the same addresses for
+  the image builder and Git fetches, from the same list. Why: the sponsor of
+  #2573 decided the block is not configurable. An operator's list that named
+  a metadata address would hand the pool's cloud credentials to every
+  sandbox. Other private ranges are not blocked by default. Only `PublicOnly`
+  blocks them.
 - `destinationDialer` records each connection it makes with the rule it was
   made under, and `closeStale` closes every one made under an earlier rule,
   busy ones too, when the rule narrows. Closing the idle pool alone leaves an
@@ -446,6 +502,14 @@
   HTTP/2 every body is a stream, and a bidirectional gRPC call waits on the
   response before it sends more; anything that needs the body whole copies it
   as it passes, as the retry does.
+- goproxy replaces the empty `Body` of an HTTP/2 request with `http.NoBody`
+  only when it forwards the request itself. The request handler answers the
+  gate host and the pool hosts, so the handler has to make the same
+  replacement before it calls either one. Without the replacement, Go's client
+  forwards the request as a chunked body with no `Content-Type`, and the
+  control plane answers 400 on every route whose body is optional (#2763).
+  Any other code that sends a request without returning it to goproxy, such as
+  the retry after a 401, needs the same replacement (#2766 tracks the retry).
 - Whatever reads a request body before it is sent — the route body
   (`routeBody`) — puts back exactly what it read in front of the rest, and is
   bounded before and after decoding. A body a protocol route cannot read
@@ -667,12 +731,13 @@
 - A test whose origin reads a refused upgrade's upstream, which the proxy
   closes at once with the origin's bytes unread (`refuseUpgrade`), accepts a
   reset there as well as an EOF, matched through `isConnReset`
-  (`syscall.ECONNRESET` never matches on Windows), and still fails on its
-  deadline, which is the proxy never closing. A client connection the proxy
+  (`syscall.ECONNRESET` never matches on Windows, which reports the reset as
+  `WSAECONNRESET` or `WSAECONNABORTED`), and still fails on its deadline,
+  which is the proxy never closing. A client connection the proxy
   took over is different: its close lingers (`servedConn.Close`), so a client
   test never accepts a reset. Why: a close with bytes unread is a reset, which
   a plain origin reads on every OS and a TLS one reads on Windows in place of
-  the close_notify sent before it (#2305).
+  the close_notify sent before it (#2305, and #2636 for the abort).
 - When `splice`'s far side ends first, the client is half-closed and drained,
   never closed with input unread; when the bound closes the far side under a
   blocked write, the client still gets its own short drain (`spliceDrain`).
@@ -696,8 +761,8 @@
   not be reachable by a client naming that address as its destination
   (`refuseHop`). Why: under `PublicOnly`, naming the upstream's address
   reached it as an ordinary request. The exemption is keyed on the address string
-  dialed, and `refuseHop` reads only a loopback literal or `localhost` as
-  loopback, so a client's own dial (`DialDestination`, SOCKS's) gets no
-  exemption at all. Why: SOCKS dials names as written (#2568), and an
+  dialed. `refuseHop` treats only a loopback literal or `localhost` as
+  loopback, and only a literal address as link-local or metadata. A client's
+  own dial (`DialDestination`, SOCKS's) therefore gets no exemption at all. Why: SOCKS dials names as written (#2568), and an
   upstream set by another name that resolves to loopback was one SOCKS
   CONNECT away.

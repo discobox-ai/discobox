@@ -722,7 +722,7 @@ func TestHistoryKeepsEventAndGrantAttributionSeparate(t *testing.T) {
 		fmt.Fprint(w, body)
 	}))
 	defer server.Close()
-	client, err := apiclientgen.NewClient(server.URL)
+	client, err := newServerAPIClient(server.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}

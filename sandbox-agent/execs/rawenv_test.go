@@ -29,7 +29,7 @@ func TestRawSecretsReachTheProcessAndNoRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec, err := manager.Create(context.Background(), CreateRequest{Command: []string{"env"}})
+	exec, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"env"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestRawSecretsReachTheProcessAndNoRecord(t *testing.T) {
 			t.Fatal("value on the shim's command line")
 		}
 	}
-	got, ok := manager.Get(exec.ID)
+	got, ok := manager.Get(context.Background(), exec.ID)
 	if !ok {
 		t.Fatal("exec not found")
 	}
@@ -78,11 +78,57 @@ func TestRawSecretsReachTheProcessAndNoRecord(t *testing.T) {
 	}
 
 	// A variable the caller names outright is the caller's.
-	if _, err := manager.Create(context.Background(), CreateRequest{Command: []string{"env"}, Env: map[string]string{"API_KEY": "mine"}}); err != nil {
+	if _, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"env"}, Env: map[string]string{"API_KEY": "mine"}}); err != nil {
 		t.Fatal(err)
 	}
 	if raw := runner.starts[len(runner.starts)-1].RawEnv; len(raw) != 0 {
 		t.Fatalf("RawEnv = %v, want none for a variable the caller set", raw)
+	}
+}
+
+// A raw secret at a variable a sign-in displaces, a sibling of its group or a
+// numbered form of its own, reaches no process: the CLI would prefer it over
+// the sign-in.
+func TestARawSecretASignInDisplacesReachesNoProcess(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN_2", "OTHER_KEY"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("raw-"+name), 0o400); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runner := &fakeUnitManager{}
+	manager, err := NewManagerWithConfig(ManagerConfig{
+		WorkingRoot: "/workspace", RuntimeDir: t.TempDir(), Units: runner,
+		RawSecrets: func() map[string]string {
+			return map[string]string{
+				"ANTHROPIC_API_KEY":         sandboxconfig.RawDeliveryEnv,
+				"CLAUDE_CODE_OAUTH_TOKEN_2": sandboxconfig.RawDeliveryFile,
+				"OTHER_KEY":                 sandboxconfig.RawDeliveryEnv,
+			}
+		},
+		RawSecretPath: func(name string) string { return filepath.Join(dir, name) },
+		SecretEnv:     func() map[string]string { return map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "sentinel"} },
+		SecretMetadata: func() map[string]sandboxconfig.SecretMetadata {
+			return map[string]sandboxconfig.SecretMetadata{"CLAUDE_CODE_OAUTH_TOKEN": {SignIn: &sandboxconfig.SecretSignIn{
+				Provider: "anthropic", Type: "oauth", Displaces: []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN_2"},
+			}}}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"env"}}); err != nil {
+		t.Fatal(err)
+	}
+	env, start := runner.envs[len(runner.envs)-1], runner.starts[len(runner.starts)-1]
+	if env["CLAUDE_CODE_OAUTH_TOKEN"] != "sentinel" {
+		t.Fatalf("the sign-in's own variable = %q", env["CLAUDE_CODE_OAUTH_TOKEN"])
+	}
+	if got, ok := env["CLAUDE_CODE_OAUTH_TOKEN_2"]; ok {
+		t.Fatalf("a displaced file-delivered raw secret was exported as %q", got)
+	}
+	if got := rawEnvList(start.RawEnv); !slices.Equal(got, []string{"OTHER_KEY=raw-OTHER_KEY"}) {
+		t.Fatalf("process environment additions = %v, want only OTHER_KEY", got)
 	}
 }
 
@@ -111,7 +157,7 @@ func TestAStartWaitsForTheRawSecretsTheSandboxWasTold(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := manager.Create(context.Background(), CreateRequest{Command: []string{"env"}})
+		_, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"env"}})
 		done <- err
 	}()
 	select {

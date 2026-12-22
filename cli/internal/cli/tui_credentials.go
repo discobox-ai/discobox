@@ -191,6 +191,7 @@ func (d *apiDataSource) rejectionsHere(ctx context.Context) ([]tui.SecretRejecti
 			SandboxID:         strings.TrimSpace(r.SandboxId.Or("")),
 			HarnessConfigID:   strings.TrimSpace(r.HarnessConfigId.Or("")),
 			HarnessConfigName: terminalSafe(strings.TrimSpace(r.HarnessConfigName.Or(""))),
+			HarnessConfigIDs:  r.HarnessConfigIds,
 			FirstSeen:         r.FirstSeenAt,
 			LastSeen:          r.LastSeenAt,
 		})
@@ -459,14 +460,20 @@ func (d *apiDataSource) Secrets(ctx context.Context, server string) ([]tui.Secre
 			Updated:  s.UpdatedAt,
 		}
 		if oauth, ok := s.OAuth.Get(); ok {
-			row.OAuth = &tui.SecretOAuth{
-				TokenURL:         strings.TrimSpace(oauth.TokenUrl.Or("")),
-				ClientID:         strings.TrimSpace(oauth.ClientId.Or("")),
-				SubscriptionType: strings.TrimSpace(oauth.SubscriptionType.Or("")),
-				Refreshable:      oauth.Refreshable.Or(false),
+			stored := tui.SecretRenewal{
+				TokenURL: strings.TrimSpace(oauth.TokenUrl.Or("")),
+				ClientID: strings.TrimSpace(oauth.ClientId.Or("")),
+				Scopes:   oauth.Scopes.Or(nil),
 			}
-			if scopes, ok := oauth.Scopes.Get(); ok {
-				row.OAuth.Scopes = scopes
+			row.OAuth = &tui.SecretOAuth{
+				TokenURL:         terminalSafe(stored.TokenURL),
+				ClientID:         terminalSafe(stored.ClientID),
+				SubscriptionType: terminalSafe(strings.TrimSpace(oauth.SubscriptionType.Or(""))),
+				Refreshable:      oauth.Refreshable.Or(false),
+				Stored:           stored,
+			}
+			for _, scope := range stored.Scopes {
+				row.OAuth.Scopes = append(row.OAuth.Scopes, terminalSafe(scope))
 			}
 			if expires := oauth.AccessTokenExpiresAt.Or(0); expires > 0 {
 				row.OAuth.AccessTokenExpiresAt = time.UnixMilli(expires).UTC()

@@ -1,5 +1,6 @@
-// Package publicaddr says which addresses are public, and reads an operator's
-// list of the hosts that may be reached though they are not. The server and
+// Package publicaddr says which addresses are public and which are link-local
+// or a cloud's metadata address, and reads an operator's list of the hosts that may be reached
+// though they are not public. The server and
 // the pool proxy hold what a person names to the same answer (ADR
 // 26-12-14-049 §§5–6).
 package publicaddr
@@ -63,6 +64,32 @@ func Is(addr netip.Addr) bool {
 	// A prefix contains no address with a zone.
 	addr = addr.Unmap().WithZone("")
 	return addr.IsValid() && !slices.ContainsFunc(notPublic, func(p netip.Prefix) bool { return p.Contains(addr) })
+}
+
+// linkLocalOrMetadata is every range no sandbox reaches on any pool, whatever
+// an operator allows: link-local unicast in either family, where most clouds'
+// metadata service answers at 169.254.169.254, and the metadata addresses
+// outside it: AWS's and Google Cloud's IPv6 ones, in fc00::/7, and Alibaba
+// Cloud's, in the shared range 100.64.0.0/10. Each IPv4 one is also refused
+// as its NAT64 image.
+var linkLocalOrMetadata = withNAT64Images([]netip.Prefix{
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("100.100.100.200/32"),
+	netip.MustParsePrefix("fe80::/10"),
+	netip.MustParsePrefix("fd00:ec2::254/128"),
+	netip.MustParsePrefix("fd20:ce::254/128"),
+})
+
+// LinkLocalOrMetadataRanges is the ranges LinkLocalOrMetadata answers true
+// for, for what refuses them without asking about one address at a time.
+func LinkLocalOrMetadataRanges() []netip.Prefix { return slices.Clone(linkLocalOrMetadata) }
+
+// LinkLocalOrMetadata reports whether addr is link-local or a cloud's metadata
+// address, written IPv4-mapped, with a zone, or in the well-known NAT64 prefix
+// included.
+func LinkLocalOrMetadata(addr netip.Addr) bool {
+	addr = addr.Unmap().WithZone("")
+	return addr.IsValid() && slices.ContainsFunc(linkLocalOrMetadata, func(p netip.Prefix) bool { return p.Contains(addr) })
 }
 
 // Listed reports whether allowed names host, or host:port. Each entry is a

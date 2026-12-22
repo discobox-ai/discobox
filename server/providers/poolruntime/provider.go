@@ -12,6 +12,7 @@ import (
 	"net/http"
 
 	"github.com/discobox-ai/discobox/pkg/callbudget"
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pool-agent/createprotocol"
 	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
@@ -89,8 +90,8 @@ const (
 	defaultPoolAgentCallDeadline = 5 * time.Minute
 	// defaultPoolAgentStartDeadline is the same bound on a call that can start
 	// the sandbox: a start, a restart, an ensure-running (ADR 26-12-05-248
-	// §1). A machine pool boots the machine under the request, and stops it
-	// when the request ends, with up to its own ten minutes for each boot
+	// §1). A pool agent that accepted the call goes on with it past the
+	// request's end (ADR 26-12-12-825), with up to its own ten minutes for each boot
 	// (pool-agent machineStartTimeout), after a stop and a root upgrade, and
 	// boots it twice when the placement moved; a bound shorter than that
 	// would cut a slow healthy start on every retry, and the sandbox would
@@ -1255,8 +1256,8 @@ func (p *Provider) EnsureRunning(ctx context.Context, ref sandbox.SandboxRef, st
 //
 // An instruction the agent takes and does not answer within deadline is the
 // pool not being reachable too (ADR 26-12-05-248): poolAgentStartDeadline for
-// one that can start the sandbox, which a machine pool boots under the
-// request, and poolAgentCallDeadline for the rest. call runs under the
+// one that can start the sandbox, which a pool agent that accepted it goes on
+// with after the deadline (ErrPoolOperationRunning), and poolAgentCallDeadline for the rest. call runs under the
 // deadline's context, never the caller's.
 //
 // A sandbox with no state naming its pool is instructed on the pool the
@@ -1295,12 +1296,12 @@ func poolAgentLostError(operation, poolID string, lost error) error {
 // provider has not created yet has no state to name its pool, and is reached
 // at the pool the control plane placed it in: its source is delivered there
 // while it is still being made (ADR 26-10-10-545 §3).
-func (p *Provider) AcquireHTTPClient(ctx context.Context, ref sandbox.SandboxRef, state []byte, scopes []string, use sandbox.Use) (*transport.HTTPClientLease, error) {
+func (p *Provider) AcquireHTTPClient(ctx context.Context, ref sandbox.SandboxRef, state []byte, scopes []string, use sandbox.Use, caller execcaller.Caller) (*transport.HTTPClientLease, error) {
 	client, err := p.agentClientForSandbox(ctx, ref, state)
 	if err != nil {
 		return nil, err
 	}
-	return client.AcquireHTTPClient(ctx, ref, state, scopes, use)
+	return client.AcquireHTTPClient(ctx, ref, state, scopes, use, caller)
 }
 
 // Archive drops the sandbox's container on its pool and keeps its tree.
@@ -1432,7 +1433,9 @@ var errAgentBudgetSpent = errors.New("the pool agent stopped at the call's budge
 // call's own: the caller's end is waited for, at most that margin, and
 // reported as itself, as it would have been with no budget sent.
 func expiredCallError(ctx, callCtx context.Context, err error, operation, poolID, sandboxID string, deadline time.Duration) error {
-	if err == nil {
+	if err == nil || errors.Is(err, sandbox.ErrPoolOperationRunning) {
+		// The pool accepted the operation and goes on with it: its answer, at
+		// once, not the call's deadline expiring (ADR 26-12-12-825 §3).
 		return nil
 	}
 	select {

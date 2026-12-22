@@ -88,7 +88,7 @@ func TestAStartsAnswerDoesNotUndoTheRunsEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := manager.Create(t.Context(), CreateRequest{Command: []string{"true"}, Workdir: dir})
+	created, err := manager.Create(t.Context(), testCaller, CreateRequest{Command: []string{"true"}, Workdir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestAStartsAnswerDoesNotUndoTheRunsEnd(t *testing.T) {
 	go func() { _ = shim.Serve(listener) }()
 	t.Cleanup(func() { _ = shim.Close() })
 
-	started, err := manager.Start(context.WithoutCancel(t.Context()), created.ID)
+	started, err := manager.Start(context.WithoutCancel(t.Context()), testCaller, created.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

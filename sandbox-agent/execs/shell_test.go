@@ -95,7 +95,7 @@ func TestManagerRunsResolvedShellForShellRequest(t *testing.T) {
 		t.Fatalf("new manager: %v", err)
 	}
 
-	exec, err := manager.Create(context.Background(), CreateRequest{Shell: true, TTY: true})
+	exec, err := manager.Create(context.Background(), testCaller, CreateRequest{Shell: true, TTY: true})
 	if err != nil {
 		t.Fatalf("create shell exec: %v", err)
 	}
@@ -123,7 +123,7 @@ func TestManagerFallsBackToTheImageAccountsShell(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	exec, err := manager.Create(context.Background(), CreateRequest{Shell: true, TTY: true})
+	exec, err := manager.Create(context.Background(), testCaller, CreateRequest{Shell: true, TTY: true})
 	if err != nil {
 		t.Fatalf("create shell exec: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestManagerReportsStartupCommandSeparatelyFromCommand(t *testing.T) {
 		t.Fatalf("new manager: %v", err)
 	}
 
-	exec, err := manager.Create(context.Background(), CreateRequest{
+	exec, err := manager.Create(context.Background(), testCaller, CreateRequest{
 		Shell:          true,
 		StartupCommand: []string{"claude", "do a thing"},
 		TTY:            true,

@@ -207,7 +207,7 @@ func configure(t *testing.T, svc *Service, configured Configured) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := svc.store.SetDefaultProjectForUser(ctx, "user-1", "project-1"); err != nil {
+	if _, err := svc.store.SetDefaultProjectForUser(ctx, "user-1", "project-1", nil); err != nil {
 		t.Fatal(err)
 	}
 	svc.configured = configured
@@ -332,7 +332,7 @@ func TestConfiguredGatewaysFollowTheFileAndTheDefault(t *testing.T) {
 		t.Fatalf("project-1 has %v, want anthropic alone", one)
 	}
 
-	if _, err := svc.store.SetDefaultProjectForUser(ctx, "user-1", "project-2"); err != nil {
+	if _, err := svc.store.SetDefaultProjectForUser(ctx, "user-1", "project-2", nil); err != nil {
 		t.Fatal(err)
 	}
 	apply(t, svc)

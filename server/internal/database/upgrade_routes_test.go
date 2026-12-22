@@ -3,6 +3,7 @@ package database_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"path/filepath"
@@ -13,7 +14,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/model"
@@ -57,6 +58,11 @@ func TestMigrateUpgradesRouteShapes(t *testing.T) {
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatalf("initial migrate: %v", err)
 	}
+	// Written after the first start's scan, as a database from before the
+	// upgrade holds them.
+	if err := db.ForgetRouteScans(); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := reconcile.New(db.Write, reconcile.Options{}); err != nil {
 		t.Fatalf("reconcile table: %v", err)
 	}
@@ -90,8 +96,7 @@ func TestMigrateUpgradesRouteShapes(t *testing.T) {
 		&model.SecretBindingEvent{ID: "bev-1", ProjectID: "project-1", BindingID: "bind-1", SecretID: "sec-legacy", Event: model.SecretBindingEventCreated, Actor: "user-1", At: time.Now().UTC(),
 			Binding: model.SecretBinding{ID: "bind-1", ProjectID: "project-1", SecretID: "sec-legacy", TargetKind: model.SecretBindingTargetSandbox, TargetID: "sbx-1", Use: true, EnvName: "GH_TOKEN"}},
 		&model.HarnessConfig{ID: "hc-1", ProjectID: "project-1", Slug: "copilot", Name: "Copilot",
-			Secrets:  []model.HarnessConfigSecret{{Name: "COPILOT_GITHUB_TOKEN"}},
-			SaveBack: &harnesscapture.Definition{Version: 1, Providers: []harnesscapture.Provider{{ID: "github", EnvName: "COPILOT_GITHUB_TOKEN", Types: []string{"token"}, Host: "github.com"}}}},
+			Secrets: []model.HarnessConfigSecret{{Name: "COPILOT_GITHUB_TOKEN"}}},
 	} {
 		if err := write.Create(row).Error; err != nil {
 			t.Fatalf("create %T: %v", row, err)
@@ -190,10 +195,24 @@ func TestMigrateUpgradesRouteShapes(t *testing.T) {
 			len(config.Secrets[0].RejectionScope) != 1 || config.Secrets[0].RejectionScope[0].Host != "api.githubcopilot.com" {
 			t.Fatalf("run %d: declared secrets = %+v, want their routes converted and the rest kept", run, config.Secrets)
 		}
-		saved := []harnesscapture.Route{harnesscapture.Route(secretroute.RefusingList()[0])}
-		if config.SaveBack == nil || len(config.SaveBack.Providers) != 1 || !reflect.DeepEqual(config.SaveBack.Providers[0].Routes, saved) ||
-			config.SaveBack.Providers[0].Host != "github.com" {
-			t.Fatalf("run %d: save-back = %+v, want its providers' routes converted", run, config.SaveBack)
+		saved := []harness.Route{harness.Route(secretroute.RefusingList()[0])}
+		// The save_back column a server of a save-back release wrote: read
+		// raw, since nothing in the model decodes its providers any more.
+		var rawSaveBack string
+		if err := write.Raw("SELECT save_back FROM harness_configs WHERE id = ?", "hc-1").Scan(&rawSaveBack).Error; err != nil {
+			t.Fatal(err)
+		}
+		var saveBack struct {
+			Providers []struct {
+				Host   string          `json:"host"`
+				Routes []harness.Route `json:"routes"`
+			} `json:"providers"`
+		}
+		if err := json.Unmarshal([]byte(rawSaveBack), &saveBack); err != nil {
+			t.Fatal(err)
+		}
+		if len(saveBack.Providers) != 1 || !reflect.DeepEqual(saveBack.Providers[0].Routes, saved) || saveBack.Providers[0].Host != "github.com" {
+			t.Fatalf("run %d: save-back = %s, want its providers' routes converted", run, rawSaveBack)
 		}
 		if len(config.Providers) != 1 || !reflect.DeepEqual(config.Providers[0].Routes, saved) || !reflect.DeepEqual(config.Providers[0].TypeRoutes["oauth"], saved) {
 			t.Fatalf("run %d: providers = %+v, want their routes and type routes converted", run, config.Providers)
@@ -241,9 +260,10 @@ func TestMigrateUpgradesRouteShapes(t *testing.T) {
 // included: a rebound event's snapshot of the binding it replaced, receipts,
 // a request's grant. Each list of a receipt converts on its own. A pending
 // request asking for such a list is refused, a decided one keeps its answer.
-// The history stays readable through the strict decoder. The conversion runs
-// on every start, reading a table of any size in batches, and leaves a row it
-// cannot read as it is, logging what each row held; every sentinel holder
+// The history stays readable through the strict decoder. The conversion
+// reads a table of any size in batches, and leaves a row it cannot read as it
+// is, logging what each row held. A start whose stamps no longer match scans
+// again; one whose stamps match reads nothing. Every sentinel holder
 // on a pool whose agent has not declared strict methods is marked once, so
 // an older agent is sent its grants again without POST.
 func TestMigrateRetiresBlockedRoutes(t *testing.T) {
@@ -274,6 +294,11 @@ func retiresBlockedRoutes(t *testing.T, db *database.DB) {
 	ctx := context.Background()
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatalf("initial migrate: %v", err)
+	}
+	// Written after the first start's scan, as a database from before the
+	// upgrade holds them.
+	if err := db.ForgetRouteScans(); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := reconcile.New(db.Write, reconcile.Options{}); err != nil {
 		t.Fatalf("reconcile table: %v", err)
@@ -436,10 +461,14 @@ func retiresBlockedRoutes(t *testing.T, db *database.DB) {
 		t.Fatalf("sentinel marks = %v, want %v", got, want)
 	}
 
-	// A later start converts a row still holding a retired route, so a
-	// column listed later is reached too, and logs the text it held; but
-	// marks the holders on pools without strict methods only once.
+	// A later start whose stamps no longer match, as when a column, a place
+	// or a retired member is listed after the upgrade, converts a row still
+	// holding a retired route and logs the text it held; but marks the
+	// holders on pools without strict methods only once.
 	if err := write.Exec(`DELETE FROM reconcile_dirty`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ForgetRouteScans(); err != nil {
 		t.Fatal(err)
 	}
 	if err := write.Exec(`UPDATE secret_binding_events SET binding = ? WHERE id = 'bev-00000'`, `{"id":"bind-old","use":true,"routes":`+blocked+`}`).Error; err != nil {
@@ -475,5 +504,16 @@ func retiresBlockedRoutes(t *testing.T, db *database.DB) {
 	}
 	if got := marks(); len(got) != 0 {
 		t.Fatalf("second start marked %v, want nothing", got)
+	}
+
+	// The scan stamped every column, the one holding the damaged row
+	// included, so a start after it reads none of them and logs the damaged
+	// row no more.
+	logged.Reset()
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("third migrate: %v", err)
+	}
+	if strings.Contains(logged.String(), "bev-00001") {
+		t.Fatalf("third start logged %q, want the damaged row logged once", logged.String())
 	}
 }

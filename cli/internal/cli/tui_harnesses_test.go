@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
@@ -14,8 +15,8 @@ import (
 )
 
 // A harness config becomes a harness row: its identity, whether it is the
-// project default, and its files with the ones saved from discoboxes first,
-// since those overlay the image-declared file of the same path.
+// project default, and its files with a person's overrides first, since those
+// overlay the image-declared file of the same path.
 func TestToTUIHarness(t *testing.T) {
 	cfg := apimodel.HarnessConfig{
 		ID: "hc_1", Name: "Claude", Slug: "claude", BuiltIn: true,
@@ -26,14 +27,12 @@ func TestToTUIHarness(t *testing.T) {
 		}),
 		Files: apiclientgen.NewOptNilHarnessConfigFileArray([]apimodel.HarnessConfigFile{
 			{Path: "settings.json", Content: "{}"},
-		}),
-		ConfiguredFiles: apiclientgen.NewOptNilHarnessConfigFileArray([]apimodel.HarnessConfigFile{
 			{Path: ".claude.json", Content: "{}", CreateOnly: apiclientgen.NewOptBool(true)},
 		}),
 		UpdatedAt: time.Unix(10, 0),
 	}
 
-	harness := toTUIHarness(cfg, "hc_1")
+	harness := toTUIHarness(cfg, "hc_1", nil)
 	if !harness.Default || !harness.BuiltIn {
 		t.Fatalf("harness = %+v, want a default, built-in harness", harness)
 	}
@@ -42,23 +41,23 @@ func TestToTUIHarness(t *testing.T) {
 		t.Fatalf("secrets = %+v, want the declaration carried through", harness.Secrets)
 	}
 	if len(harness.Files) != 2 {
-		t.Fatalf("files = %+v, want both sets", harness.Files)
+		t.Fatalf("files = %+v, want both of the bundle's", harness.Files)
 	}
-	if harness.Files[0].Path != ".claude.json" || harness.Files[0].Source != tui.HarnessFileSaved || !harness.Files[0].CreateOnly {
-		t.Fatalf("first file = %+v, want the saved .claude.json", harness.Files[0])
+	if harness.Files[0].Path != "settings.json" || harness.Files[0].Source != tui.HarnessFileFromBundle {
+		t.Fatalf("first file = %+v, want the image-declared settings.json", harness.Files[0])
 	}
-	if harness.Files[1].Path != "settings.json" || harness.Files[1].Source != tui.HarnessFileFromBundle {
-		t.Fatalf("second file = %+v, want the image-declared settings.json", harness.Files[1])
+	if harness.Files[1].Path != ".claude.json" || harness.Files[1].Source != tui.HarnessFileFromBundle || !harness.Files[1].CreateOnly {
+		t.Fatalf("second file = %+v, want the create-only .claude.json", harness.Files[1])
 	}
 
 	// A person's override of a path leads, naming the file it hides.
 	cfg.FileOverrides = apiclientgen.NewOptNilHarnessConfigFileArray([]apimodel.HarnessConfigFile{{Path: "settings.json", Content: "mine"}})
-	if files := toTUIHarness(cfg, "hc_1").Files; len(files) != 2 || files[0].Path != "settings.json" ||
+	if files := toTUIHarness(cfg, "hc_1", nil).Files; len(files) != 2 || files[0].Path != "settings.json" ||
 		files[0].Source != tui.HarnessFileOverride || len(files[0].Shadows) != 1 || files[0].Shadows[0] != tui.HarnessFileFromBundle {
 		t.Fatalf("files = %+v, want the override of settings.json first, over the bundle's", files)
 	}
 
-	if other := toTUIHarness(cfg, "hc_other"); other.Default {
+	if other := toTUIHarness(cfg, "hc_other", nil); other.Default {
 		t.Fatal("a harness that is not the project's default should not say it is")
 	}
 }
@@ -117,7 +116,7 @@ func TestDoHarnessResetCallsReset(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	client, err := apiclientgen.NewClient(server.URL)
+	client, err := newServerAPIClient(server.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatalf("new client: %v", err)
 	}
@@ -150,7 +149,7 @@ func TestCreateHarnessVariantUsesSelectedServersCreateAPI(t *testing.T) {
 		_, _ = w.Write([]byte(`{"id":"new-id","extends":"parent-id","projectId":"work-project","slug":"work","name":"Work","runCommand":["codex"],"builtIn":false,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`))
 	}))
 	defer httpServer.Close()
-	client, err := apiclientgen.NewClient(httpServer.URL)
+	client, err := newServerAPIClient(httpServer.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,5 +161,24 @@ func TestCreateHarnessVariantUsesSelectedServersCreateAPI(t *testing.T) {
 	}
 	if calls != 1 || got.ID != "new-id" || got.Parent != "parent-id" {
 		t.Fatalf("calls=%d harness=%+v", calls, got)
+	}
+}
+
+// The console lists each provider with how it can be signed in to.
+func TestTUIHarnessListsItsProviders(t *testing.T) {
+	var cfg apimodel.HarnessConfig
+	if err := json.Unmarshal([]byte(`{"id":"hc_1","projectId":"p","slug":"codex","name":"Codex","runCommand":["codex"],"builtIn":true,"providers":[`+
+		`{"id":"openai","envName":"OPENAI_API_KEY","types":["token","oauth"],"signIn":{"account":"ChatGPT","clientId":"c","tokenUrl":"https://t.example.com","encoding":"form","flow":{"kind":"codex-device-code"}}},`+
+		`{"id":"custom","envName":"C","types":["token"],"manualRoutes":"bind your own"}],`+
+		`"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	got := toTUIHarness(cfg, "", []string{"openai"}).Providers
+	want := []tui.HarnessProvider{
+		{ID: "openai", EnvName: "OPENAI_API_KEY", Account: "ChatGPT", Key: true, SignedIn: true},
+		{ID: "custom", EnvName: "C", Key: true, Manual: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("providers = %+v, want %+v", got, want)
 	}
 }

@@ -1,8 +1,8 @@
 #!/bin/bash
 #---
 # features: [docker]
-# name: OTEL Metrics Dashboard
-# description: Runs the Aspire Dashboard OTLP receiver and metrics UI on port 18888
+# name: OTEL Dashboard
+# description: Runs the Aspire Dashboard OTLP receiver and metrics, traces and logs UI on port 18888
 # ports: 18888
 #---
 

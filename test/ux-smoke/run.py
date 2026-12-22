@@ -19,6 +19,13 @@ import urllib.request
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
+# Taskfile's ci:ux-smoke bounds the whole run, and passes its bound here.
+STARTED = time.monotonic()
+RUN_LIMIT = int(os.environ.get("UX_SMOKE_LIMIT", "1500"))
+# What the run keeps back from the sandbox base image's build: the boot, flows
+# and teardown after it take about two and a half minutes, and a build that
+# times out still has its log tails printed and the stack torn down.
+AFTER_BUILDS = 300
 ARTIFACTS = ROOT / "build/ux-smoke" / uuid.uuid4().hex[:12]
 ARTIFACTS.mkdir(parents=True)
 # Never inherit the enclosing box's identity or a developer's server configuration.
@@ -108,7 +115,7 @@ def obj(*args):
 
 def api(path, method="GET", body=None):
     data = None if body is None else json.dumps(body).encode()
-    req = urllib.request.Request(URL + "/projects/default/" + path,
+    req = urllib.request.Request(URL + "/api/projects/default/" + path,
                                  data=data, method=method,
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=15) as response:
@@ -145,6 +152,14 @@ def bundle(name, dockerfile, context=".", target=None, metadata=None):
             "digest": index["manifests"][0]["digest"], "layout": str(layout)}
 
 
+def base_image_limit():
+    """Seconds the sandbox base image's build may take: the rest of the run's
+    bound, less what the run keeps back for after the builds, so the build
+    times out in the runner, with its log tails, before Taskfile's bound ends
+    the run."""
+    return max(60, int(RUN_LIMIT - (time.monotonic() - STARTED) - AFTER_BUILDS))
+
+
 def build_stack():
     ENV["BUILDKIT_PROGRESS"] = "plain"
     started = time.monotonic()
@@ -156,7 +171,11 @@ def build_stack():
         prerequisites = [
             builds.submit(command, ["go", "build", "-o", ARTIFACTS,
                                     "./server/cmd/discobox-server", "./cli/cmd/discobox"], limit=300),
-            builds.submit(command, ["go", "tool", "task", "build:sandbox-base-image", "BASE_IMAGE=" + BASE], limit=600),
+            # The base image's apt steps retry a slow mirror on another one, so
+            # its build gets what is left of the run's bound less AFTER_BUILDS,
+            # not a fixed share: 600s cut its retries off (#2635).
+            builds.submit(command, ["go", "tool", "task", "build:sandbox-base-image", "BASE_IMAGE=" + BASE],
+                          limit=base_image_limit()),
         ]
         bundles = [
             builds.submit(bundle, "pool", "pool-agent/Dockerfile"),
@@ -346,34 +365,18 @@ def smoke():
     assert timed["reason"] == "timeout", timed
     print("PASS terminal send/send-key/wait/capture and timeout 124", flush=True)
 
-    cli("exec", primary, "--", "sh", "-c", "printf '%s\\n' '{\"model\":\"reviewed\"}' > ~/.ux-smoke.json")
-    cli("exec", primary, "--", "sh", "-c", "printf '%s' 'synthetic-not-a-real-secret' > ~/.ux-smoke-token")
-    def captured():
-        preview = obj("admin", "harness", "changes", primary)
-        return preview if preview.get("candidateId") and preview.get("credentials") and preview.get("files") else None
-    preview = eventually("settings and synthetic login captured", captured, seconds=30)
-    (ARTIFACTS / "candidate.json").write_text(json.dumps(preview, indent=2))
-    assert preview["state"] == "pending" and preview["candidateId"], preview
-    assert any(f["path"] == ".ux-smoke.json" and
-               json.loads(f["file"]["content"])["model"] == "reviewed" for f in preview["files"]), preview
-    assert len(preview["credentials"]) == 1 and preview["credentials"][0]["envName"] == "UX_SMOKE_TOKEN", preview
-    cli("admin", "harness", "save", primary, preview["candidateId"])
-    saved = obj("admin", "harness", "get", "ux-smoke")
-    assert any(f["path"] == ".ux-smoke.json" and
-               json.loads(f["content"])["model"] == "reviewed" for f in saved["configuredFiles"]), saved
-    assert saved["boundSecrets"] == 1, saved
-    # Preserve an independent personal override through the default reset.
+    # A harness change is the config's own: a box's files are never read back.
     cli("admin", "harness", "update", "ux-smoke", "--file", "personal.txt=personal-override")
     cli("admin", "harness", "reset", "ux-smoke")
-    reset = obj("admin", "harness", "get", "ux-smoke")
-    assert any(f["path"] == "personal.txt" and f["content"] == "personal-override" for f in reset["fileOverrides"]), reset
-    assert not reset.get("configuredFiles") and reset["boundSecrets"] == 0, reset
-    assert any(f["path"] == ".ux-smoke.json" and
-               json.loads(f["content"])["model"] == "bundle" for f in reset["files"]), reset
+    kept = obj("admin", "harness", "get", "ux-smoke")
+    assert any(f["path"] == "personal.txt" and f["content"] == "personal-override" for f in kept["fileOverrides"]), kept
     fresh = create_box("ux-reset", requester=True)
     assert cli("exec", fresh, "--", "sh", "-c", 'cat "$HOME/personal.txt"').strip() == "personal-override"
     assert json.loads(cli("exec", fresh, "--", "sh", "-c", 'cat "$HOME/.ux-smoke.json"'))["model"] == "bundle"
-    print("PASS harness candidate review/save/reset preserves personal override", flush=True)
+    cli("admin", "harness", "reset", "--include-overrides", "ux-smoke")
+    reset = obj("admin", "harness", "get", "ux-smoke")
+    assert not reset.get("fileOverrides"), reset
+    print("PASS harness reset keeps a file override until --include-overrides", flush=True)
 
     requester = primary
     created = json.loads(cli("exec", fresh, "--", "discobox", "--output", "json",

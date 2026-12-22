@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -451,26 +452,38 @@ func TestReplacingASecretValueClearsItsRejections(t *testing.T) {
 }
 
 // The listing has to say which credential was refused and what to do about it,
-// which for a harness's own credential is configuring that harness again.
+// which for a harness's own credential is signing that harness in again. A
+// credential is the harness's when the config binds it at a variable it
+// declares for one (ADR 26-12-18-506 §4).
 func TestListSecretRejectionsNamesTheHarnessThatOwnsTheCredential(t *testing.T) {
 	ctx := context.Background()
 	svc, st := newResolveFixture(t)
 
 	cfg := &model.HarnessConfig{
 		ID: "harness-1", ProjectID: "project-1", Name: "Claude Code", Slug: "claude-code",
+		Secrets: []model.HarnessConfigSecret{{Name: "ANTHROPIC_API_KEY"}},
 	}
 	if err := st.CreateHarnessConfig(ctx, cfg); err != nil {
 		t.Fatalf("create harness config: %v", err)
 	}
 	sec := mustSecret(t, st, "claude-code oauth", "dead-token")
-	cfg.ConfiguredSecretIDs = []string{sec.ID}
-	if err := st.UpdateHarnessConfig(ctx, cfg); err != nil {
-		t.Fatalf("update harness config: %v", err)
-	}
 	if err := st.CreateSecretBinding(ctx, &model.SecretBinding{
 		ProjectID: "project-1", SecretID: sec.ID, TargetKind: model.SecretBindingTargetHarnessConfig, TargetID: cfg.ID, Use: true, EnvName: "ANTHROPIC_API_KEY",
 	}, store.BindingChange{Actor: "user-1"}); err != nil {
 		t.Fatalf("create binding: %v", err)
+	}
+	// A variant binding the same key at its declared variable owns it too.
+	variant := &model.HarnessConfig{
+		ID: "harness-2", ProjectID: "project-1", Name: "Claude Code variant", Slug: "claude-variant",
+		Secrets: []model.HarnessConfigSecret{{Name: "ANTHROPIC_API_KEY"}},
+	}
+	if err := st.CreateHarnessConfig(ctx, variant); err != nil {
+		t.Fatalf("create variant: %v", err)
+	}
+	if err := st.CreateSecretBinding(ctx, &model.SecretBinding{
+		ProjectID: "project-1", SecretID: sec.ID, TargetKind: model.SecretBindingTargetHarnessConfig, TargetID: variant.ID, Use: true, EnvName: "ANTHROPIC_API_KEY",
+	}, store.BindingChange{Actor: "user-1"}); err != nil {
+		t.Fatalf("create variant binding: %v", err)
 	}
 	createSandboxWithHarness(t, st, "sb-1", "pool-1", cfg.ID)
 	mustAssign(t, st, "sb-1", sec.ID, "SENTINEL-A")
@@ -488,13 +501,29 @@ func TestListSecretRejectionsNamesTheHarnessThatOwnsTheCredential(t *testing.T) 
 	}
 	got := listed[0]
 	if got.HarnessConfigID != cfg.ID || got.HarnessConfigName != "Claude Code" {
-		t.Fatalf("harness = %q/%q, want the config that made the credential", got.HarnessConfigID, got.HarnessConfigName)
+		t.Fatalf("harness = %q/%q, want the config that binds the credential", got.HarnessConfigID, got.HarnessConfigName)
 	}
 	if got.EnvName != "ANTHROPIC_API_KEY" {
 		t.Fatalf("envName = %q, want the variable it is delivered in", got.EnvName)
 	}
+	if !slices.Equal(got.HarnessConfigIDs, []string{cfg.ID, variant.ID}) {
+		t.Fatalf("harness configs = %v, want every config that owns the credential", got.HarnessConfigIDs)
+	}
 	if got.SecretName != "claude-code oauth" || got.SecretType != model.SecretTypeToken {
 		t.Fatalf("secret = %q/%q, want the refused credential named", got.SecretName, got.SecretType)
+	}
+
+	// With one owner left the list is left out: a client from before it
+	// refuses a response that carries it.
+	if err := st.DeleteHarnessConfig(ctx, "project-1", variant.ID, nil); err != nil {
+		t.Fatalf("delete variant: %v", err)
+	}
+	listed, err = svc.ListSecretRejections(ctx, "project-1")
+	if err != nil || len(listed) != 1 {
+		t.Fatalf("rejections = %v, %v; want one", listed, err)
+	}
+	if listed[0].HarnessConfigID != cfg.ID || listed[0].HarnessConfigIDs != nil {
+		t.Fatalf("harness = %q, configs = %v; want the one owner and no list", listed[0].HarnessConfigID, listed[0].HarnessConfigIDs)
 	}
 }
 
@@ -943,7 +972,7 @@ func TestASandboxsListSaysWhichCredentialsAreRefused(t *testing.T) {
 		t.Fatalf("age the rejection: %v", err)
 	}
 
-	credentials, err := svc.ListSandboxCredentials(ctx, "pool-1", "sb-1")
+	credentials, err := svc.ListSandboxCredentials(ctx, "pool-1", "sb-1", false)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}

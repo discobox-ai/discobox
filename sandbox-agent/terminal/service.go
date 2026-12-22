@@ -16,13 +16,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/harnesscred"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/sandbox-agent/config"
@@ -79,11 +80,15 @@ type ServiceConfig struct {
 	// merged from the image and project layers by pool-agent's Effective() call.
 	// A zero-value Harness (empty ID) means the sandbox has no harness at all,
 	// which resolves to the shell fallback.
-	Harness               config.Harness
-	WorkingRoot           string
-	RuntimeDir            string
-	CaptureStateDir       string
-	CaptureRecoveryDir    string
+	Harness     config.Harness
+	WorkingRoot string
+	RuntimeDir  string
+	// SentinelHistoryPath is where the agent keeps the sentinels the box was
+	// delivered (SentinelHistory); empty keeps them in memory only.
+	SentinelHistoryPath string
+	// InstalledFilesPath is where the agent keeps the digest of each harness
+	// file it last wrote (InstalledFiles); empty keeps them in memory only.
+	InstalledFilesPath    string
 	ManagedSkillsStateDir string
 	ManagedSkillsOwner    string
 	// SecretEnv returns the sandbox's current secret-bound
@@ -91,8 +96,8 @@ type ServiceConfig struct {
 	// for rendering harness files. Execution environments are owned by Execs.
 	SecretEnv func() map[string]string
 	// SecretMetadata returns the per-variable secret metadata beside the
-	// secrets file (ADR 26-12-03-730), which the capture manager publishes to
-	// the harness's launcher with the sentinels. Nil is none.
+	// secrets file (ADR 26-12-03-730), which the file installer publishes to
+	// the harness's launchers with the sentinels. Nil is none.
 	SecretMetadata func() map[string]sandboxconfig.SecretMetadata
 	ExecDefaults   config.ExecDefaults
 	Units          execs.UnitManager
@@ -127,7 +132,6 @@ type ServiceConfig struct {
 // Service is the harness-terminal layer over execs.Manager.
 
 type Service struct {
-	capture        *captureManager
 	execs          *execs.Manager
 	harness        config.Harness
 	defaultUser    *execs.User
@@ -172,6 +176,10 @@ type Service struct {
 	// is single-flighted rather than merely locked (ADR 0039).
 	launchMu sync.Mutex
 	launches map[string]*terminalLaunch
+
+	// bootLaunched is whether this agent's own launch of the primary, at its
+	// start, has ended, however it ended (launchCaller).
+	bootLaunched atomic.Bool
 }
 
 // terminalLaunch is one in-flight attempt to bring a terminal up — a first
@@ -219,36 +227,18 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 		installing:            map[string]struct{}{},
 		launches:              map[string]*terminalLaunch{},
 	}
-	if cfg.Harness.SaveBack == nil {
-		for _, dir := range []string{cfg.CaptureStateDir, cfg.CaptureRecoveryDir} {
-			if dir == "" {
-				continue
-			}
-			if err := invalidateCaptureState(dir); err != nil {
-				return nil, err
-			}
-			if err := os.Remove(filepath.Join(dir, "checkpoint.json")); err != nil && !os.IsNotExist(err) {
-				return nil, err
-			}
-		}
-	}
-	if cfg.Harness.SaveBack != nil {
-		s.capture, err = newCaptureManager(s, cfg)
-		if err != nil {
-			return nil, err
-		}
-	}
 	if s.installer == nil {
 		s.installer = CompositeInstaller{Installers: []Installer{
 			FileInstaller{
 				// The run user as the exec layer resolved it, not the manifest
 				// fields it was resolved from: a sandbox whose manifest names
 				// nobody still runs as somebody, and the files belong to them.
-				Capture:       s.capture,
 				User:          defaultUser,
 				HomeDirectory: cfg.ExecDefaults.HomeDirectory,
-				Definition:    cfg.Harness.SaveBack,
 				Secrets:       cfg.SecretEnv,
+				Metadata:      cfg.SecretMetadata,
+				History:       LoadSentinelHistory(cfg.SentinelHistoryPath),
+				Installed:     LoadInstalledFiles(cfg.InstalledFilesPath),
 			},
 		}}
 	}
@@ -261,9 +251,13 @@ func (s *Service) SetHookSocketPath(path string) {
 
 // Delegations to the underlying exec primitive.
 
-func (s *Service) List() []execs.Exec               { return s.execs.List() }
-func (s *Service) Get(id string) (execs.Exec, bool) { return s.execs.Get(id) }
-func (s *Service) Start(ctx context.Context, id string) (execs.Exec, error) {
+func (s *Service) List(ctx context.Context) []execs.Exec { return s.execs.List(ctx) }
+func (s *Service) Get(ctx context.Context, id string) (execs.Exec, bool) {
+	return s.execs.Get(ctx, id)
+}
+
+// Start runs a prepared terminal for caller (launchCaller).
+func (s *Service) Start(ctx context.Context, caller execcaller.Caller, exec execs.Exec) (execs.Exec, error) {
 	if s.loadBootSkills != nil {
 		if err := s.loadBootSkills(ctx); err != nil && !errors.Is(err, errSkillsRolledBack) {
 			return execs.Exec{}, err
@@ -283,12 +277,35 @@ func (s *Service) Start(ctx context.Context, id string) (execs.Exec, error) {
 		}
 		slog.WarnContext(ctx, "start terminal with the restored skills revision", "error", err)
 	}
-	return s.execs.Start(ctx, id)
+	return s.execs.Start(ctx, s.launchCaller(caller, exec), exec.ID)
 }
 
+// launchCaller is who a launch of a terminal is recorded as caused by: caller,
+// except that the primary's is the agent's until the launch this agent makes
+// of it at its start has ended. That launch and a first attach are concurrent
+// by construction (ensurePrimary), so which of them began it says nothing: the
+// box was bringing its terminal up. Afterwards a launch is a caller's own, as
+// an attach that resumes an ended terminal is (ADR 26-12-21-903 §4).
+func (s *Service) launchCaller(caller execcaller.Caller, exec execs.Exec) execcaller.Caller {
+	if IsPrimary(exec) {
+		return s.primaryLaunchCaller(caller)
+	}
+	return caller
+}
+
+func (s *Service) primaryLaunchCaller(caller execcaller.Caller) execcaller.Caller {
+	if s.bootLaunched.Load() {
+		return caller
+	}
+	return primaryLaunch
+}
+
+// primaryLaunch is the agent, launching the primary terminal at its start.
+var primaryLaunch = execcaller.Agent("primary terminal")
+
 // Delete removes the terminal and the prompt file it started on.
-func (s *Service) Delete(ctx context.Context, id string) error {
-	if err := s.execs.Delete(ctx, id); err != nil {
+func (s *Service) Delete(ctx context.Context, caller execcaller.Caller, id string) error {
+	if err := s.execs.Delete(ctx, caller, id); err != nil {
 		return err
 	}
 	return s.removePrompt(id)
@@ -303,7 +320,7 @@ func (s *Service) Logs(ctx context.Context, id string) ([]execs.LogEntry, error)
 // before setup so the work is observable: while EnsureInstalled runs, the
 // record exists and the mapper projects it as the "installing" phase. The unit
 // is only launched later by Start, so the record sits idle during install.
-func (s *Service) Create(ctx context.Context, req CreateRequest) (execs.Exec, error) {
+func (s *Service) Create(ctx context.Context, caller execcaller.Caller, req CreateRequest) (execs.Exec, error) {
 	if err := s.awaitProvisioned(ctx); err != nil {
 		return execs.Exec{}, err
 	}
@@ -358,9 +375,9 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (execs.Exec, er
 	if metadata == nil {
 		metadata = map[string]string{}
 	}
-	metadata[metadataHarnessID] = harnessID
+	metadata[MetadataHarnessID] = harnessID
 	if req.primary {
-		metadata[metadataPrimary] = "true"
+		metadata[MetadataPrimary] = "true"
 	}
 	execReq := execs.CreateRequest{
 		ID:      id,
@@ -391,7 +408,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (execs.Exec, er
 			return execs.Exec{}, err
 		}
 	}
-	exec, err := s.execs.Create(ctx, execReq)
+	exec, err := s.execs.Create(ctx, caller, execReq)
 	if err != nil {
 		return execs.Exec{}, err
 	}
@@ -404,7 +421,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (execs.Exec, er
 		// A removal that failed leaves the record behind, and a later launch
 		// under the same id would keep its identity; say so rather than
 		// report only the install.
-		if deleteErr := s.execs.Delete(context.WithoutCancel(ctx), exec.ID); deleteErr != nil {
+		if deleteErr := s.execs.Delete(context.WithoutCancel(ctx), caller, exec.ID); deleteErr != nil {
 			return execs.Exec{}, errors.Join(err, fmt.Errorf("remove the terminal whose install failed: %w", deleteErr))
 		}
 		return execs.Exec{}, err
@@ -427,17 +444,20 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (execs.Exec, er
 // and the second one's socket removal (which fences the previous run) deletes
 // the socket the first one's shim has just bound, leaving a live run nothing
 // can attach to.
-func (s *Service) Revive(ctx context.Context, id string) (execs.Exec, error) {
+//
+// The run is recorded as the one caller's whose call began it, those that
+// joined it aside (launchCaller).
+func (s *Service) Revive(ctx context.Context, caller execcaller.Caller, id string) (execs.Exec, error) {
 	// Only a relaunch waits: a terminal still running needs nothing the box
 	// provisions, and attaching to it must not wait on, or fail with, a run
 	// started under it by an agent restart.
-	if exec, ok := s.execs.Get(id); (!ok || s.Relaunches(exec)) && !s.launching(id) {
+	if exec, ok := s.execs.Get(ctx, id); (!ok || s.Relaunches(exec)) && !s.launching(id) {
 		if err := s.awaitProvisioned(ctx); err != nil {
 			return execs.Exec{}, err
 		}
 	}
 	return s.singleFlightLaunch(ctx, id, func(ctx context.Context) (execs.Exec, error) {
-		return s.revive(ctx, id)
+		return s.revive(ctx, caller, id)
 	})
 }
 
@@ -460,8 +480,8 @@ func (s *Service) launching(key string) bool {
 }
 
 // runningPrimary is the primary terminal when one is running.
-func (s *Service) runningPrimary() (execs.Exec, bool) {
-	for _, exec := range s.List() {
+func (s *Service) runningPrimary(ctx context.Context) (execs.Exec, bool) {
+	for _, exec := range s.List(ctx) {
 		if IsPrimary(exec) && exec.Status == execs.StatusRunning {
 			return exec, true
 		}
@@ -491,8 +511,8 @@ func (s *Service) awaitProvisioned(ctx context.Context) error {
 	return fmt.Errorf("provision the sandbox: %w", err)
 }
 
-func (s *Service) revive(ctx context.Context, id string) (execs.Exec, error) {
-	exec, ok := s.execs.Get(id)
+func (s *Service) revive(ctx context.Context, caller execcaller.Caller, id string) (execs.Exec, error) {
+	exec, ok := s.execs.Get(ctx, id)
 	if !ok {
 		return execs.Exec{}, ErrNotFound
 	}
@@ -502,6 +522,7 @@ func (s *Service) revive(ctx context.Context, id string) (execs.Exec, error) {
 	if !s.Relaunches(exec) {
 		return exec, nil
 	}
+	caller = s.launchCaller(caller, exec)
 	// The sandbox's harness, not the one the record names. A sandbox runs one
 	// harness, so the record's can only be that one or one it no longer runs:
 	// a config ID is local to a server (ADR 0123), and a discobox transferred
@@ -562,7 +583,7 @@ func (s *Service) revive(ctx context.Context, id string) (execs.Exec, error) {
 			return execs.Exec{}, err
 		}
 	}
-	revived, err := s.execs.Relaunch(ctx, execs.RelaunchRequest{
+	revived, err := s.execs.Relaunch(ctx, caller, execs.RelaunchRequest{
 		ID:  id,
 		Env: env,
 		// No user, as for a launch: the default is s.defaultUser.
@@ -572,7 +593,7 @@ func (s *Service) revive(ctx context.Context, id string) (execs.Exec, error) {
 		giveBack()
 		return execs.Exec{}, err
 	}
-	started, err := s.Start(ctx, revived.ID)
+	started, err := s.Start(ctx, caller, revived)
 	if err != nil {
 		giveBack()
 	}
@@ -718,17 +739,18 @@ func (s *Service) IsInstalling(id string) bool {
 }
 
 // Metadata keys the terminal layer sets on its execs to express terminal-ness.
+// No request may set one (the server's agentMetadata).
 const (
-	metadataHarnessID = "harnessId"
-	metadataPrimary   = "primary"
+	MetadataHarnessID = "harnessId"
+	MetadataPrimary   = "primary"
 )
 
 // HarnessID returns the harness an exec was created for, if it is a terminal-mode
 // exec, reading the value the terminal layer stored in metadata.
-func HarnessID(e execs.Exec) string { return e.Metadata[metadataHarnessID] }
+func HarnessID(e execs.Exec) string { return e.Metadata[MetadataHarnessID] }
 
 // IsPrimary reports whether an exec is the sandbox's primary terminal.
-func IsPrimary(e execs.Exec) bool { return e.Metadata[metadataPrimary] == "true" }
+func IsPrimary(e execs.Exec) bool { return e.Metadata[MetadataPrimary] == "true" }
 
 // PrimaryExecID is the virtual exec id that always resolves to the sandbox's
 // current primary terminal. Attaching or starting it relaunches a stopped
@@ -746,15 +768,17 @@ const PrimaryExecID = "primary"
 // nothing to launch does it fall back to a scan, which prefers a
 // running/starting primary and otherwise takes the most recent one (e.g. one
 // that just exited, so a late attacher can still replay it).
-func (s *Service) ResolvePrimary(ctx context.Context) (execs.Exec, error) {
-	exec, err := s.ensurePrimary(ctx, s.bootPrompt)
+//
+// A launch it begins is caller's (launchCaller).
+func (s *Service) ResolvePrimary(ctx context.Context, caller execcaller.Caller) (execs.Exec, error) {
+	exec, err := s.ensurePrimary(ctx, caller, s.bootPrompt)
 	if err != nil {
 		return execs.Exec{}, err
 	}
 	if strings.TrimSpace(exec.ID) != "" {
 		return exec, nil
 	}
-	if exec, ok := selectLivePrimary(s.List()); ok {
+	if exec, ok := selectLivePrimary(s.List(ctx)); ok {
 		return exec, nil
 	}
 	return execs.Exec{}, execs.ErrNotFound
@@ -764,18 +788,18 @@ func (s *Service) ResolvePrimary(ctx context.Context) (execs.Exec, error) {
 // relaunching it. It is the read-only counterpart to ResolvePrimary, used for
 // status reads (e.g. a client's attach done-check) that must observe a genuine
 // exit rather than trigger a resume.
-func (s *Service) CurrentPrimary() (execs.Exec, bool) {
-	return selectLivePrimary(s.List())
+func (s *Service) CurrentPrimary(ctx context.Context) (execs.Exec, bool) {
+	return selectLivePrimary(s.List(ctx))
 }
 
 // PrimaryProgramStatus observes the current primary without launching one.
 // Errors from its shim are preserved rather than mistaken for an absent report.
-func (s *Service) PrimaryProgramStatus() (*programstatus.Status, error) {
-	e, ok := s.CurrentPrimary()
+func (s *Service) PrimaryProgramStatus(ctx context.Context) (*programstatus.Status, error) {
+	e, ok := s.CurrentPrimary(ctx)
 	if !ok {
 		return nil, nil
 	}
-	return s.execs.ProgramStatus(context.Background(), e.ID)
+	return s.execs.ProgramStatus(ctx, e.ID)
 }
 
 // selectLivePrimary picks the primary terminal to attach to: a running/starting
@@ -813,7 +837,8 @@ const ShellHarnessID = "shell"
 // relaunch command — and when no harness is configured it runs a plain shell.
 // It is a no-op when a live primary terminal already exists.
 func (s *Service) EnsurePrimary(ctx context.Context, prompt []string) error {
-	_, err := s.ensurePrimary(ctx, prompt)
+	defer s.bootLaunched.Store(true)
+	_, err := s.ensurePrimary(ctx, primaryLaunch, prompt)
 	return err
 }
 
@@ -829,18 +854,18 @@ func (s *Service) EnsurePrimary(ctx context.Context, prompt []string) error {
 // exists in `starting` from the moment execs.Create writes it, long before its
 // shim is listening, so a caller that checked liveness outside the latch would
 // return a terminal nothing can attach to yet.
-func (s *Service) ensurePrimary(ctx context.Context, prompt []string) (execs.Exec, error) {
+func (s *Service) ensurePrimary(ctx context.Context, caller execcaller.Caller, prompt []string) (execs.Exec, error) {
 	// A launch in flight is joined, and a primary still running needs no
 	// launch: neither waits, since an agent restart provisions again under a
 	// harness that never stopped, and attaching to it must not wait on that
 	// run or fail with it.
-	if _, running := s.runningPrimary(); !running && !s.launching(primaryLaunchKey) {
+	if _, running := s.runningPrimary(ctx); !running && !s.launching(primaryLaunchKey) {
 		if err := s.awaitProvisioned(ctx); err != nil {
 			return execs.Exec{}, err
 		}
 	}
 	return s.singleFlightLaunch(ctx, primaryLaunchKey, func(ctx context.Context) (execs.Exec, error) {
-		return s.launchPrimary(ctx, prompt)
+		return s.launchPrimary(ctx, caller, prompt)
 	})
 }
 
@@ -923,9 +948,10 @@ func livePrimary(list []execs.Exec) (execs.Exec, bool) {
 // revived under its own id (ADR 0038), and only a sandbox with no primary record
 // at all gets a fresh one. It runs under the primary launch key, so it is never
 // concurrent with itself.
-func (s *Service) launchPrimary(ctx context.Context, prompt []string) (execs.Exec, error) {
+func (s *Service) launchPrimary(ctx context.Context, caller execcaller.Caller, prompt []string) (execs.Exec, error) {
+	caller = s.primaryLaunchCaller(caller)
 	var newest *execs.Exec
-	for _, existing := range s.List() {
+	for _, existing := range s.List(ctx) {
 		if !IsPrimary(existing) {
 			continue
 		}
@@ -942,7 +968,7 @@ func (s *Service) launchPrimary(ctx context.Context, prompt []string) (execs.Exe
 		// sibling record. Newest wins over records that predate ADR 0038.
 		// Revive latches on that id, so an attach addressing this terminal
 		// directly joins this revive instead of starting a second one.
-		revived, err := s.Revive(ctx, newest.ID)
+		revived, err := s.Revive(ctx, caller, newest.ID)
 		if err != nil {
 			return execs.Exec{}, err
 		}
@@ -993,12 +1019,12 @@ func (s *Service) launchPrimary(ctx context.Context, prompt []string) (execs.Exe
 	if wake != "" {
 		request.Env = map[string]string{WakeEnv: wake}
 	}
-	created, err := s.Create(ctx, request)
+	created, err := s.Create(ctx, caller, request)
 	if err != nil {
 		s.returnWake(wake)
 		return execs.Exec{}, err
 	}
-	started, err := s.Start(ctx, created.ID)
+	started, err := s.Start(ctx, caller, created)
 	if err != nil {
 		s.returnWake(wake)
 		return execs.Exec{}, err
@@ -1084,63 +1110,194 @@ func (i CompositeInstaller) RestoreSecretFiles(ctx context.Context, harness conf
 
 // FileInstaller writes a harness's configured files into its home directory.
 type FileInstaller struct {
-	Capture *captureManager
 	// User is the run user, already resolved through every layer the exec
 	// path uses. Nil means the manifest named nobody and the harness inherits
 	// this process's identity, which is still an identity with a home.
 	User *execs.User
 	// HomeDirectory is the manifest's explicit home, when it carries one.
 	HomeDirectory string
-	// Definition declares the credential files and their exact binding schema.
-	Definition *harnesscapture.Definition
 	// Secrets is the fresh sentinel map, including file-only credentials.
 	Secrets func() map[string]string
+	// Metadata is the fresh secret metadata: which variables are sign-ins
+	// and which they displace.
+	Metadata func() map[string]sandboxconfig.SecretMetadata
+	// History is every sentinel the box was delivered. Nil keeps none, so
+	// only the current sentinels count as delivered.
+	History *SentinelHistory
+	// Installed is the digest of each harness file, not a credential
+	// document, that the installer last wrote. Nil keeps none, so every such
+	// file is written at each launch.
+	Installed *InstalledFiles
 }
 
-func (i FileInstaller) EnsureInstalled(ctx context.Context, harness config.Harness, _ string, env map[string]string) error {
-	if len(harness.Files) == 0 && i.Capture == nil {
-		return nil
+// EnsureInstalled writes the harness's files into the run user's home, each
+// credential document as InstallableCredential leaves it, and publishes the
+// launchers' sentinel context. It holds the credential lock throughout, so a
+// launcher's credential writer never interleaves with it.
+func (i FileInstaller) EnsureInstalled(_ context.Context, harness config.Harness, _ string, env map[string]string) error {
+	home, err := resolveHomeDir(i.HomeDirectory, i.User, env)
+	if err != nil {
+		if len(harness.Files) == 0 && !i.publishes() {
+			return nil
+		}
+		return fmt.Errorf("harness %q has files to install but %w", harness.ID, err)
 	}
-	release, err := i.Capture.guard(ctx)
+	home = filepath.Clean(home)
+	// A harness with nothing to write, and no context to publish or take
+	// back, takes no lock: the shell harness of a box with no credential
+	// files never opens the box's .config/discobox.
+	if len(harness.Files) == 0 && !i.publishes() {
+		// A context cannot be there when a directory on its way is missing or
+		// is not a directory.
+		if _, err := os.Lstat(filepath.Join(home, sentinelContextPath)); errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return nil
+		}
+	}
+	release, err := lockCredentials(home, i.User)
 	if err != nil {
 		return err
 	}
 	defer release()
-	home, err := resolveHomeDir(i.HomeDirectory, i.User, env)
-	if err != nil {
-		return fmt.Errorf("harness %q has files to install but %w", harness.ID, err)
+	if err := i.publish(home); err != nil {
+		return err
 	}
-	home = filepath.Clean(home)
-	for _, file := range i.Capture.files(harness.Files) {
-		if i.Capture.protect(file.Path, true) {
-			continue
-		}
+	for _, file := range harness.Files {
 		path, err := homeRelativePath(home, file.Path)
 		if err != nil {
 			return fmt.Errorf("harness %q file %q: %w", harness.ID, file.Path, err)
 		}
 		content := file.Content
-		if i.Definition != nil && slices.Contains(i.Definition.CredentialFiles, file.Path) {
-			content, err = i.Definition.ResolveCredential(file.Path, content, i.sentinels())
+		if harness.Credential(file.Path) {
+			// A login made in the box is the box's own, at a revive too
+			// (ADR 26-12-18-506 §8).
+			if owned, err := i.boxOwnsFile(harness.Declaration, path, file); err != nil || owned {
+				if err != nil {
+					return fmt.Errorf("harness %q file %q: %w", harness.ID, file.Path, err)
+				}
+				continue
+			}
+			var install bool
+			content, install, err = i.credential(harness.Declaration, path, file)
 			if err != nil {
 				return fmt.Errorf("resolve harness credential file %q: %w", file.Path, err)
+			}
+			if !install {
+				continue
+			}
+			if err := writeHarnessFile(path, content, file.CreateOnly, i.uid(), i.gid()); err != nil {
+				return fmt.Errorf("harness %q file %q: %w", harness.ID, file.Path, err)
+			}
+			continue
+		}
+		// Any other file is written when it is missing, or when what is
+		// delivered differs from what was last written there, so an edit
+		// made in the box lasts until the harness config changes the file.
+		if i.Installed.Current(file.Path, content) {
+			if _, err := os.Lstat(path); err == nil {
+				continue
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return fmt.Errorf("harness %q file %q: %w", harness.ID, file.Path, err)
 			}
 		}
 		if err := writeHarnessFile(path, content, file.CreateOnly, i.uid(), i.gid()); err != nil {
 			return fmt.Errorf("harness %q file %q: %w", harness.ID, file.Path, err)
 		}
-	}
-	if i.Capture != nil {
-		i.Capture.state.Installed = true
-		return i.Capture.persist()
+		// The file is written, so a record that can't be written down only
+		// costs a later launch writing the file again, over any edit made
+		// in the box since. That is no reason to fail this launch.
+		if err := i.Installed.Record(file.Path, content); err != nil {
+			slog.Warn("record the installed harness file; a later launch may write it again", "harness", harness.ID, "path", file.Path, "error", err)
+		}
 	}
 	return nil
 }
 
-func (i FileInstaller) sentinels() map[string]string {
-	if i.Capture != nil {
-		return i.Capture.sentinels()
+// boxOwnsFile reports whether the credential document at path holds a login
+// made in the box (boxOwns). A file not there holds none.
+func (i FileInstaller) boxOwnsFile(declaration harnesscred.Declaration, path string, file config.HarnessFile) (bool, error) {
+	onDisk, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
 	}
+	if err != nil {
+		return false, err
+	}
+	sentinels := i.sentinels()
+	_, entries, err := deliveredEntries(declaration, file, sentinels, i.metadata())
+	if err != nil {
+		return false, err
+	}
+	return i.boxOwns(declaration, file.Path, entries, onDisk, sentinels), nil
+}
+
+// publishes reports whether there is a context for the launchers to read:
+// a sentinel delivered, or a sign-in.
+func (i FileInstaller) publishes() bool {
+	return len(i.sentinels()) > 0 || sandboxconfig.HasSignIn(i.metadata())
+}
+
+// publish records the sentinels the box is delivered now in the history and
+// writes the launchers' context from it, for every harness: a launcher reads
+// it for the sentinels it writes and for which variables are sign-ins (ADR
+// 26-12-18-506 §5). It writes while there is something to say, and while a
+// context is there, so a sign-out reaches the launcher, which then removes
+// what it wrote.
+func (i FileInstaller) publish(home string) error {
+	sentinels := i.sentinels()
+	var known map[string][]string
+	if i.History != nil {
+		var err error
+		if known, err = i.History.Record(sentinels); err != nil {
+			return fmt.Errorf("record the delivered sentinels: %w", err)
+		}
+	}
+	if !i.publishes() {
+		// With no context there is no sign-out to deliver. Any other
+		// failure to look is the write's to report.
+		if _, err := os.Lstat(filepath.Join(home, sentinelContextPath)); errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+	}
+	return publishSentinelContext(home, i.User, sentinels, known, i.metadata())
+}
+
+// credential is what to install of a credential document at path, and
+// whether to install anything (ADR 26-12-15-359 §3). The entries a sign-in
+// delivers or displaces, or that reference a variable with no sentinel, are
+// left out, and a document left with nothing is not installed. While a
+// sign-in applies, or when an entry was left out, what is left is written
+// into the file already there, keeping its other fields: the launcher's entry
+// for the sign-in is one of them, whether or not the document has an entry
+// for that provider.
+func (i FileInstaller) credential(declaration harnesscred.Declaration, path string, file config.HarnessFile) (string, bool, error) {
+	metadata := i.metadata()
+	content, partial, err := declaration.InstallableCredential(harnesscred.File{Path: file.Path, Content: file.Content}, i.sentinels(),
+		func(env string) bool { return sandboxconfig.Withheld(metadata, env) })
+	if err != nil || (!partial && !sandboxconfig.HasSignIn(metadata)) {
+		return content, err == nil, err
+	}
+	if content == "" {
+		return "", false, nil
+	}
+	existing, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return content, true, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	content, err = harnesscred.MergeCredential(string(existing), content)
+	return content, err == nil, err
+}
+
+func (i FileInstaller) metadata() map[string]sandboxconfig.SecretMetadata {
+	if i.Metadata == nil {
+		return nil
+	}
+	return i.Metadata()
+}
+
+func (i FileInstaller) sentinels() map[string]string {
 	if i.Secrets != nil {
 		return i.Secrets()
 	}

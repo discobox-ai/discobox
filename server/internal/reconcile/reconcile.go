@@ -41,6 +41,12 @@ type Result struct {
 	// miss every time and the row runs again immediately, forever. MarkDirtyAtTx
 	// rejects it with ErrSelfMark.
 	RequeueAt time.Time
+
+	// Failure is a failure the reconciler recorded on the resource and settled:
+	// the run failed at what it was for, and retrying it would not help. The
+	// engine counts it (Engine.CountFailure) and settles the row as the rest of
+	// the Result says, with no backoff.
+	Failure error
 }
 
 // RequeueAt returns a Result that re-runs this resource at `at`.
@@ -213,6 +219,17 @@ func WithPartitionKey(key func(*gorm.DB) clause.Expression) RegisterOption {
 	}
 }
 
+// WithErrorType names the kind of a failure of this type's reconciles that the
+// engine cannot know, for the failure counter's error.type. It answers one of
+// a small fixed set of names, never anything read from the error's text, and
+// "" for a failure it has no name for, which the engine then names itself
+// (errorType).
+func WithErrorType(classify func(error) string) RegisterOption {
+	return func(r *registration) {
+		r.errorType = classify
+	}
+}
+
 // dirtyRow is one entry in the dirty set: this resource may need attention.
 // Primary-key upsert makes marking coalescing by construction.
 type dirtyRow struct {
@@ -352,6 +369,14 @@ func (e *Engine) markDirtyAtTx(ctx context.Context, tx *gorm.DB, resourceType, i
 // runs beside an engine marks through it instead, so the engine is woken.
 func MarkTx(ctx context.Context, tx *gorm.DB, resourceType, id string) error {
 	return writeMark(ctx, tx, resourceType, id, time.Now(), true)
+}
+
+// ForgetTypeTx deletes every mark of resourceType, a type no server of the
+// cluster registers any longer, so its rows are not listed as pending work
+// that nothing will claim. Only a caller that knows no server still claims
+// the type calls it.
+func ForgetTypeTx(ctx context.Context, tx *gorm.DB, resourceType string) error {
+	return tx.WithContext(ctx).Where("resource_type = ?", resourceType).Delete(&dirtyRow{}).Error
 }
 
 // MarkAtTx is MarkDirtyAtTx for a writer below the engine: the store, which

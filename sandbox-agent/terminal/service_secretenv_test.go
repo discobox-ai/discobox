@@ -26,7 +26,7 @@ func TestTerminalUsesSharedSecretEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Create(context.Background(), CreateRequest{}); err != nil {
+	if _, err := svc.Create(context.Background(), testCaller, CreateRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	env := units.envs[0]

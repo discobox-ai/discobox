@@ -109,8 +109,8 @@ func TestReleaseManifestPreservesCustomHarnessOnSlugCollision(t *testing.T) {
 	custom := &model.HarnessConfig{
 		ProjectID: "project-1", Slug: "other-agent", Name: "My agent",
 		Bundle: "example.com/mine:v1", BundleDigest: "sha256:mine",
-		RunCommand:      []string{"mine"},
-		ConfiguredFiles: []model.HarnessConfigFile{{Path: "auth.json", Content: "secret"}},
+		RunCommand:    []string{"mine"},
+		FileOverrides: []model.HarnessConfigFile{{Path: "auth.json", Content: "secret"}},
 	}
 	if err := st.CreateHarnessConfig(ctx, custom); err != nil {
 		t.Fatal(err)
@@ -138,7 +138,7 @@ func TestReleaseManifestPreservesCustomHarnessOnSlugCollision(t *testing.T) {
 func TestAllFailedSeedsLogErrorAndRetainExistingConfigs(t *testing.T) {
 	ctx := t.Context()
 	st := newTestStore(t)
-	existing := &model.HarnessConfig{ProjectID: "project-1", Slug: "codex", Name: "Codex", BuiltIn: true, Bundle: "old:bundle", BundleDigest: "sha256:old", ConfiguredFiles: []model.HarnessConfigFile{{Path: "settings.json", Content: "saved"}}}
+	existing := &model.HarnessConfig{ProjectID: "project-1", Slug: "codex", Name: "Codex", BuiltIn: true, Bundle: "old:bundle", BundleDigest: "sha256:old", FileOverrides: []model.HarnessConfigFile{{Path: "settings.json", Content: "saved"}}}
 	if err := st.CreateHarnessConfig(ctx, existing); err != nil {
 		t.Fatal(err)
 	}

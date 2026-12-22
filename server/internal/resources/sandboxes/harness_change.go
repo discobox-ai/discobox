@@ -46,6 +46,18 @@ func (s *Service) prepareHarnessChange(ctx context.Context, sb *model.Sandbox, c
 	if sb.DesiredState != model.DesiredStatePresent || sb.State != model.SandboxStateReady || !sb.Converged() || sb.PendingHarnessChange != nil {
 		return nil, apperrors.NewStatusError(http.StatusConflict, "harness changes require a settled, stopped sandbox; stop it with `discobox stop DISCOBOX` first")
 	}
+	// The change's build re-pins a box built before save-back was removed
+	// onto the release's agent (ensure). While that agent cannot be
+	// resolved, the change is refused here, before anything is recorded.
+	if sb.BuiltBeforeSaveBackRemoval() {
+		repin, err := s.currentRepin(ctx, sb)
+		if err != nil {
+			return nil, err
+		}
+		if err := refuseOlderAgentRebuild(sb, repin); err != nil {
+			return nil, err
+		}
+	}
 	pins, err := createHarnessPins(target)
 	if err != nil {
 		return nil, err
@@ -97,11 +109,15 @@ func (r *SandboxReconciler) applyHarnessChange(ctx context.Context, sb *model.Sa
 		sb.PendingHarnessChange = nil
 		sb.PendingHarnessConfigID = nil
 		sb.HarnessChangeError = "harness change refused: " + err.Error()
+		// A sandbox that is running is the user's to stop first, which is an
+		// answer to them. Any other refusal is a change that failed.
+		failure := err
 		if errors.Is(err, sandbox.ErrHarnessChangeRefused) {
+			failure = nil
 			sb.HarnessChangeError = fmt.Sprintf("stop the sandbox with `discobox stop %s` before changing its harness", sb.ID)
 		}
 		sb.ObservedGeneration = sb.Generation
-		return reconcile.Result{}, r.update(ctx, sb, sb.Generation)
+		return reconcile.Result{Failure: failure}, r.update(ctx, sb, sb.Generation)
 	}
 	err = r.store.Transaction(ctx, func(st *store.Store, db *gorm.DB) error {
 		current, err := st.GetSandbox(ctx, sb.ProjectID, sb.ID, store.WithSandboxSkills())

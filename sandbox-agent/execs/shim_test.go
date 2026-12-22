@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
 	"github.com/discobox-ai/discobox/sandbox-agent/procio"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimproxy"
@@ -569,6 +570,10 @@ func TestRunShimSuspendAndResume(t *testing.T) {
 		!strings.Contains(fmt.Sprint(got.details["reason"]), "orphaned") {
 		t.Fatalf("event = %+v, want TSTP recorded as delivered by SIGSTOP, and why", got)
 	}
+	// The shim does not know who is attached (ADR 26-12-21-903 §4).
+	if got.caller.Known() {
+		t.Errorf("the shim's signal event names %+v, want nobody", got.caller)
+	}
 
 	_ = reader
 	cancel()
@@ -876,13 +881,14 @@ type recordedEvents struct {
 
 type recordedEvent struct {
 	execID, typ, message string
+	caller               execcaller.Caller
 	details              map[string]any
 }
 
-func (r *recordedEvents) RecordExecEvent(_ context.Context, execID, typ, message string, details map[string]any) error {
+func (r *recordedEvents) RecordExecEvent(_ context.Context, execID string, caller execcaller.Caller, typ, message string, details map[string]any) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.events = append(r.events, recordedEvent{execID: execID, typ: typ, message: message, details: details})
+	r.events = append(r.events, recordedEvent{execID: execID, caller: caller, typ: typ, message: message, details: details})
 	return nil
 }
 

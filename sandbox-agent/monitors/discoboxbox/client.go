@@ -153,7 +153,7 @@ func (c *client) listRequests(ctx context.Context) ([]secretRequest, error) {
 	var out struct {
 		SecretRequests []secretRequest `json:"secretRequests"`
 	}
-	if err := c.get(ctx, "listing secret requests", "/projects/"+url.PathEscape(c.project)+"/secret-requests", nil, &out); err != nil {
+	if err := c.get(ctx, "listing secret requests", "/api/projects/"+url.PathEscape(c.project)+"/secret-requests", nil, &out); err != nil {
 		return nil, err
 	}
 	return out.SecretRequests, nil

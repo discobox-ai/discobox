@@ -199,7 +199,7 @@ func newTestHarnessRecheckingEvery(t *testing.T, interval time.Duration) *testHa
 
 	return &testHarness{
 		t: t, server: srv, grants: grants, sandboxes: sandboxes, ends: ends,
-		url: "ws" + strings.TrimPrefix(httpServer.URL, "http") + "/ssh/connect",
+		url: "ws" + strings.TrimPrefix(httpServer.URL, "http") + "/api/ssh/connect",
 	}
 }
 
@@ -286,6 +286,9 @@ func TestHandshakeFileKeyAuthenticatesAsDefaultUserWithFullScope(t *testing.T) {
 	if call.principal.Type != auth.PrincipalTypeUser || call.principal.UserID != "user_default" {
 		t.Fatalf("principal = %+v, want default user", call.principal)
 	}
+	if want := ssh.FingerprintSHA256(signer.PublicKey()); call.principal.SSHKey != want {
+		t.Fatalf("SSHKey = %q, want the admitting key's fingerprint %q", call.principal.SSHKey, want)
+	}
 	if len(call.principal.Scopes) != 1 || call.principal.Scopes[0] != auth.ScopeAll {
 		t.Fatalf("scopes = %v, want [%s]", call.principal.Scopes, auth.ScopeAll)
 	}
@@ -328,6 +331,9 @@ func TestHandshakeProjectKeyGetsScopedBundle(t *testing.T) {
 	call := waitForCalls(t, h.sandboxes, 1)[0]
 	if call.principal.UserID != "user_enrolled" {
 		t.Fatalf("UserID = %q, want the enrolling user", call.principal.UserID)
+	}
+	if call.principal.SSHKey != key.ID || key.ID == "" {
+		t.Fatalf("SSHKey = %q, want the project key's ID %q", call.principal.SSHKey, key.ID)
 	}
 	wantScopes := map[string]bool{"exec:read": true, "exec:write": true, "tcp:connect": true, "unix:connect": true}
 	if len(call.principal.Scopes) != len(wantScopes) {

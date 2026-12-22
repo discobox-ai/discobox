@@ -59,7 +59,7 @@ func sign(t *testing.T, private ed25519.PrivateKey, projectID string) string {
 
 func TestADiscobotAssertionActsAsThePersonInTheirProject(t *testing.T) {
 	public, private := discobotKey(t)
-	status, principal, _ := asserted(t, public, http.MethodGet, "/projects/proj_acme/sandboxes", sign(t, private, "proj_acme"))
+	status, principal, _ := asserted(t, public, http.MethodGet, "/api/projects/proj_acme/sandboxes", sign(t, private, "proj_acme"))
 	if status != http.StatusNoContent {
 		t.Fatalf("status = %d, want the request through", status)
 	}
@@ -74,18 +74,18 @@ func TestADiscobotAssertionActsAsThePersonInTheirProject(t *testing.T) {
 
 func TestADiscobotAssertionResolvesDefaultToItsProject(t *testing.T) {
 	public, private := discobotKey(t)
-	status, _, path := asserted(t, public, http.MethodGet, "/projects/default/sandboxes", sign(t, private, "proj_acme"))
-	if status != http.StatusNoContent || path != "/projects/proj_acme/sandboxes" {
+	status, _, path := asserted(t, public, http.MethodGet, "/api/projects/default/sandboxes", sign(t, private, "proj_acme"))
+	if status != http.StatusNoContent || path != "/api/projects/proj_acme/sandboxes" {
 		t.Fatalf("status = %d, path = %q, want proj_acme", status, path)
 	}
 }
 
 func TestADiscobotAssertionReachesNoOtherProject(t *testing.T) {
 	public, private := discobotKey(t)
-	if status, _, _ := asserted(t, public, http.MethodGet, "/projects/proj_other/sandboxes", sign(t, private, "proj_acme")); status != http.StatusForbidden {
+	if status, _, _ := asserted(t, public, http.MethodGet, "/api/projects/proj_other/sandboxes", sign(t, private, "proj_acme")); status != http.StatusForbidden {
 		t.Fatalf("status = %d, want 403 for another project", status)
 	}
-	if status, _, _ := asserted(t, public, http.MethodGet, "/projects/proj_acme/sandboxes", sign(t, private, "")); status != http.StatusForbidden {
+	if status, _, _ := asserted(t, public, http.MethodGet, "/api/projects/proj_acme/sandboxes", sign(t, private, "")); status != http.StatusForbidden {
 		t.Fatalf("status = %d, want 403 for an assertion naming no project", status)
 	}
 }
@@ -94,11 +94,11 @@ func TestADiscobotAssertionReachesOnlySomeServerRoutes(t *testing.T) {
 	public, private := discobotKey(t)
 	token := sign(t, private, "")
 	for path, want := range map[string]int{
-		"/projects":            http.StatusNoContent,
-		"/providers/catalog":   http.StatusNoContent,
-		"/harness-definitions": http.StatusNoContent,
-		"/shutdown":            http.StatusForbidden,
-		"/peers":               http.StatusForbidden,
+		"/api/projects":            http.StatusNoContent,
+		"/api/providers/catalog":   http.StatusNoContent,
+		"/api/harness-definitions": http.StatusNoContent,
+		"/shutdown":                http.StatusForbidden,
+		"/api/peers":               http.StatusForbidden,
 	} {
 		if status, _, _ := asserted(t, public, http.MethodGet, path, token); status != want {
 			t.Errorf("%s: status = %d, want %d", path, status, want)
@@ -111,11 +111,11 @@ func TestADiscobotAssertionReachesOnlySomeServerRoutes(t *testing.T) {
 func TestABadDiscobotAssertionIsNeverTheDefaultUser(t *testing.T) {
 	public, _ := discobotKey(t)
 	_, otherPrivate := discobotKey(t)
-	if status, _, _ := asserted(t, public, http.MethodGet, "/projects/proj_acme/sandboxes", sign(t, otherPrivate, "proj_acme")); status != http.StatusUnauthorized {
+	if status, _, _ := asserted(t, public, http.MethodGet, "/api/projects/proj_acme/sandboxes", sign(t, otherPrivate, "proj_acme")); status != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401 for an assertion signed by another key", status)
 	}
 	_, private := discobotKey(t)
-	if status, _, _ := asserted(t, nil, http.MethodGet, "/projects/proj_acme/sandboxes", sign(t, private, "proj_acme")); status != http.StatusUnauthorized {
+	if status, _, _ := asserted(t, nil, http.MethodGet, "/api/projects/proj_acme/sandboxes", sign(t, private, "proj_acme")); status != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401 from a server not configured to trust discobot", status)
 	}
 }
@@ -127,7 +127,7 @@ func TestWithoutAnAssertionTheDefaultUserIsUnchanged(t *testing.T) {
 	handler := authenticated(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		seen, _ = PrincipalFromContext(r.Context())
 	}))
-	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/projects", nil))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/projects", nil))
 	if seen.UserID != "default-user" || seen.Asserted() {
 		t.Fatalf("principal = %#v, want the default user", seen)
 	}

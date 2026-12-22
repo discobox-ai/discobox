@@ -5247,124 +5247,6 @@ func decodeDenyTrustRequestParams(args [2]string, argsEscaped bool, r *http.Requ
 	return params, nil
 }
 
-// DiscardSandboxHarnessConfigChangesParams is parameters of discard-sandbox-harness-config-changes operation.
-type DiscardSandboxHarnessConfigChangesParams struct {
-	ProjectId string
-	SandboxId string
-}
-
-func unpackDiscardSandboxHarnessConfigChangesParams(packed middleware.Parameters) (params DiscardSandboxHarnessConfigChangesParams) {
-	{
-		key := middleware.ParameterKey{
-			Name: "projectId",
-			In:   "path",
-		}
-		params.ProjectId = packed[key].(string)
-	}
-	{
-		key := middleware.ParameterKey{
-			Name: "sandboxId",
-			In:   "path",
-		}
-		params.SandboxId = packed[key].(string)
-	}
-	return params
-}
-
-func decodeDiscardSandboxHarnessConfigChangesParams(args [2]string, argsEscaped bool, r *http.Request) (params DiscardSandboxHarnessConfigChangesParams, _ error) {
-	// Decode path: projectId.
-	if err := func() error {
-		param := args[0]
-		if argsEscaped {
-			unescaped, err := url.PathUnescape(args[0])
-			if err != nil {
-				return errors.Wrap(err, "unescape path")
-			}
-			param = unescaped
-		}
-		if len(param) > 0 {
-			d := uri.NewPathDecoder(uri.PathDecoderConfig{
-				Param:   "projectId",
-				Value:   param,
-				Style:   uri.PathStyleSimple,
-				Explode: false,
-			})
-
-			if err := func() error {
-				val, err := d.DecodeValue()
-				if err != nil {
-					return err
-				}
-
-				c, err := conv.ToString(val)
-				if err != nil {
-					return err
-				}
-
-				params.ProjectId = c
-				return nil
-			}(); err != nil {
-				return err
-			}
-		} else {
-			return validate.ErrFieldRequired
-		}
-		return nil
-	}(); err != nil {
-		return params, &ogenerrors.DecodeParamError{
-			Name: "projectId",
-			In:   "path",
-			Err:  err,
-		}
-	}
-	// Decode path: sandboxId.
-	if err := func() error {
-		param := args[1]
-		if argsEscaped {
-			unescaped, err := url.PathUnescape(args[1])
-			if err != nil {
-				return errors.Wrap(err, "unescape path")
-			}
-			param = unescaped
-		}
-		if len(param) > 0 {
-			d := uri.NewPathDecoder(uri.PathDecoderConfig{
-				Param:   "sandboxId",
-				Value:   param,
-				Style:   uri.PathStyleSimple,
-				Explode: false,
-			})
-
-			if err := func() error {
-				val, err := d.DecodeValue()
-				if err != nil {
-					return err
-				}
-
-				c, err := conv.ToString(val)
-				if err != nil {
-					return err
-				}
-
-				params.SandboxId = c
-				return nil
-			}(); err != nil {
-				return err
-			}
-		} else {
-			return validate.ErrFieldRequired
-		}
-		return nil
-	}(); err != nil {
-		return params, &ogenerrors.DecodeParamError{
-			Name: "sandboxId",
-			In:   "path",
-			Err:  err,
-		}
-	}
-	return params, nil
-}
-
 // DismissSecretRefreshRequestParams is parameters of dismiss-secret-refresh-request operation.
 type DismissSecretRefreshRequestParams struct {
 	// Project ID.
@@ -8293,124 +8175,6 @@ func decodeGetSandboxExecScreenParams(args [3]string, argsEscaped bool, r *http.
 	return params, nil
 }
 
-// GetSandboxHarnessConfigChangesParams is parameters of get-sandbox-harness-config-changes operation.
-type GetSandboxHarnessConfigChangesParams struct {
-	ProjectId string
-	SandboxId string
-}
-
-func unpackGetSandboxHarnessConfigChangesParams(packed middleware.Parameters) (params GetSandboxHarnessConfigChangesParams) {
-	{
-		key := middleware.ParameterKey{
-			Name: "projectId",
-			In:   "path",
-		}
-		params.ProjectId = packed[key].(string)
-	}
-	{
-		key := middleware.ParameterKey{
-			Name: "sandboxId",
-			In:   "path",
-		}
-		params.SandboxId = packed[key].(string)
-	}
-	return params
-}
-
-func decodeGetSandboxHarnessConfigChangesParams(args [2]string, argsEscaped bool, r *http.Request) (params GetSandboxHarnessConfigChangesParams, _ error) {
-	// Decode path: projectId.
-	if err := func() error {
-		param := args[0]
-		if argsEscaped {
-			unescaped, err := url.PathUnescape(args[0])
-			if err != nil {
-				return errors.Wrap(err, "unescape path")
-			}
-			param = unescaped
-		}
-		if len(param) > 0 {
-			d := uri.NewPathDecoder(uri.PathDecoderConfig{
-				Param:   "projectId",
-				Value:   param,
-				Style:   uri.PathStyleSimple,
-				Explode: false,
-			})
-
-			if err := func() error {
-				val, err := d.DecodeValue()
-				if err != nil {
-					return err
-				}
-
-				c, err := conv.ToString(val)
-				if err != nil {
-					return err
-				}
-
-				params.ProjectId = c
-				return nil
-			}(); err != nil {
-				return err
-			}
-		} else {
-			return validate.ErrFieldRequired
-		}
-		return nil
-	}(); err != nil {
-		return params, &ogenerrors.DecodeParamError{
-			Name: "projectId",
-			In:   "path",
-			Err:  err,
-		}
-	}
-	// Decode path: sandboxId.
-	if err := func() error {
-		param := args[1]
-		if argsEscaped {
-			unescaped, err := url.PathUnescape(args[1])
-			if err != nil {
-				return errors.Wrap(err, "unescape path")
-			}
-			param = unescaped
-		}
-		if len(param) > 0 {
-			d := uri.NewPathDecoder(uri.PathDecoderConfig{
-				Param:   "sandboxId",
-				Value:   param,
-				Style:   uri.PathStyleSimple,
-				Explode: false,
-			})
-
-			if err := func() error {
-				val, err := d.DecodeValue()
-				if err != nil {
-					return err
-				}
-
-				c, err := conv.ToString(val)
-				if err != nil {
-					return err
-				}
-
-				params.SandboxId = c
-				return nil
-			}(); err != nil {
-				return err
-			}
-		} else {
-			return validate.ErrFieldRequired
-		}
-		return nil
-	}(); err != nil {
-		return params, &ogenerrors.DecodeParamError{
-			Name: "sandboxId",
-			In:   "path",
-			Err:  err,
-		}
-	}
-	return params, nil
-}
-
 // GetSandboxProviderInstanceParams is parameters of get-sandbox-provider-instance operation.
 type GetSandboxProviderInstanceParams struct {
 	// Project ID.
@@ -11120,6 +10884,10 @@ type ListExecEventsParams struct {
 	ExecId OptString `json:",omitempty,omitzero"`
 	// Only events of this type (e.g. exec.started).
 	Type OptString `json:",omitempty,omitzero"`
+	// Only events this caller caused - a kind (user, person, workload, sandbox, server or agent), an ID,
+	// or a credential. unknown selects those with no recorded caller. The user a sandbox acts for is not
+	// matched. The answer names the filter in callerFilter.
+	Caller OptString `json:",omitempty,omitzero"`
 	// Only events recorded at or after this time.
 	Since OptDateTime `json:",omitempty,omitzero"`
 	// Only events recorded at or before this time, for paging back newest first.
@@ -11171,6 +10939,15 @@ func unpackListExecEventsParams(packed middleware.Parameters) (params ListExecEv
 		}
 		if v, ok := packed[key]; ok {
 			params.Type = v.(OptString)
+		}
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "caller",
+			In:   "query",
+		}
+		if v, ok := packed[key]; ok {
+			params.Caller = v.(OptString)
 		}
 	}
 	{
@@ -11423,6 +11200,74 @@ func decodeListExecEventsParams(args [2]string, argsEscaped bool, r *http.Reques
 	}(); err != nil {
 		return params, &ogenerrors.DecodeParamError{
 			Name: "type",
+			In:   "query",
+			Err:  err,
+		}
+	}
+	// Decode query: caller.
+	if err := func() error {
+		cfg := uri.QueryParameterDecodingConfig{
+			Name:    "caller",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.HasParam(cfg); err == nil {
+			if err := q.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotCallerVal string
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToString(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotCallerVal = c
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.Caller.SetTo(paramsDotCallerVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+			if err := func() error {
+				if value, ok := params.Caller.Get(); ok {
+					if err := func() error {
+						if err := (validate.String{
+							MinLength:     1,
+							MinLengthSet:  true,
+							MaxLength:     0,
+							MaxLengthSet:  false,
+							Email:         false,
+							Hostname:      false,
+							Regex:         nil,
+							MinNumeric:    0,
+							MinNumericSet: false,
+							MaxNumeric:    0,
+							MaxNumericSet: false,
+						}).Validate(string(value)); err != nil {
+							return errors.Wrap(err, "string")
+						}
+						return nil
+					}(); err != nil {
+						return err
+					}
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "caller",
 			In:   "query",
 			Err:  err,
 		}
@@ -13646,6 +13491,8 @@ type ListSandboxCredentialsParams struct {
 	// Sandbox whose credentials to list (its effective use bindings, each in its variable, and its
 	// delegate bindings).
 	SandboxId string
+	// Report the route lists each grant and delegation is held to.
+	Routes OptBool `json:",omitempty,omitzero"`
 }
 
 func unpackListSandboxCredentialsParams(packed middleware.Parameters) (params ListSandboxCredentialsParams) {
@@ -13662,6 +13509,15 @@ func unpackListSandboxCredentialsParams(packed middleware.Parameters) (params Li
 			In:   "query",
 		}
 		params.SandboxId = packed[key].(string)
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "routes",
+			In:   "query",
+		}
+		if v, ok := packed[key]; ok {
+			params.Routes = v.(OptBool)
+		}
 	}
 	return params
 }
@@ -13749,6 +13605,47 @@ func decodeListSandboxCredentialsParams(args [1]string, argsEscaped bool, r *htt
 			Err:  err,
 		}
 	}
+	// Decode query: routes.
+	if err := func() error {
+		cfg := uri.QueryParameterDecodingConfig{
+			Name:    "routes",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.HasParam(cfg); err == nil {
+			if err := q.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotRoutesVal bool
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToBool(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotRoutesVal = c
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.Routes.SetTo(paramsDotRoutesVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "routes",
+			In:   "query",
+			Err:  err,
+		}
+	}
 	return params, nil
 }
 
@@ -13760,6 +13657,10 @@ type ListSandboxExecEventsParams struct {
 	SandboxId string
 	// Sandbox exec runtime ID.
 	ExecId string
+	// Only events this caller caused - a kind (user, person, workload, sandbox, server or agent), an ID,
+	// or a credential. unknown selects those with no recorded caller. The user a sandbox acts for is not
+	// matched. The answer names the filter in callerFilter.
+	Caller OptString `json:",omitempty,omitzero"`
 	// Maximum number of history items to return.
 	Limit OptInt `json:",omitempty,omitzero"`
 }
@@ -13785,6 +13686,15 @@ func unpackListSandboxExecEventsParams(packed middleware.Parameters) (params Lis
 			In:   "path",
 		}
 		params.ExecId = packed[key].(string)
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "caller",
+			In:   "query",
+		}
+		if v, ok := packed[key]; ok {
+			params.Caller = v.(OptString)
+		}
 	}
 	{
 		key := middleware.ParameterKey{
@@ -13932,6 +13842,74 @@ func decodeListSandboxExecEventsParams(args [3]string, argsEscaped bool, r *http
 		return params, &ogenerrors.DecodeParamError{
 			Name: "execId",
 			In:   "path",
+			Err:  err,
+		}
+	}
+	// Decode query: caller.
+	if err := func() error {
+		cfg := uri.QueryParameterDecodingConfig{
+			Name:    "caller",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.HasParam(cfg); err == nil {
+			if err := q.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotCallerVal string
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToString(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotCallerVal = c
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.Caller.SetTo(paramsDotCallerVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+			if err := func() error {
+				if value, ok := params.Caller.Get(); ok {
+					if err := func() error {
+						if err := (validate.String{
+							MinLength:     1,
+							MinLengthSet:  true,
+							MaxLength:     0,
+							MaxLengthSet:  false,
+							Email:         false,
+							Hostname:      false,
+							Regex:         nil,
+							MinNumeric:    0,
+							MinNumericSet: false,
+							MaxNumeric:    0,
+							MaxNumericSet: false,
+						}).Validate(string(value)); err != nil {
+							return errors.Wrap(err, "string")
+						}
+						return nil
+					}(); err != nil {
+						return err
+					}
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "caller",
+			In:   "query",
 			Err:  err,
 		}
 	}
@@ -14436,6 +14414,10 @@ type ListSandboxExecsParams struct {
 	ProjectId string
 	// Sandbox resource ID.
 	SandboxId string
+	// Only execs this caller created - a kind (user, person, workload, sandbox, server or agent), an ID,
+	// or a credential. unknown selects those with no recorded caller. The user a sandbox acts for is not
+	// matched. The answer names the filter in callerFilter.
+	Caller OptString `json:",omitempty,omitzero"`
 }
 
 func unpackListSandboxExecsParams(packed middleware.Parameters) (params ListSandboxExecsParams) {
@@ -14453,10 +14435,20 @@ func unpackListSandboxExecsParams(packed middleware.Parameters) (params ListSand
 		}
 		params.SandboxId = packed[key].(string)
 	}
+	{
+		key := middleware.ParameterKey{
+			Name: "caller",
+			In:   "query",
+		}
+		if v, ok := packed[key]; ok {
+			params.Caller = v.(OptString)
+		}
+	}
 	return params
 }
 
 func decodeListSandboxExecsParams(args [2]string, argsEscaped bool, r *http.Request) (params ListSandboxExecsParams, _ error) {
+	q := uri.NewQueryDecoder(r.URL.Query())
 	// Decode path: projectId.
 	if err := func() error {
 		param := args[0]
@@ -14544,6 +14536,74 @@ func decodeListSandboxExecsParams(args [2]string, argsEscaped bool, r *http.Requ
 		return params, &ogenerrors.DecodeParamError{
 			Name: "sandboxId",
 			In:   "path",
+			Err:  err,
+		}
+	}
+	// Decode query: caller.
+	if err := func() error {
+		cfg := uri.QueryParameterDecodingConfig{
+			Name:    "caller",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.HasParam(cfg); err == nil {
+			if err := q.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotCallerVal string
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToString(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotCallerVal = c
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.Caller.SetTo(paramsDotCallerVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+			if err := func() error {
+				if value, ok := params.Caller.Get(); ok {
+					if err := func() error {
+						if err := (validate.String{
+							MinLength:     1,
+							MinLengthSet:  true,
+							MaxLength:     0,
+							MaxLengthSet:  false,
+							Email:         false,
+							Hostname:      false,
+							Regex:         nil,
+							MinNumeric:    0,
+							MinNumericSet: false,
+							MaxNumeric:    0,
+							MaxNumericSet: false,
+						}).Validate(string(value)); err != nil {
+							return errors.Wrap(err, "string")
+						}
+						return nil
+					}(); err != nil {
+						return err
+					}
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "caller",
+			In:   "query",
 			Err:  err,
 		}
 	}
@@ -18928,124 +18988,6 @@ func decodeReconcileSandboxParams(args [2]string, argsEscaped bool, r *http.Requ
 	return params, nil
 }
 
-// ReconsiderSandboxHarnessConfigChangesParams is parameters of reconsider-sandbox-harness-config-changes operation.
-type ReconsiderSandboxHarnessConfigChangesParams struct {
-	ProjectId string
-	SandboxId string
-}
-
-func unpackReconsiderSandboxHarnessConfigChangesParams(packed middleware.Parameters) (params ReconsiderSandboxHarnessConfigChangesParams) {
-	{
-		key := middleware.ParameterKey{
-			Name: "projectId",
-			In:   "path",
-		}
-		params.ProjectId = packed[key].(string)
-	}
-	{
-		key := middleware.ParameterKey{
-			Name: "sandboxId",
-			In:   "path",
-		}
-		params.SandboxId = packed[key].(string)
-	}
-	return params
-}
-
-func decodeReconsiderSandboxHarnessConfigChangesParams(args [2]string, argsEscaped bool, r *http.Request) (params ReconsiderSandboxHarnessConfigChangesParams, _ error) {
-	// Decode path: projectId.
-	if err := func() error {
-		param := args[0]
-		if argsEscaped {
-			unescaped, err := url.PathUnescape(args[0])
-			if err != nil {
-				return errors.Wrap(err, "unescape path")
-			}
-			param = unescaped
-		}
-		if len(param) > 0 {
-			d := uri.NewPathDecoder(uri.PathDecoderConfig{
-				Param:   "projectId",
-				Value:   param,
-				Style:   uri.PathStyleSimple,
-				Explode: false,
-			})
-
-			if err := func() error {
-				val, err := d.DecodeValue()
-				if err != nil {
-					return err
-				}
-
-				c, err := conv.ToString(val)
-				if err != nil {
-					return err
-				}
-
-				params.ProjectId = c
-				return nil
-			}(); err != nil {
-				return err
-			}
-		} else {
-			return validate.ErrFieldRequired
-		}
-		return nil
-	}(); err != nil {
-		return params, &ogenerrors.DecodeParamError{
-			Name: "projectId",
-			In:   "path",
-			Err:  err,
-		}
-	}
-	// Decode path: sandboxId.
-	if err := func() error {
-		param := args[1]
-		if argsEscaped {
-			unescaped, err := url.PathUnescape(args[1])
-			if err != nil {
-				return errors.Wrap(err, "unescape path")
-			}
-			param = unescaped
-		}
-		if len(param) > 0 {
-			d := uri.NewPathDecoder(uri.PathDecoderConfig{
-				Param:   "sandboxId",
-				Value:   param,
-				Style:   uri.PathStyleSimple,
-				Explode: false,
-			})
-
-			if err := func() error {
-				val, err := d.DecodeValue()
-				if err != nil {
-					return err
-				}
-
-				c, err := conv.ToString(val)
-				if err != nil {
-					return err
-				}
-
-				params.SandboxId = c
-				return nil
-			}(); err != nil {
-				return err
-			}
-		} else {
-			return validate.ErrFieldRequired
-		}
-		return nil
-	}(); err != nil {
-		return params, &ogenerrors.DecodeParamError{
-			Name: "sandboxId",
-			In:   "path",
-			Err:  err,
-		}
-	}
-	return params, nil
-}
-
 // RefreshHarnessConfigImageParams is parameters of refresh-harness-config-image operation.
 type RefreshHarnessConfigImageParams struct {
 	// Project ID.
@@ -21158,124 +21100,6 @@ func decodeRestartSandboxServiceParams(args [3]string, argsEscaped bool, r *http
 	}(); err != nil {
 		return params, &ogenerrors.DecodeParamError{
 			Name: "serviceId",
-			In:   "path",
-			Err:  err,
-		}
-	}
-	return params, nil
-}
-
-// SaveSandboxHarnessConfigChangesParams is parameters of save-sandbox-harness-config-changes operation.
-type SaveSandboxHarnessConfigChangesParams struct {
-	ProjectId string
-	SandboxId string
-}
-
-func unpackSaveSandboxHarnessConfigChangesParams(packed middleware.Parameters) (params SaveSandboxHarnessConfigChangesParams) {
-	{
-		key := middleware.ParameterKey{
-			Name: "projectId",
-			In:   "path",
-		}
-		params.ProjectId = packed[key].(string)
-	}
-	{
-		key := middleware.ParameterKey{
-			Name: "sandboxId",
-			In:   "path",
-		}
-		params.SandboxId = packed[key].(string)
-	}
-	return params
-}
-
-func decodeSaveSandboxHarnessConfigChangesParams(args [2]string, argsEscaped bool, r *http.Request) (params SaveSandboxHarnessConfigChangesParams, _ error) {
-	// Decode path: projectId.
-	if err := func() error {
-		param := args[0]
-		if argsEscaped {
-			unescaped, err := url.PathUnescape(args[0])
-			if err != nil {
-				return errors.Wrap(err, "unescape path")
-			}
-			param = unescaped
-		}
-		if len(param) > 0 {
-			d := uri.NewPathDecoder(uri.PathDecoderConfig{
-				Param:   "projectId",
-				Value:   param,
-				Style:   uri.PathStyleSimple,
-				Explode: false,
-			})
-
-			if err := func() error {
-				val, err := d.DecodeValue()
-				if err != nil {
-					return err
-				}
-
-				c, err := conv.ToString(val)
-				if err != nil {
-					return err
-				}
-
-				params.ProjectId = c
-				return nil
-			}(); err != nil {
-				return err
-			}
-		} else {
-			return validate.ErrFieldRequired
-		}
-		return nil
-	}(); err != nil {
-		return params, &ogenerrors.DecodeParamError{
-			Name: "projectId",
-			In:   "path",
-			Err:  err,
-		}
-	}
-	// Decode path: sandboxId.
-	if err := func() error {
-		param := args[1]
-		if argsEscaped {
-			unescaped, err := url.PathUnescape(args[1])
-			if err != nil {
-				return errors.Wrap(err, "unescape path")
-			}
-			param = unescaped
-		}
-		if len(param) > 0 {
-			d := uri.NewPathDecoder(uri.PathDecoderConfig{
-				Param:   "sandboxId",
-				Value:   param,
-				Style:   uri.PathStyleSimple,
-				Explode: false,
-			})
-
-			if err := func() error {
-				val, err := d.DecodeValue()
-				if err != nil {
-					return err
-				}
-
-				c, err := conv.ToString(val)
-				if err != nil {
-					return err
-				}
-
-				params.SandboxId = c
-				return nil
-			}(); err != nil {
-				return err
-			}
-		} else {
-			return validate.ErrFieldRequired
-		}
-		return nil
-	}(); err != nil {
-		return params, &ogenerrors.DecodeParamError{
-			Name: "sandboxId",
 			In:   "path",
 			Err:  err,
 		}

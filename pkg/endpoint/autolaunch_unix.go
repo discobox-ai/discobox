@@ -105,11 +105,18 @@ func startUserService(ctx context.Context, opts LaunchOptions, command Command, 
 	}
 	args := systemdRunArgs(opts, command)
 	cmd := exec.CommandContext(ctx, "systemd-run", args...)
-	_, err := cmd.CombinedOutput()
+	// systemd-run copies each variable systemdRunArgs names without a value
+	// from its own environment. A later entry wins over the inherited one.
+	cmd.Env = append(os.Environ(), opts.Env...)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
+		// Said where the launch log already says why a unit was declined,
+		// so a systemd-run that refuses the launch (one older than the
+		// name-only --setenv=NAME form, say) is not a silent fallback.
+		fmt.Fprintf(log, "starting the server directly rather than as a systemd user unit: systemd-run: %v: %s\n", err, strings.TrimSpace(string(out)))
 		return false, nil
 	}
 	return true, nil
@@ -217,8 +224,21 @@ func systemdRunArgs(opts LaunchOptions, command Command) []string {
 		"--property=StandardOutput=append:" + opts.logPath(),
 		"--property=StandardError=append:" + opts.logPath(),
 	}
+	// A variable is named, not spelled out: systemd-run takes its value from
+	// its own environment, which the launch sets. A value on the command line
+	// is readable by every local user in /proc/<pid>/cmdline while
+	// systemd-run runs, and some of these are secrets: an encryption
+	// provider's token, an OTLP collector's headers. An empty value is the
+	// exception, because systemd-run leaves a named variable that is empty
+	// unset, and an empty DISCOBOX_CONFIG_FILE means "read no file"; an empty
+	// value is no secret.
 	for _, entry := range opts.Env {
-		args = append(args, "--setenv="+entry)
+		name, value, _ := strings.Cut(entry, "=")
+		if value == "" {
+			args = append(args, "--setenv="+name+"=")
+			continue
+		}
+		args = append(args, "--setenv="+name)
 	}
 	args = append(args, "--", command.Path)
 	args = append(args, command.Args...)

@@ -1,110 +1,5 @@
 # Operations served only by the sandbox agent. Shared components are in server.yaml.
 paths:
-    /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-capture:
-        post:
-            operationId: capture-sandbox-harness-config
-            summary: Capture sandbox harness config.
-            tags: [Harness Config Save Back]
-            parameters:
-                - in: path
-                  name: projectId
-                  required: true
-                  schema:
-                    type: string
-                - in: path
-                  name: sandboxId
-                  required: true
-                  schema:
-                    type: string
-            requestBody:
-                required: true
-                content:
-                    application/json:
-                        schema:
-                            $ref: '#/components/schemas/HarnessConfigCandidateRequest'
-            responses:
-                200:
-                    description: Result.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/HarnessConfigCandidate'
-                default:
-                    description: Error response.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/ErrorResponse'
-    /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-ack:
-        post:
-            operationId: acknowledge-sandbox-harness-config
-            summary: Acknowledge sandbox harness config.
-            tags: [Harness Config Save Back]
-            parameters:
-                - in: path
-                  name: projectId
-                  required: true
-                  schema:
-                    type: string
-                - in: path
-                  name: sandboxId
-                  required: true
-                  schema:
-                    type: string
-            requestBody:
-                required: true
-                content:
-                    application/json:
-                        schema:
-                            $ref: '#/components/schemas/HarnessConfigAcknowledgment'
-            responses:
-                200:
-                    description: Result.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/HarnessConfigChanges'
-                default:
-                    description: Error response.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/ErrorResponse'
-    /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-reconsider:
-        post:
-            operationId: reconsider-sandbox-harness-config
-            summary: Reconsider sandbox harness config.
-            tags: [Harness Config Save Back]
-            parameters:
-                - in: path
-                  name: projectId
-                  required: true
-                  schema:
-                    type: string
-                - in: path
-                  name: sandboxId
-                  required: true
-                  schema:
-                    type: string
-            requestBody:
-                required: true
-                content:
-                    application/json:
-                        schema:
-                            $ref: '#/components/schemas/HarnessConfigReconsideration'
-            responses:
-                200:
-                    description: Result.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/HarnessConfigChanges'
-                default:
-                    description: Error response.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/ErrorResponse'
     /api/projects/{projectId}/sandboxes/{sandboxId}/status:
         get:
             operationId: get-sandbox-agent-status
@@ -547,131 +442,6 @@ paths:
                 - Sandbox Meta
 components:
     schemas:
-        HarnessCaptureBaseline:
-            additionalProperties: false
-            properties:
-                configRevision:
-                    format: int64
-                    type: integer
-                files:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureFile'
-                    nullable: true
-                    type: array
-                harnessConfigId:
-                    type: string
-                manifestDigest:
-                    type: string
-                projectFiles:
-                    items:
-                        type: string
-                    nullable: true
-                    type: array
-                secretRevisions:
-                    additionalProperties:
-                        type: string
-                    type: object
-            required:
-                - harnessConfigId
-                - configRevision
-                - manifestDigest
-            type: object
-        HarnessCaptureCredential:
-            additionalProperties: false
-            properties:
-                account:
-                    type: string
-                envName:
-                    type: string
-                generation:
-                    type: string
-                keep:
-                    type: boolean
-                localId:
-                    type: string
-                provider:
-                    type: string
-                type:
-                    type: string
-                value:
-                    additionalProperties: true
-                    type: object
-            required:
-                - provider
-                - envName
-                - type
-            type: object
-        HarnessConfigAcknowledgment:
-            additionalProperties: false
-            properties:
-                superseded:
-                    type: boolean
-                baseline:
-                    $ref: '#/components/schemas/HarnessCaptureBaseline'
-                candidateId:
-                    type: string
-                files:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureFile'
-                    nullable: true
-                    type: array
-                sentinels:
-                    additionalProperties:
-                        type: string
-                    type: object
-            required:
-                - candidateId
-                - baseline
-                - files
-                - sentinels
-            type: object
-        HarnessConfigCandidate:
-            additionalProperties: false
-            properties:
-                baseline:
-                    $ref: '#/components/schemas/HarnessCaptureBaseline'
-                credentials:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureCredential'
-                    nullable: true
-                    type: array
-                diagnostics:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureDiagnostic'
-                    nullable: true
-                    type: array
-                files:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureFileChange'
-                    nullable: true
-                    type: array
-                id:
-                    type: string
-                secretRevisions:
-                    additionalProperties:
-                        type: string
-                    type: object
-                writeRevision:
-                    format: int64
-                    type: integer
-            required:
-                - id
-                - baseline
-                - writeRevision
-                - files
-                - credentials
-            type: object
-        HarnessConfigReconsideration:
-            additionalProperties: false
-            properties:
-                current:
-                    $ref: '#/components/schemas/HarnessCaptureBaseline'
-                selection:
-                    $ref: '#/components/schemas/HarnessConfigSelection'
-            required:
-                - selection
-                - current
-            type: object
         SandboxAgentCPUUsage:
             additionalProperties: false
             description: |
@@ -1191,14 +961,21 @@ components:
             additionalProperties: false
             properties:
                 harnessConfigCandidate:
+                    deprecated: true
+                    description: Accepted and ignored. An agent that still captured its harness's files reported the change candidate it last recorded here.
                     type: string
                 harnessConfigState:
+                    deprecated: true
+                    description: Accepted and ignored. An agent that still captured its harness's files reported its capture's state here.
                     type: string
                 rawSecrets:
                     description: "Always true from a sandbox agent that takes raw secrets (ADR 26-10-27-840). The pool sends a runtime-config document's rawSecrets only to a sandbox that says so."
                     type: boolean
                 secretMetadata:
                     description: "Always true from a sandbox agent that takes secret metadata (ADR 26-12-03-730). The pool sends a runtime-config document's secretMetadata only to a sandbox that says so."
+                    type: boolean
+                signIns:
+                    description: "Always true from a sandbox agent that takes what secretMetadata says of a sign-in (ADR 26-12-15-359 §5). The pool sends it only to a sandbox that says so, here or on /healthz."
                     type: boolean
                 sources:
                     items:
@@ -1394,9 +1171,36 @@ components:
                     items:
                         type: string
                     type: array
+                signIn:
+                    $ref: '#/components/schemas/SandboxSecretSignIn'
+                    description: Set when the credential is a sign-in that applies to the sandbox. Sent only to an agent that declared signIns, since an older one refuses a field it does not know.
                 subscriptionType:
                     description: The plan or account kind the grant belongs to.
                     type: string
+            type: object
+        SandboxSecretSignIn:
+            additionalProperties: false
+            description: A bound credential that is a sign-in a person made from a client, which wins over every other login of its provider (ADR 26-12-15-359 §3). It carries no credential. The Go type is sandboxconfig.SecretSignIn.
+            properties:
+                claims:
+                    additionalProperties:
+                        type: string
+                    description: The values the sign-in's declaration names beside the token.
+                    type: object
+                displaces:
+                    description: The variables the sign-in displaces, which no process is given.
+                    items:
+                        type: string
+                    type: array
+                provider:
+                    description: The provider's id in the harness's bundle.
+                    type: string
+                type:
+                    description: The credential's type, token or oauth.
+                    type: string
+            required:
+                - provider
+                - type
             type: object
         SandboxSourceProjectLayer:
             additionalProperties: false

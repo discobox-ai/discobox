@@ -7,10 +7,6 @@ requires: [bun, core, node]
 steps:
   - name: capture-runtime
     file: {path: /usr/local/libexec/discobox/harness-capture/runtime.cjs, source: harness-capture/runtime.cjs}
-  - name: capture-settings
-    file: {path: /usr/local/libexec/discobox/harness-capture/settings.cjs, source: harness-capture/settings.cjs}
-  - name: capture-licenses
-    file: {path: /usr/local/libexec/discobox/harness-capture/settings-LICENSE.txt, source: harness-capture/settings-LICENSE.txt}
   - name: cli
     check: check-cli.sh
     run: install-cli.sh
@@ -21,7 +17,7 @@ steps:
   - name: hook-extension
     file: {path: /usr/local/libexec/discobox/omp-hook-extension.js, source: hook-extension.js}
   # The settings overlay the manifest's env names in PI_CONFIG_FILES: the
-  # policy baseline save-back's capture cannot replace (ADR 26-10-14-718 §4).
+  # policy baseline a person's own settings cannot replace (ADR 26-10-14-718 §4).
   - name: settings
     file: {path: /etc/omp/discobox.yml, source: discobox.yml}
   # PI_PROXY from HTTPS_PROXY, for omp's Anthropic transport, which reads no
@@ -40,9 +36,18 @@ steps:
   - name: harness-run
     check: check-launcher.sh
     file: {path: /usr/local/bin/discobox-harness-run, source: launch.sh, mode: "0755"}
+  # The launcher's guard: whether omp's store holds only what Discobox
+  # delivered, so the delivered credentials may be imported over it. Its
+  # names keep the capture they began as.
   - name: capture
     file: {path: /usr/local/libexec/discobox/omp-capture, source: capture.sh, mode: "0755"}
   - name: capture-metadata
     file: {path: /usr/local/libexec/discobox/omp-image.json, source: image.json}
-  - name: capture-normalizer
-    file: {path: /usr/local/libexec/discobox/omp-normalize.cjs, source: omp-normalize.cjs}
+  # A client sign-in's writer (ADR 26-12-15-359 §3): the launcher runs it
+  # before every launch. The engine is shared, the writer this CLI's.
+  - name: signin-runtime
+    file: {path: /usr/local/libexec/discobox/harness-capture/signin.cjs, source: harness-capture/signin.cjs}
+  - name: signin-writer
+    file: {path: /usr/local/libexec/discobox/omp-signin.cjs, source: omp-signin.cjs}
+  - name: signin-store
+    file: {path: /usr/local/libexec/discobox/omp-signin-store.ts, source: omp-signin-store.ts}

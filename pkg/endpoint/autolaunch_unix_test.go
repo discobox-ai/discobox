@@ -23,6 +23,7 @@ func TestSystemdRunArgsStartsUserUnitWithEnvironment(t *testing.T) {
 		LogPath:  "/tmp/discobox-state/server.log",
 		Env: []string{
 			"DISCOBOX_SERVER=unix:///tmp/discobox/server.sock",
+			"DISCOBOX_CONFIG_FILE=",
 		},
 	}
 
@@ -32,7 +33,10 @@ func TestSystemdRunArgsStartsUserUnitWithEnvironment(t *testing.T) {
 		"--collect",
 		"--unit=discobox-server-30ad8514897f671d",
 		"--property=Description=Discobox local API server",
-		"--setenv=DISCOBOX_SERVER=unix:///tmp/discobox/server.sock",
+		// Named only: systemd-run reads the value from its own environment.
+		"--setenv=DISCOBOX_SERVER",
+		// Spelled out when empty, which systemd-run would otherwise unset.
+		"--setenv=DISCOBOX_CONFIG_FILE=",
 		// The unit writes where a directly executed child writes, so reading a
 		// server's output does not depend on how this machine started it.
 		"--property=StandardOutput=append:/tmp/discobox-state/server.log",
@@ -47,6 +51,32 @@ func TestSystemdRunArgsStartsUserUnitWithEnvironment(t *testing.T) {
 	}
 }
 
+// A forwarded value never appears on systemd-run's command line, which every
+// local user can read in /proc while it runs: some are secrets.
+func TestSystemdRunArgsKeepValuesOffTheCommandLine(t *testing.T) {
+	opts := LaunchOptions{
+		Endpoint: "unix:///tmp/discobox/server.sock",
+		LogPath:  "/tmp/discobox-state/server.log",
+		Env: []string{
+			"DISCOBOX_ENCRYPTION_VAULTTRANSIT_TOKEN=vault-secret",
+			"OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer collector-secret",
+		},
+	}
+
+	args := systemdRunArgs(opts, Command{Path: "/usr/local/bin/discobox-server"})
+	joined := strings.Join(args, " ")
+	for _, secret := range []string{"vault-secret", "collector-secret"} {
+		if strings.Contains(joined, secret) {
+			t.Fatalf("systemdRunArgs() puts %q on the command line: %q", secret, args)
+		}
+	}
+	for _, want := range []string{"--setenv=DISCOBOX_ENCRYPTION_VAULTTRANSIT_TOKEN", "--setenv=OTEL_EXPORTER_OTLP_HEADERS"} {
+		if !slices.Contains(args, want) {
+			t.Fatalf("systemdRunArgs() missing %q in %q", want, args)
+		}
+	}
+}
+
 // The systemd user manager forks every unit it starts, so a unit's groups are
 // the manager's, resolved when it started and never refreshed. A user who joins
 // the docker group afterwards has it in their shell and not in the server the
@@ -54,7 +84,7 @@ func TestSystemdRunArgsStartsUserUnitWithEnvironment(t *testing.T) {
 // would drop a group this process holds, the caller starts the server itself.
 func TestStartUserServiceDeclinesAManagerThatWouldDropAGroup(t *testing.T) {
 	record := filepath.Join(t.TempDir(), "systemd-run.args")
-	fakeSystemdPath(t, record, []int{gidNotHeld(t)}, 0)
+	fakeSystemdPath(t, []int{gidNotHeld(t)}, 0, recordArgs(record))
 
 	var log bytes.Buffer
 	started, err := startUserService(context.Background(), launchOptionsForGroupProbe(t), probeCommand, &log)
@@ -79,7 +109,7 @@ func TestStartUserServiceDeclinesAManagerThatWouldDropAGroup(t *testing.T) {
 
 func TestStartUserServiceStartsTheUnitWhenItKeepsOurGroups(t *testing.T) {
 	record := filepath.Join(t.TempDir(), "systemd-run.args")
-	fakeSystemdPath(t, record, processGroupIDs(), 0)
+	fakeSystemdPath(t, processGroupIDs(), 0, recordArgs(record))
 
 	var log bytes.Buffer
 	started, err := startUserService(context.Background(), launchOptionsForGroupProbe(t), probeCommand, &log)
@@ -106,7 +136,7 @@ func TestStartUserServiceStartsTheUnitWhenItKeepsOurGroups(t *testing.T) {
 // launch that then fails falls back on its own.
 func TestStartUserServiceStartsTheUnitWhenTheGroupsCannotBeRead(t *testing.T) {
 	record := filepath.Join(t.TempDir(), "systemd-run.args")
-	fakeSystemdPath(t, record, nil, 1)
+	fakeSystemdPath(t, nil, 1, recordArgs(record))
 
 	started, err := startUserService(context.Background(), launchOptionsForGroupProbe(t), probeCommand, io.Discard)
 	if err != nil {
@@ -114,6 +144,45 @@ func TestStartUserServiceStartsTheUnitWhenTheGroupsCannotBeRead(t *testing.T) {
 	}
 	if !started {
 		t.Fatal("startUserService declined a manager it could not read the groups of")
+	}
+}
+
+// systemd-run is handed each value in its own environment, where it reads the
+// variables its command line names.
+func TestStartUserServiceHandsValuesToSystemdRunInItsEnvironment(t *testing.T) {
+	record := filepath.Join(t.TempDir(), "systemd-run.env")
+	fakeSystemdPath(t, processGroupIDs(), 0, `printf '%s' "$OTEL_EXPORTER_OTLP_HEADERS" > `+strconv.Quote(record))
+	opts := launchOptionsForGroupProbe(t)
+	opts.Env = []string{"OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer collector-secret"}
+
+	started, err := startUserService(context.Background(), opts, probeCommand, io.Discard)
+	if err != nil || !started {
+		t.Fatalf("startUserService() = %v, %v", started, err)
+	}
+	data, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(data); got != "authorization=Bearer collector-secret" {
+		t.Fatalf("systemd-run's environment held %q", got)
+	}
+}
+
+// A systemd-run that refuses the launch, as one too old for --setenv=NAME
+// does, leaves the server to start directly, and the launch log says why.
+func TestStartUserServiceLogsASystemdRunRefusal(t *testing.T) {
+	fakeSystemdPath(t, processGroupIDs(), 0, `echo "Failed to parse environment assignment" >&2; exit 1`)
+
+	var log bytes.Buffer
+	started, err := startUserService(context.Background(), launchOptionsForGroupProbe(t), probeCommand, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if started {
+		t.Fatal("startUserService reported a unit systemd-run refused")
+	}
+	if !strings.Contains(log.String(), "systemd user unit") || !strings.Contains(log.String(), "Failed to parse environment assignment") {
+		t.Fatalf("the launch log %q does not say systemd-run refused, and why", log.String())
 	}
 }
 
@@ -140,9 +209,16 @@ func launchOptionsForGroupProbe(t *testing.T) LaunchOptions {
 	}
 }
 
-// fakeSystemdPath puts a systemd on PATH that answers the group probe with
-// groups and probeStatus, and records what it was asked to start in record.
-func fakeSystemdPath(t *testing.T, record string, groups []int, probeStatus int) {
+// recordArgs is a launch for fakeSystemdPath that appends what systemd-run
+// was asked to start to record.
+func recordArgs(record string) string {
+	return `echo "$@" >> ` + strconv.Quote(record)
+}
+
+// fakeSystemdPath puts a systemd on PATH whose systemd-run answers the group
+// probe with groups and probeStatus, and otherwise runs launch, a shell snippet
+// that sees systemd-run's arguments and environment.
+func fakeSystemdPath(t *testing.T, groups []int, probeStatus int, launch string) {
 	t.Helper()
 	dir := t.TempDir()
 	printed := make([]string, 0, len(groups))
@@ -164,8 +240,7 @@ for arg in "$@"; do
 		exit `+strconv.Itoa(probeStatus)+`
 	fi
 done
-echo "$@" >> `+strconv.Quote(record)+`
-exit 0
+`+launch+`
 `)
 	t.Setenv("PATH", dir)
 }
@@ -185,25 +260,7 @@ func gidNotHeld(t *testing.T) int {
 }
 
 func TestEnsureRunningReportsUserServiceRefusal(t *testing.T) {
-	dir := t.TempDir()
-	write := func(name, script string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("systemctl", "#!/bin/sh\nexit 0\n")
-	write("id", "#!/bin/sh\nexit 0\n")
-	write("systemd-run", `#!/bin/sh
-for arg in "$@"; do
- case "$arg" in
- -G) echo '`+strings.TrimSpace(groupIDsForTest())+`'; exit 0 ;;
- --setenv=DISCOBOX_SERVER_START_ERROR_FILE=*) refusal="${arg#--setenv=DISCOBOX_SERVER_START_ERROR_FILE=}" ;;
- esac
-done
-printf '%s' 'unreachable discobox-server (pid 4321) holds server.lock; use --server http://holder' > "$refusal"
-`)
-	t.Setenv("PATH", dir)
+	fakeSystemdPath(t, processGroupIDs(), 0, `printf '%s' 'unreachable discobox-server (pid 4321) holds server.lock; use --server http://holder' > "$DISCOBOX_SERVER_START_ERROR_FILE"`)
 	opts := LaunchOptions{Endpoint: "unix://" + testSocketPath(t), LogPath: filepath.Join(t.TempDir(), "server.log"), Command: staticCommand("/unused-server"), StartTimeout: 10 * time.Second, ProbeInterval: 10 * time.Millisecond}
 	start := time.Now()
 	_, err := EnsureRunning(context.Background(), opts)
@@ -217,14 +274,6 @@ printf '%s' 'unreachable discobox-server (pid 4321) holds server.lock; use --ser
 	if err != nil || len(files) != 0 {
 		t.Fatalf("refusal record leaked: %v %v", files, err)
 	}
-}
-
-func groupIDsForTest() string {
-	var groups []string
-	for _, gid := range processGroupIDs() {
-		groups = append(groups, strconv.Itoa(gid))
-	}
-	return strings.Join(groups, " ")
 }
 
 // A runtime directory this user cannot write (left behind root-owned by Docker

@@ -15,11 +15,11 @@ import (
 // else. There is no create or delete — a service exists because a file in the
 // repository declares it, and the API cannot declare one.
 
-func (h *handler) ListSandboxServices(context.Context, sandboxapi.ListSandboxServicesParams) (*sandboxapi.SandboxServicesResponse, error) {
+func (h *handler) ListSandboxServices(ctx context.Context, _ sandboxapi.ListSandboxServicesParams) (*sandboxapi.SandboxServicesResponse, error) {
 	if h.services == nil {
 		return nil, servicesUnavailable()
 	}
-	items, err := h.services.List()
+	items, err := h.services.List(ctx)
 	if err != nil {
 		return nil, statusError{status: http.StatusInternalServerError, message: err.Error()}
 	}
@@ -30,11 +30,11 @@ func (h *handler) ListSandboxServices(context.Context, sandboxapi.ListSandboxSer
 	return &response, nil
 }
 
-func (h *handler) GetSandboxService(_ context.Context, params sandboxapi.GetSandboxServiceParams) (*sandboxapi.SandboxService, error) {
+func (h *handler) GetSandboxService(ctx context.Context, params sandboxapi.GetSandboxServiceParams) (*sandboxapi.SandboxService, error) {
 	if h.services == nil {
 		return nil, servicesUnavailable()
 	}
-	service, err := h.services.Get(params.ServiceId)
+	service, err := h.services.Get(ctx, params.ServiceId)
 	if err != nil {
 		return nil, serviceError(err)
 	}
@@ -72,15 +72,15 @@ func (h *handler) ListSandboxServiceLogs(ctx context.Context, params sandboxapi.
 // The three lifecycle verbs differ only in which method they call, so the
 // shared shape — availability, translation, error mapping — is written once.
 func (h *handler) startService(ctx context.Context, id string) (services.Service, error) {
-	return h.services.Start(ctx, id)
+	return h.services.Start(ctx, requestCaller(ctx), id)
 }
 
 func (h *handler) stopService(ctx context.Context, id string) (services.Service, error) {
-	return h.services.Stop(ctx, id)
+	return h.services.Stop(ctx, requestCaller(ctx), id)
 }
 
 func (h *handler) restartService(ctx context.Context, id string) (services.Service, error) {
-	return h.services.Restart(ctx, id)
+	return h.services.Restart(ctx, requestCaller(ctx), id)
 }
 
 func (h *handler) actOnService(ctx context.Context, id string, act func(context.Context, string) (services.Service, error)) (*sandboxapi.SandboxService, error) {

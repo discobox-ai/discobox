@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pool-agent/buildkitagent"
 	"github.com/discobox-ai/discobox/pool-agent/imagereap"
+	"github.com/discobox-ai/x/pkg/sharedrun"
 )
 
 // Clearing a pool's caches is the agent's own operation from end to end: it is
@@ -43,74 +45,19 @@ import (
 //     whether or not anyone is still waiting, rather than leaving a pool with
 //     its sandboxes stopped and half its cache deleted.
 func (r *DockerSandboxRuntime) ClearCache(ctx context.Context) ([]string, error) {
-	for {
-		r.clearMu.Lock()
-		run := r.clearRun
-		if run == nil {
-			drainCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-			run = &cacheClear{done: make(chan struct{}), cancel: cancel}
-			r.clearRun = run
-			go r.runCacheClear(drainCtx, run)
-		}
-		if run.abandoned {
-			// Everyone waiting on that clear gave up before it committed, and it
-			// is on its way out. Wait for it to go, then start one of our own.
-			r.clearMu.Unlock()
-			select {
-			case <-run.done:
-				continue
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-		}
-		run.waiters++
-		r.clearMu.Unlock()
-		select {
-		case <-run.done:
-			if run.err != nil {
-				return nil, run.err
-			}
-			return slices.Clone(run.stopped), nil
-		case <-ctx.Done():
-			r.clearMu.Lock()
-			run.waiters--
-			if run.waiters == 0 && !run.committed {
-				run.abandoned = true
-				run.cancel()
-			}
-			r.clearMu.Unlock()
-			return nil, ctx.Err()
-		}
+	stopped, err := r.clearRuns.Do(ctx, r.clearCache)
+	if panicked, ok := errors.AsType[*sharedrun.PanicError](err); ok {
+		slog.Error("pool cache clear panicked", "panic", panicked.Value, "stack", string(panicked.Stack))
 	}
+	if err != nil {
+		return nil, err
+	}
+	return slices.Clone(stopped), nil
 }
 
-// cacheClear is one clear and the requests waiting on it. Every field but done,
-// stopped and err is guarded by DockerSandboxRuntime.clearMu; stopped and err
-// are written once, before done is closed.
-type cacheClear struct {
-	done   chan struct{}
-	cancel context.CancelFunc
-	// waiters counts the requests still waiting for the result.
-	waiters int
-	// committed is set once the gate has drained and the clear goes ahead
-	// regardless of waiters; abandoned once the last waiter left before that.
-	// At most one of them is ever set.
-	committed bool
-	abandoned bool
-	stopped   []string
-	err       error
-}
-
-func (r *DockerSandboxRuntime) runCacheClear(drainCtx context.Context, run *cacheClear) {
-	defer run.cancel()
-	run.stopped, run.err = r.clearCache(drainCtx, run)
-	r.clearMu.Lock()
-	r.clearRun = nil
-	r.clearMu.Unlock()
-	close(run.done)
-}
-
-func (r *DockerSandboxRuntime) clearCache(drainCtx context.Context, run *cacheClear) ([]string, error) {
+// clearCache is one clear, run by clearRuns: drainCtx ends if every request
+// waiting on it gives up before it commits.
+func (r *DockerSandboxRuntime) clearCache(drainCtx context.Context, commit func() bool) ([]string, error) {
 	// Closed before the sandboxes are listed, and drained of every start already
 	// under way, so the list below is final: a sandbox a create or start was
 	// bringing up is up by the time it is read, and none can come up after.
@@ -123,16 +70,11 @@ func (r *DockerSandboxRuntime) clearCache(drainCtx context.Context, run *cacheCl
 		return nil, err
 	}
 	defer reopen()
-	// The commit is decided under the same lock the last waiter abandons under,
-	// so a clear either sees that it was abandoned or is committed before
-	// anyone can abandon it.
-	r.clearMu.Lock()
-	if run.abandoned {
-		r.clearMu.Unlock()
+	// From here the clear finishes whoever waits. It was abandoned when every
+	// request gave up while the gate drained, and then it gives up too.
+	if !commit() {
 		return nil, context.Canceled
 	}
-	run.committed = true
-	r.clearMu.Unlock()
 	ctx := context.WithoutCancel(drainCtx)
 
 	sandboxes, err := r.ListSandboxes(ctx)
@@ -195,10 +137,13 @@ func (r *DockerSandboxRuntime) clearCache(drainCtx context.Context, run *cacheCl
 //     for one. Stopped sandboxes still use theirs, and the sandbox base image
 //     and the newest image of its repository stay (ADR 26-11-13-655).
 //
-// The two that ask another process to do the work are bounded (buildPruneTimeout
-// and imageReclaimTimeout): the start gate is closed for as long as this runs,
-// and a buildkitd or daemon that stops answering must not hold every start on
-// the pool off with it.
+// The steps that ask another process to do the work are bounded each on its own
+// (buildPruneTimeout, imageReclaimTimeout and snapshotClearTimeout): the start
+// gate is closed for as long as this runs, and a buildkitd or daemon that stops
+// answering must not hold every start on the pool off with it. Each step has
+// its own bound so that one slow step cannot starve the next: the reclaim's
+// label-filtered list reads every image on the daemon, and on a host daemon
+// holding thousands it can spend its whole bound listing.
 func (r *DockerSandboxRuntime) clearCaches(ctx context.Context) error {
 	var errs []error
 	for _, dir := range []struct{ name, path string }{
@@ -223,7 +168,9 @@ func (r *DockerSandboxRuntime) clearCaches(ctx context.Context) error {
 	// The reclaim keeps what arrived within its floor, and a snapshot taken a
 	// moment ago is no less a cache, so the snapshots are cleared by name:
 	// every one no container runs.
-	if err := r.clearSnapshots(reclaimCtx); err != nil {
+	snapshotCtx, cancelSnapshots := context.WithTimeout(ctx, snapshotClearTimeout)
+	defer cancelSnapshots()
+	if err := r.clearSnapshots(snapshotCtx); err != nil {
 		errs = append(errs, fmt.Errorf("remove unused snapshots: %w", err))
 	}
 	return errors.Join(errs...)
@@ -245,12 +192,17 @@ func (r *DockerSandboxRuntime) clearCaches(ctx context.Context) error {
 // than the floor (ADR 26-11-13-655 §4).
 const clearImageFloor = time.Hour
 
-// buildPruneTimeout and imageReclaimTimeout bound the steps of a clear that
-// wait on another process. A prune walks every cache record and can be slow on
-// a large store; an image pass matches the bound dockerworker gives its own.
-const (
-	buildPruneTimeout   = 10 * time.Minute
-	imageReclaimTimeout = 2 * time.Minute
+// buildPruneTimeout, imageReclaimTimeout and snapshotClearTimeout bound the
+// steps of a clear that wait on another process. A prune walks every cache
+// record and can be slow on a large store; an image pass matches the bound
+// dockerworker gives its own; the snapshot clear lists by reference alone
+// (poolSnapshotImages), so its cost follows the snapshots rather than the
+// daemon's images, and it gets the same bound to itself. Variables so tests can
+// shorten them.
+var (
+	buildPruneTimeout    = 10 * time.Minute
+	imageReclaimTimeout  = 2 * time.Minute
+	snapshotClearTimeout = 2 * time.Minute
 )
 
 // stopIfRunning stops a sandbox the way an explicit stop would, having looked

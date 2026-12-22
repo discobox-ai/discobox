@@ -48,6 +48,10 @@ func (s *Service) CreatePeer(ctx context.Context, input services.CreatePeerBody)
 	if err != nil {
 		return nil, apperrors.NewStatusError(http.StatusBadRequest, err.Error())
 	}
+	name := strings.TrimSpace(input.Name.Or(""))
+	if err := services.CheckName("peer", name); err != nil {
+		return nil, err
+	}
 	id := parsed.Key()
 	existing, err := s.store.PeerExists(ctx, parsed)
 	if err != nil {
@@ -56,7 +60,7 @@ func (s *Service) CreatePeer(ctx context.Context, input services.CreatePeerBody)
 	if existing {
 		return nil, apperrors.NewStatusError(http.StatusConflict, "peer "+parsed.String()+" is already enrolled")
 	}
-	enrolled := &model.Peer{ID: id, Name: strings.TrimSpace(input.Name.Or(""))}
+	enrolled := &model.Peer{ID: id, Name: name}
 	if err := s.store.CreatePeer(ctx, enrolled); err != nil {
 		return nil, err
 	}

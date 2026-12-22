@@ -135,6 +135,43 @@ If such a pool's image builds need an upstream proxy on a private address, add
 the proxy to `providerEndpoints`. Anyone who can use the pool can then ask that
 proxy for any address it reaches, and it decides which ones it serves.
 
+### Link-local and cloud metadata addresses
+
+Every discobox is blocked from link-local addresses (`169.254.0.0/16` and
+`fe80::/10`). It is also blocked from three cloud metadata addresses outside
+those ranges: AWS's `fd00:ec2::254`, Google Cloud's `fd20:ce::254`, and
+Alibaba Cloud's `100.100.100.200`. A cloud machine's metadata service is at
+`169.254.169.254`.
+
+The block applies on every pool, whoever made the discobox. Adding one of
+these addresses to `providerEndpoints` does not lift the block.
+
+Connections to a literal IP address in those ranges are blocked. Connections
+to a hostname that resolves to one of those addresses are blocked too. The
+block covers the discobox's own requests, its image builds, and the Git
+sources its pool fetches.
+
+Image builds and Git fetches don't go through the pool's proxy, so the pool
+blocks them with nftables rules. Some pools can't load those rules:
+
+- A pool with no `nft` command, or without permission to load rules, logs a
+  warning. Its image builds and Git fetches then run without the block.
+- A pool on cgroup v1 logs a warning that downloads the image builder makes
+  itself are not blocked. One example is a URL that a Dockerfile downloads
+  with `ADD`.
+
+A pool limited to public addresses treats a missing `nft`, a failed rule load,
+and cgroup v1 as errors. That pool builds and fetches nothing until the rules
+load.
+
+A pool behind an upstream proxy lets that proxy resolve hostnames. Discobox
+blocks a link-local or metadata IP address written in a request. It can't see
+where the upstream proxy resolves a hostname. Block link-local addresses in
+the upstream proxy as well.
+
+A discobox that is not limited to public addresses can still reach private
+addresses outside these ranges.
+
 ## Sign in
 
 The CLI has no sign-in command yet. Get a token from your identity provider,

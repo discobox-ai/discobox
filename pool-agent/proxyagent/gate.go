@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -99,7 +100,9 @@ func (r *secretResolver) Gate(ctx context.Context, req proxy.SecretGateRequest) 
 		out = out.WithContext(requestprogress.Observe(lifetime.ctx, func(string) { lifetime.touch() }))
 	}
 	if stream {
-		if out.Body != nil {
+		// Go's client recognizes a request with no body by http.NoBody. Wrapped,
+		// it would be sent as a chunked body of unknown length.
+		if out.Body != nil && out.Body != http.NoBody {
 			out.Body = &gateBody{ReadCloser: out.Body, lifetime: lifetime}
 		}
 		if strings.EqualFold(in.Header.Get("Upgrade"), "websocket") {
@@ -212,6 +215,12 @@ func gateStream(r *http.Request) bool {
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	if len(parts) > 0 && parts[0] == "api" {
 		parts = parts[1:]
+		// Under /api a call the sandbox's agent answers says so with agent/
+		// after the sandbox. The form without it is what a CLI from before
+		// the move sends.
+		if len(parts) > 4 && parts[0] == "projects" && parts[2] == "sandboxes" && parts[4] == "agent" {
+			parts = slices.Delete(parts, 4, 5)
+		}
 	}
 	if len(parts) != 6 && len(parts) != 7 {
 		return false

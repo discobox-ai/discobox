@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
+	"github.com/discobox-ai/discobox/pkg/execstream/keepalive"
 	"github.com/discobox-ai/discobox/pkg/wskeepalive"
 
 	"github.com/coder/websocket"
@@ -202,18 +203,34 @@ func AttachHTTPUpgrade(ctx context.Context, w http.ResponseWriter, socketPath, p
 	return nil
 }
 
+// Keepalive is the timing of an exec attach's keepalive: the in-band one
+// (keepalive.Timing) on an attach whose client agreed keepalive.Subprotocol,
+// and the websocket ping's (wskeepalive.Watch.Keepalive) on every other.
+type Keepalive struct {
+	InBand       keepalive.Timing
+	PingInterval time.Duration
+	PingTimeout  time.Duration
+}
+
 // AttachWebSocket bridges an exec attach to a websocket client, which it
-// takes up as AcceptWebSocket does.
-func AttachWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Request, socketPath, protocol string, replay bool, pingInterval, pingTimeout time.Duration) error {
+// takes up as AcceptWebSocket does. On an attach that agreed the in-band
+// keepalive the bridge reads frames (bridgeFrames); on any other it copies
+// bytes and never decodes a frame.
+func AttachWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Request, socketPath, protocol string, replay bool, timing Keepalive) error {
 	shimConn, shimReader, err := attachShim(ctx, socketPath, protocol, replay)
 	if err != nil {
 		return err
 	}
 	defer shimConn.Close()
 
-	clientConn, err := AcceptWebSocket(ctx, w, r, pingInterval, pingTimeout)
+	frames, clientConn, err := AcceptWebSocket(ctx, w, r, timing)
 	if err != nil {
 		return err
+	}
+	if frames != nil {
+		defer frames.Close()
+		bridgeFrames(frames, shimConn, shimReader)
+		return nil
 	}
 	defer clientConn.Close()
 
@@ -243,38 +260,170 @@ func AttachWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Request
 	return nil
 }
 
-// AcceptWebSocket takes up an attach's websocket client as a byte stream,
-// pinging the client every pingInterval to keep an idle tunnel alive across
-// NATs and intermediate proxies and to find a client that is gone, which an
-// idle raw-byte tunnel never would. A ping is judged after pingTimeout (see
-// wskeepalive.Watch.Keepalive), and a client that is gone has its conn closed.
-func AcceptWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Request, pingInterval, pingTimeout time.Duration) (*ClientConn, error) {
-	clientConn := &ClientConn{watch: wskeepalive.NewWatch()}
+// outputChunk is the most of a Stdout or Stderr payload the bridge holds and
+// writes as one frame: a keepalive frame never waits behind more.
+const outputChunk = 64 * 1024
+
+// bridgeFrames bridges an attach that agreed the in-band keepalive (ADR
+// 26-11-24-684 §§3, 7). The output copy reads from the shim with the frame
+// writer free and takes it only to write what it read, a Stdout or Stderr
+// payload as frames of at most outputChunk, so the keepalive's frames go out
+// between them. The input copy strips the keepalive frames (client.Next) and
+// forwards every other frame to the shim as it is.
+//
+// Once the shim's exit frame is written the agent writes nothing more but
+// keepalive frames and waits for the client to close, reading it meanwhile:
+// the agent's Close after the exit leaves the connection open
+// (keepalive.Conn.Close), and bridgeFrames returns only once the input copy's
+// read of the client has failed. Returning sooner would end the request
+// context the Conn lives on, and so close it. The wait is there because the
+// agent's own close frame would be a control write under coder/websocket's
+// five-second bound, and started while a paused client leaves output queued
+// it would cut off the queued tail and the exit. A shim stream that ends
+// without an exit frame (a viewer the shim detached for falling behind, or a
+// shim that died) closes the attach at once, so the client reconnects. A
+// client whose reading ends (it closed, or was found gone) ends the attach.
+func bridgeFrames(client *keepalive.Conn, shimConn net.Conn, shimReader *bufio.Reader) {
+	inputDone := make(chan struct{})
+	go func() {
+		defer close(inputDone)
+		forwardInput(client, shimConn)
+		// The client closed, broke or was found gone: the shim's end is
+		// closed so its output copy stops too.
+		_ = client.Close()
+		_ = shimConn.Close()
+	}()
+	copyOutput(client, shimReader)
+	_ = client.Close()
+	_ = shimConn.Close()
+	<-inputDone
+}
+
+// forwardInput passes the client's frames to the shim until a read of the
+// client fails. A shim that stops taking input ends only the forwarding:
+// what the client sends after is read and dropped, so its keepalive frames
+// and its close are still read.
+func forwardInput(client *keepalive.Conn, shimConn net.Conn) {
+	buf := make([]byte, outputChunk)
+	forwarding := true
+	stopForwarding := func() {
+		forwarding = false
+		closeWrite(shimConn)
+	}
+	for {
+		typ, size, payload, err := client.Next()
+		if err != nil {
+			return
+		}
+		if !forwarding {
+			continue
+		}
+		if err := frame.WriteHeader(shimConn, typ, size); err != nil {
+			stopForwarding()
+			continue
+		}
+		for size > 0 {
+			n, err := payload.Read(buf[:min(size, len(buf))])
+			if n > 0 {
+				if _, werr := shimConn.Write(buf[:n]); werr != nil {
+					stopForwarding()
+					break
+				}
+				size -= n
+			}
+			if err != nil {
+				return
+			}
+		}
+	}
+}
+
+// copyOutput passes the shim's frames to the client until the shim's exit
+// frame has been written, or the shim's stream or a write to the client
+// fails.
+func copyOutput(client *keepalive.Conn, shimReader *bufio.Reader) {
+	buf := make([]byte, outputChunk)
+	for {
+		typ, size, err := frame.ReadHeader(shimReader)
+		if err != nil {
+			return
+		}
+		switch typ {
+		case frame.Stdout, frame.Stderr:
+			if size == 0 {
+				if client.WriteFrame(typ, nil) != nil {
+					return
+				}
+				continue
+			}
+			for size > 0 {
+				n, err := shimReader.Read(buf[:min(size, len(buf))])
+				if n > 0 {
+					if client.WriteFrame(typ, buf[:n]) != nil {
+						return
+					}
+					size -= n
+				}
+				if err != nil {
+					return
+				}
+			}
+		default:
+			payload := make([]byte, size)
+			if _, err := io.ReadFull(shimReader, payload); err != nil {
+				return
+			}
+			if client.WriteFrame(typ, payload) != nil || typ == frame.Exit {
+				return
+			}
+		}
+	}
+}
+
+// AcceptWebSocket takes up an attach's websocket client. A client that asked
+// for keepalive.Subprotocol gets it, and comes back as frames with the
+// in-band keepalive. Any other comes back as a byte stream (clientConn),
+// pinged every PingInterval to keep an idle tunnel alive across NATs and
+// intermediate proxies and to find a client that is gone, which an idle
+// raw-byte tunnel never would. A ping is judged after PingTimeout (see
+// wskeepalive.Watch.Keepalive), and a client that is gone has its conn
+// closed. Exactly one of frames and clientConn is non-nil.
+func AcceptWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Request, timing Keepalive) (frames *keepalive.Conn, clientConn *ClientConn, err error) {
+	watch := wskeepalive.NewWatch()
+	var agreed atomic.Bool
 	wsConn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		Subprotocols: []string{keepalive.Subprotocol},
 		// No pong while an output write is pending: the writer is held
-		// behind a client that is not reading, so it could only fail.
-		OnPingReceived: clientConn.watch.AnswerPing,
+		// behind a client that is not reading, so it could only fail. On an
+		// attach that agreed the in-band keepalive, no pong at all.
+		OnPingReceived: func(ctx context.Context, payload []byte) bool {
+			return !agreed.Load() && watch.AnswerPing(ctx, payload)
+		},
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	clientConn.ws = wsConn
-	clientConn.Conn = websocket.NetConn(ctx, wsConn, websocket.MessageBinary)
+	netConn := websocket.NetConn(ctx, wsConn, websocket.MessageBinary)
+	if wsConn.Subprotocol() == keepalive.Subprotocol {
+		agreed.Store(true)
+		return keepalive.New(ctx, netConn, keepalive.Agent, timing.InBand), nil, nil
+	}
+	clientConn = &ClientConn{Conn: netConn, ws: wsConn, watch: watch}
 
 	pingCtx, cancelPing := context.WithCancel(ctx)
 	clientConn.cancelPing = cancelPing
 	go func() {
-		if err := clientConn.watch.Keepalive(pingCtx, wsConn, pingInterval, pingTimeout); err != nil {
+		if err := watch.Keepalive(pingCtx, wsConn, timing.PingInterval, timing.PingTimeout); err != nil {
 			// The peer is gone; close the tunnel so its reads and writes unblock.
 			_ = clientConn.Conn.Close()
 		}
 	}()
-	return clientConn, nil
+	return nil, clientConn, nil
 }
 
-// ClientConn is an attach's client end, marking its reads and output writes
-// on the keepalive's watch (see pkg/wskeepalive), and whether its reading has
-// ended.
+// ClientConn is the client end of an attach that did not agree the in-band
+// keepalive, marking its reads and output writes on the websocket
+// keepalive's watch (see pkg/wskeepalive), and whether its reading has ended.
 type ClientConn struct {
 	net.Conn
 	ws         *websocket.Conn

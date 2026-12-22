@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
 )
 
@@ -189,4 +190,59 @@ func readExecRecord(path string) execs.Exec {
 // takes it in Start, before a later start rewrites the record.
 func StartEnv(req execs.StartRequest) map[string]string {
 	return readExecRecord(req.RuntimePath).Env
+}
+
+// Trail is an execs.AuditRecorder that keeps each event's type and caller, and
+// no records: for tests of who an operation is recorded as made by.
+type Trail struct {
+	mu     sync.Mutex
+	events []TrailEvent
+}
+
+// TrailEvent is one event a Trail was given.
+type TrailEvent struct {
+	ExecID, Type string
+	Caller       execcaller.Caller
+}
+
+// Take returns the events recorded since the last call.
+func (r *Trail) Take() []TrailEvent {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	events := r.events
+	r.events = nil
+	return events
+}
+
+// Callers is who each event type since the last Take was caused by, for the
+// types that name somebody: the caller's kind, and its ID or its reason. A
+// type recorded by several has each, in order.
+func (r *Trail) Callers() map[string]string {
+	callers := map[string]string{}
+	for _, event := range r.Take() {
+		if !event.Caller.Known() {
+			continue
+		}
+		who := event.Caller.Kind + ":" + event.Caller.ID + event.Caller.Reason
+		if before, ok := callers[event.Type]; ok {
+			who = before + ", " + who
+		}
+		callers[event.Type] = who
+	}
+	return callers
+}
+
+func (r *Trail) RecordExecEvent(_ context.Context, execID string, caller execcaller.Caller, typ, _ string, _ map[string]any) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, TrailEvent{ExecID: execID, Type: typ, Caller: caller})
+	return nil
+}
+
+func (*Trail) ObserveExec(context.Context, execs.Exec) error         { return nil }
+func (*Trail) SaveExecRecord(context.Context, execs.Exec) error      { return nil }
+func (*Trail) LoadExecRecords(context.Context) ([]execs.Exec, error) { return nil, nil }
+func (*Trail) DeleteExecRecord(context.Context, string) error        { return nil }
+func (*Trail) LoadExecRecord(context.Context, string) (execs.Exec, bool, error) {
+	return execs.Exec{}, false, nil
 }

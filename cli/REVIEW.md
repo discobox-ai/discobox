@@ -39,10 +39,13 @@
   reason, a request's justification, an argv, a hook payload, a prompt, and every ID or name that arrived beside
   them: anything composed inside a discobox goes through `terminalSafe`
   (`audit.go`) on its way to a terminal, and JSON carrying it through
-  `writeTerminalSafeJSON`. It is display data, and printed raw a control
-  sequence in it is an instruction to the reader's terminal. That includes a
-  sandbox command's stderr folded into an error: the console puts the error on
-  its status line, outside any pane's emulator. A repository's `.discobox`
+  `writeTerminalSafeJSON`. A name or comment a person gave a resource is
+  escaped the same way: other people list it, and one stored before the server
+  checked names can hold an escape sequence. A saved credential's scopes and
+  plan are the box's own words, stored as it gave them. It is display data, and
+  printed raw a control sequence in it is an instruction to the reader's
+  terminal. That includes a sandbox command's stderr folded into an error: the console puts the
+  error on its status line, outside any pane's emulator. A repository's `.discobox`
   files count too, local or remote: a box can push the commit a create reads,
   and a JSON key or value decodes `\u001b` to a raw escape. Quote what they
   name (`sandboxcreate.quoteKeys`, `%q`) and escape the line it lands in.
@@ -61,6 +64,12 @@
   lines in its stderr, and a box may have chosen that remote, so `discobox
   push`'s report escapes every line it writes (`printPushSource`) and its
   JSON (#1730).
+
+- **A refusal `ImportSandbox` makes that the CLI can foresee is also made in
+  `transferSandbox`, before the stop.** Why: the transfer stops the source
+  before it streams, so a move the import refuses leaves a running discobox
+  stopped where it was.
+
 - **A line built from several box values is escaped as it is written.**
   Escaping each field of a struct misses the error later built from another
   one: `discobox proxy` escaped a port's service name and ID, while a failed
@@ -108,23 +117,37 @@
   the description they draw.
 - **Bound the work done on text from a box.** A diff, parse or layout run over
   content a sandbox supplied has a cost bound, not only escaped output: a
-  line-by-line diff's memory grows with lines times edits, and a settings
-  file under the 2 MiB capture limit was enough to exhaust the client.
+  line-by-line diff's memory grows with lines times edits, and a 2 MiB
+  settings file from a box once used up the client's memory.
   Bound the output, not only the input: re-indenting JSON grows by depth
   times values, and a 118 KB document indented to a gigabyte — the same
   mistake, made twice in one function.
-- **Compare a harness file's stored and exported forms by content, not
-  bytes.** A preview's `previous` is the stored file as the bundle shipped
-  it and its `file` is exporter output; laid out differently, a one-setting
-  change diffs as the whole file. The first fix compared them byte for byte.
-- **Nothing teaches configuring a harness.** A harness is signed in and set
-  up inside a discobox, and a box's change is saved with `admin harness save`
-  or the console's harness-changes band (ADR 26-11-02-152). Help, a hint or a
-  band that sends somebody to a setup out here is the model that was removed.
-  Saying what signing in and saving expose — a login typed in a box is
-  readable there, a save shares settings that can run commands — is not.
+- **Nothing teaches configuring a harness.** A harness runs with no setup
+  (ADR 26-11-02-152). Help, a hint or a console band must not send somebody
+  to a setup step outside a box, because that setup step was removed.
+  Signing in from here (`admin harness login`, the console's `l`) is a login,
+  not a setup (ADR 26-12-15-359 §2).
+- **Nothing offers to save what a box changed.** A login made in a box stays
+  in that box (ADR 26-12-18-506). Help or console text must not say that a
+  box's settings or login can be saved, shared or reviewed for other boxes,
+  because that feature is gone. To share a login with other boxes, a person
+  signs in from here or binds a secret. Text may say that a login typed in a
+  box is readable inside that box.
   `admin harness reset --include-overrides` is the one way back to a config
-  with nothing but its bundle's files; a plain reset keeps a person's own.
+  with nothing but its bundle's files. A plain reset keeps the person's own
+  files.
+- **A sign-in flow sends nothing before the person confirms.** Every request
+  of `internal/signin` goes through its own client (`NewHTTPClient`: no
+  redirect, no environment proxy, no address that is not public), and after
+  `Run`'s confirmation that names each host. A new endpoint, a claim fetch or
+  a retry on `http.DefaultClient`, or before the confirmation, sends a code or
+  a token where the person never agreed. Nothing in it names a provider: a
+  provider's URLs, client and scopes are its bundle's declaration. Show a
+  provider's error as its `error` and `error_description` alone, shortened,
+  since a response body can echo a code or a token. A provider's answer is
+  outside text too: escape it (`terminalSafe`) before it reaches the
+  terminal, as any server's text. The first version printed it raw (#2408
+  review).
 - **The status line owns its rows while it is up.** Anything else written to that
   stream goes through `print`, `note`, or `suspend`; written past it, a line
   comes out with the spinner glued to its front.
@@ -185,9 +208,8 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   as it stands, which is what keeps a deleted discobox's audit readable.
   `resolveSandboxID` is the rule of `admin box rm`, `unarchive` and `purge`
   alone. `selectSandbox` once resolved IDs only, so `attach mybox` sent a
-  name to the server as an ID; the other raw `admin box` forms and `admin
-  harness changes` refused a name as no such short ID until they called
-  `selectSandbox` too.
+  name to the server as an ID. The other raw `admin box` forms rejected a
+  name with a "no such short ID" error until they called `selectSandbox` too.
 - **A blank DISCOBOX is refused by `selectSandbox` itself.** A given
   argument always goes to `selectSandbox`, which refuses `""` and whitespace
   ("DISCOBOX is blank"); no argument at all goes to `pickSandbox`, reached

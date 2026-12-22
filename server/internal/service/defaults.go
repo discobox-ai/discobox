@@ -142,6 +142,18 @@ func (s *Service) ensureDefaultSandboxProviderInstalled(ctx context.Context, pro
 		if _, err := txStore.GetProject(ctx, projectID); err != nil {
 			return err
 		}
+		// A server started with the install off can have a provider of the
+		// same name that the configuration file keeps, and that name is the
+		// file's (ADR 26-12-21-261 §6): the install takes the next free one,
+		// as its pool does, rather than failing every start.
+		if err := txStore.LockProject(ctx, projectID); err != nil {
+			return err
+		}
+		name, err := freeDefaultProviderName(ctx, txStore, projectID, defaultProvider.Name)
+		if err != nil {
+			return err
+		}
+		defaultProvider.Name = name
 		if err := txStore.CreateSandboxProviderInstance(ctx, defaultProvider); err != nil {
 			return err
 		}
@@ -249,6 +261,24 @@ func freeDefaultPoolName(ctx context.Context, appStore *store.Store, projectID s
 		}
 		if err != nil {
 			return "", err
+		}
+	}
+}
+
+// freeDefaultProviderName is name, or the first of "name 2", "name 3", and
+// so on that no provider the configuration file keeps in the project has.
+func freeDefaultProviderName(ctx context.Context, appStore *store.Store, projectID, name string) (string, error) {
+	for n := 1; ; n++ {
+		candidate := name
+		if n > 1 {
+			candidate = fmt.Sprintf("%s %d", name, n)
+		}
+		taken, err := appStore.ConfigManagedProviderNamed(ctx, projectID, candidate, "")
+		if err != nil {
+			return "", err
+		}
+		if !taken {
+			return candidate, nil
 		}
 	}
 }

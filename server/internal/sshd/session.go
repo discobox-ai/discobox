@@ -9,15 +9,14 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"golang.org/x/crypto/ssh"
 
 	sandboxgen "github.com/discobox-ai/discobox/api/sandboxgen"
+	"github.com/discobox-ai/discobox/pkg/execstream"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
 	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
 	"github.com/discobox-ai/discobox/server/internal/model"
@@ -118,7 +117,7 @@ type sshSession struct {
 	cols, rows   uint16
 	env          map[string]string
 	attached     bool
-	attachConn   *frameConn
+	attachConn   execstream.Conn
 }
 
 // run processes session channel requests until requests closes (the SSH
@@ -268,7 +267,7 @@ func (sess *sshSession) reply(req *ssh.Request, ok bool) {
 	}
 }
 
-func (sess *sshSession) currentAttachConn() *frameConn {
+func (sess *sshSession) currentAttachConn() execstream.Conn {
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
 	return sess.attachConn
@@ -357,16 +356,7 @@ func (sess *sshSession) attach(ctx context.Context, req *ssh.Request, target exe
 // A failure can be whatever the container runtime printed, and the client
 // prints it on somebody's terminal.
 func noticeText(value string) string {
-	var b strings.Builder
-	for _, r := range strings.Join(strings.Fields(value), " ") {
-		if unicode.IsPrint(r) {
-			b.WriteRune(r)
-			continue
-		}
-		quoted := strconv.QuoteRune(r)
-		b.WriteString(quoted[1 : len(quoted)-1])
-	}
-	return b.String()
+	return services.PrintableName(strings.Join(strings.Fields(value), " "))
 }
 
 func buildCreateExecRequest(target execTarget, ptyRequested bool, cols, rows uint16, term string, env map[string]string) sandboxgen.CreateSandboxExecRequest {
@@ -415,7 +405,7 @@ func buildCreateExecRequest(target execTarget, ptyRequested bool, cols, rows uin
 // is load-bearing and matches the CLI's: attach first, then start. A fast
 // command's output is broadcast as it exits, so starting before the attach
 // websocket is open races the exec to its own output.
-func createAndDialExec(ctx context.Context, lease *transport.HTTPClientLease, sandboxModel *model.Sandbox, execReq sandboxgen.CreateSandboxExecRequest) (*frameConn, error) {
+func createAndDialExec(ctx context.Context, lease *transport.HTTPClientLease, sandboxModel *model.Sandbox, execReq sandboxgen.CreateSandboxExecRequest) (execstream.Conn, error) {
 	client := sandboxagentclient.HTTPClient(lease)
 
 	createURL, err := sandboxagentclient.TargetURL(lease.BaseURL, sandboxModel.ProjectID, sandboxModel.PoolID, sandboxModel.ID, "/execs")
@@ -490,7 +480,7 @@ func startExec(ctx context.Context, client *http.Client, lease *transport.HTTPCl
 // pump bridges the SSH channel and the exec attach connection until the exec
 // exits or either side closes, then releases lease. Per ADR 0008 this glue is
 // its own small type at this transport boundary, not shared with the CLI's.
-func (sess *sshSession) pump(conn *frameConn, lease *transport.HTTPClientLease) {
+func (sess *sshSession) pump(conn execstream.Conn, lease *transport.HTTPClientLease) {
 	defer lease.Release()
 	defer conn.Close()
 

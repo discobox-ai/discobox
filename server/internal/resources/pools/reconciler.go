@@ -604,7 +604,11 @@ func (r *PoolReconciler) reconcileActive(ctx context.Context, pool *model.Pool, 
 	}
 	did.hostWait = r.endHostWait(pool.ID)
 	logSettled(ctx, &found, current, did, settledAt.Sub(start))
-	return armRegistrationTimeout(current), nil
+	result := armRegistrationTimeout(current)
+	// A pass that kept the previous box settles, and still failed at the
+	// update it was for.
+	result.Failure = did.kept
+	return result, nil
 }
 
 // deriveServingState sets the state of a pool whose runtime is in place from

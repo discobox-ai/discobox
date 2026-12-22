@@ -100,7 +100,7 @@ func (a *App) newAdminBindingListCommand() *cobra.Command {
 			bindings := body.GetSecretBindings()
 			switch {
 			case a.output == "json":
-				return writeJSON(cmd.OutOrStdout(), body)
+				return writeTerminalSafeJSON(cmd.OutOrStdout(), body)
 			case a.quiet:
 				for _, b := range bindings {
 					fmt.Fprintln(cmd.OutOrStdout(), b.ID)
@@ -196,7 +196,7 @@ func (a *App) newAdminBindingGetCommand() *cobra.Command {
 // field and value otherwise.
 func (a *App) writeSecretBinding(cmd *cobra.Command, b *apimodel.SecretBinding) error {
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), b)
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), b)
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	for _, row := range [][2]string{

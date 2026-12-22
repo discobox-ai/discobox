@@ -105,16 +105,32 @@ func readSentinelSend(ctx context.Context, st *store.Store, sb *model.Sandbox) (
 	}
 	var send sentinelSend
 	send.Sentinels, send.SecretEnv, send.RawSecrets = sentinelDelivery(assignments)
-	if send.Grants, err = st.SentinelGrants(ctx, sb, assignments, time.Now().UTC()); err != nil {
+	now := time.Now().UTC()
+	if send.Grants, err = st.SentinelGrants(ctx, sb, assignments, now); err != nil {
 		return sentinelSend{}, fmt.Errorf("list sentinel grants: %w", err)
 	}
 	if send.Generations, err = st.SentinelGenerations(ctx, sb.ProjectID, assignments); err != nil {
 		return sentinelSend{}, fmt.Errorf("list sentinel value generations: %w", err)
 	}
-	if send.Metadata, err = st.SecretMetadata(ctx, sb.ProjectID, assignments); err != nil {
+	if send.Metadata, err = st.SecretMetadata(ctx, sb, assignments, now); err != nil {
 		return sentinelSend{}, fmt.Errorf("list secret metadata: %w", err)
 	}
+	withholdDisplacedRaw(send.RawSecrets, send.Metadata)
 	return send, nil
+}
+
+// withholdDisplacedRaw drops from raw every raw secret at a variable a
+// delivered sign-in displaces (ADR 26-12-15-359 §3). The box's agent keeps
+// a sentinel it is sent there from its processes, but a raw value is a file
+// the sandbox user can read, so it is not sent at all. It goes by the sign-in
+// metadata the same send carries, read by the rule the box reads it by
+// (sandboxconfig.DisplacedVariables), so the two agree on what is displaced.
+func withholdDisplacedRaw(raw map[string]RawSecret, metadata map[string]sandboxconfig.SecretMetadata) {
+	displaced := sandboxconfig.DisplacedVariables(metadata)
+	maps.DeleteFunc(raw, func(_ string, secret RawSecret) bool {
+		_, found := slices.BinarySearch(displaced, secret.EnvName)
+		return found
+	})
 }
 
 // same reports whether two sends carry the same delivery. None and empty are
@@ -125,9 +141,7 @@ func (a sentinelSend) same(b sentinelSend) bool {
 		maps.Equal(a.RawSecrets, b.RawSecrets) &&
 		maps.EqualFunc(a.Grants, b.Grants, func(x, y []secretroute.Grant) bool { return slices.EqualFunc(x, y, sameGrant) }) &&
 		maps.Equal(a.Generations, b.Generations) &&
-		maps.EqualFunc(a.Metadata, b.Metadata, func(x, y sandboxconfig.SecretMetadata) bool {
-			return slices.Equal(x.Scopes, y.Scopes) && x.SubscriptionType == y.SubscriptionType
-		})
+		maps.EqualFunc(a.Metadata, b.Metadata, sandboxconfig.SecretMetadata.Equal)
 }
 
 // markSentinelsIfStale marks a sandbox's sentinel delivery when what a send

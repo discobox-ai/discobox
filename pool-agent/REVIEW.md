@@ -172,6 +172,12 @@ so there is no remote", "the check exited nonzero, so it is not there". Ask for
 the value and read the answer, and prefer one write that both creates and
 corrects over deciding between add and update.
 
+Classify a Git failure by Git's own phrase (`returned error: 401`,
+`Authentication failed`), never by bare status digits. Git's message names the
+remote's URL, and a port or path can hold the digits: `needsCredential` once
+read a remote that was down, on port 40107, as one that wanted a credential
+(#2429).
+
 ## Serving a cache to a sandbox
 
 A sandbox's namespace shares an object store with every other sandbox of its
@@ -269,10 +275,27 @@ reasons.
   Only the fetch registered as the cache's flight may outlive its pull. Work
   that outlives its request is the process's to stop: anything new that
   does must be stopped by the agent's drain, as `StopFetches` is, never left
-  for the exit to kill. A test that cuts a pull waits for its fetch as the
-  sweep does (`waitForFetches`) before it returns. A flight
+  for the exit to kill. A test cuts a pull only once the pull's fetch has
+  started. `slowRemote.cutPull` does both steps, for a test that does nothing
+  between them. The test then waits for the fetch as the sweep does
+  (`waitForFetches`) before it returns. A test that checks that a fetch was
+  stopped waits with `waitForStoppedFetches`. Keep its `stopLimit` below
+  `gitStopGrace` and below `http.lowSpeedTime` in `pullArgs`. Git gives up on a
+  silent remote after `http.lowSpeedTime`, so a longer limit passes even when
+  nothing stops the fetch. A flight
   is keyed by the cache, not the URL fetched; that holds only while
   `remoteURL` refuses a URL that is not the cache key's own.
+- In a `gitcache` test, wait for a pull to reach a step. Never sleep for it.
+  `slowRemote.refsRead` closes once the first fetch's ref advertisement has
+  been read from the remote, and `sharedFetchHasPulls` reports that a given
+  number of pulls wait on the shared fetch. Hold the fetch with
+  `slowRemote.holdFetches` until the test has seen the steps it needs. A test
+  that pushes to the remote after `refsRead` must also set `protocol.version`
+  to 0 in the cache. Under v2, git's default, the advertisement lists no refs,
+  so the held fetch still sees the push.
+  A sleep assumes that the pull reached the step in time. On a loaded machine
+  the pull may be late, and the test then fails with correct product code
+  (#2725).
 - An imported origin (`origins/<slug>.git` out of an archive) is untrusted
   down to its `config`. Never run git in it or fetch from its path: read its
   refs as files and lend its objects as an alternate
@@ -408,7 +431,9 @@ sandbox again at once (ADR 26-10-16-420 §4).
   start that changed nothing would then disarm it for good on a box whose
   agent is dead, and a person's `discobox start` on a stuck box, a wake's
   start, or a start refused for repair are exactly the ones such a box gets
-  (#2254). Made once, in review.
+  (#2254). Made once, in review, and again in #2518's review: a start that
+  finds running a machine the pool powered down hands over the wakes with
+  `tellThawed`, never `afterThaw`.
 - Every other transition this pool publishes or observes records
   `AgentStateObserved`, never `AgentRunStarted`. Why: a pool agent's first
   state poll sees every box as a change, and a box whose agent died before
@@ -688,6 +713,13 @@ Docker then shows.
   One dropped there is lost without a trace. And write a field onto the
   record as it is on disk, not a caller's copy: a placement earlier in the
   same start may have written since.
+- **A placement record that names another instance does not prove the machine
+  never ran.** A driver may give the same machine another instance ID, and
+  `agent-placed.json` keeps the old one until the next start. Compare
+  `machineRecord.Instance` with the machine's current ID before you read a
+  missing placement as a first start that failed (`resumeCreate`). Why: the
+  first version of that check compared the placement record alone, and a
+  retried create would have started a sandbox someone had stopped (#2598).
 - **Only a record whose absence means "do it again" reads a cut-short one as
   absent.** `agent-placed.json` may (the agent is placed again), and only for
   an empty or non-JSON file; JSON of another shape still fails. Any other
@@ -861,6 +893,38 @@ whose sleep the wake was set for; after a provider's pause it would drop a
 wake that fell due across it, and the box would sleep with nothing to bring
 it back.
 
+That holds when `machineRecord.PoweredDown` is set too, for the state poll's
+resume (`resumePaused` passes `pollResume`): a paused machine with no freeze
+recorded gets its document alone and keeps `PoweredDown` (`pausedSleep`),
+unless the resume restarts it. Decide it by what made the start, never by
+what the start finds: a use's start, resuming the machine or finding it
+running, ends the sleep (ADR 26-10-16-337 §7) and clears the record. Why:
+#2586's first version ran `afterThaw` on the poll's resume; told it resumed
+with no wake, the guest set aside only the wakes due by then, the record was
+cleared, and the wake's start found nothing owed (#2518's fourth and fifth
+occurrences). Holding every start for no wake instead would withhold a use's
+after-thaw steps, which ADR 26-11-21-395 §5 gives every start.
+
+Clear `machineRecord.PoweredDown` when a power-down on the sandbox's own
+request fails with the machine reading running (`PowerDownSandbox`,
+`readsRunning`), and keep it when it reads anything else. Why: that machine
+never froze as far as the pool can tell, and the control plane makes no
+wake start for a failed power-down; a later use that told its guest it
+resumed would set aside wakes, and the next start's notes, that its running
+harness never sees (#2645's merge review). Left pending, they cost one
+sleep at most. Clear only a record that power-down wrote itself
+(`markPoweredDown` reports it). Why: a record an earlier power-down left,
+its sleep resumed early by the state poll (`pausedSleep`), still owes the
+wake start the control plane holds for it, and clearing it drops that wake
+(#2518's symptom).
+
+Clear `machineRecord.PoweredDown` once a start has booted the machine
+(`booted` in `startLocked`), whatever the start then returns. Why: a boot
+hands over the wakes due itself, and its handover goes on detached when the
+start's caller leaves (`finishBoot` returns `ctx.Err()`); a record left set
+by that failed start made the next start tell the new boot it resumed
+(#2586's merge review).
+
 Begin what the state poll itself starts for a sandbox (its resume of a
 provider's pause, `resumeInBackground`; its settling of a frozen machine,
 `settleFrozenInBackground`) only after the poll's batch is published; a use's
@@ -911,13 +975,14 @@ was meant to show (#1523).
 ## A machine's root
 
 - **The pool never gives a machine a new root.** A rebuild is always in
-  place, on the root the machine has (`rebuildInPlace`), and nothing calls
-  `engine.Upgrade`. Why: disco-vm makes every VM with its workspace on its
+  place, on the root the machine has (`rebuildInPlace`). disco-vm has no
+  call that gives a machine a new root since it removed `Upgrade` (disco-vm
+  ADR 26-12-17-654). Why: disco-vm makes every VM with its workspace on its
   root (disco-vm ADR 26-12-09-169), so a new root would take the sandbox
-  with it; archil refuses one for a VM without a data disk, and keeps an
-  older VM's data disk without the pool knowing of it (disco-vm ADR
-  26-12-09-454). Nothing in the pool reads whether a machine has a data
-  disk: a branch on one is disco-vm's to make.
+  with it. archil keeps an older VM's data disk until the VM is destroyed,
+  without the pool knowing of it (disco-vm ADR 26-12-17-654 §2). Nothing in
+  the pool reads whether a machine has a data disk: a branch on one is
+  disco-vm's to make.
 
 - **What the pool reads from a guest is bounded, and it runs nothing there
   to learn it.** A record the agent leaves in a machine is read with the
@@ -981,6 +1046,29 @@ is #2285 again.
   50 under a create, with nothing logged of what it waited on (#2319). A guest call ends with its context
   (`machine.Run` kills the process), so its own deadline is enough; a
   driver's stop is not, and goes through `driveDown` (below).
+- **No step of an accepted power operation runs on its request's context.**
+  A start, restart, ensure-running or create runs on the context `runOp`
+  makes (`context.WithoutCancel`), and a step that only its request bounded
+  takes `requestBound` (`awaitAbandoned`, `driveDown`, Docker's calls before
+  the boot). Why: a server restart ends the request, and an operation cut
+  there leaves the box half done for the retry to find (#2446, #2443). A new
+  step, or a new operation, that takes the request's `ctx` inside the body
+  brings that back.
+- **A cleanup that runs because the request's deadline passed is `detach`ed.**
+  A stop after a failed start, a boot's wait for its agent: `context.WithoutCancel`
+  alone keeps the request's bound, and `driveDown` then abandons the stop at once
+  and leaves the machine running. Why: the first version did, and only a deadline
+  reaching a cleanup shows it (#2446).
+- **A digest of a generated request type goes through `optJSON` and
+  `canonicalJSON`.** An unset optional marshals to nothing, which is not JSON,
+  and a map marshals in random order. Why: either keys no create, or a different
+  one each time, so no create ever joined or read a kept outcome.
+- **A request registers before it waits for the power lock, and every way
+  out removes the registration.** A power operation takes `lockPowerOp` (or
+  goes through `runOp`), which registers; housekeeping takes `lockPower`, which
+  does not. Why:
+  a registration that outlives its request keeps every later retry from joining
+  the start in flight, and the retry runs the start again.
 - **A fixed bound the pool sets inside a start is well under the server's
   start budget** (`defaultPoolAgentStartDeadline`, thirty minutes, served
   less a margin by `callbudget`). Why: a longer one never fires on a start,
@@ -1042,9 +1130,11 @@ is #2285 again.
 - **Both stop sites classify a failed driver stop the same way**
   (`stopConfirmed`, then `outcomeUnknown`, ADR 26-12-12-853 §1): a change to
   how one reads or marks a failed stop is made at the other in the same
-  change. Why: the in-place restart's stop was left unmarked once, and its
+  change, and so does a stop the driver reports done (`stopContradicted`).
+  Why: the in-place restart's stop was left unmarked once, and its
   failure on archil (`did not stop within … may still be running`, no
-  sentinel) settled a create `failed`, which is #2441's case.
+  sentinel) settled a create `failed`, which is #2441's case. #2518's review
+  found the same gap for a stop reported done.
 - **A driver's errors are read in one place, `sandboxruntime.DriverUnanswered`**,
   which the server's `providers/discovm.unreachable` calls too: a remote
   driver or transport is added there, and each caller keeps only its own
@@ -1063,6 +1153,16 @@ is #2285 again.
   error that wraps it**, never as a refusal. Why: the server settles a
   teardown the agent refuses as `failed`, and retries one it gets no answer
   to (ADR 26-11-24-783 §2).
+- **A test that hangs a driver call registers the cleanup that releases it
+  after it makes its machine fixture.** Cleanups run last first, and the
+  fixture's cleanup waits for every abandoned call to return. Why: a released
+  call still removes its mark under the fixture's temp directory, and one that
+  did so while `testing` removed that directory failed the test (#2731).
+- **A test that uses a machine fixture after the `t.Run` that made it checks
+  first that the fixture is not nil, and skips if it is.** Why: on Windows
+  the fake driver skips the subtest, `t.Run` still returns true, and the
+  parent test goes on with a nil runtime. A fixture used only inside its own
+  subtest needs no check.
 
 ## The API on an ingress URL
 
@@ -1362,10 +1462,12 @@ costs as much as the host has images, not as much as it returns, and a local
 Docker pool's agent talks to the host daemon, with every image on it. Why: the
 snapshot list took ~40s on a host with ~2,300 images and outlasted the
 resource report's 30s deadline on every pass (#1686). `imagereap`'s
-`labeledImages` still breaks this rule, under the cache clear's
-`imageReclaimTimeout`, which `clearSnapshots` shares: it filters by its reclaim
-label alone because its images span several repositories. That is known debt
-tracked in #1699, not a pattern to copy.
+`labeledImages` is the one exception, not a pattern to copy: its images span
+an open set of repositories, so it filters by its reclaim label alone and can
+spend its whole `imageReclaimTimeout` listing. Keep every other step of the
+cache clear that waits on another process (the prune, the snapshot clear) on a
+deadline of its own (`buildPruneTimeout`, `snapshotClearTimeout`), never on
+the reclaim's, so a slow reclaim list cannot starve it (#1699).
 
 ## A handover
 
@@ -1536,8 +1638,8 @@ tracked in #1699, not a pattern to copy.
   never be rebuilt. The bundle record (`assetcache.WriteRecord`) and the
   archive marker are writes too: every start reads its pins from the record, so
   a waiting create that moved it places the new bundles on the old root. Work
-  beside the create (the handler's source pulls) asks `Runtime.AwaitSnapshot`
-  first. A new write at the top of `CreateSandbox` goes after the wait decision
+  beside the create (the handler's source pulls, `WithSourcePull`) starts only
+  once the create is accepted, after its early wait question. A new write at the top of `CreateSandbox` goes after the wait decision
   or is undone by it.
 - **A deadline shared by a loop over sorted sandboxes rotates where it
   starts.** The resource report's model usage reads share one deadline
@@ -1577,6 +1679,24 @@ route's own would land inside the helper's.
 - A change to the shape of a source cache key is checked against everything
   that parses one, not only what builds it (`sourcecache.SharedKey`). Why: a
   creator's own cache key was read as a remote URL and its pulls failed.
+- The `destfence` table blocks link-local and cloud metadata addresses on
+  every pool that can load it. Check that this block comes before any address
+  the operator allows. Check that only the pool's name servers on port 53 come
+  before the block. A pool that is not held to public addresses keeps running
+  with a warning when it cannot load the table or match the builder's cgroup.
+  Do not treat such a pool as protected. Why: the proxy blocks these addresses
+  on every pool, and its allow list cannot lift the block (#2573). A build
+  step or a source URL is as hostile as a sandbox's request. Google Cloud's
+  name server is at the metadata address, so without the port 53 exception,
+  Git and the image builder could not resolve names.
+- Match the image builder's own downloads by the builder's cgroup, not by the
+  `buildkit0` bridge. `buildkitd` itself fetches a build's `ADD` URLs and
+  remote build contexts from the pool's network namespace. A rule that
+  matches only the bridge misses those downloads. When the table cannot match
+  the cgroup (cgroup v1), `destfence` fails on a pool held to public
+  addresses and logs a warning on any other pool. Why: review of #2573 found
+  that an `ADD` of the metadata URL would put the pool's instance-role
+  credentials into an image the sandbox pulls back.
 - The `destfence` table, which holds the builder and Git fetches, exempts no
   forwarder for being configured: a proxy they send through is refused unless
   the operator allows its address. The pool proxy's exemption for its own

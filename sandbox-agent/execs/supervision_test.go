@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/sandbox-agent/primaryrun"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimproxy"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimruntime"
@@ -116,7 +117,7 @@ func testUnitManagerContract(t *testing.T, newUnits func(t *testing.T, runtimeDi
 		running := agent.waitFor(t, exec.ID, "running", func(exec Exec) bool {
 			return exec.Status == StatusRunning && exec.PID > 0
 		})
-		stopped, err := agent.manager.Stop(context.Background(), exec.ID)
+		stopped, err := agent.manager.Stop(context.Background(), testCaller, exec.ID)
 		if err != nil {
 			t.Fatalf("stop: %v", err)
 		}
@@ -138,7 +139,7 @@ func testUnitManagerContract(t *testing.T, newUnits func(t *testing.T, runtimeDi
 		// And the stop is the last word: what the unit going away reports
 		// afterwards does not turn a requested stop into a lost exec.
 		time.Sleep(200 * time.Millisecond)
-		if got, _ := agent.manager.Get(exec.ID); got.Status != StatusExited || !got.Stopped {
+		if got, _ := agent.manager.Get(context.Background(), exec.ID); got.Status != StatusExited || !got.Stopped {
 			t.Fatalf("exec after the unit went away = %s (stopped %v), want exited and stopped", got.Status, got.Stopped)
 		}
 	})
@@ -167,7 +168,7 @@ func testUnitManagerContract(t *testing.T, newUnits func(t *testing.T, runtimeDi
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		exec, err := agent.manager.Create(ctx, CreateRequest{
+		exec, err := agent.manager.Create(ctx, testCaller, CreateRequest{
 			Command: []string{bash, "--noprofile", "--rcfile", rc, "-i"},
 			TTY:     true,
 			Rows:    24,
@@ -176,7 +177,7 @@ func testUnitManagerContract(t *testing.T, newUnits func(t *testing.T, runtimeDi
 		if err != nil {
 			t.Fatalf("create: %v", err)
 		}
-		if _, err := agent.manager.Start(ctx, exec.ID); err != nil {
+		if _, err := agent.manager.Start(ctx, testCaller, exec.ID); err != nil {
 			t.Fatalf("start: %v", err)
 		}
 		running := agent.waitFor(t, exec.ID, "running", func(exec Exec) bool {
@@ -199,7 +200,7 @@ func testUnitManagerContract(t *testing.T, newUnits func(t *testing.T, runtimeDi
 			})
 		}, func() string { return fmt.Sprintf("screen %q, last error %v", screen, screenErr) })
 		began := time.Now()
-		if _, err := agent.manager.Stop(context.Background(), exec.ID); err != nil {
+		if _, err := agent.manager.Stop(context.Background(), testCaller, exec.ID); err != nil {
 			t.Fatalf("stop: %v", err)
 		}
 		if took := time.Since(began); took >= shimStopGrace/2 {
@@ -235,7 +236,7 @@ func testUnitManagerContract(t *testing.T, newUnits func(t *testing.T, runtimeDi
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			exec, err := agent.manager.Create(ctx, CreateRequest{
+			exec, err := agent.manager.Create(ctx, testCaller, CreateRequest{
 				Command: []string{bash, "--noprofile", "--rcfile", rc, "-i"},
 				Env:     map[string]string{"INPUTRC": inputrc},
 				TTY:     true,
@@ -246,7 +247,7 @@ func testUnitManagerContract(t *testing.T, newUnits func(t *testing.T, runtimeDi
 				cancel()
 				t.Fatalf("create: %v", err)
 			}
-			if _, err := agent.manager.Start(ctx, exec.ID); err != nil {
+			if _, err := agent.manager.Start(ctx, testCaller, exec.ID); err != nil {
 				cancel()
 				t.Fatalf("start: %v", err)
 			}
@@ -262,7 +263,7 @@ func testUnitManagerContract(t *testing.T, newUnits func(t *testing.T, runtimeDi
 				time.Sleep(time.Millisecond)
 			}
 			began := time.Now()
-			if _, err := agent.manager.Stop(context.Background(), exec.ID); err != nil {
+			if _, err := agent.manager.Stop(context.Background(), testCaller, exec.ID); err != nil {
 				t.Fatalf("stop: %v", err)
 			}
 			if took := time.Since(began); took >= shimStopGrace/2 {
@@ -334,7 +335,7 @@ func testUnitManagerContract(t *testing.T, newUnits func(t *testing.T, runtimeDi
 		first.stop()
 
 		second := startContractAgent(t, newUnits, runtimeDir, audit)
-		if got, _ := second.manager.Get(survivor.ID); got.Status != StatusRunning {
+		if got, _ := second.manager.Get(context.Background(), survivor.ID); got.Status != StatusRunning {
 			t.Fatalf("an exec still running across the restart reads %s", got.Status)
 		}
 
@@ -539,7 +540,7 @@ func startContractAgent(t *testing.T, newUnits func(*testing.T, string) UnitMana
 	// Whatever a test leaves running is stopped, through the unit manager
 	// whichever lifetime it was started under.
 	t.Cleanup(func() {
-		for _, exec := range manager.List() {
+		for _, exec := range manager.List(context.Background()) {
 			_ = units.Stop(context.Background(), exec.Unit)
 		}
 	})
@@ -552,11 +553,11 @@ func (a *contractAgent) run(t *testing.T, script string) Exec {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	exec, err := a.manager.Create(ctx, CreateRequest{Command: []string{"sh", "-c", script}})
+	exec, err := a.manager.Create(ctx, testCaller, CreateRequest{Command: []string{"sh", "-c", script}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if _, err := a.manager.Start(ctx, exec.ID); err != nil {
+	if _, err := a.manager.Start(ctx, testCaller, exec.ID); err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	return exec
@@ -614,7 +615,7 @@ func (a *contractAudit) latest(id string) (Exec, bool) {
 	return cloneExec(exec), ok
 }
 
-func (a *contractAudit) RecordExecEvent(context.Context, string, string, string, map[string]any) error {
+func (a *contractAudit) RecordExecEvent(context.Context, string, execcaller.Caller, string, string, map[string]any) error {
 	return nil
 }
 
@@ -642,6 +643,13 @@ func (a *contractAudit) LoadExecRecords(context.Context) ([]Exec, error) {
 		out = append(out, cloneExec(exec))
 	}
 	return out, nil
+}
+
+func (a *contractAudit) LoadExecRecord(_ context.Context, id string) (Exec, bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	exec, ok := a.records[id]
+	return cloneExec(exec), ok, nil
 }
 
 func (a *contractAudit) DeleteExecRecord(_ context.Context, id string) error {

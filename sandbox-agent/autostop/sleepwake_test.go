@@ -1,6 +1,7 @@
 package autostop
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -27,7 +28,7 @@ func writeRequest(t *testing.T, dir, name string, at time.Time) string {
 func TestEvaluateReportsIdleSleepAndTheNextWake(t *testing.T) {
 	c := &clock{now: epoch}
 	p := newPolicy(t, c, nil)
-	if state := p.Evaluate(epoch.Add(time.Minute)); state.Idle || !state.Sleep.IsZero() || !state.NextWake.IsZero() {
+	if state := p.Evaluate(context.Background(), epoch.Add(time.Minute)); state.Idle || !state.Sleep.IsZero() || !state.NextWake.IsZero() {
 		t.Fatalf("state = %+v, want nothing to report", state)
 	}
 	writeRequest(t, p.sleepDir, "agent", epoch.Add(2*time.Minute))
@@ -35,7 +36,7 @@ func TestEvaluateReportsIdleSleepAndTheNextWake(t *testing.T) {
 	writeRequest(t, p.wakeDir, "review", epoch.Add(time.Hour))
 	writeRequest(t, p.wakeDir, "past", epoch.Add(-time.Hour))
 	writeRequest(t, p.wakeDir, ".draft", epoch.Add(30*time.Minute))
-	state := p.Evaluate(epoch.Add(30 * time.Minute))
+	state := p.Evaluate(context.Background(), epoch.Add(30*time.Minute))
 	if state.Idle {
 		t.Fatal("pending sleep must suppress idle shutdown")
 	}
@@ -52,12 +53,12 @@ func TestConfirmIdleRefusesASandboxThatIsNoLongerIdle(t *testing.T) {
 	c := &clock{now: epoch}
 	p := newPolicy(t, c, nil)
 	c.Set(epoch.Add(31 * time.Minute))
-	if _, err := p.Confirm(ReasonIdle); err != nil {
+	if _, err := p.Confirm(context.Background(), ReasonIdle); err != nil {
 		t.Fatalf("confirm idle = %v, want confirmed", err)
 	}
 	release := p.Hold("attach to exec primary")
 	defer release()
-	if _, err := p.Confirm(ReasonIdle); !errors.Is(err, ErrNotConfirmed) {
+	if _, err := p.Confirm(context.Background(), ReasonIdle); !errors.Is(err, ErrNotConfirmed) {
 		t.Fatalf("confirm idle with a client connected = %v, want ErrNotConfirmed", err)
 	}
 }
@@ -67,18 +68,18 @@ func TestConfirmIdleRefusesASandboxThatIsNoLongerIdle(t *testing.T) {
 func TestConfirmSleepConsumesEveryPendingRequest(t *testing.T) {
 	c := &clock{now: epoch}
 	p := newPolicy(t, c, nil)
-	if _, err := p.Confirm(ReasonSleep); !errors.Is(err, ErrNotConfirmed) {
+	if _, err := p.Confirm(context.Background(), ReasonSleep); !errors.Is(err, ErrNotConfirmed) {
 		t.Fatalf("confirm sleep with none pending = %v, want ErrNotConfirmed", err)
 	}
 	writeRequest(t, p.sleepDir, "agent", epoch.Add(-SleepGrace))
 	writeRequest(t, p.sleepDir, "other", epoch.Add(-SleepGrace))
-	if _, err := p.Confirm(ReasonSleep); err != nil {
+	if _, err := p.Confirm(context.Background(), ReasonSleep); err != nil {
 		t.Fatalf("confirm sleep = %v", err)
 	}
-	if state := p.Evaluate(epoch); !state.Sleep.IsZero() {
+	if state := p.Evaluate(context.Background(), epoch); !state.Sleep.IsZero() {
 		t.Fatalf("sleep = %+v after confirming, want consumed", state.Sleep)
 	}
-	if _, err := p.Confirm(ReasonSleep); !errors.Is(err, ErrNotConfirmed) {
+	if _, err := p.Confirm(context.Background(), ReasonSleep); !errors.Is(err, ErrNotConfirmed) {
 		t.Fatalf("second confirm = %v, want ErrNotConfirmed", err)
 	}
 }
@@ -90,12 +91,12 @@ func TestConfirmCarriesTheEarliestPendingWakeDueOnesFirst(t *testing.T) {
 	p := newPolicy(t, c, nil)
 	writeRequest(t, p.sleepDir, "agent", epoch.Add(-SleepGrace))
 	writeRequest(t, p.wakeDir, "later", epoch.Add(time.Hour))
-	if wake, err := p.Confirm(ReasonSleep); err != nil || wake.Name != "later" {
+	if wake, err := p.Confirm(context.Background(), ReasonSleep); err != nil || wake.Name != "later" {
 		t.Fatalf("confirm = %+v, %v, want the future wake", wake, err)
 	}
 	writeRequest(t, p.sleepDir, "agent", epoch.Add(-SleepGrace))
 	writeRequest(t, p.wakeDir, "missed", epoch.Add(-time.Hour))
-	if wake, err := p.Confirm(ReasonSleep); err != nil || wake.Name != "missed" {
+	if wake, err := p.Confirm(context.Background(), ReasonSleep); err != nil || wake.Name != "missed" {
 		t.Fatalf("confirm = %+v, %v, want the due wake no boot handed over", wake, err)
 	}
 }
@@ -121,7 +122,7 @@ func TestTakeDueWakesMovesThemAsideOldestFirst(t *testing.T) {
 	if paths, err := p.TakeDueWakes(); err != nil || len(paths) != 0 {
 		t.Fatalf("second take = %v, %v, want nothing: a wake is handed over once", paths, err)
 	}
-	if state := p.Evaluate(epoch); state.NextWake.Name != "future" {
+	if state := p.Evaluate(context.Background(), epoch); state.NextWake.Name != "future" {
 		t.Fatalf("next wake = %+v, want the future one left in place", state.NextWake)
 	}
 }
@@ -137,7 +138,7 @@ func TestTakeDueWakesHandsOverTheNotesForTheNextStart(t *testing.T) {
 	writeRequest(t, p.wakeDir, "check-ci", epoch.Add(-time.Hour))
 	writeRequest(t, p.wakeDir, "future", epoch.Add(time.Hour))
 	writeRequest(t, p.sleepDir, "agent", epoch.Add(-SleepGrace))
-	if wake, err := p.Confirm(ReasonSleep); err != nil || wake.Name != "check-ci" {
+	if wake, err := p.Confirm(context.Background(), ReasonSleep); err != nil || wake.Name != "check-ci" {
 		t.Fatalf("confirm = %+v, %v, want the due wake: a note is not one", wake, err)
 	}
 	paths, err := p.TakeDueWakes()
@@ -160,11 +161,11 @@ func TestANoteAloneSchedulesNoStart(t *testing.T) {
 	c := &clock{now: epoch}
 	p := newPolicy(t, c, nil)
 	writeRequest(t, filepath.Join(p.wakeDir, WakeNextDir), "sleep", epoch)
-	if state := p.Evaluate(epoch); !state.NextWake.IsZero() {
+	if state := p.Evaluate(context.Background(), epoch); !state.NextWake.IsZero() {
 		t.Fatalf("next wake = %+v, want none", state.NextWake)
 	}
 	writeRequest(t, p.sleepDir, "agent", epoch.Add(-SleepGrace))
-	if wake, err := p.Confirm(ReasonSleep); err != nil || !wake.IsZero() {
+	if wake, err := p.Confirm(context.Background(), ReasonSleep); err != nil || !wake.IsZero() {
 		t.Fatalf("confirm = %+v, %v, want no wake", wake, err)
 	}
 }
@@ -202,7 +203,7 @@ func TestRunNeverPowersOffOnceTheControlPlaneHoldsThePower(t *testing.T) {
 		t.Fatal("powered off while the control plane holds the power")
 	case <-time.After(50 * time.Millisecond):
 	}
-	if state, ok := p.Status(); !ok || !state.Idle || !state.ControlPlanePower {
+	if state, ok := p.Status(context.Background()); !ok || !state.Idle || !state.ControlPlanePower {
 		t.Fatalf("status = %+v, %v, want idle reported for the control plane", state, ok)
 	}
 }
@@ -218,7 +219,7 @@ func TestRunPowersOffOnASleepRequestWithoutTheControlPlane(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("never powered off on a sleep request")
 	}
-	if state := p.Evaluate(epoch); !state.Sleep.IsZero() {
+	if state := p.Evaluate(context.Background(), epoch); !state.Sleep.IsZero() {
 		t.Fatalf("sleep = %+v after powering off, want consumed", state.Sleep)
 	}
 }
@@ -278,7 +279,7 @@ func TestResumedSetsAsideTheWakesDueWithinABoot(t *testing.T) {
 		t.Fatalf("paths = %v, want %v", paths, want)
 	}
 	writeRequest(t, p.sleepDir, "agent", epoch.Add(-SleepGrace))
-	wake, err := p.Confirm(ReasonSleep)
+	wake, err := p.Confirm(context.Background(), ReasonSleep)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,16 +294,16 @@ func TestResumedRestartsTheIdleClock(t *testing.T) {
 	c := &clock{now: epoch}
 	p := newPolicy(t, c, nil)
 	c.Set(epoch.Add(3 * time.Hour))
-	if !p.Evaluate(c.Now()).Idle {
+	if !p.Evaluate(context.Background(), c.Now()).Idle {
 		t.Fatal("not idle three hours after the agent's start")
 	}
 	if _, err := p.Resumed(time.Time{}); err != nil {
 		t.Fatal(err)
 	}
-	if state := p.Evaluate(c.Now()); state.Idle {
+	if state := p.Evaluate(context.Background(), c.Now()); state.Idle {
 		t.Fatalf("idle the moment it thawed: %+v", state)
 	}
-	if _, err := p.Confirm(ReasonIdle); !errors.Is(err, ErrNotConfirmed) {
+	if _, err := p.Confirm(context.Background(), ReasonIdle); !errors.Is(err, ErrNotConfirmed) {
 		t.Fatalf("confirm idle just after a thaw = %v, want ErrNotConfirmed", err)
 	}
 }
@@ -323,7 +324,7 @@ func TestResumedAtTheConfirmedWakeSetsItAside(t *testing.T) {
 	// nanosecond.
 	writeRequest(t, p.wakeDir, "sleep", epoch.Add(2*time.Minute+561*time.Millisecond))
 	writeRequest(t, p.sleepDir, "agent", epoch.Add(-SleepGrace))
-	wake, err := p.Confirm(ReasonSleep)
+	wake, err := p.Confirm(context.Background(), ReasonSleep)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +375,7 @@ func TestAStartForAWakeSetsItAsideWhenTheSandboxClockIsBehind(t *testing.T) {
 				t.Fatalf("paths = %v, want %v: the start was made for that wake", paths, want)
 			}
 			writeRequest(t, p.sleepDir, "agent", c.Now().Add(-SleepGrace))
-			wake, err := p.Confirm(ReasonSleep)
+			wake, err := p.Confirm(context.Background(), ReasonSleep)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -422,7 +423,7 @@ func TestAWakeTheBootsPrimaryMissedIsKeptForTheNextStart(t *testing.T) {
 		t.Fatalf("notes for the next start = %+v, want the old note and the missed wake", notes)
 	}
 	writeRequest(t, p.sleepDir, "agent", c.Now().Add(-SleepGrace))
-	wake, err := p.Confirm(ReasonSleep)
+	wake, err := p.Confirm(context.Background(), ReasonSleep)
 	if err != nil {
 		t.Fatal(err)
 	}

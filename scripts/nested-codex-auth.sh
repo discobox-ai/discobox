@@ -81,7 +81,7 @@ try {
   // sentinel login whose refresh field is already this placeholder.
   const normalized = oauth({ ...auth, tokens: {
     ...auth.tokens, refresh_token: 'discobox-refresh-happens-in-the-control-plane',
-  } }, image.harness.saveBack.providers.find(p => p.id === 'openai'));
+  } }, image.harness.providers.find(p => p.id === 'openai'));
   const value = { token: normalized.secret.token };
   if (normalized.secret.subscriptionType) value.subscriptionType = normalized.secret.subscriptionType;
   process.stdout.write(JSON.stringify({

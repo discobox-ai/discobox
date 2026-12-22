@@ -31,7 +31,7 @@ func TestThePrimaryReadsItsPromptFromAFile(t *testing.T) {
 	if err := svc.EnsurePrimary(context.Background(), words); err != nil {
 		t.Fatalf("first launch: %v", err)
 	}
-	first, ok := svc.CurrentPrimary()
+	first, ok := svc.CurrentPrimary(context.Background())
 	if !ok {
 		t.Fatal("no primary")
 	}
@@ -73,7 +73,7 @@ func TestAPrimaryWithNoPromptHasNoPromptFile(t *testing.T) {
 	if got, ok := fx.units.envs[0][PromptFileEnv]; ok {
 		t.Fatalf("%s = %q, want it unset", PromptFileEnv, got)
 	}
-	primary, ok := fx.svc.CurrentPrimary()
+	primary, ok := fx.svc.CurrentPrimary(context.Background())
 	if !ok {
 		t.Fatal("no primary")
 	}
@@ -110,7 +110,7 @@ func TestATerminalsPromptIsAFileOfItsOwn(t *testing.T) {
 		RelaunchCommand: []string{"discobox-harness-run", "--resume"},
 	})
 	fx.svc.bootPrompt = []string{"the sandbox's prompt"}
-	created, err := fx.svc.Create(context.Background(), CreateRequest{Prompt: "-n review this"})
+	created, err := fx.svc.Create(context.Background(), testCaller, CreateRequest{Prompt: "-n review this"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestATerminalsPromptIsAFileOfItsOwn(t *testing.T) {
 	assertPromptFile(t, path, "-n review this")
 
 	markExited(t, fx.svc, created.ID)
-	if _, err := fx.svc.Revive(context.Background(), created.ID); err != nil {
+	if _, err := fx.svc.Revive(context.Background(), testCaller, created.ID); err != nil {
 		t.Fatalf("revive: %v", err)
 	}
 	if got := fx.units.envs[1][PromptFileEnv]; got != path {
@@ -132,7 +132,7 @@ func TestATerminalsPromptIsAFileOfItsOwn(t *testing.T) {
 	}
 	assertPromptFile(t, path, "-n review this")
 
-	if err := fx.svc.Delete(context.Background(), created.ID); err != nil {
+	if err := fx.svc.Delete(context.Background(), testCaller, created.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {

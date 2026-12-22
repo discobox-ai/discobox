@@ -591,6 +591,7 @@ func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.R
 			SentinelFormPlaces:    true,
 			SentinelStrictMethods: true,
 			SecretMetadata:        true,
+			SignIns:               true,
 			WakeStarts:            true,
 			SentinelGrantMarks:    true,
 			FirstReport:           first,

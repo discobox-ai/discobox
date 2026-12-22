@@ -53,8 +53,6 @@ func TestABlankDiscoboxIsRefused(t *testing.T) {
 			{"admin", "box", "transfer", blank, "--to", "https://lab.invalid"},
 			{"admin", "box", "reprovision", blank},
 			{"admin", "box", "resources", blank},
-			{"admin", "harness", "changes", blank},
-			{"admin", "harness", "discard", blank, "candidate"},
 			{"admin", "audit", "get", blank, "http_1"},
 			{"admin", "exec", "logs", blank, "ex_1"},
 			{"admin", "service", "restart", blank, "web"},

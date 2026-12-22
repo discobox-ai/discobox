@@ -388,6 +388,21 @@ missing — so it survives review easily. Rules, and why each exists:
 Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-resolved-inside-the-sandbox.md),
 [ADR 0033](../docs/adr/0033-user-resolution-is-one-layered-resolver-with-declared-gaps.md).
 
+## Who started an exec
+
+- **An operation on an exec names its caller.** Pass the request's caller, or
+  `execcaller.Agent` with a reason for what the agent does on its own account.
+  Never record the agent for a request that named nobody: that is unknown
+  (ADR 26-12-21-903 §7).
+- **A Rex method that ends a run is recorded before it is forwarded**
+  (`routeControl.recordClose`). Adding a method to `rexrelay`'s forwarded list
+  means reading whether it closes a block.
+- **A metadata key the agent reads back is refused from a request.** The agent
+  knows its primary terminal, its services and its monitors by exec metadata,
+  and records itself and its reason from them. A client that could write such a
+  key would have the agent recorded for its own exec. A new key goes in
+  `agentMetadata` (`server/handler.go`).
+
 ## What travels with a discobox
 
 - **Never resolve a harness, secret or config by an ID the agent stored in
@@ -937,6 +952,12 @@ user waits on every single start.
   written, then cost one indexed read. A stamp means a row an older agent
   writes after it, on a rollback, is not reached; say so where the stamp is
   set, as `rewriteTimesUTC` does.
+- **Opening a migrated store takes no write lock.** Every exec's shim and rex
+  launcher opens the store before the exec can start. A shim that waits for the
+  lock exits after SQLite's 5 s `busy_timeout` without binding its socket
+  (#2672). Read a migration's stamp outside a transaction, because the write
+  pool's transactions take the lock when they begin.
+  `TestOpenMigratedStoreDoesNotWaitForTheWriteLock` covers every step of `Open`.
 
 ## Personalities
 
@@ -991,7 +1012,7 @@ user waits on every single start.
   one: any file a harness or another process may hold open while the agent
   replaces it counts, not only the ones that look like records. Tests too: a
   read on a rename's notification can land before `MoveFileEx` lets go of
-  the file, the likely way the capture watch test lost a notification
+  the file, the likely way a watch test lost a notification
   (#2297). Both sides, every time: giving a reader the retry
   does not spare its writer, which is refused while the reader holds the
   file (the intake's replacements of the secrets files were, once
@@ -1089,7 +1110,8 @@ user waits on every single start.
   observes each exec again: an unconditional signal wakes the watch into
   the listing that signals it, a listing every 250 ms for as long as anyone
   watches. A field added to `ExecState` is added to the comparison, or a
-  change to it alone is not sent.
+  change to it alone is neither sent nor stored.
+
 - **The watch's live tick reads, never records.** `Manager.Live` asks a
   shim's status socket or the rex run's state and nothing else: no
   systemd query, no observation, no runtime file written. Reading through
@@ -1102,6 +1124,41 @@ user waits on every single start.
   `metadata` in Go's map order, and a list compared by those bytes differed
   on every tick and was sent twice a second unchanged. Its tests had execs
   with no env. A watch test's exec carries maps.
+
+## Listing cost
+
+- **A listing costs what runs, never the box's history.** An observation
+  that matches the stored row writes nothing, a settled durable record is
+  listed as it is, and the store reads `exec_records` and `exec_states`
+  from its in-memory copy. A box with 1,500 execs once spent more than 5 s
+  in one status poll, a write transaction per exec, and stayed degraded
+  with a 22 GB WAL (#2650). A change that writes, scans a table, or starts
+  a goroutine per exec on `List` or `Get` brings that back.
+- **The store's copy of the exec tables is current only because every
+  write goes through the store's own methods.** A new writer of
+  `exec_records` or `exec_states`, in this process or another, updates the
+  copy too, or reads go stale.
+- **Status polls share one computation.** `GetSandboxAgentStatus` runs
+  through `sharedrun.Group` (`github.com/discobox-ai/x/pkg/sharedrun`): one
+  computation at a time, shared by the polls that overlap it and canceled
+  when they have all gone. Work it does takes the computation's context,
+  never `context.Background()`, so an abandoned poll stops. The computation
+  runs on a goroutine of its own, so a panic in it comes back as a
+  `*sharedrun.PanicError`, which the handler logs with its stack; nothing
+  else would.
+- **A refresh whose context has ended records nothing.** `List` and `Get`
+  take the caller's context, and a status poll gives up at its deadline.
+  The unit's answer replaces the command's PID and start time with the
+  shim's, and only the shim's answer restores them. A refresh that went on
+  to write after the shim probe failed on a canceled context put the
+  shim's PID in the runtime file, where `endOrphanedCommand` looks for the
+  command's (#2658's review). A new write on the refresh path checks
+  `ctx.Err()` before it takes the record lock.
+- **An observation that changes nothing takes no write lock.**
+  `ObserveExec` compares with the in-memory copy before it takes
+  `execWriteMu`, which other writes hold across their SQL. Every listing
+  observes every exec that has a runtime file, so a listing that waited on
+  that mutex waited on whichever write was stalled on SQLite.
 
 ## Platform observation
 
@@ -1226,20 +1283,20 @@ user waits on every single start.
   pipes open past the kill, so without it the poll outlasts its deadline.
 - **The status wait holds only on the current version.** `GET .../status/wait`
   answers at once unless the caller named the version it has now — one
-  opaque token joining the port snapshot's signal, the harness capture's,
-  provisioning's and the out-of-memory kills' (`statuswait.Wait`, ADR
-  26-11-09-062, ADR 26-11-11-560 §6, ADR 26-12-01-242 §3);
-  the hold is the agent's (`statuswait.Hold`), never a parameter. A change to
+  opaque token joining the port snapshot's signal, provisioning's and the
+  out-of-memory kills' (`statuswait.Wait`, ADR 26-11-11-560 §6, ADR
+  26-12-01-242 §3). A harness change moves none of these signals, because
+  nothing reads a harness's files out of a box (ADR 26-12-18-506 §1). The
+  hold is the agent's (`statuswait.Hold`), never a parameter. A change to
   any must move the version, and a tick or rescan that changed nothing must not, or the pool
   re-pushes the same status twice a second.
 - **Moving the version is not free.** Each move the pool sees is a status
   computation here (git status for every source) and a control-plane write;
   a test run's short-lived listeners already move it on most ticks, which the
-  pool's per-sandbox wake spacing is what bounds. A change that makes the
-  version move more often — a new field in the snapshot, a finer probe state,
-  a capture signal moved on anything but a new candidate or state
-  (`terminal/capture.go` `publish`) — is weighed against that, not only
-  against the scan.
+  pool's per-sandbox wake spacing is what bounds. Weigh a change that makes
+  the version move more often, such as a new field in the snapshot or a finer
+  probe state, against the status computation and control-plane write that
+  each move costs, not only against the scan.
 - **Output is not activity; a changed screen is.** `screenBuffer.sumText`
   hashes cell content only. Adding styles, the cursor, the scrollback (filled
   on every `CSI 2J`), or raw byte counts to it makes a self-drawn blinking
@@ -1278,46 +1335,55 @@ user waits on every single start.
   cap or on a question has edited the tree since an earlier run's card, and is
   exactly when the user is handed the change to judge.
 
-## Private harness capture routes
+## Routes told by their path
 
-- Match capture scopes using ogen's `uri.NormalizeEscapedPath` convention,
-  preserving encoded slashes. Comparing raw escaped literals misses routes such
-  as `%68arness-config-capture` that ogen dispatches as `harness-config-capture`.
-  This holds for every route a scope is told by its whole path (`routedPath`):
-  the autostop and cache-clear routes were matched on the raw escaped path, so
-  `cache/%63lear` reached the handler with no scope required at all.
-  Exercise the authenticator and generated router together when changing these
-  scopes; helper-only tests cannot detect disagreement between the two.
+- To match a route to its scope, normalize the path the way ogen's
+  `uri.NormalizeEscapedPath` does, and keep encoded slashes encoded. A
+  comparison of raw escaped literals misses a route spelled with an escaped
+  letter, which ogen still dispatches to that route. The same applies to
+  every route whose scope is chosen by its whole path (`routedPath`). The
+  autostop and cache-clear routes were matched on the raw escaped path, so
+  `cache/%63lear` reached the handler with no scope required at all. When
+  changing these scopes, exercise the authenticator and the generated router
+  together. Tests of the helper alone cannot detect a disagreement between
+  the two.
 
-## Harness capture baselines
+## Harness credential documents
 
-- A versioned exporter response is not necessarily a complete baseline. Partial
-  diagnostics can omit valid delivered settings during bundle startup or parser
-  failure. Normalize into a temporary result, validate completeness before
-  caching it, and retry incomplete cached projections from the original
-  delivered files. Otherwise every omitted baseline file becomes a false local
-  change, even after the exporter recovers. Cover restart with a persisted
-  version-1/partial baseline and an already-created false candidate.
-- **Nothing is compared before the harness's files are installed**
-  (`captureManager.observe`, `state.Installed`). The watcher looks as the
-  agent starts, before the primary's first launch writes the delivered
-  files, and a home without them reads as every delivered file removed: a
-  fresh box offered "remove `.claude/settings.json`" for its first seconds,
-  long enough for a status check-in to raise the band and the explainer over
-  a review that then said `clean`. A new early observer, or a new way files
-  are laid down, keeps that order.
+- **The restore loop never overwrites a login made in the box.** The loop
+  leaves a file alone whole when any of the file's secret leaves holds a
+  value that is neither empty nor a sentinel the box was delivered for that
+  leaf's variable (`FileInstaller.restore`, ADR 26-12-18-506 §5). A CLI that
+  logs in may change other entries of its file too. So a change can undo
+  part of a login if it judges or repairs each entry alone. A change can also
+  undo part of a login if it counts anything as delivered other than the
+  current sentinels and the `SentinelHistory`.
+- **The sentinel history belongs to the agent, never to the run user.** The
+  history lives beside the agent's database (`config.SentinelHistoryPath`),
+  never under the home. If the user could add a value to the history, the
+  restore loop would overwrite the login that holds that value. The
+  `harness-sentinels.json` that the agent publishes in the home is the
+  launchers' copy, and nothing in the agent reads it back.
+- **`harness-capture.lock` keeps its path.** Every bundle's launcher takes
+  the lock at that path, an older bundle's launcher too. The agent takes the
+  lock around both the install and the restore. A new writer of a credential
+  file in the home must take the lock too.
+
+## fsnotify watchers
+
 - **Never call an fsnotify watcher's `Add` or `Remove` on the goroutine that
-  drains its `Events` and `Errors`** (`terminal/capture_watch.go`
-  `forwardCaptureEvents`). fsnotify's Windows backend services `Add` and
-  `Remove` on the thread that sends those events, `Errors` is unbuffered, and
-  a `Remove` sends while it is serviced: the loop waits on the reply, the
-  thread waits on the send, and capture stops for good. Linux's inotify can't
-  hit it, so only the `windows` job shows it, as a flake (#1303).
-- **Drop fsnotify watches by path only for a directory renamed away**
-  (`terminal/capture_watch.go` `forwardCaptureEvents`). A removed directory's
-  watches go with it in every backend, and `Remove` resolves a path to
-  whatever directory is there now: handling a late `Remove` event that way
-  after the directory was recreated drops the replacement's watches (#1810).
+  drains its `Events` and `Errors`.** fsnotify's Windows backend handles
+  `Add` and `Remove` on the same thread that sends those events. `Errors` is
+  unbuffered, and a `Remove` sends while the backend handles it. The
+  draining loop then waits for the `Remove` to return, the thread waits for
+  its send to be received, and the watch stops for good.
+  Linux's inotify can't hit it, so only the `windows` job shows it, as a
+  flake (#1303).
+- **Drop fsnotify watches by path only for a directory renamed away.** A
+  removed directory's watches go with it in every backend, and `Remove`
+  resolves a path to whatever directory is there now: handling a late
+  `Remove` event that way after the directory was recreated drops the
+  replacement's watches (#1810).
 
 ## Clearing caches
 
@@ -1428,8 +1494,7 @@ user waits on every single start.
   reader, so one error left unread (an inotify overflow) holds back every
   later event until `Close`, and the watch quietly falls back to its resync
   ticker. Treat an error as a wake: look again. `monitors.Queue.Wait` and
-  `monitors.Reconciler.Run` both missed it; `terminal/capture_watch.go`
-  reads it.
+  `monitors.Reconciler.Run` both missed it; `execs/watch.go` reads it.
 
 ## The kernel log
 

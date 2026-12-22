@@ -201,10 +201,6 @@ type DenyTrustRequestRes interface {
 	denyTrustRequestRes()
 }
 
-type DiscardSandboxHarnessConfigChangesRes interface {
-	discardSandboxHarnessConfigChangesRes()
-}
-
 type DismissSecretRefreshRequestRes interface {
 	dismissSecretRefreshRequestRes()
 }
@@ -279,10 +275,6 @@ type GetSandboxExecResourcesRes interface {
 
 type GetSandboxExecScreenRes interface {
 	getSandboxExecScreenRes()
-}
-
-type GetSandboxHarnessConfigChangesRes interface {
-	getSandboxHarnessConfigChangesRes()
 }
 
 type GetSandboxProviderInstanceRes interface {
@@ -553,10 +545,6 @@ type ReconcileSandboxRes interface {
 	reconcileSandboxRes()
 }
 
-type ReconsiderSandboxHarnessConfigChangesRes interface {
-	reconsiderSandboxHarnessConfigChangesRes()
-}
-
 type RefreshHarnessConfigImageRes interface {
 	refreshHarnessConfigImageRes()
 }
@@ -635,10 +623,6 @@ type RestartSandboxRes interface {
 
 type RestartSandboxServiceRes interface {
 	restartSandboxServiceRes()
-}
-
-type SaveSandboxHarnessConfigChangesRes interface {
-	saveSandboxHarnessConfigChangesRes()
 }
 
 type SendSandboxExecInputRes interface {

@@ -24,7 +24,7 @@ type Authorizer interface {
 }
 
 // ProjectAuthorizer authorizes the operator, and a person discobot asserted,
-// for project-scoped routes, and resolves /projects/default for downstream
+// for project-scoped routes, and resolves /api/projects/default for downstream
 // handlers.
 type ProjectAuthorizer struct {
 	Store *store.Store
@@ -140,7 +140,7 @@ type SandboxRoleAuthorizer struct {
 }
 
 // sandboxRoleRoute is one route the sandbox role allows: a method, and the
-// path under /projects/{projectId}/ with "*" standing for one segment and a
+// path under /api/projects/{projectId}/ with "*" standing for one segment and a
 // final "**" for one or more.
 type sandboxRoleRoute struct {
 	// method is the route's method, or anyMethod.
@@ -528,14 +528,14 @@ func (a SandboxRoleAuthorizer) authorizeOwnedRequest(r *http.Request, principal 
 	return true, nil
 }
 
-// projectRoute splits a path under /projects/ into its project and the rest.
+// projectRoute splits a path under /api/projects/ into its project and the rest.
 // A project's Rex endpoint is no role route.
 func projectRoute(path string) (string, string, bool) {
 	projectID, ok := projectIDFromPath(path)
-	if !ok || !strings.HasPrefix(path, "/projects/") {
+	if !ok || !strings.HasPrefix(path, "/api/projects/") {
 		return "", "", false
 	}
-	rest := strings.TrimPrefix(path, "/projects/"+projectID)
+	rest := strings.TrimPrefix(path, "/api/projects/"+projectID)
 	return projectID, strings.Trim(rest, "/"), true
 }
 
@@ -595,7 +595,7 @@ func (PoolRouteAuthorizer) Authorize(r *http.Request) (bool, error) {
 
 // SSHConnectPath carries an SSH connection over the API's own transport, the
 // only way SSH reaches the server (ADR 0024, ADR 0057).
-const SSHConnectPath = "/ssh/connect"
+const SSHConnectPath = "/api/ssh/connect"
 
 // SSHConnectAuthorizer admits SSHConnectPath for the CLI, its only client: a
 // user principal that is not one discobot asserted. SSH then authenticates
@@ -656,12 +656,12 @@ func (e authorizationError) StatusCode() int {
 }
 
 var authenticatedAllowedPaths = []string{
-	"/oidc-issuers",
-	"/oidc-issuers/",
-	"/oidc-rules",
-	"/oidc-rules/",
-	"/harness-definitions",
-	"/harness-definitions/",
+	"/api/oidc-issuers",
+	"/api/oidc-issuers/",
+	"/api/oidc-rules",
+	"/api/oidc-rules/",
+	"/api/harness-definitions",
+	"/api/harness-definitions/",
 	// Enrolling and revoking peers (ADR 0095 §1, enrolled iroh IDs). There is no
 	// resource-specific authorizer for it: the resource is server-scoped, so
 	// there is no project membership to check, and an enrolled peer
@@ -677,34 +677,34 @@ var authenticatedAllowedPaths = []string{
 	// external credential, and it lets that caller revoke every enrollment.
 	// Narrow this if a user principal ever needs to be told apart by the
 	// connection it arrived on.
-	"/peers",
-	"/peers/",
-	// This server's own peer ID (ADR 0098). Server-scoped like /peers, and
+	"/api/peers",
+	"/api/peers/",
+	// This server's own peer ID (ADR 0098). Server-scoped like /api/peers, and
 	// for the same reason unauthorized by anything narrower: there is no
 	// project membership to check and the value is one an authenticated caller
 	// is entitled to know — it is the address they reached this server at, or
 	// the one they would.
-	"/server/peer",
+	"/api/server/peer",
 	// What this server calls itself (ADR 0116 §2), for the same reason as
-	// /server/peer: server-scoped, and nothing an authenticated caller is not
+	// /api/server/peer: server-scoped, and nothing an authenticated caller is not
 	// entitled to.
-	"/server",
-	"/projects",
-	"/providers/catalog",
+	"/api/server",
+	"/api/projects",
+	"/api/providers/catalog",
 	"/shutdown",
 	// Who the caller is, which a user or a person may ask of itself. A
 	// sandbox, a workload, and a pool are refused by their own authorizers.
-	"/whoami",
+	"/api/whoami",
 }
 
 // assertedAllowedPaths is the part of authenticatedAllowedPaths a person
 // discobot vouches for may reach.
 var assertedAllowedPaths = []string{
-	"/harness-definitions",
-	"/harness-definitions/",
-	"/projects",
-	"/providers/catalog",
-	"/whoami",
+	"/api/harness-definitions",
+	"/api/harness-definitions/",
+	"/api/projects",
+	"/api/providers/catalog",
+	"/api/whoami",
 }
 
 func isAuthenticatedAllowedPath(path string) bool {

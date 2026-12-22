@@ -119,10 +119,11 @@ func TestRelayDialsUnixURLWithMTLS(t *testing.T) {
 	// credential it lists here is the identity it saw.
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+agentcreds.PathCredentials, func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(agentcreds.ListResponse{Credentials: []agentcreds.Credential{{
-			Name:   r.TLS.PeerCertificates[0].Subject.CommonName,
-			EnvVar: "SEEN_AS",
-		}}})
+		seen := agentcreds.Credential{Name: r.TLS.PeerCertificates[0].Subject.CommonName, EnvVar: "SEEN_AS"}
+		if r.URL.Query().Get("routes") == "true" {
+			seen.RouteLists = []agentcreds.RouteList{{Source: agentcreds.RouteSourceSecret, Routes: []string{"api.github.com"}}}
+		}
+		_ = json.NewEncoder(w).Encode(agentcreds.ListResponse{Credentials: []agentcreds.Credential{seen}})
 	})
 	mux.HandleFunc("GET "+sandboxconfig.RawSecretsRoute, func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(sandboxconfig.RawSecretsResponse{Secrets: []sandboxconfig.RawSecret{{
@@ -176,12 +177,16 @@ func TestRelayDialsUnixURLWithMTLS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	credentials, err := relay.List(context.Background())
+	credentials, err := relay.List(context.Background(), agentcreds.ListQuery{})
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	if len(credentials) != 1 || credentials[0].Name != "sandbox-1" {
-		t.Fatalf("pool saw %+v, want one credential naming sandbox-1", credentials)
+	if len(credentials) != 1 || credentials[0].Name != "sandbox-1" || credentials[0].RouteLists != nil {
+		t.Fatalf("pool saw %+v, want one credential naming sandbox-1 and no routes", credentials)
+	}
+	credentials, err = relay.List(context.Background(), agentcreds.ListQuery{Routes: true})
+	if err != nil || len(credentials) != 1 || len(credentials[0].RouteLists) != 1 {
+		t.Fatalf("list with routes = %+v (%v), want the pool asked for them", credentials, err)
 	}
 	raw, err := relay.RawSecrets(context.Background())
 	if err != nil {
@@ -228,7 +233,7 @@ func TestRelayDialsUnixURLWithMTLS(t *testing.T) {
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 	}, ca, caKey)
-	credentials, err = relay.List(context.Background())
+	credentials, err = relay.List(context.Background(), agentcreds.ListQuery{})
 	if err != nil {
 		t.Fatalf("List after renewal: %v", err)
 	}

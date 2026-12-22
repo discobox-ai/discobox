@@ -254,6 +254,7 @@ func (s *Service) AssignSandboxHarnessSecrets(ctx context.Context, projectID, sa
 		}
 	}
 	var rows []model.SandboxSecret
+	var effective store.EffectiveBindings
 	changed := false
 	if err := s.store.Transaction(ctx, func(txStore *store.Store, _ *gorm.DB) error {
 		if !alreadyCovered {
@@ -268,6 +269,9 @@ func (s *Service) AssignSandboxHarnessSecrets(ctx context.Context, projectID, sa
 		if changed, err = materializeSandboxSecrets(ctx, txStore, current); err != nil {
 			return err
 		}
+		if effective, err = txStore.ResolveSandboxBindings(ctx, current, now); err != nil {
+			return err
+		}
 		rows, err = txStore.ListSandboxSecrets(ctx, projectID, sandboxID)
 		return err
 	}); err != nil {
@@ -277,7 +281,9 @@ func (s *Service) AssignSandboxHarnessSecrets(ctx context.Context, projectID, sa
 	for _, row := range rows {
 		// A raw binding is delivered by the sandbox agent to every process it
 		// starts; its sentinel is only the pool's handle (ADR 26-10-27-840).
-		if row.Raw == "" {
+		// A variable a sign-in displaces is delivered to no process (ADR
+		// 26-12-15-359 §3).
+		if row.Raw == "" && !effective.Displaced(row.EnvName) {
 			envSentinel[row.EnvName] = row.Sentinel
 		}
 	}

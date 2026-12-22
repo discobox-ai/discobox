@@ -28,12 +28,21 @@ import (
 
 const appName = "discobox"
 
-// The OpenTelemetry specification's own variables. One names an exporter and
-// the other counts milliseconds, so neither binds to its field the way every
-// other setting does; Load reads them by hand.
+// The OpenTelemetry specification's own variables. Three name an exporter and
+// one counts milliseconds, so none binds to its field the way every other
+// setting does; Load reads them by hand.
 const (
 	otelExporterEnv       = "OTEL_METRICS_EXPORTER"
 	otelExportIntervalEnv = "OTEL_METRIC_EXPORT_INTERVAL"
+	otelTracesExporterEnv = "OTEL_TRACES_EXPORTER"
+	otelLogsExporterEnv   = "OTEL_LOGS_EXPORTER"
+)
+
+// Where the server's log records go, the values of logOutput.
+const (
+	LogOutputConsole = "console"
+	LogOutputOTLP    = "otlp"
+	LogOutputBoth    = "both"
 )
 
 // Config holds all configuration for discobox-server.
@@ -166,7 +175,7 @@ type Config struct {
 	// from its own network with the provider's key, so nothing else that is
 	// not public is. It is also the allow list for the private addresses a
 	// person's settings and discoboxes may reach (ADR 26-12-14-049 §§5, 6).
-	ProviderEndpoints []string `yaml:"providerEndpoints" env:"DISCOBOX_PROVIDER_ENDPOINTS" doc:"Endpoints a provider may send its key to beyond public https hosts, private ones included: each a HOST (every port) or HOST:PORT. A provider's endpoint fields, such as boxd's addr and tokenUrl, otherwise name only a public host over TLS. It also lists the private addresses that what signed-in people set, and their discoboxes on this machine, may reach. The environment variable takes a comma-separated list." example:"[boxd.internal.example.com, 10.0.0.5:9443]"`
+	ProviderEndpoints []string `yaml:"providerEndpoints" env:"DISCOBOX_PROVIDER_ENDPOINTS" doc:"Endpoints a provider may send its key to beyond public https hosts, private ones included: each a HOST (every port) or HOST:PORT. A provider's endpoint fields, such as boxd's addr and tokenUrl, otherwise name only a public host over TLS. It also lists the private addresses that what signed-in people set, and their discoboxes on this machine, may reach. A link-local address (169.254.0.0/16, fe80::/10), or the cloud metadata addresses fd00:ec2::254, fd20:ce::254 and 100.100.100.200, is never reached by a discobox, whether it is listed or not. The environment variable takes a comma-separated list." example:"[boxd.internal.example.com, 10.0.0.5:9443]"`
 
 	// RetiredDockerPoolImage is server.yaml's dockerPoolImage, which named the
 	// pool-agent image a Docker pool's container ran. A pool's container runs
@@ -227,7 +236,7 @@ type Config struct {
 	// Iroh groups the settings of the iroh transport (ADR 0052).
 	Iroh IrohSettings `yaml:"iroh" doc:"Settings for the iroh transport, which is how a server is reached from another network without a port, a certificate, or a name."`
 
-	// OpenTelemetry metrics settings.
+	// OpenTelemetry metrics, trace and log settings.
 	// OTelMetricsEnabled has no env tag because OTEL_METRICS_EXPORTER names an
 	// exporter rather than carrying a boolean, and that name is fixed by the
 	// OpenTelemetry environment specification rather than by us. Load applies
@@ -238,12 +247,22 @@ type Config struct {
 	// OTEL_METRIC_EXPORT_INTERVAL as a number of milliseconds, not a Go
 	// duration, and that spelling is not ours to change. The file spells it as
 	// a duration like every other interval here.
-	OTelMetricExportInterval time.Duration `yaml:"otelMetricExportInterval" default:"1s" doc:"How often metrics are exported. The OTEL_METRIC_EXPORT_INTERVAL environment variable sets this too, in milliseconds, as the OpenTelemetry specification defines it."`
+	OTelMetricExportInterval time.Duration `yaml:"otelMetricExportInterval" default:"60s" doc:"How often metrics are exported. The OTEL_METRIC_EXPORT_INTERVAL environment variable sets this too, in milliseconds, as the OpenTelemetry specification defines it."`
+	// OTelTracesEnabled has no env tag for the reason OTelMetricsEnabled has
+	// none: OTEL_TRACES_EXPORTER names an exporter.
+	OTelTracesEnabled bool `yaml:"otelTracesEnabled" doc:"Export OpenTelemetry traces over OTLP/HTTP, to the collector the standard OTEL_EXPORTER_OTLP_ENDPOINT environment variable names, such as http://otel-collector:4318. An incoming W3C traceparent header continues its trace, and the standard OTEL_TRACES_SAMPLER and OTEL_TRACES_SAMPLER_ARG environment variables choose which traces are kept. The OTEL_TRACES_EXPORTER=otlp environment variable sets this too."`
+	// OTelLogsEnabled has no env tag for the reason OTelMetricsEnabled has
+	// none: OTEL_LOGS_EXPORTER names an exporter.
+	OTelLogsEnabled bool `yaml:"otelLogsEnabled" doc:"Export the server's log records over OTLP/HTTP, to the collector the standard OTEL_EXPORTER_OTLP_ENDPOINT environment variable names, such as http://otel-collector:4318. A record logged while serving a traced request carries that request's trace and span IDs. logOutput says whether the console keeps them too. The OTEL_LOGS_EXPORTER=otlp environment variable sets this too."`
+	// LogOutput only narrows what otelLogsEnabled turns on: with export off
+	// the console is the one output there is, so otlp is refused then rather
+	// than read as a server that logs nowhere.
+	LogOutput string `yaml:"logOutput" env:"DISCOBOX_LOG_OUTPUT" enum:"console,otlp,both" default:"both" doc:"Where the server's log records go when otelLogsEnabled is on: console (standard error, and the server.log a launched server writes), otlp (the collector only), or both. With otelLogsEnabled off, records go to the console whatever this says, and otlp is refused. Slow and failed SQL statements stay on the console in every case. Collect one of the two: a log agent that also reads the console or server.log of a server sending both gets every record twice."`
 
 	// Projects is what the server keeps on its projects, by handle: default
 	// or a project ID (ADR 26-10-17-271). No environment variable can spell
 	// it, so the file alone sets it.
-	Projects map[string]ProjectSettings `yaml:"projects" doc:"What the server keeps on its projects, keyed by default (the default user's default project) or a project ID. A project that does not exist is skipped with a warning. When default is a project also named by its ID, the entry under its ID applies." example:"{default: {gateways: {anthropic: {match: 'https://api.anthropic.com/v1', target: 'https://gateway.example.com/anthropic/v1', requestHeaders: {set: [{name: cf-aig-authorization, valueFrom: {env: DISCOBOX_GATEWAY_CF_TOKEN}}]}}}}}"`
+	Projects map[string]ProjectSettings `yaml:"projects" doc:"What the server keeps on its projects, keyed by default (the default user's default project) or a project ID. A project that does not exist is skipped with a warning. When default is a project also named by its ID, the entry under its ID applies." example:"{default: {gateways: {anthropic: {match: 'https://api.anthropic.com/v1', target: 'https://gateway.example.com/anthropic/v1', requestHeaders: {set: [{name: cf-aig-authorization, valueFrom: {env: DISCOBOX_GATEWAY_CF_TOKEN}}]}}}, providers: {boxd: {type: boxd, config: {driver: {region: fra}}, secrets: {driver.apiKey: {valueFrom: {file: /run/secrets/boxd-api-key}}}}}}}"`
 }
 
 // IrohSettings configures the iroh transport's reach.
@@ -373,6 +392,14 @@ func Load() (*Config, error) {
 	if exporter, ok := os.LookupEnv(otelExporterEnv); ok && strings.TrimSpace(exporter) != "" {
 		cfg.OTelMetricsEnabled = strings.EqualFold(strings.TrimSpace(exporter), "otlp")
 		fromEnv["otelMetricsEnabled"] = true
+	}
+	if exporter, ok := os.LookupEnv(otelTracesExporterEnv); ok && strings.TrimSpace(exporter) != "" {
+		cfg.OTelTracesEnabled = strings.EqualFold(strings.TrimSpace(exporter), "otlp")
+		fromEnv["otelTracesEnabled"] = true
+	}
+	if exporter, ok := os.LookupEnv(otelLogsExporterEnv); ok && strings.TrimSpace(exporter) != "" {
+		cfg.OTelLogsEnabled = strings.EqualFold(strings.TrimSpace(exporter), "otlp")
+		fromEnv["otelLogsEnabled"] = true
 	}
 	if raw, ok := os.LookupEnv(otelExportIntervalEnv); ok && strings.TrimSpace(raw) != "" {
 		milliseconds, err := strconv.Atoi(strings.TrimSpace(raw))
@@ -605,10 +632,21 @@ func (c *Config) validate(configured func(string) bool) error {
 	if c.OTelMetricsEnabled && c.OTelMetricExportInterval <= 0 {
 		return fmt.Errorf("otelMetricExportInterval must be greater than 0")
 	}
+	switch c.LogOutput {
+	case LogOutputConsole, LogOutputOTLP, LogOutputBoth:
+	default:
+		return fmt.Errorf("logOutput %q is not console, otlp or both", c.LogOutput)
+	}
+	if !c.OTelLogsEnabled && c.LogOutput == LogOutputOTLP {
+		return fmt.Errorf("logOutput otlp sends log records only to an OpenTelemetry collector, and otelLogsEnabled is off, so the server would log nowhere; set otelLogsEnabled (or OTEL_LOGS_EXPORTER=otlp), or logOutput to console or both")
+	}
 	if _, err := c.Iroh.BindAddrPorts(); err != nil {
 		return err
 	}
 	if _, _, err := c.GatewayRoutes(); err != nil {
+		return err
+	}
+	if err := c.checkProviders(); err != nil {
 		return err
 	}
 	return c.Encryption.validate()

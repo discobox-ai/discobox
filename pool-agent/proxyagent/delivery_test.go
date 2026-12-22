@@ -137,7 +137,7 @@ func TestListMarksACredentialWhoseGrantsTheProxyLacks(t *testing.T) {
 			"S-NPM": {marked("sbd_3", "r1")},
 		}},
 	}
-	got, err := (&credentialBroker{sandboxID: "sb-1", controlPlan: plane, policy: takenUp(applied)}).List(context.Background())
+	got, err := (&credentialBroker{sandboxID: "sb-1", controlPlan: plane, policy: takenUp(applied)}).List(context.Background(), agentcreds.ListQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}

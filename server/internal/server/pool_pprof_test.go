@@ -41,7 +41,7 @@ func TestPoolPprofRouteStreamsTheProfile(t *testing.T) {
 	registerPoolPprofRoutes(router, pprofPools{asked: &asked, closed: &closed})
 
 	resp := httptest.NewRecorder()
-	router.ServeHTTP(resp, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/projects/project-1/pools/pool-a/pprof/proxy/profile?seconds=3", nil))
+	router.ServeHTTP(resp, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/projects/project-1/pools/pool-a/pprof/proxy/profile?seconds=3", nil))
 	if resp.Code != http.StatusOK || resp.Body.String() != "profile bytes" {
 		t.Fatalf("status = %d, body = %q", resp.Code, resp.Body.String())
 	}
@@ -56,9 +56,9 @@ func TestPoolPprofRouteStreamsTheProfile(t *testing.T) {
 	}
 
 	for _, path := range []string{
-		"/projects/project-1/pools/pool-a/pprof/buildkitd/heap",
-		"/projects/project-1/pools/pool-a/pprof/agent/profile?seconds=0",
-		"/projects/project-1/pools/pool-a/pprof/agent/profile?seconds=soon",
+		"/api/projects/project-1/pools/pool-a/pprof/buildkitd/heap",
+		"/api/projects/project-1/pools/pool-a/pprof/agent/profile?seconds=0",
+		"/api/projects/project-1/pools/pool-a/pprof/agent/profile?seconds=soon",
 	} {
 		asked = nil
 		resp := httptest.NewRecorder()
@@ -76,7 +76,7 @@ func TestPoolPprofRouteKeepsTheRefusal(t *testing.T) {
 	router := chi.NewRouter()
 	registerPoolPprofRoutes(router, pprofPools{asked: &asked, err: apperrors.NewStatusError(http.StatusNotFound, "profiling is off for pool pool-a")})
 	resp := httptest.NewRecorder()
-	router.ServeHTTP(resp, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/projects/project-1/pools/pool-a/pprof/agent/heap", nil))
+	router.ServeHTTP(resp, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/projects/project-1/pools/pool-a/pprof/agent/heap", nil))
 	if resp.Code != http.StatusNotFound || !strings.Contains(resp.Body.String(), "profiling is off for pool pool-a") {
 		t.Fatalf("status = %d, body = %q; want the refusal", resp.Code, resp.Body.String())
 	}

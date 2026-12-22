@@ -24,8 +24,8 @@ exports.oauth = function (auth, provider) {
   const secret = {
     token: accessToken,
     refreshToken,
-    tokenUrl: provider.oauth.tokenUrl,
-    clientId: provider.oauth.clientId,
+    tokenUrl: provider.signIn.tokenUrl,
+    clientId: provider.signIn.clientId,
   };
   // The access token is a JWT, so its own expiry is on hand. Recording it
   // is what lets the control plane refresh just ahead of expiry instead of

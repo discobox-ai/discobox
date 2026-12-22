@@ -422,20 +422,6 @@ func encodeDenyTrustRequestRequest(
 	return nil
 }
 
-func encodeDiscardSandboxHarnessConfigChangesRequest(
-	req *HarnessConfigCandidateRequest,
-	r *http.Request,
-) error {
-	const contentType = "application/json"
-	e := new(jx.Encoder)
-	{
-		req.Encode(e)
-	}
-	encoded := e.Bytes()
-	ht.SetBody(r, bytes.NewReader(encoded), contentType)
-	return nil
-}
-
 func encodeImportSandboxFilesRequest(
 	req ImportSandboxFilesReq,
 	r *http.Request,
@@ -532,20 +518,6 @@ func encodePullSandboxSourceRequest(
 
 func encodePutProjectGatewayRequest(
 	req *PutProjectGatewayBody,
-	r *http.Request,
-) error {
-	const contentType = "application/json"
-	e := new(jx.Encoder)
-	{
-		req.Encode(e)
-	}
-	encoded := e.Bytes()
-	ht.SetBody(r, bytes.NewReader(encoded), contentType)
-	return nil
-}
-
-func encodeReconsiderSandboxHarnessConfigChangesRequest(
-	req *HarnessConfigSelection,
 	r *http.Request,
 ) error {
 	const contentType = "application/json"
@@ -714,20 +686,6 @@ func encodeResolveSandboxSecretRequest(
 
 func encodeRestartSandboxRequest(
 	req *RestartSandboxBody,
-	r *http.Request,
-) error {
-	const contentType = "application/json"
-	e := new(jx.Encoder)
-	{
-		req.Encode(e)
-	}
-	encoded := e.Bytes()
-	ht.SetBody(r, bytes.NewReader(encoded), contentType)
-	return nil
-}
-
-func encodeSaveSandboxHarnessConfigChangesRequest(
-	req *HarnessConfigCandidateRequest,
 	r *http.Request,
 ) error {
 	const contentType = "application/json"

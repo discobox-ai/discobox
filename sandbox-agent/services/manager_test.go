@@ -69,7 +69,7 @@ func TestStartCreatesAPipeExecTaggedWithItsService(t *testing.T) {
 	manager, units, root := newTestManager(t)
 	writeService(t, root, "10-discobox-api.sh", apiScript, 0o755)
 
-	service, err := manager.Start(context.Background(), "discobox-api")
+	service, err := manager.Start(context.Background(), testCaller, "discobox-api")
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -140,7 +140,7 @@ func TestAServiceRunsInItsDeclaringRepositoryRoot(t *testing.T) {
 	}
 	writeService(t, root, "10-api.sh", apiScript, 0o755)
 
-	if _, err := manager.Start(context.Background(), "api"); err != nil {
+	if _, err := manager.Start(context.Background(), testCaller, "api"); err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	if got := units.Starts[0].Workdir; got != root {
@@ -149,7 +149,7 @@ func TestAServiceRunsInItsDeclaringRepositoryRoot(t *testing.T) {
 
 	// And a restart resumes there: the workdir is the record's, not the
 	// default's, so nothing re-derives it per run.
-	if _, err := manager.Restart(context.Background(), "api"); err != nil {
+	if _, err := manager.Restart(context.Background(), testCaller, "api"); err != nil {
 		t.Fatalf("restart: %v", err)
 	}
 	if got := units.Starts[1].Workdir; got != root {
@@ -163,11 +163,11 @@ func TestStartIsIdempotentWhileRunning(t *testing.T) {
 	manager, units, root := newTestManager(t)
 	writeService(t, root, "10-api.sh", apiScript, 0o755)
 
-	first, err := manager.Start(context.Background(), "api")
+	first, err := manager.Start(context.Background(), testCaller, "api")
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	second, err := manager.Start(context.Background(), "api")
+	second, err := manager.Start(context.Background(), testCaller, "api")
 	if err != nil {
 		t.Fatalf("start again: %v", err)
 	}
@@ -185,11 +185,11 @@ func TestStopKeepsTheRecordAndSaysItWasStopped(t *testing.T) {
 	manager, units, root := newTestManager(t)
 	writeService(t, root, "10-api.sh", apiScript, 0o755)
 
-	started, err := manager.Start(context.Background(), "api")
+	started, err := manager.Start(context.Background(), testCaller, "api")
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	stopped, err := manager.Stop(context.Background(), "api")
+	stopped, err := manager.Stop(context.Background(), testCaller, "api")
 	if err != nil {
 		t.Fatalf("stop: %v", err)
 	}
@@ -203,7 +203,7 @@ func TestStopKeepsTheRecordAndSaysItWasStopped(t *testing.T) {
 		t.Fatalf("stopped %d units, want 1", len(units.Stops))
 	}
 	// And the listing agrees, which is what a second window would see.
-	listed, err := manager.List()
+	listed, err := manager.List(context.Background())
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -218,7 +218,7 @@ func TestStopUnstartedServiceSucceeds(t *testing.T) {
 	manager, units, root := newTestManager(t)
 	writeService(t, root, "10-api.sh", apiScript, 0o755)
 
-	service, err := manager.Stop(context.Background(), "api")
+	service, err := manager.Stop(context.Background(), testCaller, "api")
 	if err != nil {
 		t.Fatalf("stop: %v", err)
 	}
@@ -236,11 +236,11 @@ func TestRestartKeepsTheExecID(t *testing.T) {
 	manager, units, root := newTestManager(t)
 	writeService(t, root, "10-api.sh", apiScript, 0o755)
 
-	started, err := manager.Start(context.Background(), "api")
+	started, err := manager.Start(context.Background(), testCaller, "api")
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	restarted, err := manager.Restart(context.Background(), "api")
+	restarted, err := manager.Restart(context.Background(), testCaller, "api")
 	if err != nil {
 		t.Fatalf("restart: %v", err)
 	}
@@ -266,7 +266,7 @@ func TestRestartStartsAStoppedService(t *testing.T) {
 	manager, units, root := newTestManager(t)
 	writeService(t, root, "10-api.sh", apiScript, 0o755)
 
-	service, err := manager.Restart(context.Background(), "api")
+	service, err := manager.Restart(context.Background(), testCaller, "api")
 	if err != nil {
 		t.Fatalf("restart: %v", err)
 	}
@@ -297,10 +297,10 @@ func TestAServiceThatExitsStaysExited(t *testing.T) {
 			units.Exit = &tc.code
 			writeService(t, root, "10-api.sh", apiScript, 0o755)
 
-			if _, err := manager.Start(context.Background(), "api"); err != nil {
+			if _, err := manager.Start(context.Background(), testCaller, "api"); err != nil {
 				t.Fatalf("start: %v", err)
 			}
-			service, err := manager.Get("api")
+			service, err := manager.Get(context.Background(), "api")
 			if err != nil {
 				t.Fatalf("get: %v", err)
 			}
@@ -319,7 +319,7 @@ func TestStartRefusesAnUnrunnableDeclaration(t *testing.T) {
 	manager, units, root := newTestManager(t)
 	writeService(t, root, "10-api.sh", apiScript, 0o644)
 
-	_, err := manager.Start(context.Background(), "api")
+	_, err := manager.Start(context.Background(), testCaller, "api")
 	if err == nil {
 		t.Fatal("start succeeded, want a refusal")
 	}
@@ -333,7 +333,7 @@ func TestStartRefusesAnUnrunnableDeclaration(t *testing.T) {
 
 func TestGetUnknownServiceIsNotFound(t *testing.T) {
 	manager, _, _ := newTestManager(t)
-	if _, err := manager.Get("nope"); err == nil {
+	if _, err := manager.Get(context.Background(), "nope"); err == nil {
 		t.Fatal("get succeeded, want ErrNotFound")
 	}
 }
@@ -344,12 +344,12 @@ func TestGetUnknownServiceIsNotFound(t *testing.T) {
 func TestListSeesDeclarationsAddedWhileRunning(t *testing.T) {
 	manager, units, root := newTestManager(t)
 	writeService(t, root, "10-api.sh", apiScript, 0o755)
-	if _, err := manager.Start(context.Background(), "api"); err != nil {
+	if _, err := manager.Start(context.Background(), testCaller, "api"); err != nil {
 		t.Fatalf("start: %v", err)
 	}
 
 	writeService(t, root, "20-late.sh", "#!/bin/sh\n#---\n# name: Late\n#---\nexec sleep 1\n", 0o755)
-	listed, err := manager.List()
+	listed, err := manager.List(context.Background())
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -378,7 +378,7 @@ func TestEnsureStartedStartsEveryRunnableService(t *testing.T) {
 	if len(units.Starts) != 2 {
 		t.Fatalf("started %d units, want 2", len(units.Starts))
 	}
-	listed, err := manager.List()
+	listed, err := manager.List(context.Background())
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -569,7 +569,7 @@ func TestAnImageDeclarationOfAFeatureTurnedOffIsNotRead(t *testing.T) {
 	}
 	writeService(t, root, "20-mine.yaml", "id: mine\nfeature: desktop\nport: 7000\nprotocol: http\n", 0o644)
 	ids := func() []string {
-		listed, err := manager.List()
+		listed, err := manager.List(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -633,7 +633,7 @@ func TestServiceWaitsDoNotSerializeBootLaunches(t *testing.T) {
 		}
 	}
 	for {
-		service, err := manager.Get("selected")
+		service, err := manager.Get(context.Background(), "selected")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -646,7 +646,7 @@ func TestServiceWaitsDoNotSerializeBootLaunches(t *testing.T) {
 		case <-time.After(time.Millisecond):
 		}
 	}
-	service, err := manager.Get("all")
+	service, err := manager.Get(context.Background(), "all")
 	if err != nil || service.ExecID != "" {
 		t.Fatalf("started before provisioning: %+v, %v", service, err)
 	}
@@ -654,7 +654,7 @@ func TestServiceWaitsDoNotSerializeBootLaunches(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	service, err = manager.Get("all")
+	service, err = manager.Get(context.Background(), "all")
 	if err != nil || service.Status != StatusRunning {
 		t.Fatalf("after provisioning: %+v, %v", service, err)
 	}
@@ -665,22 +665,22 @@ func TestFailedProvisioningPreventsServiceLaunchAndPreservesRunningService(t *te
 	writeService(t, root, "api.sh", "#!/bin/sh\n#---\n# name: API\n#---\ntrue\n", 0o755)
 	failure := errors.New("docker failed (log: /logs/docker)")
 	manager.awaitFeatures = func(context.Context, []string) error { return failure }
-	if _, err := manager.Start(context.Background(), "api"); !errors.Is(err, failure) {
+	if _, err := manager.Start(context.Background(), testCaller, "api"); !errors.Is(err, failure) {
 		t.Fatalf("start: %v", err)
 	}
 	if len(units.Starts) != 0 {
 		t.Fatal("launched before provisioning")
 	}
 	manager.awaitFeatures = nil
-	started, err := manager.Start(context.Background(), "api")
+	started, err := manager.Start(context.Background(), testCaller, "api")
 	if err != nil {
 		t.Fatal(err)
 	}
 	manager.awaitFeatures = func(context.Context, []string) error { return failure }
-	if service, err := manager.Start(context.Background(), "api"); err != nil || service.ExecID != started.ExecID {
+	if service, err := manager.Start(context.Background(), testCaller, "api"); err != nil || service.ExecID != started.ExecID {
 		t.Fatalf("live start: %+v, %v", service, err)
 	}
-	if _, err := manager.Restart(context.Background(), "api"); !errors.Is(err, failure) {
+	if _, err := manager.Restart(context.Background(), testCaller, "api"); !errors.Is(err, failure) {
 		t.Fatalf("restart: %v", err)
 	}
 	if len(units.Stops) != 0 || len(units.Starts) != 1 {
@@ -694,7 +694,7 @@ func TestProvisioningWaitDoesNotBlockStopOrCanceledRequests(t *testing.T) {
 			manager, _, root := newTestManager(t)
 			writeService(t, root, "api.sh", apiScript, 0o755)
 			if operation == "restart" {
-				if _, err := manager.Start(context.Background(), "api"); err != nil {
+				if _, err := manager.Start(context.Background(), testCaller, "api"); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -710,9 +710,9 @@ func TestProvisioningWaitDoesNotBlockStopOrCanceledRequests(t *testing.T) {
 			go func() {
 				var err error
 				if operation == "restart" {
-					_, err = manager.Restart(ctx, "api")
+					_, err = manager.Restart(ctx, testCaller, "api")
 				} else {
-					_, err = manager.Start(ctx, "api")
+					_, err = manager.Start(ctx, testCaller, "api")
 				}
 				done <- err
 			}()
@@ -722,7 +722,7 @@ func TestProvisioningWaitDoesNotBlockStopOrCanceledRequests(t *testing.T) {
 				t.Fatal("launch never waited")
 			}
 			stopped := make(chan error, 1)
-			go func() { _, err := manager.Stop(context.Background(), "api"); stopped <- err }()
+			go func() { _, err := manager.Stop(context.Background(), testCaller, "api"); stopped <- err }()
 			select {
 			case err := <-stopped:
 				if err != nil {
@@ -734,7 +734,7 @@ func TestProvisioningWaitDoesNotBlockStopOrCanceledRequests(t *testing.T) {
 			canceled, stop := context.WithCancel(context.Background())
 			stop()
 			request := make(chan error, 1)
-			go func() { _, err := manager.Start(canceled, "api"); request <- err }()
+			go func() { _, err := manager.Start(canceled, testCaller, "api"); request <- err }()
 			select {
 			case err := <-request:
 				if !errors.Is(err, context.Canceled) {
@@ -778,7 +778,7 @@ func TestBootDiscoversImageServicesInstalledDuringProvisioning(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	for {
-		service, err := manager.Get("early")
+		service, err := manager.Get(context.Background(), "early")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -808,7 +808,7 @@ func TestBootDiscoversImageServicesInstalledDuringProvisioning(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, want := range map[string]Status{"early": StatusRunning, "late-image": StatusRunning, "late-project": StatusStopped, "shadow": StatusStopped} {
-		service, err := manager.Get(id)
+		service, err := manager.Get(context.Background(), id)
 		if err != nil || service.Status != want {
 			t.Errorf("%s: %+v, %v; want %s", id, service, err, want)
 		}
@@ -829,7 +829,7 @@ func TestProvisioningWaitRechecksBuiltinOwner(t *testing.T) {
 			var off atomic.Bool
 			manager.featureOff = func(feature string) bool { return feature == "desktop" && off.Load() }
 			if operation == "restart" {
-				if _, err := manager.Start(context.Background(), "desktop"); err != nil {
+				if _, err := manager.Start(context.Background(), testCaller, "desktop"); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -840,9 +840,9 @@ func TestProvisioningWaitRechecksBuiltinOwner(t *testing.T) {
 			}
 			var err error
 			if operation == "restart" {
-				_, err = manager.Restart(context.Background(), "desktop")
+				_, err = manager.Restart(context.Background(), testCaller, "desktop")
 			} else {
-				_, err = manager.Start(context.Background(), "desktop")
+				_, err = manager.Start(context.Background(), testCaller, "desktop")
 			}
 			if !errors.Is(err, ErrNotFound) {
 				t.Fatalf("%s after owner disabled: %v", operation, err)
@@ -865,10 +865,10 @@ func TestStartReprovisionedStartsWhatAFailedFeatureKeptDown(t *testing.T) {
 	writeService(t, root, "web.sh", apiScript, 0o755)
 	// An earlier boot ran api: its exec record outlives that boot, so it
 	// cannot be what says api was kept down this one.
-	if _, err := manager.Start(context.Background(), "api"); err != nil {
+	if _, err := manager.Start(context.Background(), testCaller, "api"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := manager.Stop(context.Background(), "api"); err != nil {
+	if _, err := manager.Stop(context.Background(), testCaller, "api"); err != nil {
 		t.Fatal(err)
 	}
 	failure := errors.New("docker failed (log: /logs/docker)")
@@ -881,10 +881,10 @@ func TestStartReprovisionedStartsWhatAFailedFeatureKeptDown(t *testing.T) {
 	if err := manager.EnsureStarted(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if api, err := manager.Get("api"); err != nil || api.Status == StatusRunning {
+	if api, err := manager.Get(context.Background(), "api"); err != nil || api.Status == StatusRunning {
 		t.Fatalf("api at boot: %+v, %v", api, err)
 	}
-	if _, err := manager.Stop(context.Background(), "web"); err != nil {
+	if _, err := manager.Stop(context.Background(), testCaller, "web"); err != nil {
 		t.Fatal(err)
 	}
 	writeService(t, root, "late.sh", apiScript, 0o755)
@@ -894,13 +894,13 @@ func TestStartReprovisionedStartsWhatAFailedFeatureKeptDown(t *testing.T) {
 	if err := manager.StartReprovisioned(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if api, err := manager.Get("api"); err != nil || api.Status != StatusRunning {
+	if api, err := manager.Get(context.Background(), "api"); err != nil || api.Status != StatusRunning {
 		t.Fatalf("api after reprovisioning: %+v, %v", api, err)
 	}
-	if web, err := manager.Get("web"); err != nil || web.Status == StatusRunning {
+	if web, err := manager.Get(context.Background(), "web"); err != nil || web.Status == StatusRunning {
 		t.Fatalf("a stopped service was started again: %+v, %v", web, err)
 	}
-	if late, err := manager.Get("late"); err != nil || late.ExecID != "" {
+	if late, err := manager.Get(context.Background(), "late"); err != nil || late.ExecID != "" {
 		t.Fatalf("a declaration added after boot was autostarted: %+v, %v", late, err)
 	}
 	if got := len(units.Starts) - starts; got != 1 {
@@ -940,7 +940,7 @@ func TestOnlyANamedImageServiceCarriesAnAccessToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new service manager: %v", err)
 	}
-	listed, err := manager.List()
+	listed, err := manager.List(context.Background())
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -951,13 +951,13 @@ func TestOnlyANamedImageServiceCarriesAnAccessToken(t *testing.T) {
 	if got["ai.discobox.desktop"] != "secret" || got["ai.discobox.other"] != "" || len(got) != 2 {
 		t.Fatalf("access tokens = %v, want the desktop's alone", got)
 	}
-	if service, err := manager.Get("ai.discobox.desktop"); err != nil || service.AccessToken != "secret" {
+	if service, err := manager.Get(context.Background(), "ai.discobox.desktop"); err != nil || service.AccessToken != "secret" {
 		t.Fatalf("get = %q, %v, want the token", service.AccessToken, err)
 	}
 	if err := os.Remove(token); err != nil {
 		t.Fatal(err)
 	}
-	if service, err := manager.Get("ai.discobox.desktop"); err != nil || service.AccessToken != "" {
+	if service, err := manager.Get(context.Background(), "ai.discobox.desktop"); err != nil || service.AccessToken != "" {
 		t.Fatalf("with no token file: get = %q, %v, want no token and no error", service.AccessToken, err)
 	}
 }

@@ -165,11 +165,11 @@ func newTerminalWaitFixture(t *testing.T, running bool) (*agentstore.Store, exec
 	if err != nil {
 		t.Fatalf("new terminal service: %v", err)
 	}
-	term, err := service.Create(context.Background(), terminal.CreateRequest{})
+	term, err := service.Create(context.Background(), testCaller, terminal.CreateRequest{})
 	if err != nil {
 		t.Fatalf("create terminal: %v", err)
 	}
-	if term, err = execManager.Start(context.Background(), term.ID); err != nil {
+	if term, err = execManager.Start(context.Background(), testCaller, term.ID); err != nil {
 		t.Fatalf("start terminal: %v", err)
 	}
 	if !running {
@@ -330,7 +330,7 @@ func TestWaitFromLastInputFindsAHarnessThatEndedBeforeIt(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	created, err := manager.Create(ctx, execs.CreateRequest{
+	created, err := manager.Create(ctx, testCaller, execs.CreateRequest{
 		Shell:          true,
 		Workdir:        workdir,
 		StartupCommand: []string{self, primaryRunCommand, workdir, "sh", "-c", "echo 'error: unknown option' >&2; exit 1"},
@@ -342,7 +342,7 @@ func TestWaitFromLastInputFindsAHarnessThatEndedBeforeIt(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 	t.Cleanup(func() { _ = units.Stop(context.Background(), created.Unit) })
-	if _, err := manager.Start(ctx, created.ID); err != nil {
+	if _, err := manager.Start(ctx, testCaller, created.ID); err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	// The harness has ended and said so before the wait is made.
@@ -410,7 +410,7 @@ func TestAttachErrorStatus(t *testing.T) {
 		{errors.New("shim went away"), http.StatusInternalServerError},
 	} {
 		recorder := httptest.NewRecorder()
-		h.writeAttachError(recorder, "ex_1", tc.err)
+		h.writeAttachError(context.Background(), recorder, "ex_1", tc.err)
 		if recorder.Code != tc.want {
 			t.Errorf("%v: status %d, want %d", tc.err, recorder.Code, tc.want)
 		}

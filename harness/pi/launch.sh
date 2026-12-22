@@ -100,6 +100,15 @@ else
 	fi
 fi
 
+# A client sign-in (ADR 26-12-15-359 §3) is written into
+# ~/.pi/agent/auth.json before every launch, over any login there for its
+# provider, and once it is signed out, what was written for it is taken out.
+# A failure is reported and the launch goes on.
+mkdir -p "$HOME/.config/discobox"
+flock -x "$HOME/.config/discobox/harness-capture.lock" \
+	node /usr/local/libexec/discobox/harness-capture/signin.cjs pi \
+	/usr/local/libexec/discobox/pi-image.json /usr/local/libexec/discobox/pi-signin.cjs || :
+
 # --approve trusts the project's own pi settings and resources for this
 # process. Without it pi asks, in a dialog that stalls the launch, whenever the
 # directory holds .pi/ settings or .agents/skills — which a repository keeping

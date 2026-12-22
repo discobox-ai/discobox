@@ -74,7 +74,7 @@ func (r *sandboxCore) hostsSandbox(sandboxID string) bool {
 // removal, arrives in — because what makes a sandbox archived is the marker,
 // not the absence of a container.
 func (r *DockerSandboxRuntime) ArchiveSandbox(ctx context.Context, sandboxID string) error {
-	unlock, err := r.lockPower(ctx, sandboxID, "archive")
+	unlock, err := r.lockPowerOp(ctx, sandboxID, "archive")
 	if err != nil {
 		return err
 	}
@@ -115,7 +115,7 @@ func (r *DockerSandboxRuntime) ArchiveSandbox(ctx context.Context, sandboxID str
 		if err := r.stashWorkingRoot(ctx, sandboxID, sb.ID); err != nil {
 			return err
 		}
-		r.publishSandboxState(ctx, sandboxID, StateStopping)
+		r.publishSandboxState(ctx, sandboxID, StateStopping, sb.StartedFrom)
 		if _, err := r.client.ContainerRemove(ctx, sb.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil {
 			return err
 		}

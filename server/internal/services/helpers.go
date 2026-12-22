@@ -7,9 +7,12 @@ import (
 	"hash/fnv"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/discobox-ai/discobox/pkg/imagecache"
 
@@ -51,17 +54,6 @@ func OptIntPtr(value OptInt64) *int {
 	return nil
 }
 
-func HarnessConfigFilesToModel(files []apimodel.HarnessConfigFile) []model.HarnessConfigFile {
-	if len(files) == 0 {
-		return nil
-	}
-	out := make([]model.HarnessConfigFile, 0, len(files))
-	for _, file := range files {
-		out = append(out, model.HarnessConfigFile{Path: file.Path, Content: file.Content, CreateOnly: file.CreateOnly.Or(false)})
-	}
-	return out
-}
-
 // EnvVarNamePattern is what an environment variable a credential or a
 // harness setting is delivered in may be called, wherever one is named.
 var EnvVarNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -73,6 +65,48 @@ func CheckName(what, name string) error {
 		return apperrors.NewStatusError(http.StatusBadRequest, what+" name holds a control or invisible character")
 	}
 	return nil
+}
+
+// PrintableName is name with each character CheckName refuses written as its
+// Go escape, so CheckName accepts it.
+func PrintableName(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		b.WriteString(printableRune(r))
+	}
+	return b.String()
+}
+
+// maxCopiedName is the API's limit on a provider's or a pool's name, in
+// characters.
+const maxCopiedName = 200
+
+// CopiedName names a copy of a provider or a pool stored before CheckName
+// guarded its name: the PrintableName of name, cut to the API's limit at a
+// whole escape. An escape is longer than the character it stands for, and the
+// services a copy goes through do not hold a name to the limit. One name over
+// it fails a client's read of the whole listing.
+func CopiedName(name string) string {
+	var b strings.Builder
+	length := 0
+	for _, r := range name {
+		shown := printableRune(r)
+		length += utf8.RuneCountInString(shown)
+		if length > maxCopiedName {
+			break
+		}
+		b.WriteString(shown)
+	}
+	return b.String()
+}
+
+// printableRune is r, or its Go escape when CheckName refuses it.
+func printableRune(r rune) string {
+	if unicode.IsPrint(r) {
+		return string(r)
+	}
+	quoted := strconv.QuoteRune(r)
+	return quoted[1 : len(quoted)-1]
 }
 
 // RefuseRuntimeEnvVar is why no credential is delivered in name, when it is a
@@ -402,6 +436,9 @@ func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, basis SandboxUpgr
 		result.Pool = serverapi.NewOptPool(pool)
 	}
 	result.Warnings = sandbox.Warnings
+	if warning := SandboxSignInWarning(sandbox, basis); warning != "" {
+		result.Warnings = append(slices.Clip(result.Warnings), warning)
+	}
 	redactSandbox(ctx, sandbox.CreatedByUserID, &result)
 	return result, nil
 }
@@ -748,10 +785,35 @@ func SandboxUpgradeTarget(sandbox *model.Sandbox, config *model.HarnessConfig, r
 // besides its own harness config: the project's reserved `shell` config,
 // which a legacy sandbox with no harness config of its own upgrades to (ADR
 // 0032 §4; nil when seeding has not created it), and the release's bundles as
-// its references were last resolved (each zero when it has not been).
+// its references were last resolved (each zero when it has not been). It also
+// carries what the read of a box built before save-back was removed warns
+// against.
 type SandboxUpgradeBasis struct {
 	Fallback *model.HarnessConfig
 	Release  ReleasePins
+	// SignedIn are the project's harness configs that hold a sign-in, which
+	// SandboxSignInWarning reads.
+	SignedIn []string
+}
+
+// SandboxSignInWarning is what a running box built before save-back was
+// removed warns while a sign-in on its config can pair the sign-in's token
+// with the account claims in the box's saved credential document (ADR
+// 26-12-18-506 §6, ADR 26-12-15-359 §5): its agent does not honor sign-ins,
+// its harness declares credential files, and its config holds a sign-in.
+// Empty when any of those does not hold. No box is restarted for it. Its
+// advice is a stop and a start: the start rebuilds such a box on the current
+// release whatever its project's upgrade policy, and a restart, which the
+// pool makes in place, keeps its agent.
+func SandboxSignInWarning(sandbox *model.Sandbox, basis SandboxUpgradeBasis) string {
+	config := sandbox.HarnessConfig
+	if config == nil || sandbox.HarnessConfigID == nil || config.ID != *sandbox.HarnessConfigID ||
+		sandbox.RuntimeState != model.SandboxRuntimeStateRunning || !sandbox.BuiltBeforeSaveBackRemoval() ||
+		sandbox.AgentHonorsSignIns() || len(config.CredentialDeclaration().CredentialFiles) == 0 ||
+		!slices.Contains(basis.SignedIn, config.ID) {
+		return ""
+	}
+	return fmt.Sprintf("the sign-in on harness %q may be used with the account of a login saved in this discobox, whose agent does not honor sign-ins; stop the discobox and start it again to rebuild it on the current release", config.Name)
 }
 
 // SandboxUpgrade renders the upgrade field of a sandbox API response, or nil

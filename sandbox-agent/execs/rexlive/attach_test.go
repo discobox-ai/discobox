@@ -28,7 +28,7 @@ func (b box) attachServer(t *testing.T) string {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		replay, _ := strconv.ParseBool(r.URL.Query().Get("replay"))
-		if err := b.manager.Attach(r.Context(), w, r, r.URL.Query().Get("id"), replay, func() {}); err != nil {
+		if err := b.manager.Attach(r.Context(), testCaller, w, r, r.URL.Query().Get("id"), replay, func() {}); err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 		}
 	}))
@@ -199,7 +199,7 @@ func TestAttach(t *testing.T) {
 		v.viewer.await(t, v.from, "both-5")
 		v.viewer.await(t, v.from, "20 70")
 	}
-	if got, ok := b.manager.Get(run.ID); !ok || got.AttacherCount != 2 || got.LastAccessedAt == nil {
+	if got, ok := b.manager.Get(context.Background(), run.ID); !ok || got.AttacherCount != 2 || got.LastAccessedAt == nil {
 		t.Errorf("attached: %d attachers, accessed %v", got.AttacherCount, got.LastAccessedAt)
 	}
 
@@ -315,15 +315,15 @@ func TestOneShot(t *testing.T) {
 	b := newBox(t)
 	ctx := t.Context()
 	for range 5 {
-		created, err := b.manager.Create(ctx, execs.CreateRequest{Command: []string{"/bin/sh", "-c", "read line; echo got-$line; seq 3"}, TTY: true})
+		created, err := b.manager.Create(ctx, testCaller, execs.CreateRequest{Command: []string{"/bin/sh", "-c", "read line; echo got-$line; seq 3"}, TTY: true})
 		if err != nil {
 			t.Fatal(err)
 		}
-		oneShot, err := b.manager.ConnectOneShot(ctx, created.ID)
+		oneShot, err := b.manager.ConnectOneShot(ctx, testCaller, created.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := b.manager.Start(ctx, created.ID); err != nil {
+		if _, err := b.manager.Start(ctx, testCaller, created.ID); err != nil {
 			t.Fatal(err)
 		}
 		runCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -333,7 +333,7 @@ func TestOneShot(t *testing.T) {
 		if err != nil || !strings.Contains(string(out), "got-hello") || !strings.Contains(string(out), "1\r\n2\r\n3\r\n") {
 			t.Errorf("one-shot: %q, %v", out, err)
 		}
-		_ = b.manager.Delete(ctx, created.ID)
+		_ = b.manager.Delete(ctx, testCaller, created.ID)
 	}
 }
 
@@ -344,13 +344,13 @@ func TestAttachBeforeStart(t *testing.T) {
 	url := b.attachServer(t)
 	ctx := t.Context()
 	for range 5 {
-		created, err := b.manager.Create(ctx, execs.CreateRequest{Command: []string{"/bin/sh", "-c", "echo start-$((1+2)); sleep 0.3; stty size"}, TTY: true})
+		created, err := b.manager.Create(ctx, testCaller, execs.CreateRequest{Command: []string{"/bin/sh", "-c", "echo start-$((1+2)); sleep 0.3; stty size"}, TTY: true})
 		if err != nil {
 			t.Fatal(err)
 		}
 		v := b.attach(t, url, created.ID, 33, 77)
 		time.Sleep(100 * time.Millisecond)
-		if _, err := b.manager.Start(ctx, created.ID); err != nil {
+		if _, err := b.manager.Start(ctx, testCaller, created.ID); err != nil {
 			t.Fatal(err)
 		}
 		if exit := v.awaitExit(t); exit.ExitCode == nil || *exit.ExitCode != 0 {
@@ -361,6 +361,6 @@ func TestAttachBeforeStart(t *testing.T) {
 		if n := strings.Count(v.output(), "start-3"); n != 1 {
 			t.Errorf("sent the output %d times: %q", n, v.output())
 		}
-		_ = b.manager.Delete(ctx, created.ID)
+		_ = b.manager.Delete(ctx, testCaller, created.ID)
 	}
 }

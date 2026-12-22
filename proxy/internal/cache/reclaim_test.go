@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/discobox-ai/discobox/pkg/fsdurable"
 )
 
 func cacheableRequest(t *testing.T, digest string) *http.Request {
@@ -65,9 +67,16 @@ func TestStartupReclaimsEntriesWithNoSidecar(t *testing.T) {
 
 func TestStartupReclaimsAbandonedTempFilesAndStraySidecars(t *testing.T) {
 	dir := t.TempDir()
-	temp := filepath.Join(dir, "deadbeef"+tempMarker+"123456")
+	oldTemp := filepath.Join(dir, "deadbeef"+tempMarker+"123456")
+	staged, err := fsdurable.Create(filepath.Join(dir, "deadbeef"), 0o600)
+	if err != nil {
+		t.Fatalf("stage an entry: %v", err)
+	}
+	if err := staged.Close(); err != nil {
+		t.Fatalf("close the staged entry: %v", err)
+	}
 	stray := filepath.Join(dir, "cafebabe"+metaSuffix)
-	if err := os.WriteFile(temp, []byte("half a layer"), 0o600); err != nil {
+	if err := os.WriteFile(oldTemp, []byte("half a layer"), 0o600); err != nil {
 		t.Fatalf("write temp: %v", err)
 	}
 	if err := os.WriteFile(stray, []byte("some-key"), 0o600); err != nil {
@@ -77,7 +86,7 @@ func TestStartupReclaimsAbandonedTempFilesAndStraySidecars(t *testing.T) {
 	if _, err := New(Config{Enabled: true, Dir: dir, MaxSizeBytes: 4096, ContentAware: true}); err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	for _, path := range []string{temp, stray} {
+	for _, path := range []string{oldTemp, staged.Name(), stray} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("%s survived startup", filepath.Base(path))
 		}
@@ -129,8 +138,8 @@ func TestCommitWritesTheSidecarBeforePublishingTheEntry(t *testing.T) {
 	if err := put.Commit(); err == nil {
 		t.Fatal("Commit() succeeded over an occupied entry path")
 	}
-	if _, err := os.Stat(filepath.Join(dir, cacheKey(key)+metaSuffix)); !os.IsNotExist(err) {
-		t.Fatal("a failed Commit left its sidecar behind")
+	if _, err := os.Stat(filepath.Join(dir, cacheKey(key)+metaSuffix)); err != nil {
+		t.Fatalf("the sidecar was not written before the entry was published: %v", err)
 	}
 }
 

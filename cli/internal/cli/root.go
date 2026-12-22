@@ -557,7 +557,9 @@ func (a *App) httpClientWithAutoStart(autoStart bool) (string, *http.Client, err
 	if err != nil {
 		return "", nil, err
 	}
-	transport := client.Transport
+	// Innermost, so it sees the server's bytes as they arrive, whatever the
+	// layers above do with the body.
+	var transport http.RoundTripper = silenceTransport{base: client.Transport}
 	if a.debug {
 		transport = debugTransport{
 			out:  a.errOut,
@@ -946,8 +948,12 @@ func localServerEnv(listen string) []string {
 		"DISCOBOX_DEFAULT_DISCOBOX_IMAGE",
 		"DISCOBOX_ENCRYPTION_KEY",
 		"DISCOBOX_ENV_FILE",
+		// Where the server's log records go once OTEL_LOGS_EXPORTER, which
+		// the OTEL_* loop below forwards, turns their export on. Without it a
+		// shell that asked for the collector alone gets a server that also
+		// keeps every record on its console.
+		"DISCOBOX_LOG_OUTPUT",
 		"DISCOBOX_STATE_DIR",
-		"OTEL_METRICS_EXPORTER",
 		"PATH",
 		"PORT",
 		"XDG_CACHE_HOME",
@@ -984,6 +990,15 @@ func localServerEnv(listen string) []string {
 	// from, and their keys (ADR 26-11-02-902 §3).
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "DISCOBOX_ENCRYPTION_") && !strings.HasPrefix(kv, "DISCOBOX_ENCRYPTION_KEY=") {
+			env = append(env, kv)
+		}
+	}
+	// Every OpenTelemetry variable, for the same reason: the exporter
+	// switches alone would turn export on toward the SDK's default collector,
+	// with the default sampler and resource, rather than the ones this shell
+	// names.
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "OTEL_") {
 			env = append(env, kv)
 		}
 	}

@@ -67,7 +67,7 @@ internal/resources/sandboxes.Service            (+ SandboxReconciler)
 internal/resources/pools.Service
 internal/resources/pools.ControlPlane           (+ PoolReconciler)
 internal/resources/providers.Service
-internal/resources/harnessconfigs.Service       (also the harnessConfig reconciler)
+internal/resources/harnessconfigs.Service
 internal/resources/jobs.Service
 internal/resources/projects.Service
 internal/resources/secrets.Service
@@ -93,10 +93,8 @@ reconcilers the service needs. `NewApp` then applies the setters, calls
 1. Registers reconcilers: `sandbox` and `sandboxPower`
    (`sandboxes.Service.RegisterJobs`, with
    `Options.SandboxReconcileJobConcurrency` and
-   `Options.SandboxPowerReconcileJobConcurrency`), `harnessConfig`
-   (`harnessconfigs.Service`, so committed save-back acknowledgments are
-   delivered across a restart),
-   and `pool` (`pools.ControlPlane.RegisterJobs`).
+   `Options.SandboxPowerReconcileJobConcurrency`) and `pool`
+   (`pools.ControlPlane.RegisterJobs`).
 2. On a server that started with no other member live
    (`cluster.Member.OthersLiveAtJoin`, ADR 26-12-08-417 §4): invalidates
    previous pool health with `Store.BeginPoolHealthChecks`, before any worker
@@ -120,7 +118,20 @@ reconcilers the service needs. `NewApp` then applies the setters, calls
    sealed, and before the engine, whose reconciles resolve providers by
    type; the same step takes `deliverProviderKey` off every linked driver's
    row (§9). It is the one place the server reads a driver's environment
-   variable. Then it starts the engine, whose reconciles resolve
+   variable. Then it checks and applies the server configuration file's
+   providers (`providers.Service.PrepareConfiguredProviders` and
+   `ApplyConfiguredProviders`, ADR 26-12-21-261 §7). This runs after the
+   upgrade, so the apply compares the entries with current rows. It runs
+   before the engine, so a pool's first reconcile in this run already sees
+   its provider as the file describes it. An entry that is wrong for this
+   server, such as a type it cannot build, stops the start. An entry that
+   conflicts with stored providers becomes a startup warning.
+   Then it starts, in the background, the job that moves what
+   harness save-back saved into each config's own files and secrets
+   (`harnessconfigs.Service.KeepMovingSavedHarnessData`, ADR 26-12-18-506
+   §3). The job runs one pass at once. It runs another pass every minute
+   while a live server below `model.ServerLevelNoSaveBack` shares the
+   database, and a last pass after the last such server leaves. Then it starts the engine, whose reconciles resolve
    providers, and marks every pool for a reconcile, so each settles once in
    this run whether or not the release moved; the upgrade watch goes on it.
    The mark (`SchedulePoolStartupPass`) cuts a failure backoff carried over
@@ -145,7 +156,7 @@ It runs once the server has stopped serving, after the cluster member drains
 longer takes, let their leases go as it drains, alongside the stop rather
 than after it. `Service.Stop(ctx)` stops the
 engine first, waiting for in-flight reconciles,
-then the provider instance watch, so it builds no provider after the
+then the job that moves saved harness data, then the provider instance watch, so it builds no provider after the
 providers close, then the asset service, waiting for every fetch and resolution in flight,
 whoever started it, and the work it runs when the release moves, and the
 secret service, waiting for an OAuth token renewal in flight without canceling
@@ -187,7 +198,12 @@ application policy, not engine behavior.
   are left alone, so a later boot without it installs them then. That late
   install meets a project its users have set up: the pool takes the first free
   name after `Default` (`Default 2`, …), and becomes the project's default
-  pool only if it has none.
+  pool only if it has none. The provider keeps its name unless the server
+  configuration file keeps a provider of that name in the project (ADR
+  26-12-21-261 §6). It then takes the first free one after it, such as
+  `libkrun 2`. The install locks the project's row before it reads the
+  names, as the file's apply does, so it never fails a start on a name the
+  file holds.
   `internal/server` passes it when the server's `installDefaultProvider`
   setting is off — a server that drives only remote providers, such as a
   control plane in a container against a shared database.

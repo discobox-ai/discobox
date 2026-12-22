@@ -74,12 +74,9 @@ type Config struct {
 	WorkingRoot           string
 	ExecDefaults          config.ExecDefaults
 	RuntimeDir            string
-	// CaptureStateDir overrides the ephemeral capture directory; empty uses
-	// terminal.CaptureStateDirectory.
-	CaptureStateDir string
-	DatabasePath    string
-	Env             map[string]string
-	Prompt          []string
+	DatabasePath          string
+	Env                   map[string]string
+	Prompt                []string
 	// Description, Tags and MetaName seed the meta file when the sandbox has
 	// none (ADR 0136, ADR 26-11-16-207 §4).
 	Description string
@@ -231,9 +228,6 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 	if cfg.RuntimeDir == "" {
 		cfg.RuntimeDir = "/run/discobox/harness-terminals"
 	}
-	if cfg.CaptureStateDir == "" {
-		cfg.CaptureStateDir = terminal.CaptureStateDirectory
-	}
 	if cfg.Resources.SampleInterval <= 0 {
 		cfg.Resources.SampleInterval = time.Second
 	}
@@ -281,6 +275,7 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		Env:             cfg.Env,
 		SecretEnv:       cfg.SecretEnv,
 		FileSecrets:     cfg.Harness.FileSecrets,
+		SecretMetadata:  cfg.SecretMetadata,
 		RawSecrets:      rawSecretDeliveries(cfg.RawSecrets),
 		RawSecretPath:   rawSecretPath(cfg.RawSecrets),
 		AwaitRawSecrets: awaitRawSecrets(cfg.RawSecrets, cfg.RuntimeConfig),
@@ -321,9 +316,16 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 			return rex.AwaitFeature(ctx)
 		}
 	}
+	// A runtime with no database of its own (a test's) keeps the sentinel
+	// history and the installed files' digests in memory.
+	var sentinelHistory, installedFiles string
+	if cfg.DatabasePath != "" {
+		sentinelHistory = config.SentinelHistoryPath(cfg.DatabasePath)
+		installedFiles = config.InstalledFilesPath(cfg.DatabasePath)
+	}
 	manager, err := terminal.NewService(terminal.ServiceConfig{
-		CaptureStateDir:       cfg.CaptureStateDir,
-		CaptureRecoveryDir:    config.CaptureRecoveryDir(cfg.DatabasePath),
+		SentinelHistoryPath:   sentinelHistory,
+		InstalledFilesPath:    installedFiles,
 		ManagedSkillsStateDir: filepath.Dir(cfg.DatabasePath),
 		ManagedSkillsOwner:    cfg.Identity.ProjectID + "/" + cfg.Identity.SandboxID,
 		Execs:                 execManager,
@@ -497,7 +499,7 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 	}
 
 	router := chi.NewRouter()
-	health := agentlayer.Health{OK: true, Layer: runningLayer(), ManagedSkills: cfg.RuntimeConfig != nil}
+	health := agentlayer.Health{OK: true, Layer: runningLayer(), ManagedSkills: cfg.RuntimeConfig != nil, SignIns: true}
 	router.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, health)
 	})
@@ -528,7 +530,9 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		})
 		// The box's Rex route (ADR 26-12-08-817 §9), gated as attach is. A
 		// box with no rex answers it as one whose rex is not up.
-		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}"+rexrelay.ControlPath, serveRex(rex, (*rexexec.Runtime).ServeControl))
+		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}"+rexrelay.ControlPath, serveRex(rex, func(rex *rexexec.Runtime, w http.ResponseWriter, r *http.Request) {
+			rex.ServeControl(w, r, requestCaller(r.Context()))
+		}))
 		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}"+rexrelay.DataPath, serveRex(rex, (*rexexec.Runtime).ServeData))
 		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}/tcp/attach", handler.attachTCPTunnelHTTP)
 		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}/unix/attach", handler.attachUnixTunnelHTTP)
@@ -905,7 +909,6 @@ func Serve(ctx context.Context, logger *slog.Logger, cfg Config) error {
 	// token it holds is a placeholder. This restores the sentinel so the next
 	// launch is signed in. See terminal/secretfiles.go.
 	go manager.WatchSecretFiles(ctx, logger)
-	go manager.WatchHarnessConfig(ctx)
 	// The listening-port watcher is the one status component with a standing
 	// loop behind it, because classifying a port means connecting to whatever
 	// is behind it (ADR 0046).

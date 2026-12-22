@@ -18,6 +18,7 @@ transport helpers where OpenAPI does not model the stream.
 | `internal/origin` | Resolves the client host a sandbox is created from, and a directory's project root (its repository root). Host identity itself is shared, in the root module's `internal/hostid`. |
 | `internal/gitunborn` | A repository with no commits: whether HEAD is unborn. Used by create (ADR 0083). |
 | `internal/tui` | The `discobox console` window: Bubble Tea presentation and interaction state, expressed against its own `DataSource` interface. See [`internal/tui/DESIGN.md`](internal/tui/DESIGN.md). |
+| `internal/signin` | The provider logins a harness bundle declares, run in this process for `admin harness login` and the console (ADR 26-12-15-359 §2): `pkce-paste`, `device-code` and `codex-device-code`, with every URL, client and scope from the declaration and nothing per provider. `Run` shows the account and every host it reaches, and asks before it opens a page or sends a request; a verification page on a new host is asked about again. Its HTTP client follows no redirect, takes no proxy from the environment and refuses at dial time an address that is not public (`pkg/publicaddr`). The CLI keeps no list of approved hosts: the person's confirmation is the approval. |
 | `internal/portforward` | Frontend-independent dynamic port forwarding: local TCP listeners and UDP sockets kept in sync with a remote's announced ports, over a caller-supplied dialer. |
 | `internal/lifetime` | How long a binding lasts, said the way people say it: the presets an approval offers, the words every length-of-time flag parses (`Flag`: `--for`, `--ttl`, `--max-binding-ttl`, `--expires-in`, and `--since` counting back), and how one is read back, with the time a live one has left (`Left`: to the second in its last minute, so it never rounds to the zero that reads as forever). Owned here because the window's picker and the flags have to mean the same thing by "1 week", and `secret bind`, `secret bound` and the window the same thing by "20 seconds left". Zero is forever. |
 | `internal/apiroute` | A secret route between the API's shape and `secretroute.Route`, the one reading of a route (ADR 26-10-27-880 §4). The CLI and the console parse, print and edit routes as `secretroute.Route`; this is the one place the two shapes meet, so a field added to a route is carried in one place. |
@@ -315,10 +316,14 @@ connection until they timed out. Configuring the transport again on a second
 build sets iroh's own tracing only the first time, because iroh refuses a
 second call (`SetIrohLogging`).
 
-During the server route migration, the CLI and console send the legacy paths
-so the same requests work with older registered servers. `newServerAPIClient`
-maps moved generated operations before sending them. Hand-built streaming
-and upgrade requests continue to use their legacy paths directly.
+The server's API is under `/api`, and older registered servers do not serve it
+there. Until the CLI and console can assume a server does, they send what an
+older one serves: `newServerAPIClient` takes each generated operation's
+published path to the legacy or root path it had
+(`pkg/serverroutes.OlderServerPath`), and hand-built streaming and upgrade
+requests use those paths directly. An operation newer than `/api` has no older
+path and is sent as published. A server that serves `/api` answers every one of
+these.
 
 ## A Client Remembers Where a Server Answered
 
@@ -636,12 +641,18 @@ is an error rather than a lost convenience.
   (`unchosenPrimary`), so it is the name an `api serve` started without
   `--server` gives.
 - **A listing** (`listEveryServer`) asks every server concurrently. The primary
-  is waited on as before and its failure fails the command; a registered
-  server gets `registeredServerTimeout`, and one that does not answer is a
-  note on stderr. A discobox two servers both list is one server registered
-  under two addresses, and is listed once. `ls` gains a SERVER column, and
-  each `-o json` object a `server` field, only when there is more than one
-  server. A listing narrowed to one server (`sandboxFilter.server`, `ls --on`)
+  is waited on as before and its failure fails the command. A registered
+  server that sends nothing for `registeredServerTimeout` is left out, with a
+  note on stderr. The limit is on silence, not on the whole request: response
+  headers and every piece of the body start it again (`withSilenceLimit`,
+  `silenceTransport`), so a large listing on a slow link is read to its end.
+  A registered server also has `registeredServerTotalTimeout` (minutes) for
+  its whole answer, so one that sends a little at a time cannot hold the
+  listing forever. Looking up a discobox ID on a registered server has the same
+  limits. A discobox two servers both list is one server registered under two
+  addresses, and is listed once. `ls` gains a SERVER column, and each `-o json`
+  object a `server` field, only when there is more than one server. A listing
+  narrowed to one server (`sandboxFilter.server`, `ls --on`)
   asks that server alone, and its failure fails the command.
 - **The console's listing is a snapshot, not a round trip.** A command asks
   once and exits; the window polls every five seconds for as long as it is
@@ -660,9 +671,12 @@ is an error rather than a lost convenience.
     is for is the request that will never end, which would otherwise leave a
     server marked as still being asked for the life of the window and never
     asked again. The polls that ride the same beat — `Resources`,
-    `CredentialRequests` — are on it too. A *command* that spans servers is
-    the other way round, someone is waiting on it, and keeps
-    `registeredServerTimeout`.
+    `CredentialRequests` — are on it too. A *command* that spans servers has
+    someone waiting on it, so it drops a registered server that sends nothing
+    for `registeredServerTimeout`. Its total limit,
+    `registeredServerTotalTimeout`, is longer than `pollTimeout`, because it
+    only ever ends a server that is still sending, and a person waiting on
+    `ls` wants that server's boxes.
   - **A poll never waits on a server twice.** A request outlives the poll that
     started it and its answer is drawn by whichever poll comes after, so a
     server that hangs costs one poll its patience and the rest nothing.
@@ -705,19 +719,17 @@ is an error rather than a lost convenience.
     above, and a dropped one is resumed from its cursor after the server's
     `retry:`, doubling while it fails to catch up. A deleted box is marked as
     well as dropped, so a read in flight that puts it back is read again. The
-    per-box harness-change preview follows the same rule: only the boxes this
-    beat read are asked again, and the rest keep their answer while their
-    candidate is the same (`refreshHarnessChanges`). The logins' plan windows
-    too (`attachLoginPlans`): a whole listing lists the secrets once, a beat
-    reads only the logins of the boxes it read, and every other login keeps
-    its last windows; usage is not on the stream, so a login spent only out
-    of focus lags until the next whole listing. The credential inbox and
+    logins' plan windows are read by the same rule (`attachLoginPlans`). A
+    whole listing lists the secrets once. A beat reads only the logins of the
+    boxes it read, and every other login keeps its last windows. Usage is not
+    on the event stream, so a login used only while its box is out of focus
+    shows old windows until the next whole listing. The credential inbox and
     the refused credentials are still one project-wide read a beat.
   - **A whole listing is a summary listing**
     ([ADR 26-12-07-683](../docs/adr/26-12-07-683-sandbox-listings-offer-an-agent-status-summary.md)).
     `listSandboxes` asks `view=summary`, whose rows carry
     `runtime.agentSummary` (program state and kind, Git, a final provisioning
-    failure, the harness candidate) instead of the agent report, and
+    failure) instead of the agent report, and
     `withFocusDetail` replaces the focus's row with its `GetSandbox`, the one
     read beside it, polling or seeding a followed copy: the box somebody is
     reading keeps its ports, program text and provisioning text, and
@@ -1185,7 +1197,13 @@ absolute) and the `XDG_*_HOME` directories, so an autolaunched server looks for
 `server.yaml` and resolves its default directories where `admin server` from
 the same shell would. A shell that sets an `XDG_*_HOME` the user manager does
 not have therefore moves an autolaunched server's defaults to it, and nothing
-migrates what the old directories held.
+migrates what the old directories held. The list also carries every
+`DISCOBOX_ENCRYPTION_*` setting and every `OTEL_*`
+variable, so the shell's collector, sampler and resource reach the server
+with its exporter switches, and `DISCOBOX_LOG_OUTPUT`, which says whether the
+log records `OTEL_LOGS_EXPORTER` exports stay on the console too. `systemd-run` is given each variable's name and
+reads its value from its own environment, so no value, some of them secrets,
+appears on a command line another local user can read.
 
 Advanced configuration and low-level resource commands are grouped beneath the
 visible `discobox admin` command (`internal/cli/admin.go`): `project`, `box`,
@@ -1897,10 +1915,11 @@ first each discobox's state now, then each change (`events.go`).
   any (ADR 26-11-01-560 §2). Then what raises a console band on the box, each
   only when present (ADR 26-12-02-358 §5): `approvals=N`, with the kinds in
   parentheses when any is not a credential request (`formatApprovals`),
-  `rejected=N`, and `harness-changes`. The text line gives counts, never a
-  candidate ID or secret; `-o json` carries the IDs, so a script can tell a
-  new one from one it has seen. In a box with the discobox API it reads the
-  box's whole project, as `ls` does. `-o json` is one line of
+  and `rejected=N`. The text line gives counts, never a request ID or
+  secret. `-o json` carries the IDs, so a script can tell a new request from
+  one it has seen. An older server may still send a `harnessChanges` field,
+  and the CLI does not decode it. In a box with the discobox API, `discobox
+  events` reads the box's whole project, as `ls` does. `-o json` is one line of
   JSON per event (`writeTerminalSafeJSONLine`): its `id`, `event` and `data`.
 - The console reads the same stream through the same `readSandboxEvents`, to
   know which box to read again rather than to draw an event (`sandboxFollow`;
@@ -1925,7 +1944,7 @@ waiting on its person, with no console open
   through `apiDataSource`, the console's own decoding; a plainer line when a
   read fails. A refusal on several boxes (a harness's) is announced once.
   The stream's opening snapshot is not a baseline: what is already waiting
-  is announced once. Harness changes notify nothing.
+  is announced once.
 - `desknotify` raises it. When that fails the bell rings on stderr (and
   always, with `--bell`), and the reason is printed when it differs from the
   last one printed. Every notification is also a line on stdout.
@@ -2054,8 +2073,22 @@ session, `pkg/execstream/client`.
   re-declares a frame constant: the compiler cannot catch a mirror that has
   drifted, and a corrupted stream is the first symptom.
   See [ADR 0008](../docs/adr/0008-attach-stream-packages.md).
-- An exec attach's websocket runs `pkg/wskeepalive`'s keepalive, the same
-  one the sandbox agent's end runs (`shimproxy`): `websocketAttachFrames`
+- An exec attach asks for the subprotocol `discobox-exec-keepalive`. When
+  the agent agrees it, the attach is a `pkg/execstream/keepalive` `Conn`
+  ([ADR 26-11-24-684](../docs/adr/26-11-24-684-an-exec-attachs-keepalive-is-a-frame-in-its-own-stream.md)):
+  the keepalive is two frames in the attach's own stream, queued behind input
+  and output with no deadline of its own, so neither a paused consumer nor
+  stdin backed up behind a command can end the attach. It pings every 30s,
+  answers the agent's pings with queued pongs, takes the agent for gone only
+  when a read has waited 40s (plus the grace below) with nothing arriving,
+  and closes the attach once it has read the exit frame. Its `Probe` is a
+  keepalive ping, not skipped up front for a pending write, so a heartbeat's
+  round trip includes the queue ahead of it; one whose ping could not even be
+  written before its timeout, behind stdin a command is not reading, returns
+  `execstream.ErrProbeSkipped`. No websocket ping is sent or answered.
+- An attach whose agent does not agree it (an older agent) runs
+  `pkg/wskeepalive`'s keepalive, the same one the sandbox agent's fallback
+  runs (`shimproxy`): `websocketAttachFrames`
   marks its reads and input writes on the dial's `Watch`, the dial answers
   pings through `Watch.AnswerPing`, and the server is called dead only for a
   ping that failed or went unanswered while the attach was idle the whole
@@ -2568,6 +2601,17 @@ read — a pool, or a whole trail in `list` — is named on stderr, never folded
 into the table, since the answer is short by it; `-o json` carries it beside the
 records.
 
+- **An exec's caller is shown by ID, with the name the reader may look up**
+  (`callerNames`, ADR 26-12-21-903 §3). `exec ls` and `audit execs` have a
+  `CALLER` column, `ls` puts a known caller before the record, and `get` names
+  the user a discobox acted for. The record holds no name, so a discobox, an
+  SSH key, and a peer are each looked up in their listing. A lookup that fails
+  leaves the ID and never fails the read. A table cuts a long caller, and
+  `-o json` has all of it with no names.
+- **`--caller` is applied by whoever answers, and the answer must say so**
+  (`checkCallerFilter`). An agent or a server from before the filter ignores it
+  and returns every caller's records. Its answer has no `callerFilter`, so the
+  CLI refuses it. An empty `--caller` is refused too.
 - **The merge is the CLI's.** `list` reads each trail through its own route and
   merges them by time for printing. Each read keeps its own authorization and
   scope, a trail that fails is named without failing the rest, and no server
@@ -3827,7 +3871,8 @@ variable, to give on, or both; existing is the whole of the permission
   one holding only it is deleted with the handed-on bindings, which are named.
   A plain unbind of a binding that is only given on says to use `--delegate`.
   `secret bound [DISCOBOX]` is the server's resolved view (`bound-secrets`):
-  per variable, the narrowest binding, where it comes from by harness slug or
+  per variable, the narrowest binding, or a harness config's sign-in where
+  one applies, where it comes from by harness slug or
   discobox name, and every route list a request carrying it is held to,
   narrowest first. None of them print an ID, and a variable or route a
   discobox wrote is escaped.
@@ -4070,27 +4115,42 @@ is a server only half the CLI can reach.
 
 ## Harnesses
 
-There is no configure step (ADR 26-11-02-152): every registered harness runs,
-and a harness is signed in and set up inside a discobox. What a box changes —
-settings, a login — is captured by its agent as a candidate, reviewed with
-`admin harness changes`, and saved with `admin harness save` (or discarded),
-which makes it the default for every discobox on that harness config. Save
-overwrites the chosen saved paths and captured credentials even after a
-concurrent edit, with no force mode or second confirmation (ADR 26-11-04-538).
-The
-console says the same with its green harness-changes band and, the first time
-a project sees one, an explainer recorded on the project
-(`harnessChangesExplained`, `admin project update --harness-changes-explained`).
-Before the save, `changes` and the console's review card say how long each login
-will stay bound for future boxes, forever said in words
-(`harnessLoginLifetime`, from the preview's `bindingTtlSeconds`).
+There is no configure step (ADR 26-11-02-152). Every registered harness runs.
+Nothing reads a harness's files out of a box (ADR 26-12-18-506), so a login
+made inside a discobox stays in that discobox. A login reaches every discobox
+on a harness config in one of two ways: a sign-in from here (see below), or a
+bound secret. A file reaches every discobox on the config as an override,
+which `harnesses update --file` and `harnesses edit` write.
 
-`admin harness reset` (`internal/cli/harness.go`) forgets what was saved — the
-files and the logins saves created — returning the config to its bundle's
-defaults. A person's own files (overrides) are kept unless `--include-overrides`
-is given (ADR 26-11-04-711 §1). The project default is left alone: a reset
-harness still runs. `admin harness changes` marks a change at a path a person
-overrode as shadowed: a save keeps it beneath the override (§2).
+A config has two sets of files. The bundle's set is `files`, and the person's
+own set is `fileOverrides`. When both sets have a file at the same path, the
+person's file wins. `harnessEffectiveFiles` lists each path once, with the
+winning file. `harnesses get` and the console's card say which set each file
+comes from, and which bundle file an override hides. `harnesses edit` writes
+every edit to `fileOverrides`, including an edit to a bundle file.
+
+An older server may still send the deprecated `configuredFiles` and `saveBack`
+fields. The CLI decodes them and never reads them. When the server is
+upgraded, it moves the files that save-back saved into the config's
+overrides.
+
+`admin harness reset` (`internal/cli/harness.go`) signs out of every provider
+that a client signed in to. Secrets that a person bound by hand stay bound.
+A plain reset keeps the person's own files and environment. With
+`--include-overrides`, the reset removes them too, which leaves only the
+bundle's files (ADR 26-11-04-711 §1). A reset does not change the project
+default, and a reset harness still runs.
+
+`admin harness login HARNESS [PROVIDER]` (`internal/cli/harness_signin.go`)
+signs in to a provider the config's bundle declares, without a box (ADR
+26-12-15-359 §2). It runs the declared flow with `internal/signin`, or asks
+for an API key with `--key` or `--key-stdin`, and sends the result to the config's sign-in
+route; the server stores it and binds it at the provider's variable, where
+it wins over every other binding. `admin harness logout HARNESS PROVIDER`
+removes the stored login and its binding. A provider with `manualRoutes` has no fixed destination and is
+refused: it is bound a secret with routes of the person's own.
+`admin harness update --env` sets the person's own environment on the
+config, by the same rules as the console's environment editor.
 
 `discobox configure` (alias `config`) is the console opened on its harnesses
 screen — `tui.WithHarnesses()`, reachable in the window itself on `F3` — and
@@ -4101,11 +4161,13 @@ one set of keys is what the window already provides.
 The window's half of the data seam lives in `internal/cli/tui_harnesses.go`:
 `Harnesses`/`HarnessSecrets` map harness configs (plus the project's default
 pointer and the harness config's secret bindings) onto `tui.Harness`,
-`DoHarness` runs reset and set-default, and `EditHarnessFile` is the one that
-needs the real terminal (handed over with `tea.Exec`) and reuses
-`editHarnessFile` unchanged. The listing row carries the box's reported
-`harnessConfigCandidate` (`Sandbox.HarnessConfigCandidate`), which is the
-harness-changes band's occurrence.
+`DoHarness` runs reset and set-default. `Harnesses` reads which providers each
+config is signed in to (`harnessSignIns`) for the login picker. Three need the
+real terminal, handed over with `tea.Exec`: `EditHarnessFile` reuses
+`editHarnessFile`, with `create` for a new file of the person's own;
+`EditHarnessEnv` edits the environment as `NAME=VALUE` lines; and
+`SignInHarness` runs `admin harness login`'s flow on the plain terminal.
+`SignOutHarness` needs none.
 
 ## Pool Health Display
 

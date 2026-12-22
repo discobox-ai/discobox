@@ -9,7 +9,7 @@ not contain resource persistence logic; keep CRUD and resource transactions in
 ```mermaid
 flowchart LR
     server[internal/server] --> config[internal/config]
-    server -- driver, DSN, read DSN --> database[internal/database]
+    server -- driver, DSN, read DSN, stall dump dir --> database[internal/database]
     server -. passes GORM handles .-> store[internal/store]
     secretdump[cmd/discobox-secret-dump] --> database
     database --> gormdb[discobox-ai/x gormdb]
@@ -48,21 +48,89 @@ values too. `gormdb`'s default logger and its own `init` do the same, but
 the server still owns both: its rows are why the property matters, so it does
 not rest on a library default.
 
+A statement whose context ended before it finished is not logged as failed.
+Its caller canceled it, or let its deadline pass, so nothing went wrong in the
+database. A client hanging up on a sandbox listing is the common case. SQLite
+reports a statement interrupted while it runs as `interrupted (9)`, an error
+that does not wrap the context's, so the logger checks the context instead of
+the error. A canceled statement that had already run past the slow threshold
+is still logged as slow. GORM names the source line of a logged statement as
+the first stack frame outside `gorm.io`. The logger wraps GORM's, so its
+writer replaces that line with the first frame outside both GORM and the
+wrapper, which is the code that ran the statement. The wrapper is this
+package's because the logger is. `gormdb`'s default logger still logs
+canceled statements as errors, and a change there would be a change to the
+`x` module.
+
 On SQLite, `DB` keeps the planner's statistics (`sqlite_stat1`), as SQLite
 recommends: without them the planner treats every equality index as equally
 selective, and on a single-project server picks the project index, which
 matches every row. This is upkeep over the server's lifetime, not connection
-setup, so it is here rather than in `gormdb`. The server calls
-`KeepPlannerStats` once, after `Migrate`: it runs `ANALYZE` then and hourly
-until `Close`, on the write connection under `analysis_limit`, so it stays
-cheap. A failure is logged, never fatal. `New` itself writes nothing: a tool
-that only reads the database opens it the same way. A connection reads
-statistics only when it loads the schema, so each analysis closes the read
-pool's idle connections (not an in-memory database's, whose one connection
-is the database); `gormdb` opens SQLite read connections read-only from
-their DSN, so a replacement is read-only too. Postgres analyzes itself.
-Turso is left out: its read pool is made query-only on its one connection
-after opening, so a replacement connection would not be.
+setup, so it is here rather than in `gormdb`. The server calls `Maintain`
+once, after `Migrate`: it runs `ANALYZE` then and hourly until `Close`, on
+the write connection under `analysis_limit`, so it stays cheap, and logs how
+long each hourly run took. A failure is logged, never fatal. `New` itself
+writes nothing: a tool that only reads the database opens it the same way. A
+connection reads statistics only when it loads the schema, so each analysis
+closes the read pool's idle connections (not an in-memory database's, whose
+one connection is the database); `gormdb` opens SQLite read connections
+read-only from their DSN, so a replacement is read-only too. Postgres
+analyzes itself. Turso is left out: its read pool is made query-only on its
+one connection after opening, so a replacement connection would not be.
+
+`Maintain` also checkpoints a SQLite file's WAL every 10 seconds
+(`walCheckpoints`). Left to SQLite, the checkpoint runs inside whichever
+commit takes the WAL past 1000 pages, on the one write connection, and the
+log never shows it. Each timed checkpoint runs `wal_checkpoint(PASSIVE)` on
+the write connection, so under ordinary load the WAL is copied before it
+reaches 1000 pages and no request's commit does it. A checkpoint that takes
+200ms or more is logged, with the frames it copied and how long it waited for
+the connection. The read pool cannot checkpoint: it opens read-only. Writers
+still wait behind a checkpoint.
+
+SQLite's automatic checkpoint stays on, as the bound on a burst that writes
+more than 1000 pages between two ticks. With it off, 240 project creations
+from six clients grew the WAL file to 75 MB, against under 5 MB with it on,
+and a WAL file keeps its largest size. A commit that runs the automatic
+checkpoint that takes 200ms or more shows in the write transaction log below
+as a slow commit.
+
+### Operation metrics
+
+`New` records the duration of every statement that runs through GORM, and every
+write `BEGIN` and `COMMIT`, in `discobox.db.operation.duration` (`metrics.go`).
+GORM callbacks time the statements, and `aroundStatements` registers those
+callbacks for the metrics and for the stall dumps below. A statement that GORM
+only builds, such as a subquery, is not recorded. The metric is described in
+[server/DESIGN.md](../../DESIGN.md#server-metrics).
+
+### Stall diagnostics
+
+When every query slows together, the slow-statement log shows only that they
+were slow (#2640). Three things say more:
+
+- The write pool's transactions are timed (`writePool`). `New` puts a
+  `gorm.ConnPool` over the write handle's `*sql.DB` whose `BeginTx` returns a
+  transaction that notes when it began and the stack that began it. One that
+  held its connection for 500ms or more, from `BEGIN` to `COMMIT` or
+  `ROLLBACK`, or whose `COMMIT` alone took 200ms or more, is logged with how
+  it ended, how long its `COMMIT` took, and the first three frames of this
+  repository's code that began it. A transaction whose time went to its
+  `COMMIT` points at the disk or an automatic checkpoint, which run there,
+  rather than at its own statements. The clock starts after the connection is
+  taken, so a transaction's wait for the connection does not count. This
+  covers every write transaction, whether the store, a migration or a sweep
+  began it.
+- With `Config.StallDumpDir` set, a statement on either pool that has run for
+  a second writes a goroutine dump there (`stallDumps`), while it is still
+  running, at most once a minute. The directory keeps the newest 20 dumps.
+  GORM callbacks time each statement from before its first callback to after
+  its last, so the time includes a wait for a connection. The server sets the
+  directory to `database-stalls` under its state directory;
+  `discobox-secret-dump` sets none.
+- The checkpoint and `ANALYZE` lines above put the server's own upkeep on the
+  same timeline, and so does the event prune's log line
+  ([`resources/sandboxes`](../resources/sandboxes/DESIGN.md)).
 
 `CurrentRead` is the read handle for a read that decides a write but must not
 queue on SQLite's one write connection (the store's encryption keys): the read
@@ -102,6 +170,12 @@ file template this server does not recognize fails the start
    column exists. `sandboxes.agent_status_earlier_run` is added the same way, set on every
    sandbox not running (`addSandboxAgentStatusEarlierRun`, ADR 26-12-09-943
    §3): such a sandbox's stored agent status is from a run that has ended.
+   `sandboxes.provisioning_ended` is added the same way
+   (`addSandboxProvisioningEnded`). It is set on every sandbox whose first
+   create has ended, so an upgraded server does not measure a later create as
+   the first. A sandbox that is waiting for its source again, after
+   an unarchive or a sandbox upgrade, cannot be told from one waiting for the
+   first time. Its next create is measured as its first.
 2. `AutoMigrate(model.AllModels()...)`.
 3. Once the engine's and the cluster's tables exist, and before any step that
    compares a time, `Pools.RewriteTimesUTC` rewrites every stored time that
@@ -187,10 +261,15 @@ file template this server does not recognize fails the start
    Affected pending requests are refused and can be submitted again. History
    columns convert too (receipts, binding-event snapshots, a rebound's
    `replaced` binding), since the strict route decoder refuses a retired
-   field. It runs on every start, so a column listed later is reached on an
-   upgraded database; it reads each table once (`routeTables`), only rows
-   holding a retired member, in batches, logs each converted value as it was
-   stored, and logs and leaves a row it cannot read. Then, once
+   field. Each column in `routeTables` is scanned until a row in
+   `server_state` stamps it with the places and retired members it was
+   scanned for and the version of the converter. A start on an upgraded
+   database therefore reads none of the binding history. A column listed
+   later, a new place or pattern, or a converter that converts more, still
+   gets one scan. A scan reads each table once, for its unstamped columns
+   only, and reads only rows holding a retired member, in batches. It logs
+   each converted value as it was stored. It logs and leaves a row it cannot
+   read, and stamps that row's column anyway. Then, once
    (`sentinel-strict-methods` in `server_state`), it marks the sentinel
    delivery of every holder on a pool whose agent has not declared strict
    methods, so an older agent is sent its grants again without POST.
@@ -278,19 +357,17 @@ sentinel for delivery once, through `reconcile.MarkTx`, and records that in
 `server_state` in the same transaction, so a start that fails first marks
 them again and none after does.
 
-A saved harness login's secret records the variable it was saved for in
-`secrets.saved_env_name`, so a later save keeps that secret's binding limit
-after the binding is gone. `addSavedSecretEnvName` adds the column before
-`AutoMigrate` and, in the same transaction, lifts the old one-hour default off
-the secrets harness configs saved (`liftConfiguredSecretGrantLimits`). The lift
-runs once, on the upgrade that adds the column: run on every start it would
-erase a one-hour limit a person set. `backfillSavedSecretEnvNames` records the
-variable from the config's bindings, after `retireSecretGrants` has made
-bindings of the grants. It runs on every start on purpose, to pick up logins
-an older server saved during a rolling upgrade. A secret bound under more than
-one variable is not recorded while it is, since nothing says which the save
-made; once one binding is left, a start records that one. A save records its
-own variable whatever the secret held.
+The `secrets.saved_env_name` column held the environment variable that a
+saved harness login was saved for. The server no longer reads or writes its
+values. ADR 26-12-18-506 §7 stops the reads and writes in this release and
+drops the column a release later.
+`liftSavedSecretGrantLimitsBeforeSavedEnvName` still runs on an upgrade from
+a release that predates the column. It runs one transaction. The transaction
+removes the old default one-hour grant limit from the secrets that harness
+configs saved (`liftConfiguredSecretGrantLimits`), and adds the column, as that
+older release did. The column's presence is what keeps the lift to a single
+run. If the lift ran on every start, it would erase a one-hour limit that a
+person set.
 
 A VM kind was spelled `discovm/<driver>` until ADR 26-10-15-629 respelled it
 `vm/<driver>`, and only the new spelling is read, so a stored old one would
@@ -409,9 +486,12 @@ changed, including when their env name matches the newly selected harness.
 
 Harness file upgrades convert only known shipped trust suffixes and exact legacy
 credential references, without executing templates (`migrateHarnessFileBindings`).
-The migration updates registered/configured files, save-back metadata and receipt
-baselines in one transaction, preserving modification times and credential
-bindings. A file holding a template it cannot convert keeps its text verbatim
+The migration updates a config's `files`, `configured_files`, and `save_back`
+columns in one transaction, and keeps modification times and credential
+bindings. The `configured_files` column holds the files that save-back saved.
+The `save_back` column holds save-back's stored credential declaration. A
+server job moves both into the config's own columns, as ADR 26-12-18-506 §3
+decides. A file holding a template it cannot convert keeps its text verbatim
 as literal settings, which is how the model already reads it, and is logged once
 with where to rewrite it (`admin harness edit` for a saved file, its bundle and
 `admin harness refresh` for a bundle's); the migration and the server go

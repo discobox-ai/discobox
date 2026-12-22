@@ -29,6 +29,12 @@ flowchart LR
 - `service.go` — pool CRUD, the project default pool, and intent submission; a create on a
   disabled provider instance is refused (409), the one place disabled is
   checked.
+  A pool name is unique within its project (`idx_pool_project_name`). The
+  index is the only check: a create or a rename to a taken name is refused by
+  it, the store answers `store.ErrPoolNameTaken` on SQLite, Postgres and Turso,
+  and the service turns that into a 409 naming the name. Two concurrent
+  creates of one name get the same answer, and no constraint text reaches
+  the client.
   Create validates the backing provider instance and schedules the first
   reconcile; update never touches `ProviderInstanceID` (immutable) and
   re-schedules the reconcile so size changes converge. Both refuse a non-zero
@@ -63,7 +69,7 @@ flowchart LR
   row. The seeded pool is not otherwise special — it is seeded once, at first
   install, and is an ordinary pool afterwards.
   `ResolveDriverKey` answers a pool's proxy
-  (`/pool-agent/{poolId}/resolve-driver-key`, the `secret:resolve` scope)
+  (`/api/pool-agent/{poolId}/resolve-driver-key`, the `secret:resolve` scope)
   with the pool's provider's key in place of the sentinel its host holds
   for it (ADR 26-11-11-080 §9): the pool is the asking pool's assertion's,
   the provider the one it is bound to, refused (403) while it is being
@@ -488,10 +494,13 @@ git source's `defaultBranch` (`sourceDefaultBranch`, `Pool.SourceDefaultBranch`,
 age (`poolSyncListAge`, `Pool.PoolSyncListAge`, #1643), without which it is sent
 the bare pool set, and whether it takes each secret-bound variable's recorded
 scopes and plan (`secretMetadata`, `Pool.SecretMetadata`, ADR 26-12-03-730),
-without which its sandboxes are sent none. It also declares whether a scheduled wake
+without which its sandboxes are sent none, and whether it takes what that
+metadata says of a sign-in (`signIns`, `Pool.SignIns`, ADR 26-12-15-359 §5),
+without which each entry is sent with its `signIn` removed
+(`SecretMetadata.WithoutSignIns`). It also declares whether a scheduled wake
 start can carry its wake time (`wakeStarts`, `Pool.WakeStarts`, ADR 26-12-05-903).
 These are `store.AgentDeclarations`.
-A change of `secretMetadata` sends the sentinels again. An agent
+A change of `secretMetadata` or `signIns` sends the sentinels again. An agent
 from before any of them sends none, recorded as false. A
 report that changes a sentinel declaration marks every present sandbox on the pool for sentinel
 delivery, as drift, in the transaction that records it

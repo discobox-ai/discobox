@@ -34,7 +34,7 @@ func (d *apiDataSource) FollowAudit(ctx context.Context, sandboxID string, repor
 			unavailable = append(unavailable, entry)
 		}
 	}
-	trails := auditTimelineTrails(client, d.projectID, sandboxID, want, missing)
+	trails := auditTimelineTrails(client, d.projectID, sandboxID, want, newCallerNames(client, d.projectID), missing)
 	options := auditReadOptions{
 		limit:  defaultAuditLimit,
 		follow: true,

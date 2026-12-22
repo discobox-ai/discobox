@@ -29,6 +29,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/encryption"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/resources/gateways"
+	resourceproviders "github.com/discobox-ai/discobox/server/internal/resources/providers"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/service"
 	"github.com/discobox-ai/discobox/server/internal/services"
@@ -97,12 +98,17 @@ func Run(ctx context.Context) error {
 	shutdownTelemetry, err := initTelemetry(ctx, TelemetryOptions{
 		MetricsEnabled:       cfg.OTelMetricsEnabled,
 		MetricExportInterval: cfg.OTelMetricExportInterval,
+		TracesEnabled:        cfg.OTelTracesEnabled,
+		LogsEnabled:          cfg.OTelLogsEnabled,
+		LogOutput:            cfg.LogOutput,
 	})
 	if err != nil {
 		return err
 	}
 	defer func() {
-		if err := shutdownTelemetry(context.Background()); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), telemetryShutdownTimeout)
+		defer cancel()
+		if err := shutdownTelemetry(ctx); err != nil {
 			log.Printf("shutdown telemetry: %v", err)
 		}
 	}()
@@ -179,6 +185,9 @@ func Run(ctx context.Context) error {
 		Driver:  cfg.DatabaseDriver,
 		DSN:     cfg.DatabaseDSN,
 		ReadDSN: cfg.DatabaseReadDSN,
+		// Goroutine dumps of a stalled statement are diagnostics, not
+		// precious: state, not data.
+		StallDumpDir: filepath.Join(cfg.StateDir, "database-stalls"),
 	})
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)
@@ -214,7 +223,7 @@ func Run(ctx context.Context) error {
 		}
 	}
 	startup.setPhase("analyzing the database")
-	db.KeepPlannerStats(ctx)
+	db.Maintain(ctx)
 
 	// A provider that cannot reach its key, or whose key cannot wrap, fails
 	// here, before anything is served (ADR 26-11-02-902 §3).
@@ -271,6 +280,12 @@ func Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// The providers' secrets are read here, once: a variable unset or a file
+	// that cannot be read stops the server (ADR 26-12-21-261 §2).
+	defaultProviders, projectProviders, err := cfg.ConfiguredProviders(os.LookupEnv, os.ReadFile)
+	if err != nil {
+		return fmt.Errorf("server configuration file: %w", err)
+	}
 
 	startup.setPhase("starting services")
 	var imageCache *imagecache.Layout
@@ -302,6 +317,7 @@ func Run(ctx context.Context) error {
 		InstallDefaultProvider:              cfg.InstallDefaultProvider,
 		DefaultPoolProfiling:                cfg.DefaultPoolProfiling,
 		ConfiguredGateways:                  gateways.Configured{Default: defaultGateways, ByProject: projectGateways},
+		ConfiguredProviders:                 resourceproviders.Configured{Default: defaultProviders, ByProject: projectProviders},
 		PoolOutbound:                        cfg.PoolOutbound,
 		ProviderEndpoints:                   sandbox.EndpointPolicy{Allowed: cfg.ProviderEndpoints, Proxy: sandbox.EnvironmentProxy()},
 		ServerDefaults: dockerworker.ServerDefaults{
@@ -331,6 +347,17 @@ func Run(ctx context.Context) error {
 		defer cancel()
 		if err := shutdownApp(shutdownCtx); err != nil {
 			log.Printf("shut down services: %v", err)
+		}
+	}()
+	stopGauges, err := registerDatabaseGauges(appStore, time.Now)
+	if err != nil {
+		return err
+	}
+	// Before the database closes: telemetry's own shutdown, after it, exports
+	// once more, and would read a closed database.
+	defer func() {
+		if err := stopGauges(); err != nil {
+			log.Printf("stop the database gauges: %v", err)
 		}
 	}()
 	startupLocked = false

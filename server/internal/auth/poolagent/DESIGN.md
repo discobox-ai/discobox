@@ -20,13 +20,18 @@ through an auth token provider on each pool-agent client lease. Tokens are:
   `sandbox-agent` (verified by `sandbox-agent/server`; exec, terminal, and TCP
   scopes need one);
 - carry `project_id`, `pool_id`, optional `sandbox_id`, and operation `scopes`;
+- carry, when a client lease mints one for `sandbox-agent`, a `caller` claim: who the
+  request is for, as [`execcaller.Caller`](../../../../pkg/execcaller)
+  ([ADR 26-12-21-903](../../../../docs/adr/26-12-21-903-an-exec-records-its-caller-from-a-claim-the-server-signs.md)).
+  It holds IDs and no name, login, or email. `CreateToken`, which signs for the
+  pool agent, refuses one;
 - valid for 15 minutes, with `iat`/`nbf` backdated 5 minutes for local VM
   clock skew.
 
 The pool agent rejects tokens whose project and pool do not match its own
 identity and the route. A pool principal can also obtain `status:read`-only
 sandbox-agent tokens for sandboxes it hosts, through
-`MintSandboxAgentStatusTokens`.
+`MintSandboxAgentStatusTokens`. Those name no caller.
 
 Driver HTTP leases (`transport.HTTPClientLease`) should carry
 routing/connectivity and a token provider only; they should not cache or

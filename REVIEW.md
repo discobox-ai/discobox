@@ -95,6 +95,30 @@ Global review expectations:
   connection sends: the Rex hops (`pkg/rexrelay.Client`) were written with a
   keepalive of their own that dropped a client backed up behind the relay's
   writes, the third hand-kept copy.
+- An exec attach's keepalive is in-band where both ends agree it
+  (`pkg/execstream/keepalive`, ADR 26-11-24-684): its frames queue with the
+  data and nothing about them has a deadline, which is the only way a paused
+  client's full send path stops ending the attach. Keep it that way: no
+  websocket ping, pong or close on an agreed attach while the peer is alive
+  (the agent leaves the close to the client after the exit), every frame
+  through the one frame writer, the lock held for one frame and never across
+  a read, and a peer judged only by a read that waited with nothing arriving,
+  with the stall grace above on top. A pong judges nothing, and it clears only
+  the stops counted before its ping was written, not the whole sum as a
+  websocket pong does: it queued behind the peer's data, so it does not say
+  nothing is backed up. The two keepalives' graces are kept apart on purpose;
+  a change to the stall rule is made to both, each with its own reset. Change
+  the rule in that package, never in one end. An agent end's `Close` after
+  the exit does not close the connection, since the host stream closes the
+  conn it served (the rex attach closed it under a paused client before
+  that): it returns at once and leaves the connection open until a read of
+  the client fails, draining the client itself meanwhile, never handing a
+  caller a frame, so a client's close is read even with no caller reading.
+  `Close` returning is not the wait: the agent's handler must not return
+  before the client's read has failed (the host stream's `Attach` waits for
+  its reader; `bridgeFrames` for its input copy). The `Conn`'s context is the
+  request's, which net/http cancels once a hijacked handler returns, and that
+  closes the socket under a paused client, as the rex attach once did.
 - A hop that carries a Rex client's requests to a box's rex passes on only
   what `pkg/rexrelay.Refused` lets through: the methods `Forwarded` lists,
   each terminal method by its own name, a `block.method` only for a block
@@ -439,6 +463,21 @@ Global review expectations:
   origin (the allowed host) cannot tell the fence from a fence that forwards
   every connection; and any other failure after a connection (a certificate,
   an empty reply, a reset, a timeout) may be an origin's, never a pass.
+- A live-run step reports `GAP` only for the exact provider fault that an open
+  issue describes, after its probe has seen that fault. A probe that did not
+  start or got no answer is `CHECK`, which fails the run. A setup failure
+  prints the error of the command that failed. The port token step once threw
+  that error away, so its broken listener went unexplained (#2762). When the
+  issue closes, the step's `GAP` becomes `FAIL` again.
+- A live-run step removes every URL from `disco-vm exec`'s error output before
+  it reports that output. On archil, a failed connection's error quotes the
+  signed URL that runs a process in the guest, and the job log and the report
+  are public.
+- A script that takes port 7302 from a sandbox's agent stops
+  `discobox-sandbox-agent.path` together with `discobox-sandbox-agent.service`.
+  The path unit starts a stopped agent again at once, because
+  `/etc/discobox/sandbox.json` is still there. Starting the path unit brings
+  the agent back.
 - A live check of an inbound path probes where the path is, not only the
   URL the driver reports. A driver stops reporting a URL it has closed, but
   what it closed can still answer there: boxd keeps a sandbox machine's
@@ -478,6 +517,26 @@ Global review expectations:
   that function runs has the trap read the local. The on-demand step's
   timers were named `started` and turned the report's start date into a
   count of seconds.
+- A script that CI runs in `nix develop` stops exporting the variables it
+  inherits and assigns, as `scripts/live-run.sh` does at its top. `nix
+  develop` exports `out` and `name`, and Bash keeps an inherited variable
+  exported after an assignment. The live run read a long pool journal into
+  `out`, and every later command, the cleanup's included, failed with
+  "Argument list too long" (#2719).
+- A script that CI runs in `nix develop` never calls `compgen`. The Bash there
+  is built without it. List the environment with awk's `ENVIRON` instead.
+  Assign the list to a variable before a loop reads it, as
+  `scripts/live-run.sh` does. Under `set -e`, a failed assignment stops the
+  script. A loop that reads the listing from a `< <(...)` substitution, or a
+  listing that ends in `|| true`, carries on when the listing fails.
+- A Go test that passes a repository script to `bash` or `sh` also reads the
+  script itself, with `os.ReadFile`. Go reuses a cached pass until a file that
+  the test process opened or checked changes, and it does not see the files
+  that the shell opens. `test/liverun` reported `ok (cached)` after an edit
+  that broke `scripts/live-run.sh` (#2783).
+  Go also ignores files outside the test's own module, even when the test
+  reads them. A test that runs a script from the root `scripts` directory
+  therefore belongs in the root module.
 
 - A watcher build deadline stops the whole process tree before cleanup and
   retry. Docker starts buildx as a child, and builder setup is go → task →
@@ -567,6 +626,12 @@ Global review expectations:
   indexes, so retrying the download alone repeats a failure a stale mirror's
   indexes caused, three times over (#2269). After a download timeout it
   keeps them, so a slow mirror is never traded for a stale one.
+- What `apt-get-retry` remembers between its calls (the mirrors attempts
+  failed on, #2635) lives in `/dev/shm`, the tmpfs BuildKit gives each `RUN`
+  its own of, and nowhere else: on the root filesystem it would land in the
+  image layer and reach later builds through the layer cache. Nothing in a
+  box may call `apt-get-retry`, since a box's `/dev/shm` lasts as long as
+  the box and the record would never expire.
 - `internal/filelock` locks byte 0 and nothing else on Windows, and keeps
   the holder's record past it (`recordOffset`). Every earlier holder locks
   byte 0, so another range stops excluding them, and a Windows range lock

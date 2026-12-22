@@ -20,7 +20,6 @@ import (
 
 	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/harness"
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/pkg/hostscope"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/proxy/egress"
@@ -48,7 +47,6 @@ type Service struct {
 	platformFetchBackoff []time.Duration
 	requireBuiltInImages bool
 	sandboxes            SandboxRuntime
-	dirtier              Dirtier
 	servers              Servers
 }
 
@@ -161,11 +159,6 @@ func (s *Service) CreateHarnessConfig(ctx context.Context, projectID string, inp
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
-	if _, err := s.store.GetHarnessConfigByName(ctx, projectID, name); err == nil {
-		return nil, apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf("harness config name %q already in use", name))
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return nil, err
-	}
 
 	// The label is the whole snapshot of the bundle's files. A person's files
 	// given beside it are the config's first overrides (ADR 26-11-04-028 §3):
@@ -185,13 +178,25 @@ func (s *Service) CreateHarnessConfig(ctx context.Context, projectID string, inp
 	}
 	snapshotImageMetadata(config, inspected)
 	if err := s.store.CreateHarnessConfig(ctx, config); err != nil {
-		return nil, err
+		return nil, harnessConfigNameTaken(err, name)
 	}
 	stored, err := s.store.GetHarnessConfig(ctx, projectID, config.ID)
 	if err != nil {
 		return nil, err
 	}
 	return stored, nil
+}
+
+// harnessConfigNameTaken answers the store's refusal of a name another harness
+// config in the project holds as a conflict naming it, and leaves any other
+// error as it is. The refusal comes from the unique index alone, so two
+// creates that race for one name get the same answer as a create after the
+// first.
+func harnessConfigNameTaken(err error, name string) error {
+	if errors.Is(err, store.ErrHarnessConfigNameTaken) {
+		return apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf("harness config name %q already in use", name))
+	}
+	return err
 }
 
 func (s *Service) GetHarnessConfig(ctx context.Context, projectID, configID string) (*model.HarnessConfig, error) {
@@ -212,7 +217,7 @@ func (s *Service) UpdateHarnessConfig(ctx context.Context, projectID, configID s
 	}
 
 	if input.Extends.Set {
-		if input.Bundle.Set || input.Name.Set || input.FileOverrides.Set || input.EnvOverrides.Set || input.ConfiguredFiles.Set || input.Egress.Set {
+		if input.Bundle.Set || input.Name.Set || input.FileOverrides.Set || input.EnvOverrides.Set || input.Egress.Set {
 			return nil, apperrors.NewStatusError(http.StatusBadRequest, "a harness bundle source is changed on its own")
 		}
 		return s.extendConfig(ctx, config, input.Extends.Value)
@@ -222,7 +227,7 @@ func (s *Service) UpdateHarnessConfig(ctx context.Context, projectID, configID s
 	// takes rewrites the files and the egress hosts a person would be setting
 	// beside it, and one request saved as two writes could keep half of it.
 	if bundle, ok := input.Bundle.Get(); ok {
-		if input.Name.Set || input.FileOverrides.Set || input.EnvOverrides.Set || input.ConfiguredFiles.Set || input.Egress.Set {
+		if input.Name.Set || input.FileOverrides.Set || input.EnvOverrides.Set || input.Egress.Set {
 			return nil, apperrors.NewStatusError(http.StatusBadRequest, "a harness bundle is registered on its own, with no other change beside it")
 		}
 		if strings.TrimSpace(bundle) == "" {
@@ -270,9 +275,6 @@ func (s *Service) UpdateHarnessConfig(ctx context.Context, projectID, configID s
 		}
 		config.EnvOverrides = overrides
 	}
-	if apiFiles, ok := input.ConfiguredFiles.Get(); ok {
-		config.ConfiguredFiles = services.HarnessConfigFilesToModel(apiFiles)
-	}
 	var personLevel *egress.Policy
 	if level, ok := input.Egress.Get(); ok {
 		if config.Egress, err = services.EgressPolicyToModel(level); err != nil {
@@ -281,7 +283,7 @@ func (s *Service) UpdateHarnessConfig(ctx context.Context, projectID, configID s
 		personLevel = &config.Egress
 	}
 	if err := s.updateHarnessConfig(ctx, config, personLevel); err != nil {
-		return nil, err
+		return nil, harnessConfigNameTaken(err, config.Name)
 	}
 	stored, err := s.store.GetHarnessConfig(ctx, projectID, configID)
 	if err != nil {
@@ -409,13 +411,14 @@ func (s *Service) UnsetDefaultHarnessConfig(ctx context.Context, projectID, conf
 }
 
 // builtInDeleteHint is what to do instead of deleting a built-in, when there is
-// anything to do: one with saved harness changes can be reset to its bundle's
-// defaults (ADR 26-11-02-152 §3); one with none is already there.
+// anything to do: one with a person's files or environment can be reset to
+// nothing but its bundle (ADR 26-11-02-152 §3, ADR 26-12-18-506 §4); one with
+// none is already there.
 func builtInDeleteHint(config *model.HarnessConfig) string {
-	if len(config.ConfiguredFiles) == 0 && len(config.ConfiguredSecretIDs) == 0 {
+	if len(config.FileOverrides) == 0 && len(config.EnvOverrides) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("; run `discobox admin harness reset %s` to return it to its bundle's defaults", config.Slug)
+	return fmt.Sprintf("; run `discobox admin harness reset --include-overrides %s` to return it to its bundle's defaults", config.Slug)
 }
 
 func (s *Service) DeleteHarnessConfig(ctx context.Context, projectID, configID string) error {
@@ -541,7 +544,7 @@ func (s *Service) seedBuiltIns(ctx context.Context, projectID string) ([]skipped
 			}
 			snapshotImageMetadata(config, metadata)
 			if err := s.store.CreateHarnessConfig(ctx, config); err != nil {
-				return nil, err
+				return nil, fmt.Errorf("seed built-in harness %s named %q: %w", seed.Slug, seed.Name, err)
 			}
 			slog.InfoContext(ctx, "seeded built-in harness config",
 				"harnessConfigId", config.ID, "slug", seed.Slug, "bundle", bundle)
@@ -900,7 +903,7 @@ func snapshotImageMetadata(config *model.HarnessConfig, inspected imageMetadata)
 	if image == nil {
 		image = &harness.Image{}
 	}
-	config.SaveBack = image.SaveBack
+	config.Credentials = &image.Declaration
 	config.Presentation = image.Presentation
 	config.Providers = image.Providers
 	config.RunCommand, config.RelaunchCommand = conventionCommands(config.Slug, *image)
@@ -978,6 +981,12 @@ func bundleFiles(inspected imageMetadata) []model.HarnessConfigFile {
 // same as the bundle changing that file; a file an older bundle declared and
 // this one dropped is moved as though a person had added it, where it is
 // visible and can be removed.
+//
+// A file save-back saved overlays Files on an unsplit config, so a box
+// received the saved file, not the entry beneath it. The split moves no such
+// entry: a person's file would shadow the saved one, which the move would
+// then drop as though boxes never received it. The saved file takes the path
+// when it is moved (ADR 26-12-18-506 §3).
 func splitFileOverrides(config *model.HarnessConfig, declared []model.HarnessConfigFile) {
 	if config.FileOverrides != nil {
 		return
@@ -986,12 +995,20 @@ func splitFileOverrides(config *model.HarnessConfig, declared []model.HarnessCon
 	for _, file := range declared {
 		paths[file.Path] = struct{}{}
 	}
+	saved := make(map[string]struct{}, len(config.SavedFiles))
+	for _, file := range config.SavedFiles {
+		saved[file.Path] = struct{}{}
+	}
 	overrides := []model.HarnessConfigFile{}
 	files := make([]model.HarnessConfigFile, 0, len(config.Files))
 	for _, file := range config.Files {
-		if _, ok := paths[file.Path]; ok {
+		_, bundles := paths[file.Path]
+		_, shadowed := saved[file.Path]
+		switch {
+		case bundles:
 			files = append(files, file)
-		} else {
+		case shadowed:
+		default:
 			overrides = append(overrides, file)
 		}
 	}
@@ -1118,9 +1135,10 @@ func sameSecretDeclarations(a, b []model.HarnessConfigSecret) bool {
 }
 
 // sameClientDeclarations reports whether config already holds what image
-// declares for a client to show and sign in with, and its save-back. Save-back
-// and providers compare as their JSON, the form they are stored in, so a
-// field a server before it decoded away reads as a difference.
+// declares for a client to show and sign in with, and the credential files a
+// box keeps. Those and the providers compare as their JSON, the form they are
+// stored in, so a field a server before it decoded away reads as a
+// difference, and so does a config no server of this release has snapshotted.
 func sameClientDeclarations(config *model.HarnessConfig, image *harness.Image) bool {
 	if image == nil {
 		image = &harness.Image{}
@@ -1128,7 +1146,7 @@ func sameClientDeclarations(config *model.HarnessConfig, image *harness.Image) b
 	if config.Presentation != image.Presentation {
 		return false
 	}
-	for _, pair := range [][2]any{{config.SaveBack, image.SaveBack}, {config.Providers, image.Providers}} {
+	for _, pair := range [][2]any{{config.Credentials, &image.Declaration}, {config.Providers, image.Providers}} {
 		stored, storedErr := json.Marshal(pair[0])
 		declared, declaredErr := json.Marshal(pair[1])
 		if storedErr != nil || declaredErr != nil || !bytes.Equal(stored, declared) {
@@ -1154,7 +1172,7 @@ func rejectionScope(rules []harness.RejectionRule) []model.HarnessSecretRejectio
 // declaredRoutes are the routes an image declares for a secret, as the
 // config records them: normalized, which the image's validation already
 // checked they are.
-func declaredRoutes(routes []harnesscapture.Route) []model.SecretRoute {
+func declaredRoutes(routes []harness.Route) []model.SecretRoute {
 	var out []model.SecretRoute
 	for _, route := range routes {
 		out = append(out, model.SecretRoute(route))

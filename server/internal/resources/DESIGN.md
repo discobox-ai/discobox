@@ -9,13 +9,13 @@ lifecycle, the lifecycle intent and the reconciler that converges it.
 | Package | Owns | Reconcile type |
 | --- | --- | --- |
 | [assets](assets/DESIGN.md) | The asset API: bundles served to a pool by blob, from one blob store, scoped to what the pool's project pins (ADR 26-10-16-423 §13) | none |
-| [harnessconfigs](harnessconfigs/DESIGN.md) | Project-scoped harness configs, saved harness changes, and reset | `harnessConfig` |
+| [harnessconfigs](harnessconfigs/DESIGN.md) | Project-scoped harness configs, sign-in, reset, and moving what save-back saved into each config's own files (ADR 26-12-18-506) | none |
 | [jobs](jobs/DESIGN.md) | Jobs API, a projection of the reconcile engine's dirty set | none |
 | [oidc](oidc/DESIGN.md) | Trusted workload token issuers and project mapping rules | none |
 | `peers` | Enrolled peers: machines permitted to connect to this server | none |
 | [pools](pools/DESIGN.md) | `Pool` API (`Service`) and trusted pool intent (`ControlPlane`, the `sandbox.PoolManager` handed to drivers) | `pool` |
 | [projects](projects/DESIGN.md) | Projects and the default-project flag | none |
-| [providers](providers/DESIGN.md) | Provider-instance API and startup reconciliation | none |
+| [providers](providers/DESIGN.md) | Provider-instance API, the startup resolve pass, and the providers the server configuration file names | none |
 | [sandboxes](sandboxes/DESIGN.md) | Sandbox API, lifecycle intent, and reconciliation | `sandbox` |
 | [secrets](secrets/DESIGN.md) | Credentials, their approval lifecycle, and sandbox delivery | none |
 | `skillssources` | A project's skills repositories, which the creating client copies into every create (ADR 26-10-14-894) | none |
@@ -34,7 +34,7 @@ connections the key admitted end at once (see [sshd](../sshd/DESIGN.md)).
 delete marks the proxy policy push of every discobox in the project in its own
 transaction (`MarkProxyPolicyChangedTx`), which is how a change reaches running
 ones. And `ResolveGatewayHeaders` answers a pool's proxy
-(`/pool-agent/{poolId}/resolve-gateway-headers`, the `secret:resolve` scope)
+(`/api/pool-agent/{poolId}/resolve-gateway-headers`, the `secret:resolve` scope)
 with the values of `DISCOBOX_GATEWAY_*` variables of the server's environment:
 only for a sandbox on that pool, only for a gateway the configuration file
 keeps, and only the variables the sandbox's project's gateway names as it now
@@ -57,6 +57,10 @@ lock, so a put and an apply take turns. Only a config-managed gateway takes a
 header from the server's environment: a put with `valueFrom` is refused,
 `ResolveGatewayHeaders` answers for no other gateway, and an apply deletes an
 API-made one that names a variable, from before that rule, with a warning.
+
+The server configuration file names providers too (ADR 26-12-21-261). The
+providers service applies them; its [design](providers/DESIGN.md#providers-in-the-configuration-file)
+describes how.
 
 No resource judges credential use (ADR 26-10-27-880): what a credential may
 do is the grants its sentinel is held to — the route lists of the binding it

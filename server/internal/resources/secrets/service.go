@@ -924,17 +924,17 @@ func approvalGrant(ctx context.Context, st *store.Store, secret *model.Secret, b
 	if binding.Adds {
 		grant.Mode = "add"
 	}
-	grant.RouteLists = append(grant.RouteLists, model.SecretRequestGrantRouteList{Source: "secret", SourceID: secret.ID, Routes: secret.Routes})
+	grant.RouteLists = append(grant.RouteLists, model.SecretRequestGrantRouteList{Source: agentcreds.RouteSourceSecret, SourceID: secret.ID, Routes: secret.Routes})
 	for _, routes := range secret.RouteConstraints {
-		grant.RouteLists = append(grant.RouteLists, model.SecretRequestGrantRouteList{Source: "secret-constraint", SourceID: secret.ID, Routes: routes})
+		grant.RouteLists = append(grant.RouteLists, model.SecretRequestGrantRouteList{Source: agentcreds.RouteSourceConstraint, SourceID: secret.ID, Routes: routes})
 	}
-	grant.RouteLists = append(grant.RouteLists, model.SecretRequestGrantRouteList{Source: "binding", SourceID: binding.ID, Routes: binding.Routes})
+	grant.RouteLists = append(grant.RouteLists, model.SecretRequestGrantRouteList{Source: agentcreds.RouteSourceBinding, SourceID: binding.ID, Routes: binding.Routes})
 	if binding.ParentID != "" {
 		parent, err := st.GetSecretBinding(ctx, binding.ProjectID, binding.ParentID)
 		if err != nil {
 			return nil, err
 		}
-		grant.RouteLists = append(grant.RouteLists, model.SecretRequestGrantRouteList{Source: "parent", SourceID: parent.ID, Routes: parent.Routes})
+		grant.RouteLists = append(grant.RouteLists, model.SecretRequestGrantRouteList{Source: agentcreds.RouteSourceParent, SourceID: parent.ID, Routes: parent.Routes})
 	}
 	// Empty restrictions are meaningful and must encode as arrays, not null.
 	for i := range grant.RouteLists {
@@ -1012,7 +1012,7 @@ func (s *Service) addBinding(ctx context.Context, txStore *store.Store, txDB *go
 	if err != nil {
 		return nil, apperrors.NotFound(err, "sandbox not found")
 	}
-	effective, err := txStore.ResolveSandboxBindings(ctx, sandbox, now)
+	effective, err := txStore.ResolveSandboxBindingsBeneathSignIns(ctx, sandbox, now)
 	if err != nil {
 		return nil, err
 	}

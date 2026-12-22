@@ -64,6 +64,39 @@ func TestWriteProviderTableIncludesConfigAndSetSecretFields(t *testing.T) {
 	}
 }
 
+// A provider says what changes it, and the server configuration file's
+// conflict when it has one; an older server's, which says nothing, is the
+// API's.
+func TestWriteProviderSaysWhatManagesIt(t *testing.T) {
+	app := &App{output: "table"}
+	cmd := &cobra.Command{}
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+
+	provider := &apimodel.SandboxProviderInstance{ID: "provider-1", Name: "boxd", Type: "boxd"}
+	provider.ManagedBy.SetTo(apiclientgen.SandboxProviderInstanceManagedByConfig)
+	provider.ConfigConflict.SetTo("the provider has pools, so driver.region cannot change")
+	if err := app.writeProvider(cmd, provider); err != nil {
+		t.Fatalf("writeProvider: %v", err)
+	}
+	for _, want := range []*regexp.Regexp{
+		regexp.MustCompile(`(?m)^MANAGED BY +config$`),
+		regexp.MustCompile(`(?m)^CONFIG CONFLICT +the provider has pools, so driver.region cannot change$`),
+	} {
+		if !want.MatchString(out.String()) {
+			t.Fatalf("provider output = %q, want %s", out.String(), want)
+		}
+	}
+
+	out.Reset()
+	if err := app.writeProviders(cmd, []apimodel.SandboxProviderInstance{{ID: "provider-2", Name: "old", Type: "docker"}}); err != nil {
+		t.Fatalf("writeProviders: %v", err)
+	}
+	if !regexp.MustCompile(`(?m)^ID +NAME +TYPE +DISABLED +MANAGED BY +UPDATED$`).MatchString(out.String()) || !regexp.MustCompile(`(?m)^provider-2 +old +docker +false +api `).MatchString(out.String()) {
+		t.Fatalf("providers output = %q, want a MANAGED BY column reading api", out.String())
+	}
+}
+
 func TestWritePoolTableIncludesRuntimeState(t *testing.T) {
 	app := &App{output: "table"}
 	cmd := &cobra.Command{}
@@ -577,7 +610,7 @@ func TestHarnessSetDefaultCommand(t *testing.T) {
 			// unrecognized value like a full ID falls through unchanged.
 			_, _ = w.Write([]byte(`{"harnessConfigs":[]}`))
 		case r.Method == http.MethodPut && r.URL.Path == "/projects/project-1/harness-configs/"+harnessID+"/default":
-			_, _ = w.Write([]byte(`{"id":"project-1","ownerUserId":"user-1","name":"Project","default":true,"harnessChangesExplained":true,"defaultHarnessConfigId":"` + harnessID + `","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`))
+			_, _ = w.Write([]byte(`{"id":"project-1","ownerUserId":"user-1","name":"Project","default":true,"defaultHarnessConfigId":"` + harnessID + `","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`))
 		default:
 			t.Fatalf("request = %s %s, want list then PUT set-default path", r.Method, r.URL.Path)
 		}
@@ -932,7 +965,7 @@ func TestHarnessListShowsProjectDefault(t *testing.T) {
 				`{"id":"` + defaultHarnessID + `","projectId":"project-1","slug":"codex","name":"Codex","builtIn":true,"runCommand":["codex"],"createdAt":"2026-01-01T00:01:00Z","updatedAt":"2026-01-01T00:01:00Z"}` +
 				`]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1":
-			_, _ = w.Write([]byte(`{"id":"project-1","ownerUserId":"user-1","name":"Project","default":true,"harnessChangesExplained":true,"defaultHarnessConfigId":"` + defaultHarnessID + `","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`))
+			_, _ = w.Write([]byte(`{"id":"project-1","ownerUserId":"user-1","name":"Project","default":true,"defaultHarnessConfigId":"` + defaultHarnessID + `","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`))
 		default:
 			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}
@@ -2041,6 +2074,34 @@ func TestLocalServerEnvForwardsConfigFileAndXDGDirs(t *testing.T) {
 		"XDG_CONFIG_HOME":   "/tmp/xdg-config",
 		"XDG_DATA_HOME":     "/tmp/xdg-data",
 		"XDG_STATE_HOME":    "/tmp/xdg-state",
+	}
+	for key, value := range want {
+		t.Setenv(key, value)
+	}
+
+	env := localServerEnv("unix:///tmp/discobox/server.sock")
+	for key, value := range want {
+		if !slices.Contains(env, key+"="+value) {
+			t.Errorf("localServerEnv() missing %s=%s in %q", key, value, env)
+		}
+	}
+}
+
+// An autolaunched server exports telemetry where, and as, the shell's
+// OpenTelemetry variables say: the exporter switch alone would send to the
+// SDK's default collector with its default sampler.
+func TestLocalServerEnvForwardsOpenTelemetryVariables(t *testing.T) {
+	want := map[string]string{
+		"OTEL_TRACES_EXPORTER":        "otlp",
+		"OTEL_METRICS_EXPORTER":       "otlp",
+		"OTEL_EXPORTER_OTLP_ENDPOINT": "http://otel-collector:4318",
+		"OTEL_TRACES_SAMPLER":         "parentbased_traceidratio",
+		"OTEL_TRACES_SAMPLER_ARG":     "0.1",
+		"OTEL_RESOURCE_ATTRIBUTES":    "deployment.environment=staging",
+		"OTEL_LOGS_EXPORTER":          "otlp",
+		// Not an OTEL_ variable, but it says where the logs that
+		// OTEL_LOGS_EXPORTER exports go, so it travels with them.
+		"DISCOBOX_LOG_OUTPUT": "otlp",
 	}
 	for key, value := range want {
 		t.Setenv(key, value)

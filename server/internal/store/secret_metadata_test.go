@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
@@ -22,12 +23,12 @@ func TestSecretMetadataIsWhatEachBoundSecretRecords(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := s.SecretMetadata(ctx, "project-1", []model.SandboxSecret{
+	got, err := s.SecretMetadata(ctx, &model.Sandbox{ID: "sandbox-1", ProjectID: "project-1"}, []model.SandboxSecret{
 		{SecretID: "sec-recorded", EnvName: "CLAUDE_CODE_OAUTH_TOKEN", Sentinel: "s-1"},
 		{SecretID: "sec-bare", EnvName: "GH_TOKEN", Sentinel: "s-2"},
 		{SecretID: "sec-recorded", EnvName: "RAW", Sentinel: "s-3", Raw: "env"},
 		{SecretID: "sec-gone", EnvName: "GONE", Sentinel: "s-4"},
-	})
+	}, time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}

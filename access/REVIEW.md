@@ -12,6 +12,9 @@
   that fixes it. A route itself is the service's to read: no parser here,
   neither imported (the module depends only on `agentcreds`) nor copied; the
   service's `invalid` naming the route is printed whole.
+- `list --routes` shows every list a grant is held to. Dropping or merging
+  one would tell the agent it may do what the egress refuses. An absent
+  `routeLists` prints as not reported, never as no routes.
 - `agentcreds` is standard library only through everything it imports, not
   only in its own files: `cd access && go list -deps ./...` lists no module
   outside the standard library and this repository. A root package it

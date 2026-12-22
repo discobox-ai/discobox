@@ -116,8 +116,8 @@ func TestMigrateRetiresTheConfigureFlow(t *testing.T) {
 		if err := write.First(&config, "id = ?", "hc-1").Error; err != nil {
 			t.Fatalf("run %d: read harness config: %v", run, err)
 		}
-		if len(config.ConfiguredFiles) != 1 || len(config.ConfiguredSecretIDs) != 1 || config.ConfiguredSecretIDs[0] != "sec-saved" {
-			t.Fatalf("run %d: saved overlay = files %v, secrets %v; want it kept", run, config.ConfiguredFiles, config.ConfiguredSecretIDs)
+		if len(config.SavedFiles) != 1 || len(config.SavedSecretIDs) != 1 || config.SavedSecretIDs[0] != "sec-saved" {
+			t.Fatalf("run %d: saved overlay = files %v, secrets %v; want it kept", run, config.SavedFiles, config.SavedSecretIDs)
 		}
 	}
 }

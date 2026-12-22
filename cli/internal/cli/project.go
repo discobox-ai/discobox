@@ -79,11 +79,11 @@ func (a *App) newProjectCreateCommand() *cobra.Command {
 
 A project is the ownership boundary every discobox, pool, provider instance,
 harness config, and secret lives inside. Every new project is seeded with the
-built-in harnesses, with nothing saved to them.
+built-in harnesses, with nothing set on them.
 
 --from seeds the rest of it from an existing project: its provider instances
 are duplicated, its pools are recreated against those copies as new hosts, and
-its harnesses come across with the files, secrets, and bindings saved to them. Pools imply providers, since a pool binds to a
+its harnesses come across with the files, secrets, and bindings set on them. Pools imply providers, since a pool binds to a
 provider instance in its own project.`, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		client, err := a.apiClient()
 		if err != nil {
@@ -126,7 +126,6 @@ func (a *App) newProjectUpdateCommand() *cobra.Command {
 	var name string
 	var archiveRetention time.Duration
 	var upgradePolicy string
-	var harnessChangesExplained bool
 	var egressOpts egressFlags
 	cmd := &cobra.Command{Use: "update PROJECT", Short: "Update a project", Long: `Update a project.
 
@@ -142,10 +141,6 @@ upgrade due at its next observed stop. An errored discobox is retried when a
 bundle changes. Use "manual" to opt out of automatic upgrades. A rebuild keeps
 volumes, sources and history, and discards changes to the container filesystem
 outside the volumes.
-
---harness-changes-explained=false shows the console's explanation of saving a
-discobox's harness changes again: it is otherwise shown once, the first time the
-console sees a discobox on the project with settings or a login to save.
 
 --egress-allow, --egress-deny-by-default and --egress-passthrough set the project's
 egress level, which every discobox in the project converges onto, running
@@ -184,9 +179,6 @@ ones included.
 			}
 			body.SetSandboxUpgradePolicy(apiclientgen.NewOptUpdateProjectBodySandboxUpgradePolicy(policy))
 		}
-		if cmd.Flags().Changed("harness-changes-explained") {
-			body.SetHarnessChangesExplained(apiclientgen.NewOptBool(harnessChangesExplained))
-		}
 		level, ok, err := egressOpts.update(cmd, func() (apimodel.EgressPolicy, error) {
 			project, err := a.getProject(cmd.Context(), client, projectID)
 			if err != nil {
@@ -215,7 +207,6 @@ ones included.
 	cmd.Flags().StringVar(&upgradePolicy, "sandbox-upgrade-policy", "", `Whether stopped and errored discoboxes follow their harness bundle: "automatic" or "manual"; empty restores the server default`)
 	_ = cmd.RegisterFlagCompletionFunc("sandbox-upgrade-policy", cobra.FixedCompletions(
 		[]string{"automatic", "manual"}, cobra.ShellCompDirectiveNoFileComp))
-	cmd.Flags().BoolVar(&harnessChangesExplained, "harness-changes-explained", false, `Whether this project has explained saving a discobox's harness changes; pass --harness-changes-explained=false to have the console explain it again`)
 	addEgressUpdateFlags(cmd, &egressOpts, "the project")
 	return cmd
 }
@@ -243,7 +234,7 @@ default moves the flag off whichever project holds it.`, Args: cobra.ExactArgs(1
 			return err
 		}
 		if a.output == "json" {
-			return writeJSON(cmd.OutOrStdout(), project)
+			return writeTerminalSafeJSON(cmd.OutOrStdout(), project)
 		}
 		_, err = fmt.Fprintf(cmd.OutOrStdout(), "default project set to %s\n", project.ID)
 		return err

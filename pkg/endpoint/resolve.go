@@ -53,8 +53,10 @@ func resolveName(ctx context.Context, name Endpoint) (Endpoint, error) {
 		// what a resolver calls a canceled lookup is the platform's business:
 		// Unix reports the cancellation, Windows reports not-found. Read as
 		// "no record", an interrupt would resolve the name to https and dial it.
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return Endpoint{}, fmt.Errorf("look up %s: %w", record, ctxErr)
+		// The cause is what is said, since a caller that gave up for a reason of
+		// its own put the reason there.
+		if ctx.Err() != nil {
+			return Endpoint{}, fmt.Errorf("look up %s: %w", record, context.Cause(ctx))
 		}
 		var dnsErr *net.DNSError
 		if !errors.As(err, &dnsErr) || !dnsErr.IsNotFound {

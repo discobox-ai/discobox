@@ -8,17 +8,22 @@ import (
 
 // Handler handles operations described by OpenAPI v3 specification.
 type Handler interface {
-	// AcknowledgeSandboxHarnessConfig implements acknowledge-sandbox-harness-config operation.
-	//
-	// Acknowledge sandbox harness config.
-	//
-	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-ack
-	AcknowledgeSandboxHarnessConfig(ctx context.Context, req *HarnessConfigAcknowledgment, params AcknowledgeSandboxHarnessConfigParams) (*HarnessConfigChanges, error)
 	// AttachSandboxExec implements attach-sandbox-exec operation.
 	//
 	// Opens a websocket carrying the framed bidirectional stream for a running sandbox exec. Input
 	// frames write to exec stdin, output frames stream process output, and close-input frames close
-	// stdin without detaching output.
+	// stdin without detaching output. A client may ask for the websocket subprotocol
+	// discobox-exec-keepalive. When the response agrees it, the keepalive travels in the stream itself,
+	// queued behind the data like any frame, and neither end sends or answers websocket pings: frame
+	// type 15 is a keepalive ping and 16 a keepalive pong, each carrying an 8-byte big-endian counter.
+	// Each end sends a ping at least every 30 seconds, and answers a ping with a pong echoing its
+	// counter; a pong answers every ping up to its counter. Each end takes the other for gone only when
+	// a read has waited 40 seconds with nothing at all arriving, or longer just after its reads were
+	// stopped for a while. Once the server has sent the exit frame it sends nothing more but keepalive
+	// frames and waits for the client to close the websocket, which the client does once it has read the
+	// exit frame. A stream that ends without an exit frame is closed by the server, and the client
+	// reconnects. Without the subprotocol the server keeps the websocket alive with pings, which the
+	// client answers.
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/execs/{execId}/attach
 	AttachSandboxExec(ctx context.Context, params AttachSandboxExecParams) (*AttachSandboxExecSwitchingProtocols, error)
@@ -36,12 +41,6 @@ type Handler interface {
 	//
 	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/execs/{execId}/attach
 	AttachSandboxExecOnce(ctx context.Context, req AttachSandboxExecOnceReq, params AttachSandboxExecOnceParams) (AttachSandboxExecOnceOK, error)
-	// CaptureSandboxHarnessConfig implements capture-sandbox-harness-config operation.
-	//
-	// Capture sandbox harness config.
-	//
-	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-capture
-	CaptureSandboxHarnessConfig(ctx context.Context, req *HarnessConfigCandidateRequest, params CaptureSandboxHarnessConfigParams) (*HarnessConfigCandidate, error)
 	// ClearSandboxCache implements clear-sandbox-cache operation.
 	//
 	// Empties every cache path the sandbox's bootstrap declares, in place, keeping each directory. A
@@ -82,12 +81,6 @@ type Handler interface {
 	//
 	// DELETE /api/projects/{projectId}/sandboxes/{sandboxId}/execs/{execId}
 	DeleteSandboxExec(ctx context.Context, params DeleteSandboxExecParams) error
-	// DiscardSandboxHarnessConfigChanges implements discard-sandbox-harness-config-changes operation.
-	//
-	// Discard sandbox harness config changes.
-	//
-	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard
-	DiscardSandboxHarnessConfigChanges(ctx context.Context, req *HarnessConfigCandidateRequest, params DiscardSandboxHarnessConfigChangesParams) (*HarnessConfigChanges, error)
 	// ExportSandboxFiles implements export-sandbox-files operation.
 	//
 	// Streams directory contents under a files/ prefix with root metadata and a required closing
@@ -132,12 +125,6 @@ type Handler interface {
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/execs/{execId}/screen
 	GetSandboxExecScreen(ctx context.Context, params GetSandboxExecScreenParams) (*SandboxExecScreen, error)
-	// GetSandboxHarnessConfigChanges implements get-sandbox-harness-config-changes operation.
-	//
-	// Get sandbox harness config changes.
-	//
-	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes
-	GetSandboxHarnessConfigChanges(ctx context.Context, params GetSandboxHarnessConfigChangesParams) (*HarnessConfigChanges, error)
 	// GetSandboxRuntimeConfig implements get-sandbox-runtime-config operation.
 	//
 	// Returns the runtime-config document the sandbox last applied - what the pool has told it it is
@@ -281,12 +268,6 @@ type Handler interface {
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/files/content
 	ReadSandboxFile(ctx context.Context, params ReadSandboxFileParams) (ReadSandboxFileOK, error)
-	// ReconsiderSandboxHarnessConfig implements reconsider-sandbox-harness-config operation.
-	//
-	// Reconsider sandbox harness config.
-	//
-	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-reconsider
-	ReconsiderSandboxHarnessConfig(ctx context.Context, req *HarnessConfigReconsideration, params ReconsiderSandboxHarnessConfigParams) (*HarnessConfigChanges, error)
 	// RemoveSandboxFile implements remove-sandbox-file operation.
 	//
 	// Removes a file, a link, or a directory. 404 for a path that does not exist, 409 for a directory

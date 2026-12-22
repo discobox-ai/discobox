@@ -106,9 +106,9 @@ func (m ImageMetadata) ValidateFor(goos string) error {
 			return fmt.Errorf("harness providers: %w", err)
 		}
 	}
-	if m.Harness != nil && m.Harness.SaveBack != nil {
-		if err := m.Harness.SaveBack.Validate(); err != nil {
-			return fmt.Errorf("harness save-back: %w", err)
+	if m.Harness != nil {
+		if err := m.Harness.Validate(); err != nil {
+			return fmt.Errorf("harness credentials: %w", err)
 		}
 	}
 	account, shell := strings.TrimSpace(m.Account), strings.TrimSpace(m.Shell)

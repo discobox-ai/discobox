@@ -19,6 +19,9 @@ package agentcreds
 
 import (
 	"encoding/json"
+	"fmt"
+	"net/url"
+	"strconv"
 	"time"
 )
 
@@ -126,6 +129,10 @@ const DefaultDeliveryTimeout = 2 * time.Minute
 // Delivery is DeliveryPending for one granted and not yet usable where the
 // caller runs (ADR 26-12-04-514), and Awaiting then says what it waits on;
 // both are empty once it is delivered, or when the service does not say.
+//
+// RouteLists are, for a delegation, the lists what is handed on under it is
+// held to, read as CredentialGrant.RouteLists; a credential delivered in a
+// variable has them on each of its grants.
 type Credential struct {
 	Name       string                `json:"name"`
 	EnvVar     string                `json:"envVar,omitempty"`
@@ -138,6 +145,7 @@ type Credential struct {
 	Rejections []CredentialRejection `json:"rejections,omitempty"`
 	Delivery   string                `json:"delivery,omitempty"`
 	Awaiting   string                `json:"awaiting,omitempty"`
+	RouteLists []RouteList           `json:"routeLists,omitempty"`
 }
 
 // Undelivered marks the credential granted and not yet usable where the
@@ -170,10 +178,67 @@ const (
 
 // CredentialGrant is one grant a credential is held to: where it may be sent
 // under it, and until when. Adds is an addition (ADR 26-11-03-329 §1).
+//
+// RouteLists are every list a request sent under the grant is held to, only
+// when a list asked for them (ListQuery.Routes): a request must match a route
+// in each. None is "not reported", never "no routes": the service predates
+// the question, or had more routes than one answer carries.
 type CredentialGrant struct {
-	Hosts     []string   `json:"hosts"`
-	Adds      bool       `json:"adds,omitempty"`
-	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	Hosts      []string    `json:"hosts"`
+	Adds       bool        `json:"adds,omitempty"`
+	ExpiresAt  *time.Time  `json:"expiresAt,omitempty"`
+	RouteLists []RouteList `json:"routeLists,omitempty"`
+}
+
+// RouteList is one of the route lists a credential is held to. Source says
+// whose it is (RouteSourceSecret and its siblings; an implementation may name
+// another). Routes are in the typed form RequestBody.Routes takes. A list
+// with none allows nothing.
+type RouteList struct {
+	Source string   `json:"source"`
+	Routes []string `json:"routes"`
+}
+
+// Whose a RouteList is.
+const (
+	// RouteSourceSecret is the credential's own list, whoever holds it.
+	RouteSourceSecret = "secret"
+	// RouteSourceConstraint is a further limit the credential itself keeps.
+	RouteSourceConstraint = "secret-constraint"
+	// RouteSourceBinding is what the caller was granted.
+	RouteSourceBinding = "binding"
+	// RouteSourceParent is the delegation the grant was handed on under.
+	RouteSourceParent = "parent"
+)
+
+// ListQuery is what a list asks for beyond the credentials themselves.
+type ListQuery struct {
+	// Routes asks for the route lists each grant and delegation is held to.
+	// They can be many times the size of the rest, so they are only answered
+	// when asked for.
+	Routes bool
+}
+
+// values is the query string a client sends for q.
+func (q ListQuery) values() url.Values {
+	values := url.Values{}
+	if q.Routes {
+		values.Set("routes", "true")
+	}
+	return values
+}
+
+// parseListQuery reads a query string into a ListQuery.
+func parseListQuery(values url.Values) (ListQuery, error) {
+	var query ListQuery
+	if raw := values.Get("routes"); raw != "" {
+		routes, err := strconv.ParseBool(raw)
+		if err != nil {
+			return ListQuery{}, fmt.Errorf("%w: routes %q is not true or false", ErrInvalid, raw)
+		}
+		query.Routes = routes
+	}
+	return query, nil
 }
 
 // ListResponse is the list operation's body.

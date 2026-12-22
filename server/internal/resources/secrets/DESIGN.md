@@ -36,7 +36,7 @@ flowchart LR
     person["person"] -->|"binding CRUD"| binding[(secret_bindings)]
     approve["ApproveSecretRequest"] --> binding
     create["PrepareSandboxBindings"] --> binding
-    saveback["harness save-back"] --> binding
+    signin["harness sign-in"] --> binding
     binding -->|"every change, same tx"| events[(secret_binding_events)]
     binding -->|"MarkBindingHoldersDirtyTx"| sentinels["sandboxSentinels reconcile"]
     sentinels -->|"materialize + push route lists"| pool["pool proxy"]
@@ -44,7 +44,8 @@ flowchart LR
 ```
 
 - **What applies is resolved, not stacked** (`store.ResolveBindings`): per
-  variable, the use binding on the narrowest of four levels that has one —
+  variable, unless a harness config's sign-in applies there (next point), the
+  use binding on the narrowest of four levels that has one —
   the sandbox, its harness config, the harness configs attached to it to run a
   second harness ([ADR 26-10-27-172](../../../../docs/adr/26-10-27-172-a-harness-config-attached-to-a-discobox-binds-it-for-use.md)),
   then the project — and every live delegate binding on any level but an
@@ -52,6 +53,21 @@ flowchart LR
   `store.Covers`). A binding that has lapsed, or whose parent has gone or
   lapsed, is not there. `ListBoundSecrets` is that view, with each binding's
   route lists and the earlier of its and its parent's expiry.
+- **A sign-in wins at its variable** (ADR 26-12-15-359 §3,
+  `EffectiveBindings.SignIns`). A sign-in bound to a harness config the
+  sandbox runs on, or has attached, is the use at its variable, over a
+  narrower binding of the sandbox or a wider one of the project. The bindings
+  it beats stand in `Unapplied` with the config's slug in their reason. Per
+  `oneOfGroup` one sign-in applies: the first config, in target order, that
+  binds the group decides it. A sign-in also displaces the other variables of
+  its group and the numbered forms of its variable and theirs
+  (`AppliedSignIn.Displaces`). Those are still delivered, and the sandbox's
+  agent withholds them, so an agent from before sign-ins sees today's set.
+  A raw binding at a displaced variable is the exception: a raw value is a
+  file the sandbox user can read, so a send leaves it out (`sandboxes`).
+  A write of the sandbox's own bindings is judged against
+  `ResolveSandboxBindingsBeneathSignIns`, the resolution with every sign-in
+  signed out, since a sign-in refuses none of them.
 - **An addition stacks; nothing else does** ([ADR 26-11-03-329](../../../../docs/adr/26-11-03-329-a-box-may-be-granted-routes-for-a-time-beside-its-binding-without-replacing-it.md)).
   `SecretBinding.Adds` is a use on a sandbox, by sentinel, with or without expiry,
   that applies beside the plain binding delivering its variable at whatever
@@ -426,6 +442,17 @@ value.
   credential as delivered (ADR 26-12-04-514 §2) — the revision only to a pool
   that takes grant marks (`Pool.SentinelGrantMarks`), since any other holds
   its grants unmarked and would never find it.
+  Asked for `routes`, it adds to each grant, and to each delegation, every
+  list `store.SourcedRouteLists` builds, with its source and each route in
+  typed form. `routeReport` spends at most half of
+  `agentcreds.MaxResponseBytes` on them, because the pool agent and the
+  sandbox read no more than that limit. A grant whose lists do not fit
+  reports none of them: part of them would claim more than the egress allows.
+  The sources are the names an approval's `SecretRequestGrant` stores
+  (`agentcreds.RouteSourceSecret` and its siblings). The two differ on an
+  empty list. The approval keeps an empty `binding` or `parent` list, which
+  restricts nothing. A listing leaves that list out, and an empty list in it
+  allows nothing.
 - **`CreateSandboxCredentialRequest`** — records the ask and returns at once.
 - **`GetSandboxCredentialRequest`** — a sandbox's own request and, for each
   part approved, the binding it made while it stands. The handler reports each
@@ -473,7 +500,7 @@ credential path reads them.
   every sandbox on it. A revoked or lapsed trust leaves it, and a poll of the
   request that minted it answers `denied`, as a removed binding does.
 
-The window's inbox is `GET /projects/{projectId}/approval-requests`, a read
+The window's inbox is `GET /api/projects/{projectId}/approval-requests`, a read
 model in the handlers over this resource's `ListSecretRequests` and
 `ListTrustRequests`: one call per server per beat, each item answered on its
 own resource's routes.
@@ -507,7 +534,7 @@ The value goes in and never comes back. `SecretValue` is a request shape only:
 the token, and for an OAuth credential the refresh token, token URL, client id,
 client secret, scopes, subscription type and access-token expiry. That is enough to register
 one by hand — a credential captured somewhere else, or rotated outside a
-harness — rather than only through a harness's saved login.
+harness — rather than only through a harness's sign-in.
 
 What comes back is `Secret.oauth`: where it renews, whose client it is, what the
 grant may do, which plan it belongs to, when the access token goes stale, and
@@ -528,7 +555,7 @@ the service withholds them from everyone else, as it does `refreshCommand`
 from a discobox, and refuses them in anyone else's create or update. An
 update that omits one keeps it, and an explicit null clears it. A new
 credential is not labeled with the old one's account: an update's value or a
-harness save-back that replaces the value (`store.SecretValueReplaced`)
+harness sign-in that replaces the value (`store.SecretValueReplaced`)
 clears both unless the update names them, and one handing back the value
 already stored clears nothing. A refresh renews the login it answers for, so
 it keeps them, as OAuth renewal does.
@@ -665,11 +692,8 @@ approval, a create — and refuses forever under a limit.
 **Zero is "no limit"**, not an unset field; the column carries no GORM
 `default`, and the service owns the hour a creator who names none receives
 (`defaultMaxBindingTTLSeconds`). Lowering a limit binds what is bound next,
-not what stands. A harness's first saved login has no limit, so save-back
-binds it forever. Save-back takes the secret's limit as the binding's lifetime
-(`harnessconfigs.bindHarnessSecret`), so a limit a person sets on a saved login
-holds at every later save, after its binding is gone too
-(`harnessconfigs.loginTarget`). `liftConfiguredSecretGrantLimits` zeroes the
+not what stands. A sign-in's binding never lapses. Only signing out ends it
+(`harnessconfigs.bindHarnessSecret`). `liftConfiguredSecretGrantLimits` zeroes the
 old 3600 column default on the secrets the retired configure flow created,
 once, on the upgrade that adds `saved_env_name`.
 
@@ -742,9 +766,25 @@ keep a band nobody can dismiss.
 Three readers see the rows. The project's (`ListSecretRejections`) feeds the
 console and drops a stale row on the read. The sandbox events' projection
 shows each refusal on the boxes the console would, while their desired
-state is present (`store.loadSandboxAttention`). Which harness config owns a refused secret is
-derived once, in the store (`SecretHarnessOwners`), for the listing and the
-events alike. A sandbox's list of what it holds
+state is present (`store.loadSandboxAttention`). Which harness configs own a
+refused secret is derived once, in the store (`SecretHarnessOwners`), for the
+listing and the events alike. A config owns two kinds of secret (ADR
+26-12-18-506 §4). The first is a secret that the config's use binding holds at
+a variable the config declares. The second is the secret of a sign-in that
+names the config. When a harness and its variants share a key, each of them
+owns the key, and a refusal of the key shows on the boxes of each. The listing
+names the first owner in ID order, with the variable that owner's binding
+delivers. When there are several owners, the listing also lists every owner in
+`harnessConfigIds`, and the console's `rejectionsFor` matches against that
+list. When there is one owner, the server leaves the list out, because a
+client generated before the field existed rejects a response that carries it.
+The listing names every owner, whatever the secret is. The console chooses
+the remedy, not the listing. Signing in again is the remedy when a provider
+of the owner takes a sign-in or a key, has no routes of a person's own, and a
+sign-in of it covers the variable the listing names. Any other refusal, such
+as a key bound by hand for a provider with manual routes, keeps the remedy
+that replaces the secret's value (`cli/internal/tui`, `signInReplaces`).
+A sandbox's list of what it holds
 (`ListSandboxCredentials`) carries each standing rejection of a secret it
 holds at a host one of its grants may send it to (`secretroute.HostAllowed`
 over the grant's route lists), with host, reason and when, so `discobox-access
@@ -772,13 +812,14 @@ in between (`errValueReplaced`), so the new login's refresh token is never spent
 on, nor remembered against, a refusal it never drew. The same generation is what
 a pool drops a replaced value by ([`sandboxes/DESIGN.md`](../sandboxes/DESIGN.md)).
 
-Replacing a value clears the rejections on it in `store.UpdateSecret`, which is
-the one point every writer passes through — the secrets service and a saved
-harness change's update-in-place both — and the test is against what is stored
-rather than the shape of what arrived, so it holds with an encryption provider and without
-one. The harness that owns a credential is derived at read time from
-`ConfiguredSecretIDs` and the config's bindings rather than stored, because
-every path that would have to clear a stored copy belongs to the secret.
+Replacing a value clears the rejections on it in `store.UpdateSecret`. Every
+writer passes through `store.UpdateSecret`, including the secrets service and
+a sign-in's update in place. The check compares against what is stored, not
+the shape of what arrived, so it works with an encryption provider and
+without one. The server derives which harness configs own a credential at
+read time, from the configs' bindings and sign-ins. The server does not store
+the owners, because every path that would have to clear a stored copy belongs
+to the secret.
 
 **Which requests are evidence is the harness's to say**
 ([ADR 26-10-13-595](../../../../docs/adr/26-10-13-595-a-harness-names-the-requests-whose-refusal-means-its-login-is-dead.md)).

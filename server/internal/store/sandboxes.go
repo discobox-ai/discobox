@@ -6,11 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"github.com/discobox-ai/x/gormdb"
 
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/proxy/egress"
@@ -337,7 +338,7 @@ func (s *Store) CreateSandbox(ctx context.Context, sandbox *model.Sandbox) error
 		// The insert checks the project and reference foreign keys. On
 		// Postgres those checks already hold key-share locks until commit.
 		if err := tx.Omit(clause.Associations).Create(persisted).Error; err != nil {
-			if isSandboxNameViolation(err) {
+			if gormdb.IsUniqueViolation(err, "idx_sandbox_project_name", "sandboxes", "project_id", "name") {
 				return ErrSandboxNameTaken
 			}
 			return err
@@ -374,15 +375,6 @@ func loadSandboxSkills(db *gorm.DB, sandbox *model.Sandbox) (*model.Sandbox, err
 // The transaction it was refused in is spent, on Postgres for good, so a
 // caller that tries another handle does so in a new one.
 var ErrSandboxNameTaken = errors.New("a sandbox in this project already holds that name")
-
-// isSandboxNameViolation reports whether err is idx_sandbox_project_name
-// refusing an insert, as each database the server runs on words it: SQLite by
-// the index's columns, Postgres by the index's name.
-func isSandboxNameViolation(err error) bool {
-	text := err.Error()
-	return strings.Contains(text, "UNIQUE constraint failed: sandboxes.project_id, sandboxes.name") ||
-		strings.Contains(text, `unique constraint "idx_sandbox_project_name"`)
-}
 
 // SandboxDeliveryPoolKey reads the immutable assignment for a delivery's
 // project/sandbox dirty ID. Use the sandbox primary key for the lookup.
@@ -599,7 +591,7 @@ const sandboxModelUsageColumn = "model_usage"
 var sandboxDeleteErrorColumns = []string{"delete_error", "delete_error_at"}
 
 // sandboxOmittedColumns is what UpdateSandbox never writes.
-var sandboxOmittedColumns = append(append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxStallColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, sandboxModelUsageColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create", "pin_refresh", "agent_probe_at", "agent_unreachable", "agent_status_earlier_run", "teardown_error", "teardown_error_generation", "pool_wait_since", "pool_wait_generation", clause.Associations)
+var sandboxOmittedColumns = append(append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxStallColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, sandboxModelUsageColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create", "provisioning_ended", "pin_refresh", "agent_probe_at", "agent_unreachable", "agent_status_earlier_run", "teardown_error", "teardown_error_generation", "pool_wait_since", "pool_wait_generation", clause.Associations)
 
 // RecordSandboxDeleteError records why an attempt to remove a sandbox being
 // deleted failed, and when (ADR 26-12-05-146 §1). It is outside the
@@ -798,6 +790,46 @@ func (s *Store) UpdateSandbox(ctx context.Context, sandbox *model.Sandbox, optio
 		txStore.sandboxChanged(persisted.ID)
 		return nil
 	})
+}
+
+// EndSandboxProvisioning marks the sandbox's first create ended
+// (model.Sandbox.ProvisioningEnded) and reports whether this call did it, so
+// of any number of callers one is told so. Called inside a transaction, the
+// mark stands only if that commits. It does not stamp updated_at or record an
+// event: nothing in a sandbox event reports it.
+func (s *Store) EndSandboxProvisioning(ctx context.Context, projectID, sandboxID string) (bool, error) {
+	write, err := s.getWrite(ctx)
+	if err != nil {
+		return false, err
+	}
+	result := write.WithContext(ctx).Model(&model.Sandbox{}).
+		Where("project_id = ? AND id = ? AND provisioning_ended = ?", projectID, sandboxID, false).
+		UpdateColumn("provisioning_ended", true)
+	return result.RowsAffected > 0, result.Error
+}
+
+// SandboxStateCount is how many sandboxes are in one combination of the two
+// state axes. RuntimeState is empty where no pool agent has reported one.
+type SandboxStateCount struct {
+	State        string
+	RuntimeState string
+	Count        int64
+}
+
+// CountSandboxesByState counts every project's sandboxes by state. It reads
+// every row, as ListSandboxRefsBeingDeleted does: neither column is indexed
+// (#1956).
+func (s *Store) CountSandboxesByState(ctx context.Context) ([]SandboxStateCount, error) {
+	read, err := s.getRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var counts []SandboxStateCount
+	err = read.Model(&model.Sandbox{}).
+		Select("state, runtime_state, COUNT(*) AS count").
+		Group("state, runtime_state").
+		Scan(&counts).Error
+	return counts, err
 }
 
 // UpdateSandboxAgentStatus writes the agent payload or reachability observation, pushed

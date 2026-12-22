@@ -25,7 +25,7 @@ func TestRegistrationOrderedListingsKeepTheServersOrderForTies(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/projects/project-1":
-			_, _ = w.Write([]byte(`{"id":"project-1","name":"P","ownerUserId":"user-1","default":true,"harnessChangesExplained":true,` + at + `}`))
+			_, _ = w.Write([]byte(`{"id":"project-1","name":"P","ownerUserId":"user-1","default":true,` + at + `}`))
 		case "/projects/project-1/harness-configs":
 			// Registry order, with IDs that sort the other way round; the last
 			// was registered a second earlier, so it still leads.

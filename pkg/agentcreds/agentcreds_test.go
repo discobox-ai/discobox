@@ -27,10 +27,12 @@ type fakeService struct {
 	gotTrust    agentcreds.TrustRequestBody
 	trustStatus agentcreds.TrustRequestStatus
 	gotAudit    agentcreds.AuditQuery
+	gotList     agentcreds.ListQuery
 	exchanges   []agentcreds.AuditExchange
 }
 
-func (f *fakeService) List(context.Context) ([]agentcreds.Credential, error) {
+func (f *fakeService) List(_ context.Context, query agentcreds.ListQuery) ([]agentcreds.Credential, error) {
+	f.gotList = query
 	return f.credentials, nil
 }
 
@@ -89,12 +91,36 @@ func TestListReportsCredentialsAndNeverValues(t *testing.T) {
 		Hosts:   []string{"api.github.com"},
 		Purpose: agentcreds.PurposeDelegate,
 	}}}
-	credentials, err := newTestClient(t, svc).List(context.Background())
+	credentials, err := newTestClient(t, svc).List(context.Background(), agentcreds.ListQuery{})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
 	if !reflect.DeepEqual(credentials, svc.credentials) {
 		t.Fatalf("list = %#v, want %#v", credentials, svc.credentials)
+	}
+}
+
+// A list says whether it wants routes, and a query that is neither yes nor no
+// is refused rather than read as either.
+func TestListCarriesWhetherRoutesAreAsked(t *testing.T) {
+	svc := &fakeService{credentials: []agentcreds.Credential{{Name: "github", EnvVar: "GITHUB_TOKEN", Grants: []agentcreds.CredentialGrant{{
+		Hosts:      []string{"api.github.com"},
+		RouteLists: []agentcreds.RouteList{{Source: agentcreds.RouteSourceSecret, Routes: []string{"GET api.github.com/a/**"}}, {Source: agentcreds.RouteSourceBinding, Routes: []string{}}},
+	}}}}}
+	client := newTestClient(t, svc)
+	for _, routes := range []bool{true, false} {
+		credentials, err := client.List(context.Background(), agentcreds.ListQuery{Routes: routes})
+		if err != nil || svc.gotList.Routes != routes {
+			t.Fatalf("asked %v, service saw %+v (%v)", routes, svc.gotList, err)
+		}
+		if !reflect.DeepEqual(credentials, svc.credentials) {
+			t.Fatalf("list = %#v, want %#v", credentials, svc.credentials)
+		}
+	}
+	recorder := httptest.NewRecorder()
+	agentcreds.NewHandler(svc).ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, agentcreds.PathCredentials+"?routes=some", nil))
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("routes=some answered %d, want 400", recorder.Code)
 	}
 }
 

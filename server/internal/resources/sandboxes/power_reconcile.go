@@ -289,7 +289,7 @@ func (r *sandboxPowerReconciler) wake(ctx context.Context, sb *model.Sandbox) (r
 	if startErr != nil {
 		slog.Default().Warn("wake sandbox", "sandboxId", sb.ID, "error", startErr)
 	}
-	return reconcile.Result{}, nil
+	return reconcile.Result{Failure: startErr}, nil
 }
 
 // startNotTaken is whether a wake's start failed without the pool's own
@@ -310,6 +310,10 @@ func startNotTaken(ctx context.Context, err error) bool {
 	return ctx.Err() != nil ||
 		errors.Is(err, errInstructionNotSent) ||
 		errors.Is(err, sandbox.ErrPoolNotReachable) ||
+		// The pool is going on with the start, and the next attempt carries the
+		// same epoch and wake time, which joins it or reads its outcome (ADR
+		// 26-12-12-825 §3).
+		errors.Is(err, sandbox.ErrPoolOperationRunning) ||
 		errors.Is(err, sandbox.ErrStartNotAuthorized)
 }
 

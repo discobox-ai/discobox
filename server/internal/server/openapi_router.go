@@ -11,7 +11,8 @@ import (
 // behavior-compatibly.
 func NewOpenAPIRouter(services services.Services) (*chi.Mux, error) {
 	router := chi.NewRouter()
-	router.Use(legacyServerRoutes)
+	api := &apiRoutes{handWired: router}
+	router.Use(api.middleware)
 	RegisterDocsRoutes(router)
 	registerSandboxGitRoutes(router, services.Sandboxes)
 	registerSandboxTransferRoutes(router, services.Sandboxes)
@@ -23,6 +24,7 @@ func NewOpenAPIRouter(services services.Services) (*chi.Mux, error) {
 	if err != nil {
 		return nil, err
 	}
+	api.generated = generated
 	router.Mount("/", generated)
 	return router, nil
 }

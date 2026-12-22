@@ -37,7 +37,7 @@ func TestManagerRelaunchRevivesLostExecInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	created, err := manager.Create(context.Background(), CreateRequest{
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{
 		Shell:          true,
 		StartupCommand: []string{"claude", "do a thing"},
 		TTY:            true,
@@ -50,12 +50,12 @@ func TestManagerRelaunchRevivesLostExecInPlace(t *testing.T) {
 	if err := os.Remove(created.RuntimePath); err != nil {
 		t.Fatalf("remove runtime: %v", err)
 	}
-	if got, ok := manager.Get(created.ID); !ok || got.Status != StatusLost {
+	if got, ok := manager.Get(context.Background(), created.ID); !ok || got.Status != StatusLost {
 		t.Fatalf("pre-relaunch status = %q (found %v), want lost", got.Status, ok)
 	}
 
 	token = "sentinel-after"
-	revived, err := manager.Relaunch(context.Background(), RelaunchRequest{
+	revived, err := manager.Relaunch(context.Background(), testCaller, RelaunchRequest{
 		ID:             created.ID,
 		Env:            map[string]string{"FRESH": "yes"},
 		StartupCommand: []string{"claude", "--continue"},
@@ -98,10 +98,10 @@ func TestManagerRelaunchRevivesLostExecInPlace(t *testing.T) {
 		t.Fatalf("metadata = %#v, want identity metadata carried over", start.Metadata)
 	}
 	// The revived record must read as one exec, not two: same id, starting.
-	if got, ok := manager.Get(created.ID); !ok || got.Status != StatusStarting {
+	if got, ok := manager.Get(context.Background(), created.ID); !ok || got.Status != StatusStarting {
 		t.Fatalf("post-relaunch status = %q (found %v), want starting", got.Status, ok)
 	}
-	if list := manager.List(); len(list) != 1 {
+	if list := manager.List(context.Background()); len(list) != 1 {
 		t.Fatalf("list = %d execs, want exactly one identity", len(list))
 	}
 }
@@ -118,11 +118,11 @@ func TestManagerRelaunchLeavesLiveExecAlone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	created, err := manager.Create(context.Background(), CreateRequest{Command: []string{"codex"}})
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"codex"}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	got, err := manager.Relaunch(context.Background(), RelaunchRequest{ID: created.ID})
+	got, err := manager.Relaunch(context.Background(), testCaller, RelaunchRequest{ID: created.ID})
 	if err != nil {
 		t.Fatalf("relaunch: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestRelaunchSurvivesAnInFlightUnitObservation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	created, err := manager.Create(context.Background(), CreateRequest{Command: []string{"sleep", "600"}})
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"sleep", "600"}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -178,7 +178,7 @@ func TestRelaunchSurvivesAnInFlightUnitObservation(t *testing.T) {
 	}
 	observed := running
 
-	revived, err := manager.Relaunch(context.Background(), RelaunchRequest{ID: created.ID})
+	revived, err := manager.Relaunch(context.Background(), testCaller, RelaunchRequest{ID: created.ID})
 	if err != nil {
 		t.Fatalf("relaunch: %v", err)
 	}
@@ -187,7 +187,7 @@ func TestRelaunchSurvivesAnInFlightUnitObservation(t *testing.T) {
 	}
 	manager.refreshExec(context.Background(), observed, true)
 
-	current, ok := manager.Get(created.ID)
+	current, ok := manager.Get(context.Background(), created.ID)
 	if !ok {
 		t.Fatal("exec not found after the observation")
 	}

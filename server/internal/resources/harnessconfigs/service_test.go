@@ -14,6 +14,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/resources/harnessconfigs"
 	"github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
+	"gorm.io/gorm"
 )
 
 func newBindingService(t *testing.T) (*harnessconfigs.Service, *store.Store, string) {
@@ -113,34 +114,58 @@ func TestDeleteDefaultHarnessConfigClearsProjectDefault(t *testing.T) {
 	}
 }
 
-// UpdateHarnessConfig can replace the saved file set independently of the
-// image-declared files, so users can hand-edit a saved file.
-func TestUpdateHarnessConfigConfiguredFiles(t *testing.T) {
+// What save-back saved is in columns only the move writes (ADR 26-12-18-506
+// §3): a person's write of the config leaves them as they were, so a stale
+// read can neither drop what the move has yet to take nor put it back.
+func TestAPersonsWriteLeavesTheSavedColumns(t *testing.T) {
 	ctx := context.Background()
 	svc, st, configID := newBindingService(t)
+	const saved = `[{"path":".claude.json","content":"saved"}]`
+	if err := st.Transaction(ctx, func(_ *store.Store, db *gorm.DB) error {
+		return db.Exec("UPDATE harness_configs SET file_overrides = '[]', configured_files = ?, configured_secret_ids = ? WHERE id = ?", saved, `["sec-1"]`, configID).Error
+	}); err != nil {
+		t.Fatal(err)
+	}
+	config, err := st.GetHarnessConfig(ctx, "project-1", configID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := services.UpdateHarnessConfigBody{Revision: config.Revision}
+	body.SetFileOverrides(apigen.NewOptNilHarnessConfigFileArray([]apimodel.HarnessConfigFile{{Path: ".claude.json", Content: "mine"}}))
+	if _, err := svc.UpdateHarnessConfig(ctx, "project-1", configID, body); err != nil {
+		t.Fatalf("update harness config: %v", err)
+	}
+	updated, err := st.GetHarnessConfig(ctx, "project-1", configID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(updated.SavedFiles) != 1 || updated.SavedFiles[0].Content != "saved" || len(updated.SavedSecretIDs) != 1 {
+		t.Fatalf("saved files %+v, secrets %v, want both as they were", updated.SavedFiles, updated.SavedSecretIDs)
+	}
+	if len(updated.FileOverrides) != 1 || updated.FileOverrides[0].Content != "mine" {
+		t.Fatalf("overrides = %+v, want the person's file", updated.FileOverrides)
+	}
+}
 
+// A rename to a name another config in the project holds is refused as a
+// conflict naming the name, never as the unique index's raw refusal.
+func TestRenameHarnessConfigToTakenNameConflicts(t *testing.T) {
+	ctx := context.Background()
+	svc, st, configID := newBindingService(t)
+	other := &model.HarnessConfig{ProjectID: "project-1", Slug: "claude", Name: "Claude", RunCommand: []string{"claude"}}
+	if err := st.CreateHarnessConfig(ctx, other); err != nil {
+		t.Fatalf("create second harness config: %v", err)
+	}
 	config, err := st.GetHarnessConfig(ctx, "project-1", configID)
 	if err != nil {
 		t.Fatalf("get harness config: %v", err)
 	}
-	config.Files = []model.HarnessConfigFile{{Path: "settings.json", Content: "declared"}}
-	config.ConfiguredFiles = []model.HarnessConfigFile{{Path: ".claude.json", Content: "old", CreateOnly: true}}
-	if err := st.UpdateHarnessConfig(ctx, config); err != nil {
-		t.Fatalf("seed files: %v", err)
-	}
 
 	body := services.UpdateHarnessConfigBody{Revision: config.Revision}
-	body.SetConfiguredFiles(apigen.NewOptNilHarnessConfigFileArray([]apimodel.HarnessConfigFile{
-		{Path: ".claude.json", Content: "edited", CreateOnly: apigen.NewOptBool(true)},
-	}))
-	updated, err := svc.UpdateHarnessConfig(ctx, "project-1", configID, body)
-	if err != nil {
-		t.Fatalf("update harness config: %v", err)
-	}
-	if len(updated.ConfiguredFiles) != 1 || updated.ConfiguredFiles[0].Content != "edited" || !updated.ConfiguredFiles[0].CreateOnly {
-		t.Fatalf("configured files = %+v, want the edited entry with createOnly kept", updated.ConfiguredFiles)
-	}
-	if len(updated.Files) != 1 || updated.Files[0].Content != "declared" {
-		t.Fatalf("declared files = %+v, want them untouched", updated.Files)
+	body.SetName(apigen.NewOptString("Claude"))
+	_, err = svc.UpdateHarnessConfig(ctx, "project-1", configID, body)
+	conflict(t, err)
+	if want := `harness config name "Claude" already in use`; err.Error() != want {
+		t.Fatalf("err = %q, want %q", err, want)
 	}
 }

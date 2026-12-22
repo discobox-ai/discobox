@@ -169,11 +169,19 @@ func secretOf(name string) (machine.SecretField, bool) {
 }
 
 // Validator is the named driver's provider config validation.
+// Strict checks the provider's own fields here; the driver's are checked by
+// disco-vm, which refuses a field the driver does not have whether or not it
+// is asked to.
 func Validator(name string) sandbox.ProviderConfigValidator {
-	return func(data json.RawMessage) error { return validate(name, data) }
+	return func(data json.RawMessage, strict bool) error { return validate(name, data, strict) }
 }
 
-func validate(name string, data json.RawMessage) error {
+func validate(name string, data json.RawMessage, strict bool) error {
+	if strict {
+		if err := poolruntime.CheckConfigFields[Config](data, name); err != nil {
+			return err
+		}
+	}
 	s, err := decode(name, data)
 	if err != nil {
 		return err

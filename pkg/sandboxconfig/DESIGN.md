@@ -253,7 +253,19 @@ the sandbox agent writes to `/run/discobox/secrets/secrets.json`. Beside it,
 `SecretMetadata` says per variable what its credential was recorded to be
 (scopes and plan, never the credential; ADR 26-12-03-730), written to
 `SecretMetadataFile` before `secrets.json`. The pool sends it only to a sandbox
-whose status advertised `secretMetadata`. Only the
+whose status advertised `secretMetadata`. An entry's `SignIn` names the
+sign-in a variable holds, with its provider, type, claims and the variables
+it displaces (ADR 26-12-15-359 §3). The pool sends it only to a sandbox whose
+status or health advertised `signIns`, or whose recorded document already
+carried a sign-in; a health probe that got no answer leaves what the status
+said. `DisplacedVariables` is what the box keeps out of a
+process's environment: only what a sign-in displaces, since a CLI such as
+Copilot reads the sign-in from its own variable. `Withheld` says whether the
+box keeps a variable's entries out of an installed credential document and
+out of what the box's restore loop repairs. The box withholds a sign-in's
+variable, a variable the sign-in displaces, and a numbered form of either.
+`harnesscred.NumberedAccount` decides what counts as a numbered form, and the
+server's `HarnessConfig.SignInCovers` uses the same function. Only the
 harness's secret declarations ride the image layer (`ImageLayer.Secrets`), and
 the sandbox reads them for `Delivery` alone: a file-delivered secret must not
 also be exported as an env var.
@@ -326,12 +338,28 @@ sandbox, delivered as one revisioned document to the sandbox agent's
   [`sandbox-agent/intake`](../../sandbox-agent/DESIGN.md).
 
 
-## Capture ownership
+## Credential document ownership
 
-The image owns the registered `SaveBack` definition. Runtime owns the delivered
-`CaptureBaseline`, including configuration and credential revisions. Effective
-configuration carries both as explicit harness fields, independently of diagnostic
-provenance, and records project file paths for exclusion from shared defaults.
+The image layer owns the harness's credential declaration,
+`ImageLayer.Declaration`, which holds the bundle's `credentialFiles` and
+`credentialSettings`. No other layer may set the declaration. The effective
+configuration carries it in an explicit harness field, `Harness.Declaration`.
+`Harness.Declaration` does not depend on the diagnostic provenance.
+
+A document an earlier release wrote still holds that release's save-back
+definition in `ImageLayer.SaveBack` and its capture baseline in
+`RuntimeLayer.CaptureBaseline`. Both are carried as the raw JSON they were
+written as, never read, and rendered into `Harness.SaveBack` and
+`Harness.CaptureBaseline` where that release rendered them, first in their
+layers. The baseline's `projectFiles` is rewritten from the project layer, as
+that release did. So a stored document renders the same `sandbox.json` bytes it
+rendered before the upgrade (ADR 26-12-18-506 §6). A machine pool compares that
+file's digest with the one it recorded, and restarts a box whose digest moved,
+onto a file its older agent would misread. `testdata` holds such a document and
+the file the earlier release's own code rendered from it. This release's agent
+reads its credential declaration from `Harness.SaveBack` only when the file
+declares none of its own (`Harness.CredentialDeclaration`). Nothing this
+release builds sets either field.
 
 ## Pool DNS ownership
 

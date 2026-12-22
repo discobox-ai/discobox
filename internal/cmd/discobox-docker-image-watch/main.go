@@ -601,7 +601,9 @@ func dockerImageSpecs(ctx context.Context, repoRoot, builder string) ([]imageSpe
 		}
 		addFile(repoRoot, ".dockerignore", bundleSeen)
 		if harnessImage.name != "shell" {
-			for _, name := range []string{"runtime.cjs", "settings.cjs", "settings-LICENSE.txt"} {
+			// The capture runtime, and the sign-in engine it shares its file
+			// writes with.
+			for _, name := range []string{"runtime.cjs", "signin.cjs", "settings.cjs", "settings-LICENSE.txt"} {
 				addFile(repoRoot, filepath.Join("harness", "capture", name), bundleSeen)
 			}
 		}

@@ -1781,8 +1781,9 @@ func TestHTTPProxyBodilessResponsesKeepTheConnectionInSync(t *testing.T) {
 	dir := t.TempDir()
 	// A 204 the cache stored before it kept only 200s, written as the cache
 	// wrote it then: the cache directory outlives an upgrade. A hit always
-	// replays 200, so this entry is dropped on read and the request goes to
-	// the origin, with the connection kept in sync.
+	// replays 200, so this entry must not be served. Startup deletes it, because
+	// it does not record the length of its body, and the request goes to the
+	// origin with the connection kept in sync.
 	cacheDir := filepath.Join(dir, "cache")
 	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 		t.Fatal(err)

@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 )
 
 // countingUnits answers unit queries with a status the test chooses, and counts
@@ -86,7 +88,7 @@ func TestListQueriesEveryUnitInOneCall(t *testing.T) {
 	}
 	ctx := context.Background()
 	for range 3 {
-		created, err := manager.Create(ctx, CreateRequest{Command: []string{"sleep", "600"}})
+		created, err := manager.Create(ctx, testCaller, CreateRequest{Command: []string{"sleep", "600"}})
 		if err != nil {
 			t.Fatalf("create: %v", err)
 		}
@@ -94,7 +96,7 @@ func TestListQueriesEveryUnitInOneCall(t *testing.T) {
 	}
 	beforeStatus, beforeList := units.counts()
 
-	if got := len(manager.List()); got != 3 {
+	if got := len(manager.List(context.Background())); got != 3 {
 		t.Fatalf("listed %d execs, want 3", got)
 	}
 
@@ -125,7 +127,7 @@ func TestWatcherObservesShimRuntimeWrite(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	created, err := manager.Create(ctx, CreateRequest{Command: []string{"true"}})
+	created, err := manager.Create(ctx, testCaller, CreateRequest{Command: []string{"true"}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -178,7 +180,7 @@ func TestWatcherObservesUnitChangeAsLost(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	created, err := manager.Create(ctx, CreateRequest{Command: []string{"sleep", "600"}})
+	created, err := manager.Create(ctx, testCaller, CreateRequest{Command: []string{"sleep", "600"}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -230,7 +232,7 @@ func TestRefreshDoesNotRewriteAnUnchangedRuntimeFile(t *testing.T) {
 		t.Fatalf("new manager: %v", err)
 	}
 	ctx := context.Background()
-	created, err := manager.Create(ctx, CreateRequest{Command: []string{"sleep", "600"}})
+	created, err := manager.Create(ctx, testCaller, CreateRequest{Command: []string{"sleep", "600"}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -295,7 +297,7 @@ func TestWatcherWithoutASubscriptionSweeps(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	created, err := manager.Create(ctx, CreateRequest{Command: []string{"sleep", "600"}})
+	created, err := manager.Create(ctx, testCaller, CreateRequest{Command: []string{"sleep", "600"}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -520,7 +522,7 @@ func newObservingAudit() *observingAudit {
 	}
 }
 
-func (a *observingAudit) RecordExecEvent(context.Context, string, string, string, map[string]any) error {
+func (a *observingAudit) RecordExecEvent(context.Context, string, execcaller.Caller, string, string, map[string]any) error {
 	return nil
 }
 
@@ -559,6 +561,13 @@ func (a *observingAudit) LoadExecRecords(context.Context) ([]Exec, error) {
 		out = append(out, cloneExec(exec))
 	}
 	return out, nil
+}
+
+func (a *observingAudit) LoadExecRecord(_ context.Context, id string) (Exec, bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	exec, ok := a.records[id]
+	return cloneExec(exec), ok, nil
 }
 
 // await waits for the exec to be observed in the given status. The watcher runs

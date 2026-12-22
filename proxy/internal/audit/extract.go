@@ -120,7 +120,7 @@ func newExtractor() *extractor {
 // StartUsage starts the extractor, which reads and writes the records every
 // proxy on this database shares: a proxy taking over from one still draining
 // starts it once that one has exited, as it does the retention sweeper
-// (RecordingConfig.SweepGate). Jobs offered before then wait in its queue, or
+// (Config.SweepGate). Jobs offered before then wait in its queue, or
 // stay pending for its first pass. It starts at most once, and never after
 // StopUsage.
 func (r *Recorder) StartUsage() {

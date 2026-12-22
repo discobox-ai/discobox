@@ -10,7 +10,6 @@ import (
 
 	apigen "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/harness"
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/services"
@@ -161,9 +160,9 @@ func TestAnEmptyEnvironmentClearsIt(t *testing.T) {
 func TestAnEnvironmentOverrideRefusesRuntimeAndCredentialVariables(t *testing.T) {
 	ctx := context.Background()
 	svc, _, config := seededEnvClaude(t)
-	// A save-back provider's variable is a credential the harness declares
-	// even when no secret names it.
-	config.SaveBack = &harnesscapture.Definition{Providers: []harnesscapture.Provider{{ID: "anthropic", EnvName: "CLAUDE_CODE_OAUTH_TOKEN", MultipleAccounts: true}}}
+	// A provider's variable is a credential the harness declares even when
+	// no secret names it.
+	config.Providers = []harness.Provider{{ID: "anthropic", EnvName: "CLAUDE_CODE_OAUTH_TOKEN", Types: []string{"token"}}}
 	if err := svc.store.UpdateHarnessConfig(ctx, config); err != nil {
 		t.Fatal(err)
 	}

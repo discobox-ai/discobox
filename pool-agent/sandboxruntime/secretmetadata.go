@@ -31,7 +31,11 @@ func (r *sandboxCore) secretMetadataRecordPath(sandboxID string) string {
 func (r *sandboxCore) recordSecretMetadata(sandboxID string, metadata map[string]workerapimodel.SecretMetadata) error {
 	record := make(map[string]sandboxconfig.SecretMetadata, len(metadata))
 	for name, entry := range metadata {
-		record[name] = sandboxconfig.SecretMetadata{Scopes: entry.Scopes, SubscriptionType: entry.SubscriptionType.Or("")}
+		metadata := sandboxconfig.SecretMetadata{Scopes: entry.Scopes, SubscriptionType: entry.SubscriptionType.Or("")}
+		if signIn, ok := entry.SignIn.Get(); ok {
+			metadata.SignIn = &sandboxconfig.SecretSignIn{Provider: signIn.Provider, Type: signIn.Type, Claims: signIn.Claims.Or(nil), Displaces: signIn.Displaces}
+		}
+		record[name] = metadata
 	}
 	data, err := json.MarshalIndent(record, "", "  ")
 	if err != nil {
@@ -49,8 +53,13 @@ func (r *sandboxCore) recordSecretMetadata(sandboxID string, metadata map[string
 // secretMetadataOf is the document's secret metadata, for an agent that takes
 // it: what its status last advertised, or, before the poll has reached it
 // since this agent started, whether the recorded document already carried it,
-// as rawSecretsOf decides. None is nil, so a document without any is the same
-// document whichever agent it is for.
+// as rawSecretsOf decides. What it says of sign-ins goes only to an agent
+// known to take them: what its status or health last said (signInsTaken),
+// or, before either has reached it since this agent started, whether the
+// recorded document already carried a sign-in, which went only to an agent
+// that took it. A pool agent that restarts then keeps a box's sign-in. None
+// is nil, so a document without any is the same document whichever agent it
+// is for.
 func (r *sandboxCore) secretMetadataOf(sandboxID string, recorded sandboxconfig.RuntimeConfig) (map[string]sandboxconfig.SecretMetadata, error) {
 	takes := recorded.SecretMetadata != nil
 	if advertised, ok := r.secretMetadataTaken.Load(sandboxID); ok {
@@ -59,6 +68,26 @@ func (r *sandboxCore) secretMetadataOf(sandboxID string, recorded sandboxconfig.
 	if !takes {
 		return nil, nil
 	}
+	record, err := r.readSecretMetadata(sandboxID)
+	if err != nil {
+		return nil, err
+	}
+	signIns := sandboxconfig.HasSignIn(recorded.SecretMetadata)
+	if advertised, ok := r.signInsTaken.Load(sandboxID); ok {
+		signIns, _ = advertised.(bool)
+	}
+	if !signIns {
+		record = sandboxconfig.WithoutSignIns(record)
+	}
+	if len(record) == 0 {
+		return nil, nil
+	}
+	return record, nil
+}
+
+// readSecretMetadata is the sandbox's secret metadata record, nil when there
+// is none.
+func (r *sandboxCore) readSecretMetadata(sandboxID string) (map[string]sandboxconfig.SecretMetadata, error) {
 	data, err := os.ReadFile(r.secretMetadataRecordPath(sandboxID))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -69,9 +98,6 @@ func (r *sandboxCore) secretMetadataOf(sandboxID string, recorded sandboxconfig.
 	var record map[string]sandboxconfig.SecretMetadata
 	if err := json.Unmarshal(data, &record); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", secretMetadataRecordName, err)
-	}
-	if len(record) == 0 {
-		return nil, nil
 	}
 	return record, nil
 }

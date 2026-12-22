@@ -11,7 +11,9 @@ import (
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/harness"
+	"github.com/discobox-ai/discobox/pkg/agentcreds"
+	"github.com/discobox-ai/discobox/pkg/harnesscred"
 	"github.com/discobox-ai/discobox/pkg/poolauth"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/model"
@@ -160,7 +162,7 @@ func (fakeSecretService) ListSecretRejections(context.Context, string) ([]model.
 	return nil, nil
 }
 
-func (fakeSecretService) ListSandboxCredentials(context.Context, string, string) ([]svcapi.SandboxCredential, error) {
+func (fakeSecretService) ListSandboxCredentials(context.Context, string, string, bool) ([]svcapi.SandboxCredential, error) {
 	return nil, nil
 }
 
@@ -490,9 +492,54 @@ func TestListSandboxCredentialsCarriesThePurpose(t *testing.T) {
 	}
 }
 
+// Routes are asked of the service only when the call asks, and lists that were
+// not reported are absent from the answer rather than empty.
+func TestListSandboxCredentialsAnswersRoutesWhenAsked(t *testing.T) {
+	h := New(svcapi.Services{Secrets: listingSecretService{}})
+	ctx := auth.WithPrincipal(context.Background(), auth.Principal{
+		Type: auth.PrincipalTypePool, PoolID: "pool-1", Scopes: []string{poolauth.ScopeCredentialBroker},
+	})
+	list := func(params serverapi.ListSandboxCredentialsParams) string {
+		t.Helper()
+		params.PoolId, params.SandboxId = "pool-1", "sb-1"
+		res, err := h.ListSandboxCredentials(ctx, params)
+		body, ok := res.(*serverapi.ListSandboxCredentialsResponse)
+		if err != nil || !ok {
+			t.Fatalf("response = %+v (%v)", res, err)
+		}
+		encoded, err := body.MarshalJSON()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(encoded)
+	}
+	asked := list(serverapi.ListSandboxCredentialsParams{Routes: serverapi.NewOptBool(true)})
+	for _, want := range []string{
+		`"routeLists":[{"source":"secret","routes":["GET api.github.com"]},{"source":"binding","routes":[]}]`,
+		`"routeLists":[{"source":"secret","routes":["GET api.github.com"]}]`,
+	} {
+		if !strings.Contains(asked, want) {
+			t.Fatalf("answer lacks %s:\n%s", want, asked)
+		}
+	}
+	if got := strings.Count(asked, "routeLists"); got != 2 {
+		t.Fatalf("answer names routeLists %d times, want 2, none for the grant that reports none:\n%s", got, asked)
+	}
+	if plain := list(serverapi.ListSandboxCredentialsParams{}); strings.Contains(plain, "routeLists") {
+		t.Fatalf("a list that asked for no routes answers them:\n%s", plain)
+	}
+}
+
 type listingSecretService struct{ fakeSecretService }
 
-func (listingSecretService) ListSandboxCredentials(context.Context, string, string) ([]svcapi.SandboxCredential, error) {
+func (listingSecretService) ListSandboxCredentials(_ context.Context, _, _ string, routes bool) ([]svcapi.SandboxCredential, error) {
+	if routes {
+		lists := []agentcreds.RouteList{{Source: agentcreds.RouteSourceSecret, Routes: []string{"GET api.github.com"}}, {Source: agentcreds.RouteSourceBinding, Routes: []string{}}}
+		return []svcapi.SandboxCredential{
+			{Name: "github", EnvName: "GH_TOKEN", Purpose: model.SecretPurposeUse, Grants: []svcapi.SandboxCredentialGrant{{BindingID: "b-1", RouteLists: lists}, {BindingID: "b-3"}}},
+			{Name: "github", Purpose: model.SecretPurposeDelegate, RouteLists: lists[:1]},
+		}, nil
+	}
 	return []svcapi.SandboxCredential{
 		{Name: "github", EnvName: "GH_TOKEN", SecretID: "sec-1", BindingID: "b-1", Hosts: []string{"api.github.com"}, Purpose: model.SecretPurposeUse,
 			Rejections: []svcapi.SandboxCredentialRejection{{
@@ -503,24 +550,27 @@ func (listingSecretService) ListSandboxCredentials(context.Context, string, stri
 	}, nil
 }
 
-// A harness config's save-back routes serialize in the API's shape (ADR
-// 26-10-27-880 §4).
-func TestAHarnessConfigsCaptureRoutesSerialize(t *testing.T) {
-	config := model.HarnessConfig{ID: "hc-1", ProjectID: "project-1", Slug: "codex", Name: "Codex", SaveBack: &harnesscapture.Definition{
-		Version: 1, ExportCommand: []string{"export"}, HandoffCommand: []string{"handoff"}, Settings: []harnesscapture.Setting{}, Watch: []string{"~/.codex"},
-		Providers: []harnesscapture.Provider{{ID: "vendor", EnvName: "API_KEY", Types: []string{"token"},
-			Routes: []harnesscapture.Route{{Hosts: []string{"api.vendor.example"}}, {Hosts: []string{"api.vendor.example"}, Paths: []string{"/admin"}}}}},
-	}}
+// A harness config's provider routes serialize in the API's shape (ADR
+// 26-10-27-880 §4), and nothing of save-back is sent: not its definition, not
+// the files it saved, and not the credential declaration that replaced it
+// (ADR 26-12-18-506 §§2, 7).
+func TestAHarnessConfigsProviderRoutesSerialize(t *testing.T) {
+	config := model.HarnessConfig{ID: "hc-1", ProjectID: "project-1", Slug: "codex", Name: "Codex",
+		Providers: []harness.Provider{{ID: "vendor", EnvName: "API_KEY", Types: []string{"token"},
+			Routes: []harness.Route{{Hosts: []string{"api.vendor.example"}}, {Hosts: []string{"api.vendor.example"}, Paths: []string{"/admin"}}}}},
+		Credentials:   &harnesscred.Declaration{CredentialFiles: []string{"~/.codex/auth.json"}},
+		SavedSaveBack: &harnesscred.Declaration{CredentialFiles: []string{"~/.codex/auth.json"}},
+		SavedFiles:    []model.HarnessConfigFile{{Path: ".codex/auth.json", Content: "{}"}},
+	}
 	body, err := svcapi.Convert[apimodel.HarnessConfig](config)
 	if err != nil {
 		t.Fatalf("convert: %v", err)
 	}
-	saveBack, ok := body.SaveBack.Get()
-	if !ok || len(saveBack.Providers) != 1 {
-		t.Fatalf("save-back = %+v, want its provider", body.SaveBack)
+	if len(body.Providers) != 1 || len(body.Providers[0].Routes) != 2 || len(body.Providers[0].Routes[1].Paths) != 1 {
+		t.Fatalf("providers = %+v, want both routes carried", body.Providers)
 	}
-	if routes, _ := saveBack.Providers[0].Routes.Get(); len(routes) != 2 || len(routes[1].Paths) != 1 {
-		t.Fatalf("save-back = %+v, want both routes carried", body.SaveBack)
+	if body.SaveBack.Set || body.ConfiguredFiles.Set { //nolint:staticcheck // the deprecated fields must stay unsent
+		t.Fatalf("save-back = %+v, configured files = %+v, want neither sent", body.SaveBack, body.ConfiguredFiles) //nolint:staticcheck // names the deprecated fields it checks
 	}
 }
 

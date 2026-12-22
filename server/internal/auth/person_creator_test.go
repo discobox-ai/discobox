@@ -28,7 +28,7 @@ func TestADiscoboxFollowsTheRoleOfThePersonWhoCreatedIt(t *testing.T) {
 	}
 	caller := Principal{Type: PrincipalTypeSandbox, SandboxID: sandbox.ID, ProjectID: "proj-1", UserID: person}
 	call := func() (int, *http.Request) {
-		r := httptest.NewRequestWithContext(WithPrincipal(ctx, caller), http.MethodGet, "/projects/proj-1/events", nil)
+		r := httptest.NewRequestWithContext(WithPrincipal(ctx, caller), http.MethodGet, "/api/projects/proj-1/events", nil)
 		_, err := SandboxRoleAuthorizer{Store: st}.Authorize(r)
 		if err == nil {
 			return http.StatusOK, r

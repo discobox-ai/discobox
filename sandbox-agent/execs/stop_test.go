@@ -21,12 +21,12 @@ func TestStopEndsTheRunAndKeepsTheRecord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	created, err := manager.Create(context.Background(), CreateRequest{Command: []string{"sleep", "600"}})
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"sleep", "600"}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
 
-	stopped, err := manager.Stop(context.Background(), created.ID)
+	stopped, err := manager.Stop(context.Background(), testCaller, created.ID)
 	if err != nil {
 		t.Fatalf("stop: %v", err)
 	}
@@ -40,7 +40,7 @@ func TestStopEndsTheRunAndKeepsTheRecord(t *testing.T) {
 		t.Error("a stopped exec must record when it ended")
 	}
 	// The record survives, which is the whole difference from Delete.
-	current, ok := manager.Get(created.ID)
+	current, ok := manager.Get(context.Background(), created.ID)
 	if !ok {
 		t.Fatal("the exec record was removed; Stop must keep it")
 	}
@@ -66,16 +66,16 @@ func TestStopSurvivesSweep(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	created, err := manager.Create(context.Background(), CreateRequest{Command: []string{"sleep", "600"}})
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"sleep", "600"}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if _, err := manager.Stop(context.Background(), created.ID); err != nil {
+	if _, err := manager.Stop(context.Background(), testCaller, created.ID); err != nil {
 		t.Fatalf("stop: %v", err)
 	}
 	manager.Sweep(context.Background())
 
-	current, ok := manager.Get(created.ID)
+	current, ok := manager.Get(context.Background(), created.ID)
 	if !ok {
 		t.Fatal("exec not found after the sweep")
 	}
@@ -97,15 +97,15 @@ func TestRelaunchClearsStopped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	created, err := manager.Create(context.Background(), CreateRequest{Command: []string{"sleep", "600"}})
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"sleep", "600"}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if _, err := manager.Stop(context.Background(), created.ID); err != nil {
+	if _, err := manager.Stop(context.Background(), testCaller, created.ID); err != nil {
 		t.Fatalf("stop: %v", err)
 	}
 
-	relaunched, err := manager.Relaunch(context.Background(), RelaunchRequest{ID: created.ID})
+	relaunched, err := manager.Relaunch(context.Background(), testCaller, RelaunchRequest{ID: created.ID})
 	if err != nil {
 		t.Fatalf("relaunch: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestStopUnknownExec(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	if _, err := manager.Stop(context.Background(), "ex_nope"); err == nil {
+	if _, err := manager.Stop(context.Background(), testCaller, "ex_nope"); err == nil {
 		t.Fatal("stop succeeded, want ErrNotFound")
 	}
 }
@@ -150,7 +150,7 @@ func TestStopSurvivesAnInFlightUnitObservation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	created, err := manager.Create(context.Background(), CreateRequest{Command: []string{"sleep", "600"}})
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"sleep", "600"}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -166,13 +166,13 @@ func TestStopSurvivesAnInFlightUnitObservation(t *testing.T) {
 	// What the watcher read before the stop, and is still holding.
 	observed := running
 
-	if _, err := manager.Stop(context.Background(), created.ID); err != nil {
+	if _, err := manager.Stop(context.Background(), testCaller, created.ID); err != nil {
 		t.Fatalf("stop: %v", err)
 	}
 	// The round trip lands now, against a record that has already moved on.
 	manager.refreshExec(context.Background(), observed, true)
 
-	current, ok := manager.Get(created.ID)
+	current, ok := manager.Get(context.Background(), created.ID)
 	if !ok {
 		t.Fatal("exec not found after the observation")
 	}
@@ -197,7 +197,7 @@ func TestDeleteSurvivesAnInFlightUnitObservation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	created, err := manager.Create(context.Background(), CreateRequest{Command: []string{"sleep", "600"}})
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"sleep", "600"}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -211,7 +211,7 @@ func TestDeleteSurvivesAnInFlightUnitObservation(t *testing.T) {
 	}
 	observed := running
 
-	if err := manager.Delete(context.Background(), created.ID); err != nil {
+	if err := manager.Delete(context.Background(), testCaller, created.ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	manager.refreshExec(context.Background(), observed, true)
@@ -219,7 +219,7 @@ func TestDeleteSurvivesAnInFlightUnitObservation(t *testing.T) {
 	if _, err := os.Stat(created.RuntimePath); !os.IsNotExist(err) {
 		t.Fatalf("runtime file recreated after delete: %v", err)
 	}
-	if _, ok := manager.Get(created.ID); ok {
+	if _, ok := manager.Get(context.Background(), created.ID); ok {
 		t.Fatal("a deleted exec is back in the listing")
 	}
 }
@@ -239,18 +239,18 @@ func TestDeleteRemovesTheDurableRecord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	created, err := manager.Create(context.Background(), CreateRequest{Command: []string{"sleep", "600"}})
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"sleep", "600"}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if err := manager.Delete(context.Background(), created.ID); err != nil {
+	if err := manager.Delete(context.Background(), testCaller, created.ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 
-	if got, ok := manager.Get(created.ID); ok {
+	if got, ok := manager.Get(context.Background(), created.ID); ok {
 		t.Fatalf("a deleted exec is still readable: %+v", got)
 	}
-	for _, exec := range manager.List() {
+	for _, exec := range manager.List(context.Background()) {
 		if exec.ID == created.ID {
 			t.Fatalf("a deleted exec is still listed: %+v", exec)
 		}
@@ -276,7 +276,7 @@ func TestCreateAfterDeleteTakesTheNewIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	first, err := manager.Create(context.Background(), CreateRequest{
+	first, err := manager.Create(context.Background(), testCaller, CreateRequest{
 		ID:       "primary",
 		Command:  []string{"claude"},
 		Metadata: map[string]string{"harnessId": "claude"},
@@ -284,10 +284,10 @@ func TestCreateAfterDeleteTakesTheNewIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if err := manager.Delete(context.Background(), first.ID); err != nil {
+	if err := manager.Delete(context.Background(), testCaller, first.ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	if _, err := manager.Create(context.Background(), CreateRequest{
+	if _, err := manager.Create(context.Background(), testCaller, CreateRequest{
 		ID:       "primary",
 		Command:  []string{"codex"},
 		Metadata: map[string]string{"harnessId": "codex"},
@@ -299,7 +299,7 @@ func TestCreateAfterDeleteTakesTheNewIdentity(t *testing.T) {
 	}
 	// The runtime file is where a shim write can drop metadata; the durable
 	// record is what restores it, so lose the file's copy and read it back.
-	got, ok := manager.Get("primary")
+	got, ok := manager.Get(context.Background(), "primary")
 	if !ok {
 		t.Fatal("recreated exec not found")
 	}
@@ -307,7 +307,7 @@ func TestCreateAfterDeleteTakesTheNewIdentity(t *testing.T) {
 	if err := writeRuntime(got.RuntimePath, got); err != nil {
 		t.Fatalf("write runtime: %v", err)
 	}
-	if got, _ := manager.Get("primary"); got.Metadata["harnessId"] != "codex" {
+	if got, _ := manager.Get(context.Background(), "primary"); got.Metadata["harnessId"] != "codex" {
 		t.Fatalf("hydrated harnessId = %q, want codex", got.Metadata["harnessId"])
 	}
 }
@@ -326,12 +326,12 @@ func TestDeleteThatCannotRemoveTheRecordLeavesTheExec(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	created, err := manager.Create(context.Background(), CreateRequest{Command: []string{"sleep", "600"}})
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"sleep", "600"}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	audit.deleteErr = errors.New("database is locked")
-	if err := manager.Delete(context.Background(), created.ID); err == nil {
+	if err := manager.Delete(context.Background(), testCaller, created.ID); err == nil {
 		t.Fatal("delete succeeded, want the record removal's failure")
 	}
 	if _, ok := audit.records[created.ID]; !ok {
@@ -341,15 +341,15 @@ func TestDeleteThatCannotRemoveTheRecordLeavesTheExec(t *testing.T) {
 		t.Fatalf("runtime file removed by a failed delete: %v", err)
 	}
 	// Still writable: the failure did not mark the exec deleted.
-	if _, err := manager.Stop(context.Background(), created.ID); err != nil {
+	if _, err := manager.Stop(context.Background(), testCaller, created.ID); err != nil {
 		t.Fatalf("stop after a failed delete: %v", err)
 	}
 
 	audit.deleteErr = nil
-	if err := manager.Delete(context.Background(), created.ID); err != nil {
+	if err := manager.Delete(context.Background(), testCaller, created.ID); err != nil {
 		t.Fatalf("retry delete: %v", err)
 	}
-	if _, ok := manager.Get(created.ID); ok {
+	if _, ok := manager.Get(context.Background(), created.ID); ok {
 		t.Fatal("the exec survived the retried delete")
 	}
 }
@@ -368,7 +368,7 @@ func TestDeleteIsNotFollowedByAStatusWrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	created, err := manager.Create(context.Background(), CreateRequest{Command: []string{"sleep", "600"}})
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"sleep", "600"}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -382,7 +382,7 @@ func TestDeleteIsNotFollowedByAStatusWrite(t *testing.T) {
 	exited := running
 	exited.Status = StatusExited
 
-	if err := manager.Delete(context.Background(), created.ID); err != nil {
+	if err := manager.Delete(context.Background(), testCaller, created.ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	before := audit.observed[created.ID]

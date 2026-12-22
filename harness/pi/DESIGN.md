@@ -40,7 +40,7 @@ sign-in (Anthropic 53692, OpenAI 1455, Radius 1456, OpenRouter on a port of
 its own) also takes the redirect URL pasted back, and Copilot, xAI, Kimi and
 Meta sign in by device code.
 
-`harness.providers` declares the same providers as save-back. Two carry the
+`harness.providers` declares pi's providers. Two of them carry the
 `signIn` a client outside a box runs (ADR 26-12-15-359 §1): `anthropic`
 (`pkce-paste`, with pi's own scopes) and `xai` (`device-code`, with pi's
 client and scopes).
@@ -51,28 +51,29 @@ client and scopes).
 - **One secret per provider**, `PI_<PROVIDER>_CREDENTIAL`. A key is a `token`;
   an Anthropic or xAI login is an `oauth` secret, renewed with the clients the
   claude-code and opencode images are renewed with; any other login is a
-  `token` holding its access token, and the export says when it expires, or
-  that it has. Left out, and said: a key that is a `!` command (pi runs it), a
-  ChatGPT subscription (`openai-codex`), whose account pi reads from the
-  access token's claims and fails locally without, and an entry with no key or
-  token at all (Bedrock's AWS profile or credential chain), which uses
-  credentials kept on the machine pi runs on.
+  `token` holding its access token. Three kinds of entry have no secret form:
+  - a key that is a `!` command, which pi runs;
+  - a ChatGPT subscription (`openai-codex`). pi reads its account from the
+    access token's claims, and without that account pi fails locally;
+  - an entry with no key or token at all (Bedrock's AWS profile or credential
+    chain), which uses credentials kept on the machine pi runs on.
 - **A Copilot login's secret is its GitHub token**, bound to `api.github.com`
   (or `api.<domain>` for GitHub Enterprise). pi exchanges it, at
   `copilot_internal/v2/token` with the token as a bearer header, for a Copilot
   token of about 30 minutes, which it keeps in `access`. That exchange runs in
   the sandbox, through the proxy, so the real Copilot token lands in the
-  sandbox's `auth.json`; the GitHub token does not. An unchanged refresh
-  sentinel with a changed `access` is that exchange, not a new login: the
-  derived access token is not the GitHub credential, so an export reads it as
-  `keep`.
+  sandbox's `auth.json`; the GitHub token does not. The agent's restore loop
+  repairs only the secret leaves that the credential declaration registers.
+  When `access` changes but the refresh sentinel does not, the restore loop
+  leaves `access` as pi wrote it.
 - **Delivery is auth.json as a credential document**, with sentinels in
   place of keys and access tokens, `refresh` a placeholder and `expires` far
   future where the control plane renews; a Copilot entry carries the sentinel
   in `refresh`, a placeholder `access` and `expires` zero, so pi exchanges
   before its first request.
-- It exports `settings.json` and `keybindings.json` as pi wrote them; not
-  `models.json` or `mcp.json`, which hold literal keys and commands.
+- A `/login` inside a box writes a real credential into `auth.json`. The
+  login stays in that box. Nothing reads it out, and the agent's install and
+  its restore loop leave an `auth.json` that holds a real credential alone.
 - **The policy baseline** is the image's env — `PI_SKIP_VERSION_CHECK=1`,
   `PI_TELEMETRY=0`, since pi otherwise reports an install on a first run and
   after each upgrade and adds attribution headers to some providers'
@@ -99,3 +100,14 @@ client and scopes).
   `sessions/--<cwd, separators and colons made "-">--/` under the agent
   directory (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`), which holds this
   directory's alone.
+
+## A sign-in from a client
+
+`pi-signin.cjs` replaces the provider's entry in `~/.pi/agent/auth.json` (see
+[A sign-in in the launcher](../DESIGN.md#a-sign-in-in-the-launcher)). A key is
+`{type: api_key, key}`. A login is `{type: oauth, access, refresh, expires}`
+with the sentinel as the access token, a placeholder refresh token and an
+expiry in 2100, plus `accountId` when the sign-in recorded one. Copilot's
+entry holds the sentinel as its refresh token, which pi exchanges in the box
+for a Copilot token, so its access token is a placeholder that expires at
+once.

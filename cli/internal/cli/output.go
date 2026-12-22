@@ -27,7 +27,7 @@ import (
 	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 	"github.com/discobox-ai/discobox/cli/internal/tui"
 	"github.com/discobox-ai/discobox/pkg/agentcreds"
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/harnesscred"
 	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
@@ -74,7 +74,13 @@ func (a *App) writeSandbox(cmd *cobra.Command, sandbox *apimodel.Sandbox) error 
 		truncateTableValue(message, 80),
 		formatTime(sandbox.UpdatedAt),
 	)
-	return tw.Flush()
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	// What the server warns of the box, such as a sign-in its agent may not
+	// honor, under the box it is about.
+	writeWarnings(cmd, sandbox.Warnings)
+	return nil
 }
 
 // writeSandboxes lists sandboxes newest-created first, the same order and
@@ -554,19 +560,24 @@ func (a *App) writeProvider(cmd *cobra.Command, provider *apimodel.SandboxProvid
 		return nil
 	}
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), provider)
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), provider)
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "FIELD\tVALUE")
 	fmt.Fprintf(tw, "ID\t%s\n", provider.ID)
-	fmt.Fprintf(tw, "NAME\t%s\n", provider.Name)
+	fmt.Fprintf(tw, "NAME\t%s\n", terminalSafe(provider.Name))
 	fmt.Fprintf(tw, "TYPE\t%s\n", provider.Type)
 	fmt.Fprintf(tw, "DISABLED\t%t\n", provider.Disabled)
 	if provider.DefaultForNewProjects.Or(false) {
 		fmt.Fprintf(tw, "DEFAULT FOR NEW PROJECTS\ttrue\n")
 	}
+	fmt.Fprintf(tw, "MANAGED BY\t%s\n", providerManagedBy(provider))
+	// The server's own words, and one cell, as a check's message is.
+	if conflict, ok := provider.ConfigConflict.Get(); ok && conflict != "" {
+		fmt.Fprintf(tw, "CONFIG CONFLICT\t%s\n", terminalSafe(conflict))
+	}
 	fmt.Fprintf(tw, "UPDATED\t%s\n", formatTime(provider.UpdatedAt))
-	fmt.Fprintf(tw, "CONFIG\t%s\n", formatRawJSON(provider.GetConfig()))
+	fmt.Fprintf(tw, "CONFIG\t%s\n", terminalSafe(formatRawJSON(provider.GetConfig())))
 	// A secret field's value is never returned (ADR 26-10-31-694 §2): what
 	// is shown is that it is set.
 	for _, key := range provider.SecretFields.Or(nil) {
@@ -608,20 +619,31 @@ func (a *App) writeProviders(cmd *cobra.Command, providers []apimodel.SandboxPro
 		return writeResourceIDs(cmd.OutOrStdout(), providers, func(provider apimodel.SandboxProviderInstance) string { return provider.ID })
 	}
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), map[string]any{"providers": providers})
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), map[string]any{"providers": providers})
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tNAME\tTYPE\tDISABLED\tUPDATED")
+	fmt.Fprintln(tw, "ID\tNAME\tTYPE\tDISABLED\tMANAGED BY\tUPDATED")
 	for _, provider := range providers {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%t\t%s\n",
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%t\t%s\t%s\n",
 			provider.ID,
-			provider.Name,
+			terminalSafe(provider.Name),
 			provider.Type,
 			provider.Disabled,
+			providerManagedBy(&provider),
 			formatTime(provider.UpdatedAt),
 		)
 	}
 	return tw.Flush()
+}
+
+// providerManagedBy is what changes a provider: the API, or the server
+// configuration file. A server from before the file could name providers
+// says nothing, and its providers are all the API's.
+func providerManagedBy(provider *apimodel.SandboxProviderInstance) string {
+	if managedBy, ok := provider.ManagedBy.Get(); ok {
+		return string(managedBy)
+	}
+	return "api"
 }
 
 func (a *App) writeProjects(cmd *cobra.Command, projects []apimodel.Project) error {
@@ -629,7 +651,7 @@ func (a *App) writeProjects(cmd *cobra.Command, projects []apimodel.Project) err
 		return writeResourceIDs(cmd.OutOrStdout(), projects, func(project apimodel.Project) string { return project.ID })
 	}
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), map[string]any{"projects": projects})
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), map[string]any{"projects": projects})
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tNAME\tDEFAULT\tCREATED")
@@ -649,7 +671,7 @@ func (a *App) writeProject(cmd *cobra.Command, project *apimodel.Project) error 
 		return nil
 	}
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), project)
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), project)
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "FIELD\tVALUE")
@@ -971,7 +993,7 @@ func (a *App) writeSecret(cmd *cobra.Command, secret *apimodel.Secret) error {
 		return nil
 	}
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), secret)
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), secret)
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "FIELD\tVALUE")
@@ -990,22 +1012,22 @@ func (a *App) writeSecret(cmd *cobra.Command, secret *apimodel.Secret) error {
 		if secret.FormatSet.Or(false) {
 			source = "set"
 		}
-		fmt.Fprintf(tw, "FORMAT\t%s (%s)\n", format, source)
+		fmt.Fprintf(tw, "FORMAT\t%s (%s)\n", terminalSafe(format), source)
 	}
 	// What an OAuth credential is, which is the half of it that can be shown:
 	// where it renews, what it may do, and when the access token goes stale.
 	if oauth, ok := secret.OAuth.Get(); ok {
 		if url := strings.TrimSpace(oauth.TokenUrl.Or("")); url != "" {
-			fmt.Fprintf(tw, "RENEWS AT\t%s\n", url)
+			fmt.Fprintf(tw, "RENEWS AT\t%s\n", terminalSafe(url))
 		}
 		if client := strings.TrimSpace(oauth.ClientId.Or("")); client != "" {
-			fmt.Fprintf(tw, "CLIENT\t%s\n", client)
+			fmt.Fprintf(tw, "CLIENT\t%s\n", terminalSafe(client))
 		}
 		if scopes, ok := oauth.Scopes.Get(); ok && len(scopes) > 0 {
-			fmt.Fprintf(tw, "SCOPES\t%s\n", strings.Join(scopes, " "))
+			fmt.Fprintf(tw, "SCOPES\t%s\n", terminalSafe(strings.Join(scopes, " ")))
 		}
 		if plan := strings.TrimSpace(oauth.SubscriptionType.Or("")); plan != "" {
-			fmt.Fprintf(tw, "PLAN\t%s\n", plan)
+			fmt.Fprintf(tw, "PLAN\t%s\n", terminalSafe(plan))
 		}
 		if expires := oauth.AccessTokenExpiresAt.Or(0); expires > 0 {
 			fmt.Fprintf(tw, "TOKEN EXPIRES\t%s\n", formatTime(time.UnixMilli(expires).UTC()))
@@ -1022,7 +1044,7 @@ func (a *App) writeSecret(cmd *cobra.Command, secret *apimodel.Secret) error {
 	// A token's lifetime and how it is renewed (ADR 26-09-25-122): the
 	// command is advice to whoever renews it, shown as they would type it.
 	if command, ok := secret.RefreshCommand.Get(); ok && len(command) > 0 {
-		fmt.Fprintf(tw, "REFRESH COMMAND\t%s\n", refreshcmd.Join(command))
+		fmt.Fprintf(tw, "REFRESH COMMAND\t%s\n", terminalSafe(refreshcmd.Join(command)))
 	}
 	if ttl := secret.TtlSeconds.Or(0); ttl > 0 {
 		fmt.Fprintf(tw, "VALUE LIFETIME\t%s\n", formatSeconds(ttl))
@@ -1041,7 +1063,7 @@ func (a *App) writeSecrets(cmd *cobra.Command, secrets []apimodel.Secret) error 
 		return writeResourceIDs(cmd.OutOrStdout(), secrets, func(secret apimodel.Secret) string { return secret.ID })
 	}
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), map[string]any{"secrets": secrets})
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), map[string]any{"secrets": secrets})
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tNAME\tTYPE\tSENT TO\tMAX BINDING TTL\tPLAN USAGE\tUPDATED")
@@ -1065,14 +1087,14 @@ func (a *App) writeSSHKey(cmd *cobra.Command, key *apimodel.SSHKey) error {
 		return nil
 	}
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), key)
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), key)
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "FIELD\tVALUE")
 	fmt.Fprintf(tw, "ID\t%s\n", key.ID)
-	fmt.Fprintf(tw, "NAME\t%s\n", key.Name.Or(""))
+	fmt.Fprintf(tw, "NAME\t%s\n", terminalSafe(key.Name.Or("")))
 	fmt.Fprintf(tw, "FINGERPRINT\t%s\n", key.Fingerprint)
-	fmt.Fprintf(tw, "COMMENT\t%s\n", key.Comment.Or(""))
+	fmt.Fprintf(tw, "COMMENT\t%s\n", terminalSafe(key.Comment.Or("")))
 	fmt.Fprintf(tw, "CREATED\t%s\n", formatTime(key.CreatedAt))
 	return tw.Flush()
 }
@@ -1083,16 +1105,16 @@ func (a *App) writeSSHKeys(cmd *cobra.Command, keys []apimodel.SSHKey) error {
 		return writeResourceIDs(cmd.OutOrStdout(), keys, func(key apimodel.SSHKey) string { return key.ID })
 	}
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), map[string]any{"sshKeys": keys})
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), map[string]any{"sshKeys": keys})
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tNAME\tFINGERPRINT\tCOMMENT\tCREATED")
 	for _, key := range keys {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n",
 			key.ID,
-			key.Name.Or(""),
+			terminalSafe(key.Name.Or("")),
 			key.Fingerprint,
-			key.Comment.Or(""),
+			terminalSafe(key.Comment.Or("")),
 			formatTime(key.CreatedAt),
 		)
 	}
@@ -1104,7 +1126,7 @@ func (a *App) writePeer(cmd *cobra.Command, enrolled *apimodel.Peer) error {
 		return nil
 	}
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), enrolled)
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), enrolled)
 	}
 	fmt.Fprintln(cmd.OutOrStdout(), enrolled.ID)
 	return nil
@@ -1116,12 +1138,12 @@ func (a *App) writePeers(cmd *cobra.Command, ids []apimodel.Peer) error {
 		return writeResourceIDs(cmd.OutOrStdout(), ids, func(id apimodel.Peer) string { return id.ID })
 	}
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), map[string]any{"peers": ids})
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), map[string]any{"peers": ids})
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "PEER ID\tNAME\tCREATED")
 	for _, id := range ids {
-		fmt.Fprintf(tw, "%s\t%s\t%s\n", id.ID, id.Name.Or(""), formatTime(id.CreatedAt))
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", id.ID, terminalSafe(id.Name.Or("")), formatTime(id.CreatedAt))
 	}
 	return tw.Flush()
 }
@@ -1344,7 +1366,7 @@ func (a *App) writeHarness(cmd *cobra.Command, harness *apimodel.HarnessConfig) 
 		return nil
 	}
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), harness)
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), harness)
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tSLUG\tNAME\tEXTENDS\tBUNDLE\tBUNDLE DIGEST\tMANIFEST DIGEST\tRUN COMMAND\tSECRETS\tUPDATED")
@@ -1360,8 +1382,7 @@ func (a *App) writeHarness(cmd *cobra.Command, harness *apimodel.HarnessConfig) 
 		return nil
 	}
 	// Each path once, as a discobox is given it, and which set it comes from:
-	// what --remove-file can take back is what says "yours". A saved
-	// file's path is what a discobox's saved harness change wrote.
+	// what --remove-file can take back is what says "yours".
 	fmt.Fprintln(cmd.OutOrStdout())
 	tw = tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "FILE\tFROM\tCREATE-ONLY")
@@ -1386,10 +1407,8 @@ func writeHarnessEnv(cmd *cobra.Command, harness *apimodel.HarnessConfig) error 
 	for _, secret := range harness.Secrets.Or(nil) {
 		declared = append(declared, secret.Name)
 	}
-	if saveBack, ok := harness.SaveBack.Get(); ok {
-		for _, provider := range saveBack.Providers {
-			declared = append(declared, provider.EnvName)
-		}
+	for _, provider := range harness.Providers {
+		declared = append(declared, provider.EnvName)
 	}
 	names := slices.Sorted(maps.Keys(bundle))
 	for name := range overrides {
@@ -1404,7 +1423,7 @@ func writeHarnessEnv(cmd *cobra.Command, harness *apimodel.HarnessConfig) error 
 	for _, name := range names {
 		bundleValue, inBundle := bundle[name]
 		override, overridden := overrides[name]
-		_, credential := harnesscapture.CredentialVariable(name, declared)
+		_, credential := harnesscred.CredentialVariable(name, declared)
 		switch {
 		case overridden && (credential || sandboxconfig.RuntimeEnvVar(name)):
 			fmt.Fprintf(tw, "%s\t%s\t%s\n", terminalSafe(name), terminalSafe(override), "yours, not delivered: the harness holds this variable for a credential or the discobox runs on it")
@@ -1429,8 +1448,6 @@ func formatHarnessFileSource(file harnessFile) string {
 		switch source {
 		case tui.HarnessFileOverride:
 			return "yours"
-		case tui.HarnessFileSaved:
-			return "saved"
 		default:
 			return "bundle"
 		}
@@ -1450,7 +1467,7 @@ func (a *App) writeHarnesses(cmd *cobra.Command, harnesses []apimodel.HarnessCon
 		return writeResourceIDs(cmd.OutOrStdout(), harnesses, func(harness apimodel.HarnessConfig) string { return harness.ID })
 	}
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), map[string]any{"harnessConfigs": harnesses})
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), map[string]any{"harnessConfigs": harnesses})
 	}
 	defaultID := ""
 	if len(defaultHarnessConfigID) > 0 {
@@ -1466,7 +1483,7 @@ func (a *App) writeHarnesses(cmd *cobra.Command, harnesses []apimodel.HarnessCon
 
 func (a *App) writeHarnessSecretBindings(cmd *cobra.Command, declarations []apimodel.HarnessConfigSecret, bindings []apimodel.SecretBinding) error {
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), map[string]any{"secrets": declarations, "secretBindings": bindings})
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), map[string]any{"secrets": declarations, "secretBindings": bindings})
 	}
 	boundByEnv := make(map[string]string, len(bindings))
 	for _, b := range bindings {
@@ -1597,9 +1614,9 @@ func (a *App) writeJobs(cmd *cobra.Command, jobs []apimodel.Job) error {
 // sortedByRecency orders a listing most-recently-touched first, the default for
 // every CLI listing. recency reports the time a value was last touched; use
 // recencyTime to fall back to the creation time for resources that do not track
-// an update time.
+// an update time. It is never nil, so an empty listing is [] in JSON.
 func sortedByRecency[T any](values []T, recency func(T) time.Time) []T {
-	out := append([]T(nil), values...)
+	out := append([]T{}, values...)
 	sort.SliceStable(out, func(i, j int) bool {
 		return recency(out[i]).After(recency(out[j]))
 	})

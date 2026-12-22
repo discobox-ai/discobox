@@ -242,6 +242,9 @@ func (s *Service) ImportSandbox(ctx context.Context, projectID string, archive i
 	if name == "" {
 		return nil, apperrors.NewStatusError(http.StatusBadRequest, "the archive names no discobox; pass a name")
 	}
+	if err := services.CheckName("sandbox", name); err != nil {
+		return nil, apperrors.NewStatusError(http.StatusBadRequest, err.Error()+"; import it under another name")
+	}
 	taken, err := s.store.SandboxNameTaken(ctx, projectID, name)
 	if err != nil {
 		return nil, err

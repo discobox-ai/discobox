@@ -37,7 +37,7 @@ func TestIrohPeerAuthenticatorChecksTheEnrollmentEachRequest(t *testing.T) {
 		if peer != nil {
 			ctx = WithIrohPeer(ctx, *peer)
 		}
-		return httptest.NewRequestWithContext(ctx, http.MethodGet, "/projects", nil)
+		return httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/projects", nil)
 	}
 
 	principal, ok, err := authn.Authenticate(request(&enrolled))
@@ -65,10 +65,10 @@ func TestIrohPeerAuthenticatorChecksTheEnrollmentEachRequest(t *testing.T) {
 		peer *endpoint.IrohID
 		want int
 	}{
-		{"enrolled peer, projects", "/projects", &enrolled, http.StatusNoContent},
+		{"enrolled peer, projects", "/api/projects", &enrolled, http.StatusNoContent},
 		{"enrolled peer, ssh", SSHConnectPath, &enrolled, http.StatusNoContent},
-		{"revoked peer", "/projects", &revoked, http.StatusUnauthorized},
-		{"no peer", "/projects", nil, http.StatusUnauthorized},
+		{"revoked peer", "/api/projects", &revoked, http.StatusUnauthorized},
+		{"no peer", "/api/projects", nil, http.StatusUnauthorized},
 	} {
 		recorder := httptest.NewRecorder()
 		r := request(tc.peer)
@@ -104,7 +104,7 @@ func TestHoldIrohPeerRequestsHoldsOnlyThePeersOwnRequests(t *testing.T) {
 	asPeer := Authentication(IrohPeerAuthenticator{Admission: admission, UserID: "user-default"})(held)
 	asOther := Authentication(DefaultUserAuthenticator{UserID: "user-default"})(held)
 	for _, handler := range []http.Handler{asPeer, asOther} {
-		r := httptest.NewRequestWithContext(WithIrohPeer(context.Background(), peer), http.MethodGet, "/projects", nil)
+		r := httptest.NewRequestWithContext(WithIrohPeer(context.Background(), peer), http.MethodGet, "/api/projects", nil)
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, r)
 		if recorder.Code != http.StatusNoContent {
