@@ -140,7 +140,13 @@ func TestPendingUpgradeStartRequiresDurableProvenance(t *testing.T) {
 }
 
 func TestUpgradeAdmissionCapturesLegacySuccessAndSurvivesMetadataSave(t *testing.T) {
-	svc, _, db := useFixture(t)
+	svc, p, db := useFixture(t)
+	// The engine runs the upgrade's create in the background, and a create that
+	// succeeds sets LastSuccessfulCreate to 4. Hold it so that only the save
+	// below can change the two fields.
+	gate := make(chan struct{})
+	p.createGate.Store(&gate)
+	t.Cleanup(func() { close(gate) })
 	if err := db.Model(&model.Sandbox{}).Where("id = ?", "sb-1").Updates(map[string]any{"state": model.SandboxStateReady, "generation": 3, "observed_generation": 3, "error_message": nil}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +168,7 @@ func TestUpgradeAdmissionCapturesLegacySuccessAndSurvivesMetadataSave(t *testing
 		t.Fatal(err)
 	}
 	if current.UpgradeGeneration != 4 || current.LastSuccessfulCreate != 3 {
-		t.Fatal("metadata save erased provenance")
+		t.Fatalf("after metadata save: upgrade=%d created=%d, want upgrade=4 created=3", current.UpgradeGeneration, current.LastSuccessfulCreate)
 	}
 }
 
