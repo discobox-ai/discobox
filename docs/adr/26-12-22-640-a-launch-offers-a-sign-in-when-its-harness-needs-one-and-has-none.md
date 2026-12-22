@@ -1,11 +1,12 @@
 # 26-12-22-640 — A launch offers a sign-in when its harness needs one and has none
 
-- **Status**: Proposed. Would narrow
+- **Status**: Accepted. Narrows
   [26-11-02-152](26-11-02-152-a-harness-is-set-up-in-the-box-it-runs-in-and-configure-is-removed.md)
   §4, which removed the console's notice for a harness with no credential
   bound. §1 of that ADR, which lets every registered harness run without a
   login, stands.
 - **Date**: 2026-12-22
+- Accepted by merging #2807, 2026-12-22
 - **Issue**: [#2804](https://github.com/discobox-ai/discobox/issues/2804)
 - **Relates to**:
   [26-12-15-359](26-12-15-359-a-client-signs-in-to-a-harness-from-its-bundles-declaration.md),
