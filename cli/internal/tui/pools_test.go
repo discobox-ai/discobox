@@ -603,30 +603,94 @@ func TestPoolsPageRefusesCPUsThatAreNotANumber(t *testing.T) {
 	}
 }
 
-// A pool the server is still tearing down keeps the readiness it last had, so
-// the row says removing and every action on it is off; a failed one says so
-// ahead of that readiness.
-func TestPoolsPageShowsAPoolBeingRemoved(t *testing.T) {
-	t.Parallel()
-	going := Pool{ID: "p", Name: "gpu", State: "active", Ready: true, Removing: true}
-	if got := poolStateText(going); got != "removing" {
-		t.Fatalf("state = %q, want removing", got)
-	}
-	for _, a := range poolActions(going) {
-		if a.key != "n" && (a.enabled || a.why != "it is being removed") {
-			t.Fatalf("action %s = enabled %v, why %q; want it off while the pool is removed", a.key, a.enabled, a.why)
+// enabledPoolActions is the keys of what can be done to p, in menu order.
+func enabledPoolActions(p Pool) string {
+	var keys string
+	for _, a := range poolActions(p) {
+		if a.enabled {
+			keys += a.key
 		}
 	}
-	going.State = "failed"
-	if got := poolStateText(going); got != "failed" {
-		t.Fatalf("state = %q, want a failed removal to say failed, not ready", got)
-	}
+	return keys
+}
 
+// A pool the server is still tearing down keeps the readiness it last had, so
+// the row says removing, and nothing is done to it. Once its removal failed the
+// row says so ahead of that readiness, and it can be removed again: the server
+// retries a second delete at once.
+func TestPoolsPageShowsAPoolBeingRemoved(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		pool          Pool
+		state, enable string
+	}{
+		{"being removed", Pool{State: "active", Ready: true, Removing: true}, "removing", "n"},
+		{"removal failed", Pool{State: "failed", Ready: true, Removing: true, Message: "no route"}, "failed", "nd"},
+		{"creation failed", Pool{State: "failed", Message: "no image"}, "failed", "nesd"},
+		{"being removed after its creation failed", Pool{State: "failed", Removing: true}, "removing", "n"},
+		{"removal failed on the default", Pool{State: "failed", Removing: true, Default: true, Message: "no route"}, "failed", "nc"},
+	} {
+		if got := poolStateText(tc.pool); got != tc.state {
+			t.Errorf("%s: state = %q, want %q", tc.name, got, tc.state)
+		}
+		if got := enabledPoolActions(tc.pool); got != tc.enable {
+			t.Errorf("%s: actions on = %q, want %q", tc.name, got, tc.enable)
+		}
+	}
+}
+
+// While a pool whose removal failed is still the default, d is off, so the
+// other refusals point to clearing the default first.
+func TestPoolRemovalFailedOnTheDefaultPointsToClear(t *testing.T) {
+	t.Parallel()
+	for _, a := range poolActions(Pool{State: "failed", Removing: true, Default: true, Message: "no route"}) {
+		if !a.enabled && !strings.Contains(a.why, "clear the default") {
+			t.Errorf("%s: why = %q, want it to say to clear the default first", a.key, a.why)
+		}
+	}
+}
+
+// Clearing the default depends only on the pool being it, so that is the
+// reason c gives on any other pool, one being removed included.
+func TestPoolClearDefaultSaysItIsNotTheDefault(t *testing.T) {
+	t.Parallel()
+	for _, a := range poolActions(Pool{State: "failed", Removing: true, Message: "no route"}) {
+		if a.key == "c" && (a.enabled || a.why != "not the default") {
+			t.Errorf("c: enabled = %v, why = %q, want it off as not the default", a.enabled, a.why)
+		}
+	}
+}
+
+// A failed removal says why on the page, on its menu and on a refused action,
+// and d sends the delete again.
+func TestPoolsPageRetriesAFailedRemoval(t *testing.T) {
+	t.Parallel()
+	const reason = "delete machine: 403 from the provider"
 	m, ds := poolsFixture(t)
-	ds.pools[1].Removing = true
-	send(t, m, keyPress("r"), keyPress("j"), keyPress("s"))
-	if len(ds.poolCalls) != 0 || m.dialog == nil || !m.dialog.err {
-		t.Fatalf("calls %v, dialog %s; want no default made of a pool being removed", ds.poolCalls, describe(m.dialog))
+	ds.pools[1].State, ds.pools[1].Removing, ds.pools[1].Message = "failed", true, reason
+	send(t, m, keyPress("r"))
+	if strings.Contains(plainFrame(m), reason) {
+		t.Fatalf("the reason belongs to the pool under the cursor only:\n%s", plainFrame(m))
+	}
+	send(t, m, keyPress("j"))
+	if !strings.Contains(plainFrame(m), reason) {
+		t.Fatalf("the page should say why the pool under the cursor failed:\n%s", plainFrame(m))
+	}
+	for _, key := range []string{"e", "s"} {
+		send(t, m, keyPress(key))
+		if len(ds.poolCalls) != 0 || m.dialog == nil || !m.dialog.err || !strings.Contains(m.dialog.body, reason) {
+			t.Fatalf("%s: calls %v, dialog %s; want it refused with the reason", key, ds.poolCalls, describe(m.dialog))
+		}
+		send(t, m, keyPress("esc"))
+	}
+	send(t, m, keyPress("."))
+	if m.dialog == nil || !strings.Contains(m.dialog.body, reason) {
+		t.Fatalf("dialog = %s, want the menu to have the reason", describe(m.dialog))
+	}
+	send(t, m, keyPress("esc"), keyPress("d"), keyPress("y"))
+	if !slices.Equal(ds.poolCalls, []string{"delete pool-gpu"}) {
+		t.Fatalf("calls = %v, want the delete sent again", ds.poolCalls)
 	}
 }
 

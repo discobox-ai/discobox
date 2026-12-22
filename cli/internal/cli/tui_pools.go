@@ -8,6 +8,7 @@ import (
 
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
+	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 	"github.com/discobox-ai/discobox/cli/internal/tui"
 )
 
@@ -72,6 +73,7 @@ func toTUIPool(pool apimodel.Pool, defaultID string) tui.Pool {
 		Ready:        pool.Ready,
 		Removing:     pool.DesiredState == apiclientgen.PoolDesiredStateDeleted,
 		ProviderID:   terminalSafe(pool.ProviderInstanceId),
+		Message:      sandboxcreate.OneLine(pool.ErrorMessage.Or("")),
 		CPUVCPUs:     pool.CpuVcpus,
 		MemoryBytes:  pool.MemoryBytes,
 		StorageBytes: pool.StorageBytes,

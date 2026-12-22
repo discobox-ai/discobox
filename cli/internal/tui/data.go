@@ -708,6 +708,10 @@ type Pool struct {
 	// Removing is a pool the server has been told to delete and is still
 	// tearing down. State and Ready say what they last did until it is gone.
 	Removing bool
+	// Message is the pool's recorded error, on one line: why it was not made,
+	// why its removal failed, or why it last did not converge. Empty for none.
+	// Asking for the removal clears whatever was there before.
+	Message string
 	// ProviderID is the provider instance the pool was made on, which never
 	// changes; Provider is that instance's name where the listing carried it.
 	ProviderID string
@@ -717,6 +721,14 @@ type Pool struct {
 	CPUVCPUs     float64
 	MemoryBytes  int64
 	StorageBytes int64
+}
+
+// removalFailed reports whether the server tried to remove the pool and could
+// not. State alone does not say: a pool that was never made is failed already,
+// and stays so while it is removed. The recorded error does, because the
+// server clears it when the removal is asked for.
+func (p Pool) removalFailed() bool {
+	return p.Removing && p.State == "failed" && p.Message != ""
 }
 
 // ProviderInstance is one of the project's provider instances, as the Pools
