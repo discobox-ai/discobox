@@ -686,14 +686,16 @@ func (s *Store) CancelSandboxWakeTx(ctx context.Context, tx *gorm.DB, projectID,
 // is recorded only while the row itself says the sandbox has never run,
 // judged by the write, so a stop that a first create settles ahead of leaves
 // nothing behind. Like the wake's columns it is outside the generation
-// contract, and it records no event: nothing a sandbox event reports changes.
-func (s *Store) SetSandboxStoppedBeforeRunTx(ctx context.Context, tx *gorm.DB, projectID, sandboxID string, stopped bool) error {
+// contract, and it records no event: nothing a sandbox event reports changes. It
+// reports whether the column changed.
+func (s *Store) SetSandboxStoppedBeforeRunTx(ctx context.Context, tx *gorm.DB, projectID, sandboxID string, stopped bool) (bool, error) {
 	query := tx.WithContext(ctx).Model(&model.Sandbox{}).
 		Where("project_id = ? AND id = ? AND stopped_before_run = ?", projectID, sandboxID, !stopped)
 	if stopped {
 		query = query.Where("state IN ?", []string{model.SandboxStatePending, model.SandboxStateAwaitingSource})
 	}
-	return query.UpdateColumn("stopped_before_run", stopped).Error
+	result := query.UpdateColumn("stopped_before_run", stopped)
+	return result.RowsAffected > 0, result.Error
 }
 
 // RecordSandboxPowerDownIfEpoch records a confirmed power-down — why and when

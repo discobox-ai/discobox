@@ -1064,15 +1064,20 @@ succeeds then too.
   the create it interrupted, so it must not hold down a sandbox that later goes
   back to waiting for its source.
 - **A start before the pool holds the sandbox.** It succeeds when it clears the
-  column or follows the delivery of the sandbox's source, because the create
-  starts the sandbox. Any other start of a sandbox still being created is
-  refused with a 409, as above. A create sent without a start may be under way
-  when that start clears the column. `ensureSandboxCreated` reads the column
-  again after such a create and sends the create again if a start cleared it.
+  column, because the create then starts the sandbox. Any other start of a
+  sandbox still being created is refused with a 409, as above. A create sent
+  without a start may be under way when that start clears the column.
+  `ensureSandboxCreated` reads the column again after such a create and sends
+  the create again if a start cleared it.
+- **A create that is backing off.** A start or a restart that clears the column
+  marks the sandbox dirty in the same transaction (`cancelSandboxWake`). The
+  create is then due at once. Without the mark, a start that answered success
+  could wait up to five minutes for the retry.
 - **A sandbox still owed its source.** The pool is not asked to run it, so a
   start is refused. The refused start is admitted all the same, so it clears
-  the column. On the origin host, `discobox start` delivers the source and then
-  sends the start, which the server accepts because nothing is owed any more.
+  the column. On the origin host, `discobox start` delivers the source. It
+  then sends a start only if the sandbox was stopped or paused while it
+  waited.
 - **A runtime that has already run.** The container of a sandbox waiting for its
   source is usually running, and a stop leaves it stopped. A create does not
   start a runtime that has run, whatever the column says
@@ -1082,7 +1087,11 @@ succeeds then too.
   and then has the pool start the sandbox, as it does for any stopped sandbox.
 
 A rebuild after the container was lost stays stopped until something uses it,
-and the pool agent starts it when that happens.
+and the pool agent starts it when that happens. A container that the pool agent
+itself removed for a rebuild is different. The pool agent starts the new
+container if the old one was running, because a replacement keeps the power
+state of what it replaces
+([pool-agent](../../../../pool-agent/DESIGN.md#sources)).
 
 See [ADR 0017](../../../../docs/adr/0017-resource-state-is-desired-and-observed-with-no-operations.md)
 §§9–13.

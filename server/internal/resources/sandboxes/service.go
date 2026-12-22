@@ -1437,13 +1437,13 @@ func (s *Service) instructSandbox(ctx context.Context, projectID, sandboxID stri
 			if instruction == sandboxStop && sb.StoppedBeforeRun && (errors.Is(err, ErrNotFound) || errors.Is(err, ErrNoContainer)) {
 				return sb, nil
 			}
-			// Nor does it hold anything to start, but this start has done what
-			// it was sent for. It took back a stop, or it follows the delivery
-			// that lets the sandbox run (ADR 26-11-03-618 §2), and the create
-			// that makes the sandbox starts it. A create sent without a start
-			// before then is sent again (ensureSandboxCreated). Any other
-			// start of a sandbox still being created is refused.
-			if instruction == sandboxStart && sandboxHasNeverRun(sb.State) && (tookBackStop || sb.SourceDeliveredAt != nil) && (errors.Is(err, ErrNotFound) || errors.Is(err, ErrNoContainer)) {
+			// Nor does it hold anything to start, but a start that took back a
+			// stop has done what it was sent for: the create that makes the
+			// sandbox starts it, and admission made that create due. A create
+			// sent without a start before then is sent again
+			// (ensureSandboxCreated). Any other start of a sandbox still being
+			// created is refused.
+			if instruction == sandboxStart && sandboxHasNeverRun(sb.State) && tookBackStop && (errors.Is(err, ErrNotFound) || errors.Is(err, ErrNoContainer)) {
 				return sb, nil
 			}
 			return sb, runtimeRefusal(err, instruction.String(), sb)

@@ -467,7 +467,8 @@ func (s *Service) cancelSandboxWake(ctx context.Context, projectID, sandboxID st
 		if !moved && expected != nil {
 			return errStartSuperseded
 		}
-		if err := txStore.SetSandboxStoppedBeforeRunTx(ctx, txDB, projectID, sandboxID, instruction == sandboxStop); err != nil {
+		stopChanged, err := txStore.SetSandboxStoppedBeforeRunTx(ctx, txDB, projectID, sandboxID, instruction == sandboxStop)
+		if err != nil {
 			return err
 		}
 		if admitted, err = txStore.GetSandbox(ctx, projectID, sandboxID); err != nil {
@@ -475,6 +476,15 @@ func (s *Service) cancelSandboxWake(ctx context.Context, projectID, sandboxID st
 		}
 		if s.engine == nil {
 			return nil
+		}
+		// An instruction that takes back a stop made before the first create
+		// converged counts on that create to start the sandbox. The create may
+		// be backing off after a failure, for up to the engine's longest
+		// backoff, so it is made due now.
+		if stopChanged && instruction != sandboxStop {
+			if err := s.engine.MarkDirtyTx(ctx, txDB, SandboxResourceType, SandboxDirtyID(projectID, sandboxID)); err != nil {
+				return err
+			}
 		}
 		return s.engine.MarkDirtyTx(ctx, txDB, SandboxPowerResourceType, SandboxDirtyID(projectID, sandboxID))
 	})
