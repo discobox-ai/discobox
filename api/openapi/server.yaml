@@ -6578,6 +6578,14 @@ components:
                     "$ref": "#/components/schemas/SandboxAutomaticRepair"
                 powerDown:
                     "$ref": "#/components/schemas/SandboxPowerDown"
+                powerRevision:
+                    description: |-
+                        An opaque value that changes with every start, stop, restart, repair, archive, delete,
+                        and successful suspend somebody asks for. Delivering the sandbox's source does not
+                        change it. Send it back as ifPowerRevision to start the sandbox only if nobody has
+                        asked for anything else since this was read. A repair answers with the value the repair
+                        itself set. The answer to a suspend carries the value from before that suspend.
+                    type: string
                 poolRestart:
                     "$ref": "#/components/schemas/SandboxPoolRestart"
                 oomKill:
@@ -8165,6 +8173,12 @@ components:
                 force:
                     description: Force start if the provider supports it
                     type: boolean
+                ifPowerRevision:
+                    description: |-
+                        The powerRevision the caller read from the sandbox's runtime. The start is refused with
+                        a 409 when the sandbox's value is no longer this one, because a newer instruction
+                        replaced it. Absent, the start wins over every earlier instruction.
+                    type: string
             type: object
         StopSandboxBody:
             additionalProperties: false
@@ -12894,7 +12908,7 @@ paths:
     /api/projects/{projectId}/sandboxes/{sandboxId}/restart:
         post:
             operationId: restart-sandbox
-            description: Restart the sandbox. Conflicts if it is archived, or if it is still owed its client's source delivery - parked waiting for it, or failed before it arrived - since only that delivery starts it.
+            description: Restart the sandbox. Conflicts if it is archived, or if it is still owed its client's source delivery - parked waiting for it, or failed before it arrived - since the source must be delivered first. The delivery starts a sandbox whose container or machine has never run. It leaves one that ran and went down as it is, until it is started or used.
             parameters:
                 - description: Project ID
                   in: path
@@ -12936,7 +12950,7 @@ paths:
     /api/projects/{projectId}/sandboxes/{sandboxId}/repair:
         post:
             operationId: repair-sandbox
-            description: Rebuild the sandbox in place, on its harness config's current image, and start it. The container and disposable runtime state are torn down, the container is recreated against the durable data that was kept, and a start is issued - one operation for the archive-unarchive-start sequence. The rebuild always lands on the image the harness config resolves to now, so a repair is an upgrade as well; unlike upgrade, having nothing newer to move to is not an error here. Recording the repair intent also clears a settled failure, so this is the way out of an error state. The rebuild is driven in the request; a request that dies leaves the intent recorded and the rebuild converging in the background, stopped, starting on first use. A sandbox still owed its client's source delivery is rebuilt but not started - it is left in awaiting_source, and its delivery starts it. Conflicts if the sandbox is archived or being deleted, if the rebuild failed, or if the rebuild is waiting for its pool to come back after a restart or handover, which it goes on doing in the background.
+            description: Rebuild the sandbox in place, on its harness config's current image, and start it. The container and disposable runtime state are torn down, the container is recreated against the durable data that was kept, and a start is issued - one operation for the archive-unarchive-start sequence. The rebuild always lands on the image the harness config resolves to now, so a repair is an upgrade as well; unlike upgrade, having nothing newer to move to is not an error here. Recording the repair intent also clears a settled failure, so this is the way out of an error state. The rebuild is driven in the request; a request that dies leaves the intent recorded and the rebuild converging in the background, stopped, starting on first use. A sandbox still owed its client's source delivery is rebuilt but not started - it is left in awaiting_source. The delivery starts a sandbox whose container or machine has never run. It leaves one that ran and went down as it is, until it is started or used. Conflicts if the sandbox is archived or being deleted, if the rebuild failed, or if the rebuild is waiting for its pool to come back after a restart or handover, which it goes on doing in the background.
             parameters:
                 - description: Project ID
                   in: path
@@ -13048,7 +13062,7 @@ paths:
     /api/projects/{projectId}/sandboxes/{sandboxId}/start:
         post:
             operationId: start-sandbox
-            description: Start the sandbox. Conflicts if it is archived, or if it is still owed its client's source delivery - parked waiting for it, or failed before it arrived - since only that delivery starts it. While waiting for its pool to return, emits HTTP 102 responses with X-Discobox-Progress naming the current phase. The final JSON response is unchanged.
+            description: Start the sandbox. Conflicts if it is archived, or if it is still owed its client's source delivery - parked waiting for it, or failed before it arrived - since the source must be delivered first. The delivery starts a sandbox whose container or machine has never run. It leaves one that ran and went down as it is, until it is started or used. Conflicts too if ifPowerRevision is given and is no longer the sandbox's powerRevision. While waiting for its pool to return, emits HTTP 102 responses with X-Discobox-Progress naming the current phase. The final JSON response is unchanged.
             parameters:
                 - description: Project ID
                   in: path

@@ -204,6 +204,19 @@ suspend changes nothing. Per-sandbox service serialization covers admission,
 dispatch and successful suspend, and is released between attempts. Each
 attempt reads from the primary database.
 
+The API serves the epoch as the opaque `runtime.powerRevision`, and a start can
+carry it back as `ifPowerRevision`
+([ADR 26-12-22-301](../../../../docs/adr/26-12-22-301-a-start-that-delivers-a-stopped-boxs-source-also-starts-the-box.md) §3).
+Admission then compares and moves the epoch in one `UPDATE`
+(`CancelSandboxWakeTx` with `expected`), so an instruction taken by another
+server cannot land between the two. If the epoch has moved, the start is a 409
+and changes nothing. `GetSandbox` reads through `store.SandboxFromCurrentRead`, because a value
+from a lagging replica would have a valid start refused, and clients poll this
+read too often for SQLite's one write connection. A repair that leaves
+the sandbox waiting for its source answers with the epoch that the repair
+itself set. A stop taken during the rebuild has a newer epoch, so it wins over
+the start that follows the delivery.
+
 A fenced start carries its epoch to the pool. Under its runtime power lock,
 after any queues, the pool asks `authorize-pool-sandbox-start` whether that
 epoch is still current and the sandbox still present on this pool. This closes

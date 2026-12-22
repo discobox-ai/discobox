@@ -23,10 +23,11 @@ import (
 type SandboxGetOption func(*sandboxGetOptions)
 
 type sandboxGetOptions struct {
-	generation *int64
-	primary    bool
-	skills     bool
-	forUpdate  bool
+	generation  *int64
+	currentRead bool
+	primary     bool
+	skills      bool
+	forUpdate   bool
 	// bindingsDeleted is told, in DeleteSandbox's transaction, the bindings
 	// the delete took with it.
 	bindingsDeleted BindingsDeletedFunc
@@ -42,6 +43,13 @@ func WithGeneration(generation int64) SandboxGetOption {
 // A replica may still carry a superseded wake epoch after a newer instruction.
 func SandboxFromPrimary() SandboxGetOption {
 	return func(opts *sandboxGetOptions) { opts.primary = true }
+}
+
+// SandboxFromCurrentRead reads every committed write, as SandboxFromPrimary
+// does, for a read that runs often: on SQLite it does not queue behind the
+// write connection's transactions.
+func SandboxFromCurrentRead() SandboxGetOption {
+	return func(opts *sandboxGetOptions) { opts.currentRead = true }
 }
 
 // WithSandboxSkills loads the create-time skill bodies, for callers that
@@ -415,6 +423,12 @@ func (s *Store) GetSandbox(ctx context.Context, projectID, sandboxID string, opt
 	if err != nil {
 		return nil, err
 	}
+	if opts.currentRead {
+		read, err = s.getCurrentRead(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if opts.primary {
 		read, err = s.getWrite(ctx)
 		if err != nil {
@@ -639,14 +653,25 @@ func (s *Store) RecordSandboxProvisionProgress(ctx context.Context, projectID, s
 //
 // It clears the power-down the sandbox asked for too: from here on, whatever
 // state the sandbox is in is the instruction's doing, not its own.
-func (s *Store) CancelSandboxWakeTx(ctx context.Context, tx *gorm.DB, projectID, sandboxID string) error {
-	if err := tx.WithContext(ctx).Model(&model.Sandbox{}).
-		Where("project_id = ? AND id = ?", projectID, sandboxID).
-		UpdateColumns(map[string]any{"wake_at": nil, "wake_epoch": gorm.Expr("wake_epoch + 1"), "power_down": nil}).Error; err != nil {
-		return err
+//
+// With expected, it writes only while the epoch is still that value, and it
+// reports whether it wrote. The comparison is part of the UPDATE, so no
+// instruction taken by another server can land between the two.
+func (s *Store) CancelSandboxWakeTx(ctx context.Context, tx *gorm.DB, projectID, sandboxID string, expected *int64) (bool, error) {
+	query := tx.WithContext(ctx).Model(&model.Sandbox{}).
+		Where("project_id = ? AND id = ?", projectID, sandboxID)
+	if expected != nil {
+		query = query.Where("wake_epoch = ?", *expected)
+	}
+	result := query.UpdateColumns(map[string]any{"wake_at": nil, "wake_epoch": gorm.Expr("wake_epoch + 1"), "power_down": nil})
+	if result.Error != nil {
+		return false, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return false, nil
 	}
 	s.sandboxChanged(sandboxID)
-	return nil
+	return true, nil
 }
 
 // RecordSandboxPowerDownIfEpoch records a confirmed power-down — why and when

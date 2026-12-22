@@ -373,7 +373,7 @@ func TestAStopWhileTheWakeWaitsForItsPoolWins(t *testing.T) {
 	f.poolReports(after, true)
 	f.waitFor("a first attempt the pool did not take", func() bool { _, refused := f.provider.starts(); return refused > 0 })
 	svc := NewService(f.st, nil, "user-1", after.engine)
-	if _, err := svc.cancelSandboxWake(context.Background(), "project-1", f.sandbox); err != nil {
+	if _, err := svc.cancelSandboxWake(context.Background(), "project-1", f.sandbox, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.provider.setReachable(true)
@@ -405,7 +405,7 @@ func TestALostWakeStartReplayedAfterAStopIsRefusedAtThePool(t *testing.T) {
 	}
 	// A person stops the sandbox; then the lost start runs at the pool.
 	svc := NewService(f.st, nil, "user-1", after.engine)
-	if _, err := svc.cancelSandboxWake(context.Background(), "project-1", f.sandbox); err != nil {
+	if _, err := svc.cancelSandboxWake(context.Background(), "project-1", f.sandbox, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.provider.replayLost(context.Background())

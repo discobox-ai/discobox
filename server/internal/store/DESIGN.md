@@ -20,8 +20,8 @@ flowchart LR
     services[internal/services] --> store
     auth["internal/auth, auth/poolagent"] --> store
     sshd[internal/sshd] --> store
-    router[internal/server] -. "store.New(write, read, WithKeyring)" .-> store
-    store --> db[(GORM write/read handles)]
+    router[internal/server] -. "store.New(write, read, WithKeyring, WithCurrentRead)" .-> store
+    store --> db[(GORM write, read, and current-read handles)]
     store --> model[internal/model]
     store --> encryption[internal/encryption Keyring]
     encryption -- "data keys (EncryptionKeys)" --> store
@@ -31,6 +31,9 @@ flowchart LR
 - Construct with `New(write, read, ...Option)`; a nil read handle falls back to
   the write handle. `internal/server` wires it, and `cmd/discobox-secret-dump`
   builds its own.
+- `WithCurrentRead` adds a third handle, `database.DB.CurrentRead`. A read made
+  with the `SandboxFromCurrentRead` option uses it. Without `WithCurrentRead`,
+  or inside a transaction, that read uses the write handle.
 - Keep GORM types and query details inside this package.
 - Scope resource queries by project/user/pool IDs as appropriate.
 - Re-export the server-owned `apperrors` sentinels through package aliases.

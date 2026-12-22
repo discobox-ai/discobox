@@ -534,6 +534,7 @@ func sandboxRuntimeToAPI(sandbox *model.Sandbox, basis SandboxUpgradeBasis) (ser
 		DisplayState:       serverapi.NewOptSandboxRuntimeDisplayState(serverapi.SandboxRuntimeDisplayState(sandbox.DisplayState())),
 		Generation:         sandbox.Generation,
 		ObservedGeneration: sandbox.ObservedGeneration,
+		PowerRevision:      serverapi.NewOptString(strconv.FormatInt(sandbox.WakeEpoch, 10)),
 		State:              serverapi.SandboxRuntimeState(sandbox.State),
 		StateChangedAt:     serverapi.NewOptDateTime(sandbox.StateChangedAt),
 	}

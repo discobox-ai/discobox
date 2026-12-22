@@ -128,7 +128,7 @@ func (s *Service) recordSandboxIntent(ctx context.Context, projectID, sandboxID,
 		// sandbox will not come back on a wake it set before (ADR 26-10-16-337
 		// §6).
 		if desiredState != model.DesiredStatePresent || supersedeStart {
-			if err := txStore.CancelSandboxWakeTx(ctx, txDB, projectID, sandboxID); err != nil {
+			if _, err := txStore.CancelSandboxWakeTx(ctx, txDB, projectID, sandboxID, nil); err != nil {
 				return err
 			}
 			if err := s.engine.MarkDirtyTx(ctx, txDB, SandboxPowerResourceType, SandboxDirtyID(projectID, sandboxID)); err != nil {
