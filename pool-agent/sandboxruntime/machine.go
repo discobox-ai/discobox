@@ -27,6 +27,7 @@ import (
 	"github.com/discobox-ai/vm/pkg/engine"
 	"github.com/discobox-ai/vm/pkg/machine"
 	"github.com/discobox-ai/x/id"
+	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
 
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
@@ -491,8 +492,16 @@ func (r *MachineSandboxRuntime) lastObserved(sandboxID string) (Status, bool) {
 // 26-11-16-619 §5), but it is reported as a pause, not as running
 // (stateFromStatus). Reading either resumes nothing, and its endpoint goes,
 // since a paused machine dials nothing.
+//
+// An answer that comes once ctx has ended is no answer: a driver may give a
+// canceled read what it last knew, or stopped, and recording that would make
+// it the state last seen.
 func (r *MachineSandboxRuntime) status(ctx context.Context, sandboxID string, inst machine.Instance, record machineRecord) (Status, error) {
-	switch r.engine.State(ctx, inst) {
+	state := r.engine.State(ctx, inst)
+	if ctx.Err() != nil {
+		state = engine.Unknown
+	}
+	switch state {
 	case engine.Running:
 		return r.observe(sandboxID, StatusRunning), nil
 	case engine.Paused:
@@ -561,14 +570,8 @@ func (r *MachineSandboxRuntime) GetSandbox(ctx context.Context, sandboxID string
 // A machine whose state cannot be read fails the list rather than leaving it
 // out: what reads the list takes absence as no machine.
 func (r *MachineSandboxRuntime) ListSandboxes(ctx context.Context) ([]*Sandbox, error) {
-	sandboxes, unread, err := r.readSandboxes(ctx, true)
-	if err != nil {
-		return nil, err
-	}
-	if len(unread) > 0 {
-		return nil, unread[0].err
-	}
-	return sandboxes, nil
+	sandboxes, _, err := r.readSandboxes(ctx, true)
+	return sandboxes, err
 }
 
 // unreadSandbox is a sandbox the pool holds, with a record and a machine,
@@ -578,13 +581,33 @@ type unreadSandbox struct {
 	err       error
 }
 
+// Reading every machine of a pool (readSandboxes). Variables so tests can
+// shorten them.
+var (
+	// machineListReadTimeout bounds each machine's state read. A read that
+	// times out is the state unknown, as any failed read is (status). It is
+	// shorter than machineStateReadTimeout because the resource report lists
+	// the pool inside resourceReportTimeout, 30 seconds for the whole report.
+	machineListReadTimeout = 5 * time.Second
+	// machineListReads is how many of the reads run at once in one listing,
+	// so a large pool does not send its provider a request for every machine
+	// together. Listings that overlap (the state poll, the status poll and
+	// the resource report each make their own) each have this many. With 96
+	// machines that do not answer, the reads take three rounds, 15 seconds.
+	machineListReads = 32
+)
+
 // readSandboxes is ListSandboxes with the sandboxes it holds and could not
 // read set apart rather than failing it, for the state channel, which says
-// so (ADR 26-12-05-569 §3). It fails only when the pool cannot be listed at
-// all. firstUnread stops at the first sandbox it cannot read, for a caller
-// that fails on one anyway: each read of a wedged machine can wait on its
-// driver, so reading on would make that caller wait on every one.
-func (r *MachineSandboxRuntime) readSandboxes(ctx context.Context, firstUnread bool) ([]*Sandbox, []unreadSandbox, error) {
+// so (ADR 26-12-05-569 §3). It fails when the pool cannot be listed at all.
+// With failUnread it also fails on the first sandbox it cannot read, and
+// ends the other reads, for a caller that fails on one anyway.
+//
+// Once the driver has listed the pool, the machines' states are read in
+// parallel, each for machineListReadTimeout at most, so one whose state read
+// gets no answer does not hold up the others. The driver's own listing is not
+// bounded here.
+func (r *MachineSandboxRuntime) readSandboxes(ctx context.Context, failUnread bool) ([]*Sandbox, []unreadSandbox, error) {
 	ids, err := r.StoredSandboxIDs(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -597,9 +620,16 @@ func (r *MachineSandboxRuntime) readSandboxes(ctx context.Context, firstUnread b
 	for _, inst := range instances {
 		byName[inst.Name] = inst
 	}
-	out := make([]*Sandbox, 0, len(ids))
-	var unread []unreadSandbox
-	for _, sandboxID := range ids {
+	// Each read fills its own element, so the result keeps the order of ids.
+	// One with neither a sandbox nor an error has no record.
+	type read struct {
+		sandbox *Sandbox
+		err     error
+	}
+	reads := make([]read, len(ids))
+	group, readCtx := errgroup.WithContext(ctx)
+	group.SetLimit(machineListReads)
+	for i, sandboxID := range ids {
 		if r.isArchived(sandboxID) {
 			continue
 		}
@@ -611,28 +641,41 @@ func (r *MachineSandboxRuntime) readSandboxes(ctx context.Context, firstUnread b
 		if !ok {
 			continue
 		}
-		record, ok, err := r.readMachineRecord(sandboxID)
-		if err != nil {
-			unread = append(unread, unreadSandbox{sandboxID: sandboxID, err: err})
-			if firstUnread {
-				return nil, unread, nil
+		group.Go(func() error {
+			sb, err := r.readSandbox(readCtx, sandboxID, inst)
+			reads[i] = read{sandbox: sb, err: err}
+			if failUnread {
+				return err
 			}
-			continue
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return nil, nil, err
+	}
+	out := make([]*Sandbox, 0, len(ids))
+	var unread []unreadSandbox
+	for i, read := range reads {
+		switch {
+		case read.err != nil:
+			unread = append(unread, unreadSandbox{sandboxID: ids[i], err: read.err})
+		case read.sandbox != nil:
+			out = append(out, read.sandbox)
 		}
-		if !ok {
-			continue
-		}
-		sb, err := r.sandbox(ctx, sandboxID, inst, record)
-		if err != nil {
-			unread = append(unread, unreadSandbox{sandboxID: sandboxID, err: err})
-			if firstUnread {
-				return nil, unread, nil
-			}
-			continue
-		}
-		out = append(out, sb)
 	}
 	return out, unread, nil
+}
+
+// readSandbox is one sandbox of readSandboxes: nil when the pool has no
+// record of its machine.
+func (r *MachineSandboxRuntime) readSandbox(ctx context.Context, sandboxID string, inst machine.Instance) (*Sandbox, error) {
+	record, ok, err := r.readMachineRecord(sandboxID)
+	if err != nil || !ok {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, machineListReadTimeout)
+	defer cancel()
+	return r.sandbox(ctx, sandboxID, inst, record)
 }
 
 // CreateSandbox makes the sandbox's machine, or makes it again: a spec that

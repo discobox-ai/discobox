@@ -1710,6 +1710,11 @@ type agentDriver struct {
 	// stateHangs has every power-state read wait until its caller gives up,
 	// as a driver whose provider stops answering does.
 	stateHangs atomic.Bool
+	// stateHangsFor does the same for the machines whose names it holds.
+	stateHangsFor sync.Map
+	// hungReads is how many state reads are waiting now, and hungReadsPeak
+	// the most that waited at once.
+	hungReads, hungReadsPeak atomic.Int32
 	// stateHangsAfterLoss sets stateHangs once a resume is lost
 	// (resumeLost): the provider stops answering just as the pool reads
 	// what the lost resume left.
@@ -2101,7 +2106,12 @@ func (d *agentDriver) State(ctx context.Context, inst machine.Instance) (machine
 	if d.stateUnknown.Load() {
 		return "", fmt.Errorf("state of %s: %w", inst.Name, machine.ErrUnavailable)
 	}
-	if d.stateHangs.Load() {
+	if _, hangs := d.stateHangsFor.Load(inst.Name); hangs || d.stateHangs.Load() {
+		waiting := d.hungReads.Add(1)
+		defer d.hungReads.Add(-1)
+		for peak := d.hungReadsPeak.Load(); waiting > peak && !d.hungReadsPeak.CompareAndSwap(peak, waiting); {
+			peak = d.hungReadsPeak.Load()
+		}
 		<-ctx.Done()
 		return "", ctx.Err()
 	}
