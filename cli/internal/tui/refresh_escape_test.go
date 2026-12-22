@@ -90,22 +90,13 @@ func TestTheEditCardSaysWhatItsRowsLeaveOut(t *testing.T) {
 	}
 }
 
-// An OAuth credential's fields are another member's text too: drawn escaped,
-// and not taken for an edit that needs both tokens typed again.
+// An OAuth credential's escaped fields are not taken for an edit that needs
+// both tokens typed again. The data source hands the card escaped text, with
+// the stored values beside it.
 func TestAnOAuthSecretsHiddenCharacters(t *testing.T) {
 	t.Parallel()
 	m, ds := secretsFixture(t)
 	//nolint:gosec // G101: test fixtures, not credentials.
-	raw := Secret{ID: "sec_o", Name: "claude", Type: "oauth", OAuth: &SecretOAuth{TokenURL: "https://example.com/t", ClientID: "c\x1b[2K\u202e", Scopes: []string{"a\r"}, SubscriptionType: "p\x1b"}}
-	for _, s := range describeSecret(raw, time.Now()) {
-		for _, f := range s.fields {
-			if strings.ContainsAny(f.value, "\x1b\r\u202e") {
-				t.Errorf("%s = %q, want its escapes visible", f.label, f.value)
-			}
-		}
-	}
-	// The data source hands the card escaped text, with the stored values
-	// beside it.
 	secret := Secret{ID: "sec_o", Name: "claude", Type: "oauth", OAuth: &SecretOAuth{
 		TokenURL: "https://example.com/t", ClientID: `c\x1b[2K\u202e`, Scopes: []string{`a\r`},
 		Stored: SecretRenewal{TokenURL: "https://example.com/t", ClientID: "c\x1b[2K\u202e", Scopes: []string{"a\r"}},

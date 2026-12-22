@@ -789,7 +789,7 @@ func describeSecret(secret Secret, now time.Time) []section {
 	oauth := section{label: "oauth"}
 	add := func(label, value string) {
 		if value != "" {
-			oauth.fields = append(oauth.fields, field{label: label, value: termsafe.Escape(value, nil)})
+			oauth.fields = append(oauth.fields, field{label: label, value: value})
 		}
 	}
 	add("renews at", secret.OAuth.TokenURL)

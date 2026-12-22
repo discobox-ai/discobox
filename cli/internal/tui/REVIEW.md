@@ -232,15 +232,15 @@
   `tuiService` does a service's. They went unescaped until a picked-up tool
   pane started taking its label from the catalog (#1782).
 
-- **A secret's text is escaped where it is drawn.** Its refresh command, format
-  and OAuth fields cannot be escaped in the mapping as a service's text is: the console
-  runs the stored command, and the edit card compares with it. Draw a command
-  with `refreshcmd.Display`, a format with `termsafe.EscapeHidden` and an OAuth
-  field with `termsafe.Escape`. An edit row can show no escape, so it opens
+- **A secret's refresh command and format are escaped where they are drawn.**
+  They cannot be escaped in the mapping as its OAuth fields are
+  (`SecretOAuth.Stored`): the console runs the stored command, and the edit
+  card compares with it. Draw a command with `refreshcmd.Display` and a format
+  with `termsafe.EscapeHidden`. An edit row can show no escape, so it opens
   without hidden characters (`withoutHidden`), and the card says above the form
-  what command and format are stored. Why: a person
-  approves the command by reading it, and the renderer dropped the text an
-  erase-line sequence covered (#2663).
+  what command and format are stored. Why: a person approves the command by
+  reading it, and the renderer dropped the text an erase-line sequence
+  covered (#2663).
 - **An edit card compares a text row with the text it opened with.** A
   row leaves out hidden characters, so comparing with the stored value sees a
   change nobody made and sends the altered text (`editSecretForm`, #2663).
