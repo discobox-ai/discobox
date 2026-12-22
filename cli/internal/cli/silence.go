@@ -20,14 +20,14 @@ type silenceLimit struct {
 
 type silenceLimitKey struct{}
 
-// withSilenceLimit is ctx canceled with a serverSilent once limit has passed
+// withSilenceLimit is ctx canceled with a serverLimit once limit has passed
 // without the server a request under it was sent to sending anything.
 // silenceTransport is what tells the limit that something arrived.
 func withSilenceLimit(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	s := &silenceLimit{
 		limit: limit,
-		timer: time.AfterFunc(limit, func() { cancel(serverSilent(limit)) }),
+		timer: time.AfterFunc(limit, func() { cancel(serverLimit{silent: true, limit: limit}) }),
 	}
 	return context.WithValue(ctx, silenceLimitKey{}, s), func() {
 		s.timer.Stop()
@@ -35,27 +35,34 @@ func withSilenceLimit(ctx context.Context, limit time.Duration) (context.Context
 	}
 }
 
-// serverSilent is why a silenceLimit canceled a request. It is a deadline this
-// CLI set for itself, and says so to whoever asks (unreachableServer).
-type serverSilent time.Duration
-
-func (e serverSilent) Error() string {
-	return fmt.Sprintf("nothing arrived for %s", time.Duration(e))
+// serverLimit is why a listing gave up on a server: it sent nothing for limit
+// (silent), or its whole answer took longer than limit. Either is a deadline
+// this CLI set for itself, and says so to whoever asks (unreachableServer).
+type serverLimit struct {
+	silent bool
+	limit  time.Duration
 }
 
-func (e serverSilent) Timeout() bool { return true }
+func (e serverLimit) Error() string {
+	if e.silent {
+		return fmt.Sprintf("nothing arrived for %s", e.limit)
+	}
+	return fmt.Sprintf("the answer took longer than %s", e.limit)
+}
 
-func (e serverSilent) Is(target error) bool { return target == context.DeadlineExceeded }
+func (e serverLimit) Timeout() bool { return true }
 
-// silenceOr is err, or the serverSilent behind it when ctx was canceled by its
-// silenceLimit: a transport may report only that the context was canceled, which
-// reads as an interrupt.
+func (e serverLimit) Is(target error) bool { return target == context.DeadlineExceeded }
+
+// silenceOr is err, or the serverLimit behind it when ctx was canceled by one:
+// a transport may report only that the context was canceled, which reads as an
+// interrupt.
 func silenceOr(ctx context.Context, err error) error {
-	var silent, said serverSilent
-	if err == nil || !errors.As(context.Cause(ctx), &silent) || errors.As(err, &said) {
+	var reached, said serverLimit
+	if err == nil || !errors.As(context.Cause(ctx), &reached) || errors.As(err, &said) {
 		return err
 	}
-	return silent
+	return reached
 }
 
 // silenceTransport reports what a server sends to the silenceLimit on the

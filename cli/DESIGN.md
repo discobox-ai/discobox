@@ -646,10 +646,13 @@ is an error rather than a lost convenience.
   note on stderr. The limit is on silence, not on the whole request: response
   headers and every piece of the body start it again (`withSilenceLimit`,
   `silenceTransport`), so a large listing on a slow link is read to its end.
-  Looking up a discobox ID on a registered server has the same limit. A
-  discobox two servers both list is one server registered under two addresses,
-  and is listed once. `ls` gains a SERVER column, and each `-o json` object a
-  `server` field, only when there is more than one server. A listing narrowed to one server (`sandboxFilter.server`, `ls --on`)
+  A registered server also has `registeredServerTotalTimeout` (minutes) for
+  its whole answer, so one that sends a little at a time cannot hold the
+  listing forever. Looking up a discobox ID on a registered server has the same
+  limits. A discobox two servers both list is one server registered under two
+  addresses, and is listed once. `ls` gains a SERVER column, and each `-o json`
+  object a `server` field, only when there is more than one server. A listing
+  narrowed to one server (`sandboxFilter.server`, `ls --on`)
   asks that server alone, and its failure fails the command.
 - **The console's listing is a snapshot, not a round trip.** A command asks
   once and exits; the window polls every five seconds for as long as it is
@@ -668,9 +671,12 @@ is an error rather than a lost convenience.
     is for is the request that will never end, which would otherwise leave a
     server marked as still being asked for the life of the window and never
     asked again. The polls that ride the same beat — `Resources`,
-    `CredentialRequests` — are on it too. A *command* that spans servers is
-    the other way round, someone is waiting on it, and keeps
-    `registeredServerTimeout`.
+    `CredentialRequests` — are on it too. A *command* that spans servers has
+    someone waiting on it, so it drops a registered server that sends nothing
+    for `registeredServerTimeout`. Its total limit,
+    `registeredServerTotalTimeout`, is longer than `pollTimeout`, because it
+    only ever ends a server that is still sending, and a person waiting on
+    `ls` wants that server's boxes.
   - **A poll never waits on a server twice.** A request outlives the poll that
     started it and its answer is drawn by whichever poll comes after, so a
     server that hangs costs one poll its patience and the rest nothing.
