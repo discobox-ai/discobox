@@ -9,7 +9,7 @@ require (
 	github.com/coder/websocket v1.8.14
 	github.com/containerd/errdefs v1.0.0
 	github.com/discobox-ai/discobox v0.0.0-00010101000000-000000000000
-	github.com/discobox-ai/vm v0.0.0-20261217185100-9f87be78b321
+	github.com/discobox-ai/vm v0.0.0-20261222024632-9428a393aaf6
 	github.com/discobox-ai/x v0.0.0-20261221022825-824e4a565d6c
 	github.com/distribution/reference v0.6.0
 	github.com/dustin/go-humanize v1.0.1

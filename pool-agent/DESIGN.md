@@ -1730,6 +1730,28 @@ flowchart LR
   A teardown whose wait outlives its request is unanswered, not refused, so
   the server retries it (ADR 26-11-24-783 §2). Both the abandon and the
   call's eventual return are logged.
+- **The driver decides how long a forced stop may take.** When a machine does
+  not shut down in order, disco-vm's engine kills it and waits up to the
+  driver's `Capabilities.KillLimit`: 11 minutes on archil, 6 on boxd, and 1 on
+  a driver that reports none. What waits for the kill depends on the caller:
+  - A sandbox's stop goes through `driveDown`, so its caller stops waiting when
+    its own context ends. The cleanup after a failed start or create gives its
+    stop two minutes (`machineStopTimeout` plus one), which is shorter than a
+    kill may take on archil or boxd. The cleanup then abandons the stop and lets
+    go of the power lock while the provider may still be stopping the machine.
+    After a failed start, the sandbox is reported stopped at that point. The
+    next start, resume, freeze, or removal waits for the abandoned stop. Another
+    stop waits too, unless the machine already reads stopped.
+  - A start whose guest cannot be told where its service listens kills the
+    machine inside `engine.Start`, which is never abandoned (deferred by
+    ADR 26-12-02-430). On archil such a start may hold the sandbox's power lock
+    for 21 minutes: 10 for the start (`machineStartTimeout`) and 11 for the
+    kill.
+  - A snapshot build's stop calls `engine.Stop` directly, and holds the build
+    lock for up to 12 minutes on archil. A cache clear waits for that lock.
+    `driveDown` would not free the lock sooner, because the build then removes
+    the machine under the same lock, and that removal waits for an abandoned
+    stop to return.
 - **A sleep and a suspend freeze the machine where its driver can**
   ([ADR 26-11-21-395](../docs/adr/26-11-21-395-a-machine-pool-freezes-a-sleeping-sandbox-where-its-driver-can-and-stops-it-where-it-cannot.md)),
   as a container is paused: on a driver that reports `Capabilities.Pause`
