@@ -309,24 +309,11 @@ Without save-back, writing every file at each launch would undo that edit at
 the next terminal.
 
 A box built before this release has no `harness-files.json`, so no path in
-it has a digest. Its older agent kept a save-back checkpoint beside its
-database, on the box's data volume. The checkpoint's baseline holds every
-harness file that agent last delivered. At its first start, before it
-removes the checkpoint (§1), the agent seeds `harness-files.json` with the
-digest of each of those files. A file whose content the config hasn't
-changed since is then kept, with any edit made in the box. A file the config
-changed is written, as in any box. Before this release, capture's
-`protect()` kept an existing file only when `saveBack` listed it under
-`watch` or `credentialFiles`, and the agent wrote every other file at each
-launch. So the seed keeps edits to the files `protect()` kept, while the
-config's content for them is unchanged. When the config changed a watched
-file since that delivery, the agent writes it, where `protect()` kept the
-edit. Any box follows that rule. The seed also keeps an edit to an unwatched
-file made since that file's last launch, which the older agent would have
-overwritten at the next one. A harness with no `saveBack` left no
-checkpoint, so nothing is seeded and each of its files is written once. If
-the seed fails, the agent's start fails, and a later start seeds, so no
-launch writes the files unseeded.
+it has a digest. At the box's first launch on this release's agent, the
+agent writes every harness file that is not a credential document. An edit
+a person made to one of those files in the box, such as to
+`.claude/settings.json`, is overwritten that once. After that launch each
+file has a digest, and an edit lasts until the config changes the file.
 
 ### 6. Older pools, agents and boxes
 
@@ -369,8 +356,9 @@ release:
   documents as literal files. The box's pin is this release's, so this
   section doesn't count it as built before the upgrade, and it gets no
   warning.
-- The next time the server builds the box, it rebuilds the box on the
-  current pins with the converted config, in every project. These all build
+- The next time the server builds the box, it re-pins the box to the
+  current pins, this release's sandbox agent included, and sends the box's
+  pool a create with the converted config, in every project. These all build
   a box:
   - a start that the server admits;
   - an upgrade;
@@ -380,13 +368,14 @@ release:
   - the reconcile that follows the box's stop;
   - the reconcile that follows the loss of its container.
 
-  A pool of this release builds the box from the create, with the converted
-  config, even when the box's spec fingerprint is unchanged. A Docker pool
-  rebuilds the container when the harness declares credential files and an
-  older pool wrote its `sandbox.json`. A machine pool makes the machine again
-  when the harness declares credential files and its stored record holds
-  `saveBack`. Resuming the record would keep the earlier file, because the
-  spec fingerprint leaves out the agent pin.
+  The pool writes the converted config when it builds a container or makes a
+  machine. Until then the box keeps the earlier `sandbox.json`. A Docker pool
+  restarts a container in place when only its pins moved, and a machine pool
+  resumes its stored record while the spec fingerprint is unchanged. This
+  release's agent reads the credential declaration from that file's
+  `saveBack`, as above, so the box writes its credential documents with its
+  sign-ins on either pool type. The box gets the converted config when its
+  spec changes.
 
   The server never builds the box on its older sandbox agent. If the server
   can't resolve this release's sandbox agent, it refuses the build. A box that
@@ -402,10 +391,11 @@ release:
   running box like this gets a warning when its agent does not honor
   sign-ins, its harness declares credential files, and a sign-in applies to
   it. The warning names the harness and says to stop the box and start it
-  again. A restart doesn't rebuild the box, because the pool restarts it in
-  place on its older agent. The start that follows a stop is a start the
-  server admits, which rebuilds the box. No box is stopped for the warning,
-  as 359 rejected restarting other people's running boxes.
+  again. A restart doesn't move the box to this release's agent, because the
+  pool restarts it in place on its older agent. The start that follows a stop
+  is a start the server admits, which moves the box to this release's agent.
+  No box is stopped for the warning, as 359 rejected restarting other
+  people's running boxes.
 
 **Several servers.** During a rolling upgrade, an older server still serves
 save-back. Its saves land in the old columns, and §3's repeated move takes
@@ -413,8 +403,9 @@ them. An older server can also create a box with `saveBack` from the stored
 column, and that box counts as built before the upgrade. Once a new server
 has re-pinned a built-in to a bundle with no capture commands, such a box's
 export fails, and capture's `protect()` then skips its credential files. The
-box starts signed out until it is stopped and started again, which rebuilds
-it. This lasts only while servers are upgraded one at a time. Clearing `save_back` would not help: an older agent without it
+box starts signed out until it is stopped and started again, which moves it
+to this release's agent. This lasts only while servers are upgraded one at a
+time. Clearing `save_back` would not help: an older agent without it
 writes the moved documents as literal files. Keeping `save_back` also lets a
 server rolled back to the older release send it again. That server delivers
 the moved files from `FileOverrides`, and its reset no longer deletes the
@@ -547,6 +538,18 @@ config that was never split.
   would get its credential documents written as literal files.
 - **Write every harness file at each launch.** Without save-back, an edit a
   person makes in the box would be lost at the next terminal.
+- **Rebuild a box whose `sandbox.json` an earlier release wrote.** A Docker
+  pool would rebuild the container, and a machine pool would make the machine
+  again, when the file or the stored record holds `saveBack` and the harness
+  declares credential files. This release's agent already reads the
+  credential declaration from `saveBack`, so the box needs no new file to
+  write its credential documents. The sponsor removed both rules on PR #2639
+  to keep the change smaller.
+- **Seed `harness-files.json` from the older agent's save-back checkpoint.**
+  The checkpoint's baseline holds every harness file that agent last
+  delivered, so the first record could keep an edit to a file the config
+  hasn't changed since. The sponsor removed the seed on PR #2639 to keep the
+  change smaller, and accepted the one-time overwrite in Consequences.
 - **Restore every credential file whose sentinel is gone**, as ADR 0059 was
   written. Without capture's `protect()`, the loop would erase a login made
   in the box within 30 seconds.
@@ -586,19 +589,14 @@ config that was never split.
 - An older CLI loses its save-back commands.
 - A create on a pool that hasn't upgraded waits, and fails once ADR
   26-11-05-143's wait runs out.
-- A box built before this release keeps an edit to a harness file while
-  the config delivers the same content it delivered before the upgrade. An
-  edit to a file `saveBack` didn't watch, made since that file's last
-  launch, is kept too, where the older agent would have overwritten it.
-- When the config changed a watched file between the older agent's last
-  delivery and the upgrade, an edit to that file in a box built before this
-  release is overwritten at the first launch, where `protect()` kept it.
-- A box that saved a file under a person's override gets the override at its
-  first launch after the upgrade. The checkpoint holds the saved content,
-  which §3 drops, and every other box of that config already had the
-  override.
-- A box built before this release is made again on a machine pool at its
-  next build, even when nothing else about it changed.
+- A box built before this release has every harness file that is not a
+  credential document written once, at its first launch on this release's
+  agent. An edit a person made to such a file in the box, such as to
+  `.claude/settings.json`, is overwritten that once. After that launch the
+  file has a digest, and an edit lasts until the config changes the file.
+- A box whose `sandbox.json` an earlier release wrote keeps that file until
+  its spec changes. Its agent reads the credential declaration from the
+  file's `saveBack` meanwhile.
 - A refusal of any bound secret, hand-bound ones included, shows on the boxes
   of every config that binds it at a declared variable.
 - During a rolling upgrade, a box an older server creates on a re-pinned
