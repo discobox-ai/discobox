@@ -1135,7 +1135,12 @@ is lost (`RootLost`), or whose guest needs a repair (`GuestRepairNeeded`), is
 refused before either, as every start refuses it (`startRefusal`). A wait that ends knowing
 whether the agent came up removes the mark, so a dead agent is waited for
 once. The machine is not booted by the new wait, so the agent is told of no
-wake.
+wake. A stop that leaves the machine down, a stop someone asked for or a
+power-down's, removes the mark too. A stop the pool makes before a start
+(a restart onto moved pins, a rebuild in place) or after a failed one keeps
+it, and a create that finds the machine stopped while it stands starts the
+machine ("A retried create starts a machine whose first start never
+finished", below).
 A verdict that needs a person (`GuestRepairNeeded`, `RootLost`) is recorded from a failed outcome only: a guest
 that kept answering that its init is not running, or an apply that exits
 on a refused bus (#2443 decides which exits count), or a start the driver
@@ -1628,10 +1633,14 @@ flowchart LR
   and the server may send the create again. The power state cannot tell this
   machine from one someone stopped, because both read `stopped`. The pool
   reads `agent-placed.json` instead. If the file names the machine, a start
-  placed an agent in it, and the create leaves the machine stopped. If it does
-  not, no placement is recorded, and a create that asks for a start starts the
-  machine. A placement can go unrecorded after a forced stop ("Every start
-  places", below), and such a machine is started too. So is a machine that a
+  placed an agent in it, and the create leaves the machine stopped, unless
+  the `agent-unseen` mark stands: then the last start never learned whether
+  the box came up, and the create starts it. A stop someone asked for, or a
+  power-down, removes the mark; the pool's own stops before and after a
+  start keep it. If the file names
+  no machine, no placement is recorded, and a create that asks for a start
+  starts the machine. A placement can go unrecorded after a forced stop
+  ("Every start places", below), and such a machine is started too. So is a machine that a
   person stopped after its first start failed and before the retry, because
   the pool sees only the stop (#2734). If the driver gave the machine another
   instance ID, the file names the old one and proves nothing, so the create

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
+	"github.com/discobox-ai/discobox/pkg/fsdurable"
 	"github.com/discobox-ai/vm/pkg/engine"
 	"github.com/discobox-ai/vm/pkg/machine"
 
@@ -66,7 +67,15 @@ func (r *MachineSandboxRuntime) StopSandbox(ctx context.Context, sandboxID strin
 		return err
 	}
 	defer unlock()
-	return r.stopLocked(ctx, sandboxID)
+	if err := r.stopLocked(ctx, sandboxID); err != nil {
+		return err
+	}
+	// Asked for and known to be down, the sandbox stays stopped: a create
+	// retried after it no longer waits for this machine or starts it
+	// (agentUnseenName). A stop the pool makes on its own, of a failed start
+	// or before a start, keeps the mark: no start since has learned whether
+	// the box came up.
+	return fsdurable.Remove(r.agentUnseenPath(sandboxID))
 }
 
 func (r *MachineSandboxRuntime) RestartSandbox(ctx context.Context, sandboxID string, _ *workerapimodel.PoolSandboxOperationRequest) error {
@@ -194,6 +203,10 @@ func (r *MachineSandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID 
 				slog.Default().Warn("clear the record of a power-down that left the machine running", "sandboxId", sandboxID, "error", clearErr)
 			}
 		}
+		return Wake{}, err
+	}
+	// Down until its wake, as one stopped by StopSandbox is (agentUnseenName).
+	if err := fsdurable.Remove(r.agentUnseenPath(sandboxID)); err != nil {
 		return Wake{}, err
 	}
 	slog.Default().Info("stopped sandbox on its own request", "sandboxId", sandboxID, "reason", reason)

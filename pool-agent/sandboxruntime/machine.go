@@ -343,8 +343,13 @@ func (r *MachineSandboxRuntime) snapshotProven(sandboxID string) bool {
 // in it, so a create or a start that finds it running waits for its agent
 // before it answers (awaitUnseenAgent). waitForSandboxAgent writes the mark,
 // and removes it when a wait ends knowing whether the agent came up, so a box
-// whose agent is dead is waited for once and not on every request. It is a
-// file, so a pool agent that takes over still sees it.
+// whose agent is dead is waited for once and not on every request. A stop
+// whose result is the machine down, a stop asked for (StopSandbox) or a
+// power-down's, removes it too: a create retried after it leaves the machine
+// stopped. A stop the pool makes on its way to a start, or after a start that
+// failed, keeps it, and a create that finds the machine stopped while the mark
+// stands starts it (resumeCreate). It is a file, so a pool agent that
+// takes over still sees it.
 const agentUnseenName = "agent-unseen"
 
 func (r *MachineSandboxRuntime) agentUnseenPath(sandboxID string) string {
@@ -958,9 +963,11 @@ func (r *MachineSandboxRuntime) resumeCreate(ctx context.Context, existing *Sand
 		if err := r.restartMoved(ctx, sandboxID); err != nil {
 			return nil, false, err
 		}
-	case createStarts(req) && (existing.Status == StatusCreated || unplaced):
+	case createStarts(req) && (existing.Status == StatusCreated || unplaced || unseen):
 		// An earlier create made this machine, and its request was lost
-		// before the start, or its start failed and stopped the machine. The
+		// before the start, or its start failed and stopped the machine, or
+		// its wait for the agent ended without asking it and the machine was
+		// stopped since, its placement recorded (agentUnseenName). The
 		// second one reads stopped, as a sandbox someone stopped does,
 		// because machineRecord.Started is set as soon as the machine boots.
 		// A machine whose placement is recorded has run. It stays stopped

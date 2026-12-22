@@ -1199,6 +1199,12 @@ is #2285 again.
   not find the machine running and answer without that step. Why: the first
   fix for #2686 made the agent's wait stalled, and the retry then answered
   running in a millisecond while the agent was still down (`agent-unseen`).
+  A mark that says a step's outcome is unknown is removed only where that
+  outcome becomes known, or where an operation's result makes the step moot
+  (a stop someone asked for). A stop the pool makes on its way to a start, or
+  after a failed one, keeps it. Why: in #2686's review the mark was first
+  removed by every stop, then by `stopLocked`, and each time a retried create
+  answered success with the box left stopped.
 - **Both stop sites classify a failed driver stop the same way**
   (`stopConfirmed`, then `outcomeUnknown`, ADR 26-12-12-853 §1): a change to
   how one reads or marks a failed stop is made at the other in the same
