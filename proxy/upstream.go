@@ -214,8 +214,23 @@ func (h *httpProxy) connectUpstream(ctx context.Context, upstream *url.URL, dest
 	if err := conn.SetDeadline(time.Time{}); err != nil {
 		return nil, err
 	}
-	return &peekedConn{Conn: conn, reader: reader}, nil
+	peeked := &peekedConn{Conn: conn, reader: reader}
+	if half, ok := conn.(interface{ CloseWrite() error }); ok {
+		return halfClosablePeekedConn{peekedConn: peeked, half: half}, nil
+	}
+	return peeked, nil
 }
+
+// halfClosablePeekedConn is the tunnel an upstream CONNECT opened over a
+// connection that can half-close. The relays decide by CloseWrite whether to
+// half-close or close (proxy/REVIEW.md), so the wrapper has it exactly when
+// what it wraps does.
+type halfClosablePeekedConn struct {
+	*peekedConn
+	half interface{ CloseWrite() error }
+}
+
+func (c halfClosablePeekedConn) CloseWrite() error { return c.half.CloseWrite() }
 
 // exempt reports whether a CONNECT target bypasses the upstream. The address is
 // host:port, so it is lifted to a URL for the same matcher the transport uses,

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -311,7 +312,8 @@ func TestSOCKSProxyJudgesANameBeforeLookingItUp(t *testing.T) {
 }
 
 // The destination may be resolvable only by the upstream proxy. SOCKS must
-// preserve the name until the upstream CONNECT, and record its refusal.
+// preserve the name until the upstream CONNECT, and record its refusal: the
+// connect's allowed row, then a refused one under the same connection ID.
 func TestSOCKSRecordsUpstreamConnectRefusal(t *testing.T) {
 	const name = "ssh-fixture.invalid"
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -323,9 +325,128 @@ func TestSOCKSRecordsUpstreamConnectRefusal(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	t.Setenv("NO_PROXY", "")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	dial, database, closeServer := upstreamSOCKSFixture(t, upstream.URL)
+	conn, err := dial(ctx, name+":22")
+	if err == nil {
+		_ = conn.Close()
+		t.Error("upstream accepted SSH")
+	}
+	closeServer()
+
+	pools, err := gormdb.Open(gormdb.Config{DSN: database})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pools.Close()
+	var rows []audit.SOCKSConnect
+	if err := pools.Read.Where("client_id = ?", "sandbox-1").Order("id").Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("rows = %+v, want the connect allowed and then refused", rows)
+	}
+	allowed, refused := rows[0], rows[1]
+	if !allowed.Allowed || allowed.Operation != "connect" || allowed.Destination != name || allowed.Port != 22 || allowed.ConnectionID == "" {
+		t.Fatalf("first row = %+v, want the allowed connect with a connection ID", allowed)
+	}
+	if refused.Allowed || refused.Operation != "connect" || refused.Destination != name || refused.Port != 22 ||
+		refused.ConnectionID != allowed.ConnectionID || !strings.Contains(refused.BlockedReason, "SSH port denied by fixture") {
+		t.Fatalf("second row = %+v, want the refusal under connection %q", refused, allowed.ConnectionID)
+	}
+}
+
+// A SOCKS tunnel through an http:// upstream proxy carries a half-close: a
+// client that ends its writes still reads the answer the remote sends after
+// it sees EOF. A wrapper over the upstream's connection with no CloseWrite
+// made the relay close the tunnel, or report a half-close the remote never
+// saw.
+func TestSOCKSThroughAnUpstreamCarriesAHalfClose(t *testing.T) {
+	const name = "half-close.invalid"
+	remote, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	go func() {
+		conn, err := remote.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		got, _ := io.ReadAll(conn)
+		_, _ = conn.Write(append([]byte("answer to "), got...))
+	}()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect || r.Host != name+":7" {
+			http.Error(w, "unexpected target", http.StatusBadRequest)
+			return
+		}
+		target, err := (&net.Dialer{}).DialContext(r.Context(), "tcp", remote.Addr().String())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer target.Close()
+		client, buffered, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer client.Close()
+		if _, err := client.Write([]byte("HTTP/1.1 200 OK\r\n\r\n")); err != nil {
+			return
+		}
+		done := make(chan struct{})
+		go func() {
+			_, _ = io.Copy(target, buffered)
+			_ = target.(*net.TCPConn).CloseWrite()
+			close(done)
+		}()
+		_, _ = io.Copy(client, target)
+		<-done
+	}))
+	defer upstream.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	dial, _, _ := upstreamSOCKSFixture(t, upstream.URL)
+	conn, err := dial(ctx, name+":7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Write([]byte("question")); err != nil {
+		t.Fatal(err)
+	}
+	// x/net's SOCKS conn embeds the TLS connection, which half-closes.
+	tlsConn, ok := reflect.ValueOf(conn).Elem().FieldByName("Conn").Interface().(*tls.Conn)
+	if !ok {
+		t.Fatalf("the SOCKS conn wraps %T, want a TLS connection", conn)
+	}
+	if err := tlsConn.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(conn)
+	if err != nil {
+		t.Fatalf("read the answer: %v", err)
+	}
+	if string(got) != "answer to question" {
+		t.Fatalf("answer = %q, want %q", got, "answer to question")
+	}
+}
+
+// upstreamSOCKSFixture runs a proxy whose upstream proxy is upstreamURL, and
+// returns a SOCKS dialer of sandbox-1's through it, its audit database, and
+// what closes it.
+func upstreamSOCKSFixture(t *testing.T, upstreamURL string) (func(context.Context, string) (net.Conn, error), string, func()) {
+	t.Helper()
+	t.Setenv("NO_PROXY", "")
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	dir := t.TempDir()
 	certs, err := PrepareCertificates(PrepareOptions{
 		Dir:         filepath.Join(dir, "certs"),
@@ -342,7 +463,7 @@ func TestSOCKSRecordsUpstreamConnectRefusal(t *testing.T) {
 		DatabaseDSN:   database,
 		CertDir:       certs.Bundle.Dir,
 		Recording:     RecordingConfig{Enabled: true, QueueSize: 16},
-		UpstreamProxy: upstream.URL,
+		UpstreamProxy: upstreamURL,
 	}, certs.Bundle, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -374,25 +495,9 @@ func TestSOCKSRecordsUpstreamConnectRefusal(t *testing.T) {
 	if !ok {
 		t.Fatal("SOCKS dialer does not support context cancellation")
 	}
-	conn, err := contextDialer.DialContext(ctx, "tcp", name+":22")
-	if err == nil {
-		_ = conn.Close()
-		t.Error("upstream accepted SSH")
-	}
-	closeServer()
-
-	pools, err := gormdb.Open(gormdb.Config{DSN: database})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pools.Close()
-	var row audit.SOCKSConnect
-	if err := pools.Read.Where("client_id = ? AND NOT allowed", "sandbox-1").First(&row).Error; err != nil {
-		t.Fatal(err)
-	}
-	if row.Allowed || row.Destination != name || row.Port != 22 || !strings.Contains(row.BlockedReason, "SSH port denied by fixture") {
-		t.Fatalf("unexpected SOCKS audit row: %+v", row)
-	}
+	return func(ctx context.Context, addr string) (net.Conn, error) {
+		return contextDialer.DialContext(ctx, "tcp", addr)
+	}, database, closeServer
 }
 
 type socksTLSDialer struct{ *tls.Dialer }

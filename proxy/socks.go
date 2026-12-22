@@ -289,11 +289,13 @@ type bufferedConn struct {
 
 func (c *bufferedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
+// CloseWrite half-closes the connection where it can, and closes it where it
+// cannot, as sshPeekedConn.CloseWrite does.
 func (c *bufferedConn) CloseWrite() error {
 	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
 		return cw.CloseWrite()
 	}
-	return nil
+	return c.Close()
 }
 
 // splice copies each direction until it ends, half-closing the other side
