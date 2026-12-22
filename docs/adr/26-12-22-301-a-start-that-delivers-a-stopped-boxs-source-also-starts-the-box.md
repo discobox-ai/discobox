@@ -1,11 +1,12 @@
 # 26-12-22-301 — A start that delivers a stopped box's source also starts the box
 
-- **Status**: Proposed. Supersedes one rule in
+- **Status**: Accepted. Supersedes one rule in
   [26-11-03-618](26-11-03-618-a-discobox-owed-its-delivery-is-never-started-and-attach-repairs-it-to-deliver.md)
   §2: that `discobox start` and the console's start deliver the source
   "instead of sending the start". The rest of that ADR stands, including the
   server's refusal to start a box before its source is delivered.
 - **Date**: 2026-12-22
+  Accepted by merging [#2779](https://github.com/discobox-ai/discobox/pull/2779), 2026-12-22
 - **Issue**: [#2778](https://github.com/discobox-ai/discobox/issues/2778)
 - **Relates to**:
   [26-10-12-711](26-10-12-711-using-a-failed-discobox-with-no-container-repairs-it-once.md),
