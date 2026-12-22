@@ -12,6 +12,7 @@ func TestReconcileErrorType(t *testing.T) {
 		want string
 	}{
 		{fmt.Errorf("create sbx_1: %w", ErrImageUnavailable), "image_unavailable"},
+		{fmt.Errorf("pool-agent request failed: %w", &RootLostError{Message: "no init service"}), "root_lost"},
 		{ErrPoolBehindOperation, "pool_unreachable"},
 		{&PoolComingBack{PoolID: "pool_1", Err: errors.New("registering")}, "pool_unreachable"},
 		// A pool wait that ended on an older agent waits for its upgrade.

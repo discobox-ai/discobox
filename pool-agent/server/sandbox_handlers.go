@@ -472,6 +472,11 @@ func mapRuntimeError(err error) error {
 	if errors.Is(err, sandboxruntime.ErrImageUnavailable) {
 		return newTypedStatusError(http.StatusUnprocessableEntity, err.Error(), workerapimodel.ErrorTypeSandboxImageUnavailable)
 	}
+	// A lost root is a failed start like any other to the status, and the type
+	// keeps the layers above from advising the repair that cannot help.
+	if errors.Is(err, sandboxruntime.ErrRootLost) {
+		return newTypedStatusError(http.StatusInternalServerError, err.Error(), workerapimodel.ErrorTypeSandboxRootLost)
+	}
 	if errors.Is(err, sandboxruntime.ErrSnapshotPending) {
 		return newTypedStatusError(http.StatusTooEarly, pendingReason(err), workerapimodel.ErrorTypeSandboxSnapshotPending)
 	}

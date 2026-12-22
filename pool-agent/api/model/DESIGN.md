@@ -15,11 +15,13 @@ schema types.
 - Hold the hand-written wire constants that are contract but not schema, so
   both sides import one definition. `errors.go` holds the RFC 7807 `type`
   values (`ErrorTypeSandboxArchived`, `ErrorTypeSandboxNoContainer`,
-  `ErrorTypeSandboxImageUnavailable`): a status the API reuses for several
-  conditions (409 is "already exists", "archived", and "no container") needs
-  something machine-readable to tell them apart, and a failure the control
-  plane records as a reason (an image the pool cannot obtain) needs something a
-  client can act on; the human-readable detail is neither. The pool agent's
+  `ErrorTypeSandboxImageUnavailable`, `ErrorTypeSandboxRootLost`): a status the
+  API reuses for several conditions (409 is "already exists", "archived", and
+  "no container") needs something machine-readable to tell them apart, and a
+  failure the control plane records as a reason (an image the pool cannot
+  obtain) or answers without its usual advice (a lost root, which a repair
+  cannot help) needs something a client can act on; the human-readable detail
+  is neither. The pool agent's
   handlers set it; `poolruntime` matches on it.
 
 ## Generation

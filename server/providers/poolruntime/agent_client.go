@@ -1566,6 +1566,11 @@ func mapPoolClientError(err error) error {
 		return sandbox.ErrAlreadyExists
 	}
 	if errors.As(err, &statusErr) {
+		// A failed start like any other, but one a repair cannot help: its
+		// type keeps the repair advice off it.
+		if poolErrorType(statusErr) == poolapimodel.ErrorTypeSandboxRootLost {
+			return fmt.Errorf("pool-agent request failed: %w", &sandbox.RootLostError{Message: poolClientErrorMessage(statusErr)})
+		}
 		return fmt.Errorf("pool-agent request failed: %s", poolClientErrorMessage(statusErr))
 	}
 	return err

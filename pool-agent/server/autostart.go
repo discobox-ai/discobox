@@ -99,6 +99,12 @@ func (s *sandboxService) startOnUse(need sandboxNeed, next http.Handler) http.Ha
 						http.Error(w, fmt.Sprintf("start sandbox %q: %v", sandboxID, err), http.StatusNotFound)
 						return
 					}
+					// A repair starts the same disk again, so a lost root
+					// is answered without the advice to run one.
+					if errors.Is(err, sandboxruntime.ErrRootLost) {
+						http.Error(w, fmt.Sprintf("start sandbox %q: %v", sandboxID, err), http.StatusInternalServerError)
+						return
+					}
 					// git prints a refused request's plain-text body to the
 					// person fetching, so this is also what a Git client
 					// says when the sandbox holding the work will not start.

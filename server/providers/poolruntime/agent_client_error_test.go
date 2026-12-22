@@ -120,6 +120,23 @@ func TestMapPoolClientErrorKeepsImageUnavailable(t *testing.T) {
 	}
 }
 
+// A lost root is a failed start, a 500, that the server keeps apart by its type,
+// so nothing above it adds the advice to run a repair, which cannot help.
+func TestMapPoolClientErrorKeepsARootLost(t *testing.T) {
+	statusErr := poolStatusError(http.StatusInternalServerError, poolapimodel.ErrorTypeSandboxRootLost)
+	var typed *poolclient.ErrorModelStatusCode
+	if errors.As(statusErr, &typed) {
+		typed.Response.Detail = poolclient.NewOptString("sandbox sbx_1's machine boots without the service that runs its init")
+	}
+	got := mapPoolClientError(statusErr)
+	if !errors.Is(got, sandbox.ErrRootLost) || !strings.Contains(got.Error(), "boots without the service that runs its init") {
+		t.Fatalf("mapped = %v, want ErrRootLost with the agent's detail", got)
+	}
+	if errors.Is(mapPoolClientError(poolStatusError(http.StatusInternalServerError, "")), sandbox.ErrRootLost) {
+		t.Fatal("an untyped 500 was read as a lost root")
+	}
+}
+
 // A pool agent older than the control plane answers an operation added since
 // with its router's plain-text 404. That is a statement about the agent, and
 // it must not read as the sandbox or pool not being found.

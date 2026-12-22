@@ -998,7 +998,9 @@ waits on the start gate.
 Control operations never start a sandbox. A failed start refuses the routes
 that reach into the sandbox with its error and names
 `discobox admin box repair` for when it persists, so a runtime failure such as a
-missing bind mount is not hidden behind a missing sandbox IP address. The
+missing bind mount is not hidden behind a missing sandbox IP address. A lost
+root (`ErrRootLost`, below) is refused with its error alone, since a repair
+starts the same disk. The
 worktree's Git route is one of those routes: the repository is the sandbox's
 own (ADR 0126 §4), so the work in a sandbox that cannot start cannot be fetched
 until it is repaired, and the refusal's plain-text body is what `git` — and so
@@ -1116,9 +1118,11 @@ handover covers it (`machineRecord.PoweredDown`, below). A refusal, a
 known exit and the sandbox agent's own wait (`errAgentNeverUp`) are failed
 whatever else they carry, and an error nothing classifies stays failed, so
 a new error shape joins the stalled list on purpose. A verdict that needs a
-person (`GuestRepairNeeded`) is recorded from a failed outcome only: a guest
+person (`GuestRepairNeeded`, `RootLost`) is recorded from a failed outcome only: a guest
 that kept answering that its init is not running, or an apply that exits
-on a refused bus (#2443 decides which exits count), never a guest that
+on a refused bus (#2443 decides which exits count), or a start the driver
+failed with `machine.ErrGuestInitMissing`, which is a failure and never a
+stall, and never a guest that
 stopped answering while its init was awaited. A stalled step lets go of the
 power lock when it returns, as a failed one does. Every step keeps a fixed
 bound but a placement's apply and its imported tree's copy, which are cut
@@ -1511,6 +1515,28 @@ flowchart LR
   A caller gone during the wait records nothing. A start logs what it finds
   (status, frozen) before it acts, and a start that fails logs
   why.
+- **A root that lost its init service is reported lost, not sent to a
+  repair** (#2613). A driver start that fails with
+  `machine.ErrGuestInitMissing` means the guest no longer has the service
+  that its create set up on the root to run its init. On archil, Archil
+  losing the disk and booting a blank one does that, and so does something
+  in the guest removing the service; the driver cannot tell which, and
+  neither says the box's work is gone. Only a start of a machine whose
+  create finished gives that answer, and the start and resume paths go
+  through `machineStartFailed`. It records `machineRecord.RootLost`, logs
+  the cause, and fails with `ErrRootLost`. The error names both causes and
+  no repair, because a repair starts the same root, and it does not tell the
+  user to delete the box, whose root may still hold the work. Every later
+  start and restart is refused with `ErrRootLost` (`startRefusal`) without
+  asking the driver. The pool's API carries it as a 500 typed
+  `ErrorTypeSandboxRootLost`; the Git route here and the server's action path
+  (`sandbox.ErrRootLost`) leave their repair advice off it. An archive
+  clears the flag, as it clears `GuestRepairNeeded`, so a repair's create
+  asks the driver again: a root still without the service is reported lost
+  again, and one the provider restored starts. A running guest's report can
+  also say `init-missing`, but disco-vm calls that settled only from a
+  start, so the placement path still records `GuestRepairNeeded`, and the
+  repair's start then tells the two apart.
 - **One machine per sandbox**, named by its ID in disco-vm's spelling
   (`sbx_1` → `sbx-1`), so a create that was lost is found by name. Not one
   cut short: before it asks the driver, `ensureInstance` marks the create

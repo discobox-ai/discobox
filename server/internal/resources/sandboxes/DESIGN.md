@@ -528,7 +528,10 @@ has been forwarded: the request, with its body, is still the caller's.
   on its pool until it moves onto the current agent.
 - A sandbox archived by intent is refused before the pool is asked. A pool
   that holds nothing of a settled sandbox, and a failed start, are answered at
-  once, with what to do.
+  once, with what to do. A failed start names `discobox admin box repair` for
+  when it persists, except a lost root (`sandbox.ErrRootLost`, the pool's
+  `ErrorTypeSandboxRootLost`): its machine boots without the service that
+  runs its init, and a repair starts the same disk.
 
 `ErrNoContainer` — from the ensure, or from a `start` or `restart` — goes to
 `rebuildOnUse`. So does the pool's `ErrArchived` for a row that is `present`

@@ -121,6 +121,13 @@ var (
 	// and an upgrade that re-pins the sandbox does. See ImageUnavailableError.
 	ErrImageUnavailable = errors.New("sandbox image is not available")
 
+	// ErrRootLost indicates the pool refused or failed a start because the
+	// sandbox's machine boots without the service its create set up on its
+	// disk to run its init: its provider may have lost the disk, or something
+	// in the box removed the service. A repair starts the same disk, so
+	// nothing that reports it adds the advice to run one. See RootLostError.
+	ErrRootLost = errors.New("the sandbox machine's root has no service to run its init")
+
 	// ErrPoolAgentUnsupported indicates the pool's agent does not have the
 	// operation asked of it, or a field of it: it answered with a route-level
 	// 404, or its generated decoder's 400 naming an unexpected field, rather
@@ -257,6 +264,22 @@ func (e *ImageUnavailableError) Error() string {
 }
 
 func (e *ImageUnavailableError) Is(target error) bool { return target == ErrImageUnavailable }
+
+// RootLostError is ErrRootLost with the pool agent's account of it, which is
+// what a person reads. It matches ErrRootLost, so callers classify it without
+// the message.
+type RootLostError struct {
+	Message string
+}
+
+func (e *RootLostError) Error() string {
+	if e.Message == "" {
+		return ErrRootLost.Error()
+	}
+	return e.Message
+}
+
+func (e *RootLostError) Is(target error) bool { return target == ErrRootLost }
 
 // SnapshotPendingError is ErrSnapshotPending with why the pool waits, which is
 // what a person watching the sandbox start reads.
