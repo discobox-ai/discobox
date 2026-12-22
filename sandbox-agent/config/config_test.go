@@ -320,3 +320,47 @@ func agentBundleLabels(t *testing.T) map[string]string {
 	}
 	return labels
 }
+
+// The credential declaration comes from the harness's own credentialFiles and
+// credentialSettings. A sandbox.json an earlier release rendered declares them
+// only in saveBack, and the agent reads them from there, nothing else of
+// saveBack, so the box's credential documents still resolve to sentinels
+// rather than being written as literal files (the sponsor's decision on PR
+// #2639).
+func TestLoadReadsTheCredentialDeclarationFromEitherShape(t *testing.T) {
+	setting := `{"path": ".claude/.credentials.json", "format": "json", "fields": {"claudeAiOauth.accessToken": "secret"}}`
+	for _, tc := range []struct {
+		name, harness string
+		want          []string
+	}{
+		{"this release's", `"credentialFiles": [".claude/.credentials.json"], "credentialSettings": [` + setting + `]`, []string{".claude/.credentials.json"}},
+		{"an earlier release's, in saveBack", `"saveBack": {"version": 1, "watch": [".claude.json"], "exportCommand": ["node", "export.cjs"], "providers": [], "settings": [], "credentialFiles": [".claude/.credentials.json"], "credentialSettings": [` + setting + `]}`, []string{".claude/.credentials.json"}},
+		{"its own over saveBack's", `"credentialFiles": [".claude/.credentials.json"], "credentialSettings": [` + setting + `], "saveBack": {"credentialFiles": [".other.json"]}`, []string{".claude/.credentials.json"}},
+		{"none", ``, nil},
+	} {
+		path := filepath.Join(t.TempDir(), "sandbox.json")
+		harness := `"id": "claude", "name": "Claude", "runCommand": ["claude"]`
+		if tc.harness != "" {
+			harness += ", " + tc.harness
+		}
+		if err := os.WriteFile(path, []byte(`{
+			"apiVersion": "discobox.ai/sandbox/v1",
+			"sandboxId": "sandbox-1",
+			"provider": {"kind": "discobox-pool", "projectId": "project-1", "poolId": "pool-1",
+				"publicKeys": {"controlPlane": "`+base64.StdEncoding.EncodeToString(make([]byte, 32))+`"}},
+			"harness": {`+harness+`}
+		}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("%s: load: %v", tc.name, err)
+		}
+		if !slices.Equal(cfg.Harness.CredentialFiles, tc.want) {
+			t.Errorf("%s: credentialFiles = %v, want %v", tc.name, cfg.Harness.CredentialFiles, tc.want)
+		}
+		if tc.want != nil && (len(cfg.Harness.CredentialSettings) != 1 || cfg.Harness.CredentialSettings[0].Fields["claudeAiOauth.accessToken"] != "secret") {
+			t.Errorf("%s: credentialSettings = %+v, want the one setting", tc.name, cfg.Harness.CredentialSettings)
+		}
+	}
+}

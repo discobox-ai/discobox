@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -3103,4 +3104,102 @@ func TestABoxesFirstDocumentCarriesItsSignIns(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A machine the release before save-back was removed placed keeps the
+// sandbox.json it was built with: its record still holds saveBack and the
+// capture baseline, the pool renders them back, and the placement stays
+// current, so no request restarts the box onto a file its older agent would
+// misread (ADR 26-12-18-506 §6). pkg/sandboxconfig's
+// TestARecordFromBeforeSaveBackRemovalRendersTheSameSandboxJSON checks the
+// rendered bytes against that release's own.
+func TestAMachinePlacedBeforeSaveBackRemovalKeepsItsSandboxJSON(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_1")); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := f.owner.Instance(ctx, "sbx-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The record as the earlier pool wrote it: the same, with saveBack in the
+	// image layer and the capture baseline in the runtime layer.
+	saveBack := `{"version":1,"watch":[".claude.json"],"exportCommand":["node","export.cjs"],"handoffCommand":["node","handoff.cjs"],"providers":[],"settings":[],"credentialFiles":[".claude/.credentials.json"]}`
+	baseline := `{"harnessConfigId":"hc_1","configRevision":3,"manifestDigest":"sha256:abc"}`
+	path := r.machineRecordPath("sbx_1")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	bootstrap := raw["bootstrap"].(map[string]any)
+	image, _ := bootstrap["image"].(map[string]any)
+	if image == nil {
+		image = map[string]any{}
+		bootstrap["image"] = image
+	}
+	image["saveBack"] = json.RawMessage(saveBack)
+	bootstrap["runtime"].(map[string]any)["captureBaseline"] = json.RawMessage(baseline)
+	data, err = json.MarshalIndent(raw, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	record, _, err := r.readMachineRecord("sbx_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, _, digest, err := r.renderBootstrap(ctx, "sbx_1", record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Harness struct {
+			SaveBack        json.RawMessage `json:"saveBack"`
+			CaptureBaseline json.RawMessage `json:"captureBaseline"`
+		} `json:"harness"`
+	}
+	if err := json.Unmarshal(rendered, &file); err != nil {
+		t.Fatal(err)
+	}
+	if !jsonEqual(t, file.Harness.SaveBack, saveBack) || !jsonEqual(t, file.Harness.CaptureBaseline, baseline) {
+		t.Fatalf("rendered harness saveBack = %s, captureBaseline = %s; want the record's", file.Harness.SaveBack, file.Harness.CaptureBaseline)
+	}
+	placed, _, err := r.readPlaced("sbx_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	placed.Bootstrap = digest
+	if err := r.writePlaced("sbx_1", placed); err != nil {
+		t.Fatal(err)
+	}
+
+	// A write of the record by this release keeps both, as every later read
+	// renders them.
+	if err := r.writeMachineRecord("sbx_1", record); err != nil {
+		t.Fatal(err)
+	}
+	if current, err := r.placementCurrent(ctx, "sbx_1", inst.ID); err != nil || !current {
+		t.Fatalf("placementCurrent = %v, %v; want the machine as the earlier pool placed it", current, err)
+	}
+}
+
+func jsonEqual(t *testing.T, got json.RawMessage, want string) bool {
+	t.Helper()
+	var g, w any
+	if err := json.Unmarshal(got, &g); err != nil {
+		return false
+	}
+	if err := json.Unmarshal([]byte(want), &w); err != nil {
+		t.Fatal(err)
+	}
+	return reflect.DeepEqual(g, w)
 }

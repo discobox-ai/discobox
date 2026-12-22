@@ -1,7 +1,9 @@
 package sandboxconfig
 
 import (
+	"bytes"
 	"encoding/json"
+	"os"
 	"reflect"
 	"testing"
 
@@ -186,5 +188,42 @@ func TestEffective_WorkingDirectorySubpathIsProjectOnly(t *testing.T) {
 	cfgNoProject, _ := Effective(docNoProject, APIVersion)
 	if cfgNoProject.WorkingDirectorySubpath != "" {
 		t.Errorf("WorkingDirectorySubpath = %q, want empty", cfgNoProject.WorkingDirectorySubpath)
+	}
+}
+
+// A record the release before save-back was removed wrote renders the same
+// sandbox.json it rendered then, saveBack and captureBaseline included: a
+// machine pool compares the rendered file's digest with the one it recorded,
+// and restarts a box whose digest moved onto a file its older agent would
+// misread (ADR 26-12-18-506 §6). Both files in testdata were written by that
+// release's own code.
+func TestARecordFromBeforeSaveBackRemovalRendersTheSameSandboxJSON(t *testing.T) {
+	record, err := os.ReadFile("testdata/before-save-back-removal.record.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile("testdata/before-save-back-removal.sandbox.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored struct {
+		Bootstrap Document `json:"bootstrap"`
+	}
+	if err := json.Unmarshal(record, &stored); err != nil {
+		t.Fatal(err)
+	}
+	cfg, prov := Effective(stored.Bootstrap, APIVersion)
+	got, err := json.MarshalIndent(&struct {
+		Config
+		Provenance Provenance `json:"_provenance"`
+	}{cfg, prov}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("rendered sandbox.json differs from the earlier release's:\n%s\nwant:\n%s", got, want)
+	}
+	if len(cfg.Harness.SaveBack) == 0 || len(cfg.Harness.CaptureBaseline) == 0 {
+		t.Fatalf("harness = %+v, want saveBack and captureBaseline carried", cfg.Harness)
 	}
 }

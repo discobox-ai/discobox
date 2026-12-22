@@ -809,8 +809,9 @@ func (r *DockerSandboxRuntime) createAccepted(ctx context.Context, sandboxID str
 					return nil, err
 				}
 				// The same holds for a file an older pool wrote with the
-				// harness's credential files declared only in saveBack, which
-				// the agent no longer reads (ADR 26-12-18-506 §6).
+				// harness's credential files declared only in saveBack,
+				// which this release writes where they belong (ADR
+				// 26-12-18-506 §6).
 				if credentialsUnread, err = r.declaresCredentialsUnread(sandboxID, req); err != nil {
 					return nil, err
 				}
@@ -825,7 +826,7 @@ func (r *DockerSandboxRuntime) createAccepted(ctx context.Context, sandboxID str
 			case !readsWritten:
 				reason = "its agent pin moved to an agent that does not read its sandbox.json"
 			case credentialsUnread:
-				reason = "its sandbox.json declares its harness's credential files where its agent does not read them"
+				reason = "its sandbox.json is an earlier release's, which declares its harness's credential files only in saveBack"
 			case moved == movedPins && existing.Status == StatusRunning:
 				// Restarted into them, keeping its store and what it
 				// provisioned. An upgrade restarts a running sandbox and

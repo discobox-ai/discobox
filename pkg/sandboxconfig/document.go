@@ -5,6 +5,7 @@
 package sandboxconfig
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/discobox-ai/discobox/harness"
@@ -28,7 +29,12 @@ type Document struct {
 // other layer may set it, except where explicitly noted as an override grant
 // on ImageLayer/ProjectLayer.
 type RuntimeLayer struct {
-	SandboxID string `json:"sandboxId"`
+	// CaptureBaseline is what a record written before save-back was removed
+	// holds here, carried as it was written and never read (ADR 26-12-18-506
+	// §6). It keeps its place first in the layer, as the field it replaces
+	// had, so that record renders the same sandbox.json it rendered before.
+	CaptureBaseline json.RawMessage `json:"captureBaseline,omitempty"`
+	SandboxID       string          `json:"sandboxId"`
 	// Image is the identity of the image this sandbox actually runs — the
 	// resolved image ID the pool host launched, not the (mutable) reference it
 	// was asked for. Diagnostic: Effective drops it, so it reaches sandbox.json
@@ -329,9 +335,15 @@ type File struct {
 // ImageLayer carries the immutable harness contract and defaults baked into
 // one sandbox image, snapshotted from the registered image's OCI label.
 type ImageLayer struct {
-	HarnessID          string `json:"harnessId,omitempty"`
-	HarnessName        string `json:"harnessName,omitempty"`
-	HarnessDescription string `json:"harnessDescription,omitempty"`
+	// SaveBack is the save-back definition a record written before save-back
+	// was removed holds here, carried as it was written (ADR 26-12-18-506
+	// §6). It reaches sandbox.json, where that box's older agent reads it,
+	// and where this release's agent reads its credential declaration from
+	// it when the file has none of its own. Nothing else reads it.
+	SaveBack           json.RawMessage `json:"saveBack,omitempty"`
+	HarnessID          string          `json:"harnessId,omitempty"`
+	HarnessName        string          `json:"harnessName,omitempty"`
+	HarnessDescription string          `json:"harnessDescription,omitempty"`
 	// Declaration is the harness's credential documents (credentialFiles,
 	// credentialSettings): which of Files resolve {"$secret": NAME} leaves to
 	// the box's sentinels. Image-owned; no other layer may set it.

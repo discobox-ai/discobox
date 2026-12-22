@@ -346,6 +346,21 @@ The image layer owns the harness's credential declaration,
 configuration carries it in an explicit harness field, `Harness.Declaration`.
 `Harness.Declaration` does not depend on the diagnostic provenance.
 
+A document an earlier release wrote still holds that release's save-back
+definition in `ImageLayer.SaveBack` and its capture baseline in
+`RuntimeLayer.CaptureBaseline`. Both are carried as the raw JSON they were
+written as, never read, and rendered into `Harness.SaveBack` and
+`Harness.CaptureBaseline` where that release rendered them, first in their
+layers. The baseline's `projectFiles` is rewritten from the project layer, as
+that release did. So a stored document renders the same `sandbox.json` bytes it
+rendered before the upgrade (ADR 26-12-18-506 §6). A machine pool compares that
+file's digest with the one it recorded, and restarts a box whose digest moved,
+onto a file its older agent would misread. `testdata` holds such a document and
+the file the earlier release's own code rendered from it. This release's agent
+reads its credential declaration from `Harness.SaveBack` only when the file
+declares none of its own (`Harness.CredentialDeclaration`). Nothing this
+release builds sets either field.
+
 ## Pool DNS ownership
 
 `PoolEndpoints.DNSSystemResolver` is the pool's request to make its DNS stub
