@@ -582,8 +582,7 @@ flowchart LR
   `discobox.dev/sandbox/v1`), recorded beside the tree in
   `sandbox-config.json` with an agent layer known to read it and the newest
   that layer reads, so the bundle's config is fetched only for a layer new to
-  the sandbox. The same record says whether a pool that writes no `saveBack`
-  wrote the file (`noSaveBack`, ADR 26-12-18-506 §6). Where that fetch fails for a box from before the record, the
+  the sandbox. Where that fetch fails for a box from before the record, the
   layer last placed in it booted on the legacy value, which is written again
   (ADR 26-11-24-519). A version no agent reads is
   refused before the container it replaces is removed. No private key, no secret, no idle timeout. It is
@@ -2603,16 +2602,12 @@ flowchart LR
   start. Either way, a create whose agent does not read the `apiVersion`
   the container's `sandbox.json` was written with (`agentReadsWritten`)
   rebuilds the container, running or stopped, so the new file is one it
-  reads (ADR 26-11-24-519 §3). A create also rebuilds the container when its
-  harness declares credential files and an older pool wrote the container's
-  `sandbox.json` (`declaresCredentialsUnread`). An older pool's file declares
-  the credential files only in `saveBack`. This release's agent reads them
-  from there when the file declares none of its own, so it does not write the
-  documents as literal files, but the rebuild still boots the box on a file
-  this release writes, with the declaration where it belongs. The pool tells
-  which pool wrote the file from its own
-  record (`noSaveBack`, set by each runtime that writes one), not from the
-  file, because the sandbox can write the file itself
+  reads (ADR 26-11-24-519 §3). A container whose `sandbox.json` an older pool
+  wrote keeps that file when its pins move in place. That file declares the
+  harness's credential files only in `saveBack`, and this release's agent
+  reads them from there when the file declares none of its own, so the box
+  still writes its credential documents with its sign-ins. The container gets
+  a file this release writes at its next rebuild
   ([ADR 26-12-18-506](../docs/adr/26-12-18-506-save-back-is-removed-and-what-it-saved-stays-with-its-config.md) §6).
 - **A machine keeps the `sandbox.json` it was built with.** A machine pool
   renders a machine's `sandbox.json` from the bootstrap in its record at every
@@ -2622,13 +2617,9 @@ flowchart LR
   the document carries as raw JSON, so the record renders the bytes it
   rendered before and the box is not restarted onto a file without `saveBack`
   ([`pkg/sandboxconfig`](../pkg/sandboxconfig/DESIGN.md), ADR 26-12-18-506
-  §6). The record is kept until a create. A create whose harness declares
-  credential files makes a machine again from the request when its record
-  holds `saveBack` (`recordDeclaresCredentialsUnread`), even when its spec
-  fingerprint is unchanged, as a Docker pool rebuilds such a container. The
-  spec fingerprint leaves out the agent pin, so resuming the record would
-  keep the earlier file. The new record holds no `saveBack`, so this happens
-  once.
+  §6). A create with an unchanged spec fingerprint resumes the record, so the
+  machine keeps that file until a create with a changed fingerprint makes it
+  again. The agent reads the credential files from `saveBack` meanwhile.
 - **Export** runs the base image with the extracted agent bound read-only at
   `exportAgentPath`: the export container is not the box, and nothing in the
   sandbox reaches the pool's copy.

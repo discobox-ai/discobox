@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
-	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 )
 
 var testLayerDigest = "sha256:" + strings.Repeat("c", 64)
@@ -214,33 +213,5 @@ func TestAnUnreadableBundleIsAskedOnceForABoxFromBeforeTheRecord(t *testing.T) {
 	}
 	if layers.readsAsked != 1 {
 		t.Fatalf("the bundle was asked %d times, want once", layers.readsAsked)
-	}
-}
-
-// A sandbox.json this pool writes declares a harness's credential files under
-// harness, and its record says so, which an agent that moves in place keeps:
-// a create rebuilds only a container whose file an older pool wrote (ADR
-// 26-12-18-506 §6).
-func TestTheRecordSaysThePoolWroteNoSaveBackAndKeepsItWhenTheAgentMoves(t *testing.T) {
-	ctx := context.Background()
-	layers := &fakeAgentLayers{digest: testLayerDigest, reads: sandboxconfig.ReadAPIVersions}
-	r, _ := placementFixture(t, layers)
-	req := &workerapimodel.PoolSandboxCreateRequest{SandboxId: "sbx_1"}
-	version := sandboxConfigRecord{APIVersion: sandboxconfig.APIVersion, Layer: testLayerDigest, Writes: sandboxconfig.APIVersion}
-	// The record is written before the file is given to root, which only a
-	// run as root can do.
-	if err := r.writeSandboxHarnessConfig(ctx, "sbx_1", "sha256:image", version, req, nil, nil); err != nil && os.Getuid() == 0 {
-		t.Fatal(err)
-	}
-	if record, ok, err := r.readSandboxConfig("sbx_1"); err != nil || !ok || !record.NoSaveBack {
-		t.Fatalf("record = %+v, %v, %v; want it to say this pool wrote no saveBack", record, ok, err)
-	}
-
-	layers.digest = "sha256:" + strings.Repeat("d", 64)
-	if reads, err := r.agentReadsWritten(ctx, "sbx_1"); err != nil || !reads {
-		t.Fatalf("agentReadsWritten = %v, %v; want true", reads, err)
-	}
-	if record, ok, err := r.readSandboxConfig("sbx_1"); err != nil || !ok || record.Layer != layers.digest || !record.NoSaveBack {
-		t.Fatalf("record = %+v, %v, %v; want the new layer, and the mark kept", record, ok, err)
 	}
 }

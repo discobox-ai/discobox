@@ -365,7 +365,7 @@ func SentinelHistoryPath(databasePath string) string {
 }
 
 // InstalledFilesPath is where the agent keeps the digest of each harness file
-// it last delivered, beside its database: owned by root, like the sentinel
+// it last wrote, beside its database: owned by root, like the sentinel
 // history.
 func InstalledFilesPath(databasePath string) string {
 	return filepath.Join(filepath.Dir(databasePath), "harness-files.json")
