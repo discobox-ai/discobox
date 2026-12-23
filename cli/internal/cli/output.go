@@ -225,7 +225,7 @@ func sandboxTags(sandbox apimodel.Sandbox) map[string]string {
 // that field sends none, and the name is worked out here by the server's own
 // rule (sandboxmeta.Name) from what such a server does send: the given name,
 // else the primary terminal's window title, else the configured name, else
-// the ID. Never displayName, which such a server ends with the program's msg:
+// the ID, an ID-spelled name or title passed over. Never displayName, which such a server ends with the program's msg:
 // this is read back as a name, prefilled into the console's rename dialog, and
 // matched against an argument.
 func sandboxName(sandbox apimodel.Sandbox) string {

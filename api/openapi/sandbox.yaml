@@ -1631,7 +1631,7 @@ components:
                     description: What the sandbox is for, in the words of whoever wrote it. May run to several lines; a listing shows the first.
                     type: string
                 name:
-                    description: What a person or the agent calls the sandbox, on one line. When set it is the sandbox's name, in place of the window title its harness set. It identifies nothing, and two sandboxes may share one.
+                    description: What a person or the agent calls the sandbox, on one line. When set it is the sandbox's name, in place of the window title its harness set. It identifies nothing, and two sandboxes may share one. One spelled as a discobox ID, held from before such names were refused, is kept but never shown as the sandbox's name.
                     type: string
                 tags:
                     additionalProperties:
@@ -2166,7 +2166,7 @@ components:
                     description: Replaces the description. An empty string clears it; omit it to leave the description alone.
                     type: string
                 name:
-                    description: Replaces the name, with the space around it trimmed and any other kind of space in it made a plain one. An empty string clears it, and the sandbox is listed by its harness's title again; omit it to leave the name alone. A name is one line of printable characters, at most 128 bytes, and is not a discobox ID (sbx_ or sbx- followed by its 16 random characters), which a request naming a discobox takes as the discobox it identifies.
+                    description: Replaces the name, with the space around it trimmed and any other kind of space in it made a plain one. An empty string clears it, and the sandbox is listed by its harness's title again; omit it to leave the name alone. A name is one line of printable characters, at most 128 bytes, and is not spelled as a generated ID, meaning text ending in an underscore and 16 ID characters, such as sbx_ followed by a discobox ID's random part (or sbx- followed by it), which a command naming a discobox takes as that ID.
                     type: string
                 removeTags:
                     description: Tag keys to delete. Naming a key the sandbox does not have is not an error. A key may not be both set and removed.

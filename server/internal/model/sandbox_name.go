@@ -11,7 +11,8 @@ import (
 // ListedName is what the sandbox is called, without what its program is
 // doing (sandboxmeta.Name): the name in its meta when one is set (ADR
 // 26-10-12-026 §3), else the window title its primary terminal last set, else
-// its handle (Name), else its ID. It is the API's Sandbox.name (ADR
+// its handle (Name), else its ID, a name or title spelled as an ID passed over
+// (sandboxmeta.IsIDReference). It is the API's Sandbox.name (ADR
 // 26-11-19-075 §2) and a sandbox event's name (ADR 26-12-01-572 §1), so the
 // event and the listing cannot call the same box two things. A given name is what a
 // person or the agent chose to call the box, which outranks what the harness

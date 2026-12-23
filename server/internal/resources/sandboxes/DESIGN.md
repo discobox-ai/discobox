@@ -1355,7 +1355,12 @@ and any other client agree
 §2). It is the name in the sandbox's meta when one is set
 ([ADR 26-10-12-026](../../../../docs/adr/26-10-12-026-a-sandboxs-name-is-meta-and-renaming-it-is-a-meta-write.md)),
 else the window title the primary terminal last set, else the configured name,
-else the sandbox ID. The window title says what the box is or is about (Claude
+else the sandbox ID. A meta name or window title spelled as an ID
+(`sandboxmeta.IsIDReference`) is passed over: a command given that text takes
+it as the ID and reaches the sandbox it names, so it cannot be what another is
+called. A name being given is refused for it (`ValidateName`); one already
+recorded in the meta file, or written there by the sandbox, is kept
+(`ValidateRecorded`), so the file still takes every other change. The window title says what the box is or is about (Claude
 Code's is the session's title); a set name is what a person or the agent chose,
 and replaces it. The same name is what a sandbox event carries, so `discobox
 events` and `discobox ls` call a box the same thing

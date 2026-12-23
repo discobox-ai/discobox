@@ -6346,8 +6346,8 @@ the title its agent set.
 
 NAME is one line, of any words; quote it if it has spaces. It need not be
 unique, but a command given a name two discoboxes share refuses it as
-ambiguous. It cannot be a discobox ID, which a command takes as the discobox
-it identifies. With no NAME the name is cleared, and the discobox is listed by its
+ambiguous. It cannot be spelled as an ID (an underscore and 16 ID characters
+at its end, as in a discobox ID), which a command takes as that ID. With no NAME the name is cleared, and the discobox is listed by its
 agent's title again.
 
 A discobox's name is its own, in ~/.discobox/meta.json inside it: the change is
