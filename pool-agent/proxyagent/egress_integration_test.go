@@ -60,7 +60,7 @@ func TestSandboxEgressRestrictsOnlyThatSandbox(t *testing.T) {
 		if err := SetSandboxEgress(root, testProjectID, testPoolID, "sb-1", p); err != nil {
 			t.Fatal(err)
 		}
-		doc, _, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
+		doc, _, err := loadSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -95,7 +95,7 @@ func TestSandboxEgressRestrictsOnlyThatSandbox(t *testing.T) {
 	if err := RemoveSandboxPolicy(t.Context(), root, testProjectID, testPoolID, "sb-1"); err != nil {
 		t.Fatal(err)
 	}
-	doc, _, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
+	doc, _, err := loadSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
 	if err != nil {
 		t.Fatal(err)
 	}

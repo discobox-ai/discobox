@@ -3752,6 +3752,14 @@ flowchart LR
   and no lasting state.
 
   A refusal says which, and the proxy records it as `route: <reason>`.
+- **A process parses SecretsFile once for each content** (`loadSecretsDoc`).
+  The file holds every sandbox's routes, and it is asked for one sandbox at a
+  time: by the agent on every status poll, and by the proxy on every raw-secrets
+  poll. Parsing it on each ask took most of a small pool host's CPU. The file is
+  still read each time and compared byte for byte, so a write by the other
+  process is seen on the next read. `updateSecretsDoc` uses the same parse. It
+  changes a copy of it that has maps of its own, replacing a sandbox's entry
+  and never editing one.
 - **Removing a sandbox SecretsFile no longer holds writes nothing.** Every
   update reads, edits and writes it whole under one lock (`updateSecretsDoc`),
   and the update says whether it changed anything. `RemoveSandboxPolicy` of a

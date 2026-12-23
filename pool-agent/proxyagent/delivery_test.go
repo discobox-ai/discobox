@@ -188,7 +188,7 @@ func TestAGrantsMarkSurvivesSecretsFile(t *testing.T) {
 	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"S-GH"}, nil, map[string][]secretroute.Grant{"S-GH": {grant}}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	doc, _, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
+	doc, _, err := loadSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestAnSSHIdentitysGrantIsDeliveredOnItsHandle(t *testing.T) {
 	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", nil, nil, map[string][]secretroute.Grant{"ssh-1": {grant}}, nil, ssh); err != nil {
 		t.Fatal(err)
 	}
-	doc, _, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
+	doc, _, err := loadSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
 	if err != nil {
 		t.Fatal(err)
 	}
