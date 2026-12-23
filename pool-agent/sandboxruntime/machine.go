@@ -2694,6 +2694,11 @@ var machineStatePollInterval = 10 * time.Second
 // a complete sync, never left out of it, which would report it gone, and a
 // delta says nothing of it (ADR 26-12-05-569 §3): the rest of the pool is
 // still reported. A poll that cannot list the pool at all publishes nothing.
+//
+// A sandbox that published a state while a poll was reading is treated as
+// unread, since what the poll read of it may be older (stateOrder). A later
+// delta reports it only on a change, and the next complete sync reports what
+// it reads.
 func (r *MachineSandboxRuntime) WatchSandboxStates(ctx context.Context, logger *slog.Logger, publish func(context.Context, SandboxStateBatch) error) {
 	if logger == nil {
 		logger = slog.Default()
@@ -2708,6 +2713,7 @@ func (r *MachineSandboxRuntime) WatchSandboxStates(ctx context.Context, logger *
 	last := map[string]string{}
 	var synced time.Time
 	for {
+		r.stateOrder.beginRead()
 		sandboxes, unread, err := r.readSandboxes(ctx, false)
 		if err != nil {
 			if ctx.Err() == nil {
@@ -2716,7 +2722,8 @@ func (r *MachineSandboxRuntime) WatchSandboxStates(ctx context.Context, logger *
 		} else {
 			now := time.Now()
 			complete := now.Sub(synced) >= sandboxStateSyncInterval
-			batch := SandboxStateBatch{Complete: complete, ReportedAt: now.UTC()}
+			sequence, newer := r.stateOrder.endRead()
+			batch := SandboxStateBatch{Sequence: sequence, Complete: complete, ReportedAt: now.UTC()}
 			seen := make(map[string]string, len(sandboxes)+len(unread))
 			// An unread sandbox keeps the state last published for it, so a
 			// delta neither reports it gone now nor restates it when it
@@ -2728,7 +2735,7 @@ func (r *MachineSandboxRuntime) WatchSandboxStates(ctx context.Context, logger *
 				if state, ok := last[u.sandboxID]; ok {
 					seen[u.sandboxID] = state
 				}
-				if complete {
+				if complete && !newer[u.sandboxID] {
 					batch.Unread = append(batch.Unread, u.sandboxID)
 				}
 			}
@@ -2743,9 +2750,25 @@ func (r *MachineSandboxRuntime) WatchSandboxStates(ctx context.Context, logger *
 				}
 				state := stateFromStatus(sb.Status)
 				seen[sb.SandboxID] = state
+				if newer[sb.SandboxID] {
+					continue
+				}
 				transition := last[sb.SandboxID] != state
 				if complete || transition {
 					batch.States = append(batch.States, SandboxStateObservation{SandboxID: sb.SandboxID, State: state, Transition: transition, StartedFrom: sb.StartedFrom})
+				}
+			}
+			// A sandbox that published during the read keeps the state last
+			// sent for it, as an unread one does, or with none sent, the one
+			// just read. Either way the next delta sends it only on a change:
+			// sending whatever is read of it next would report a box still
+			// starting as stopped, over the start's own report.
+			for sandboxID := range newer {
+				if state, ok := last[sandboxID]; ok {
+					seen[sandboxID] = state
+				}
+				if complete {
+					batch.Unread = append(batch.Unread, sandboxID)
 				}
 			}
 			for sandboxID := range last {
@@ -2753,17 +2776,21 @@ func (r *MachineSandboxRuntime) WatchSandboxStates(ctx context.Context, logger *
 					batch.States = append(batch.States, SandboxStateObservation{SandboxID: sandboxID, State: StateStopped})
 				}
 			}
+			sent := true
 			if complete || len(batch.States) > 0 {
 				if err := publish(ctx, batch); err != nil {
+					sent = false
 					if ctx.Err() == nil {
 						logger.Warn("publish sandbox machine states", "error", err)
 					}
-				} else {
-					last = seen
-					if complete {
-						synced = now
-					}
+				} else if complete {
+					synced = now
 				}
+			}
+			// Kept with nothing to send too: it holds what was read of a
+			// sandbox left out above that no poll had sent.
+			if sent {
+				last = seen
 			}
 			// Resumed only once the batch that reports the pause is out: a
 			// resume publishes its own states, reported after this batch's

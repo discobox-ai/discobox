@@ -735,11 +735,13 @@ func Serve(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap
 		if identity == nil {
 			return errors.New("the pool's identity is required for sandbox state reporting")
 		}
-		// One boot ID per agent process, and a sequence within it. The control
-		// plane uses the pair to drop a delayed delta that would otherwise
-		// overwrite a newer complete sync (ADR 0017 §10).
+		// One boot ID per agent process. With a state batch's sequence, which
+		// the runtime gives it, the control plane drops a delayed delta that
+		// would otherwise overwrite a newer complete sync (ADR 0017 §10).
 		bootID := id.NewString(id.PrefixPoolAgentBoot)
-		var sequence atomic.Int64
+		// Progress batches state nothing about any sandbox, so their sequence
+		// orders them against no state batch.
+		var progressSequence atomic.Int64
 		// reporter's concrete client (HTTPClient in production) also implements
 		// SandboxAgentStatusClient; test doubles that only implement
 		// SandboxStateClient simply skip starting the poller.
@@ -770,7 +772,7 @@ func Serve(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap
 				PoolID:          bootstrap.PoolID,
 				PrivateKey:      identity.PrivateKey,
 				BootID:          bootID,
-				Sequence:        sequence.Add(1),
+				Sequence:        batch.Sequence,
 				ReportedAt:      batch.ReportedAt,
 				Complete:        batch.Complete,
 				States:          states,
@@ -779,9 +781,7 @@ func Serve(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap
 		})
 		// Provisioning progress rides the same channel, reported by whoever is
 		// doing the work rather than derived from what the runtime observes, so it
-		// is a sink to hold rather than a stream to watch (ADR 0039). It shares
-		// the boot id and sequence, so the control plane orders progress and
-		// state against each other exactly as it already orders state.
+		// is a sink to hold rather than a stream to watch (ADR 0039).
 		go runtime.WatchSandboxProgress(ctx, func(reportCtx context.Context, observed sandboxruntime.SandboxProgressObservation) error {
 			progress := SandboxProgress{SandboxID: observed.SandboxID, Phase: observed.Phase}
 			if observed.Pull != nil {
@@ -809,7 +809,7 @@ func Serve(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap
 				PoolID:          bootstrap.PoolID,
 				PrivateKey:      identity.PrivateKey,
 				BootID:          bootID,
-				Sequence:        sequence.Add(1),
+				Sequence:        progressSequence.Add(1),
 				ReportedAt:      time.Now().UTC(),
 				// A progress report carries no state observation, so States is
 				// empty and Complete is false: a complete sync's "every sandbox
