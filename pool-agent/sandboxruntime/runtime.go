@@ -300,7 +300,10 @@ type Runtime interface {
 	// CreateSandbox is an operation the runtime owns once it accepts it: it runs
 	// to its end whether or not ctx does, and a source pull marked on ctx
 	// (WithSourcePull) runs beside it from then on (ADR 26-12-12-825 §1).
-	CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, error)
+	// member is true only for a create the control plane signed as a
+	// project member's: only such a create may start from a repository warm
+	// image (ADR 26-11-23-564 §2). A runtime with no warm images ignores it.
+	CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest, member bool) (*Sandbox, error)
 	UpdateSandbox(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxUpdateRequest) (*Sandbox, error)
 	// ArchiveSandbox drops the sandbox's container and disposable state and
 	// keeps its durable tree, so it can be reinstantiated by a later create
@@ -680,7 +683,7 @@ func (r *DockerSandboxRuntime) AwaitSnapshot(ctx context.Context, req *workerapi
 	return nil
 }
 
-func (r *DockerSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, error) {
+func (r *DockerSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest, _ bool) (*Sandbox, error) {
 	sandboxID := ""
 	if req != nil {
 		sandboxID = strings.TrimSpace(req.SandboxId)
@@ -3583,7 +3586,7 @@ func (r *MemorySandboxRuntime) StoredSandboxIDs(context.Context) ([]string, erro
 // run past its request.
 func (r *MemorySandboxRuntime) CancelOperations(context.Context) {}
 
-func (r *MemorySandboxRuntime) CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, error) {
+func (r *MemorySandboxRuntime) CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest, _ bool) (*Sandbox, error) {
 	return withSourcePull(ctx, func(context.Context) (*Sandbox, error) { return r.createSandbox(req) })
 }
 

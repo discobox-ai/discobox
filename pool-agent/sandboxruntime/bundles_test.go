@@ -72,7 +72,7 @@ func TestEveryCreateRecordsTheSandboxsBundles(t *testing.T) {
 		if bundles != nil {
 			req.Agent, req.Bundles = workerclient.NewOptBundlePin(testAgentPin), workerclient.NewOptNilBundlePinArray(bundles)
 		}
-		if sb, err := r.CreateSandbox(context.Background(), req); err != nil || sb == nil || sb.ID != "ctr_built" {
+		if sb, err := r.CreateSandbox(context.Background(), req, false); err != nil || sb == nil || sb.ID != "ctr_built" {
 			t.Fatalf("CreateSandbox = %#v, %v; want the container it found", sb, err)
 		}
 	}
@@ -144,7 +144,7 @@ func TestASandboxIsBuiltFromTheSandboxBaseImageOrNotAtAll(t *testing.T) {
 			if tc.bundles != nil {
 				req.Agent, req.Bundles = workerclient.NewOptBundlePin(testAgentPin), workerclient.NewOptNilBundlePinArray(tc.bundles)
 			}
-			_, err = r.CreateSandbox(context.Background(), req)
+			_, err = r.CreateSandbox(context.Background(), req, false)
 			mu.Lock()
 			defer mu.Unlock()
 			if !errors.Is(err, tc.wantErr) || !errors.Is(err, ErrImageUnavailable) {

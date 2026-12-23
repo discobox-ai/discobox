@@ -81,7 +81,7 @@ func TestFakeMachineAgentOwnsItsEndpointAcrossBoots(t *testing.T) {
 func TestFakeMachineAgentStartFailureReturnsFromProvisioning(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := t.Context()
-	if _, err := f.runtime.CreateSandbox(ctx, machineCreate("sbx_1")); err != nil {
+	if _, err := f.runtime.CreateSandbox(ctx, machineCreate("sbx_1"), false); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.runtime.StopSandbox(ctx, "sbx_1", nil); err != nil {

@@ -270,3 +270,34 @@ func TestADockerPoolListsItsSnapshotsWithoutADaemonLabelFilter(t *testing.T) {
 		t.Errorf("held = %+v, want this pool's snapshot alone", report.Held)
 	}
 }
+
+// A warm build runs in the plan builds' queue but is reported only with the
+// warm images (ADR 26-11-23-564 §9): the plan report never counts it.
+func TestAWarmBuildIsNotReportedAsAPlanBuild(t *testing.T) {
+	r := testDockerRuntime(&DockerSandboxRuntime{root: withTestRoot(t), projectID: "proj_1", poolID: "pool_1"})
+	plan, err := r.newSnapshotPlan("sha256:base", snapshotCreate("sbx_1", "a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := newSnapshotBuild(plan.name())
+	active.warmCommit = "a36fcf5bccc7e0782455f6852e84bd07a2775226"
+	release, running, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	r.requestImageBuild("warm image", "warmkey", active, func() bool { return false }, func(context.Context) error {
+		defer close(done)
+		close(running)
+		<-release
+		return nil
+	})
+	<-running
+	defer func() { close(release); <-done }()
+	report, err := r.snapshotReport(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Building) != 0 {
+		t.Errorf("plan building = %+v, want no warm build in it", report.Building)
+	}
+	if building := r.buildingSnapshots(); len(building) != 0 {
+		t.Errorf("building plan keys = %v, want none", building)
+	}
+}

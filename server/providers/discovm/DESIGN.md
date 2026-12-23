@@ -418,7 +418,8 @@ A service's two URLs are named by who reaches them (disco-vm ADR
 
 On a driver whose URLs answer only a credential the driver mints
 (`URLCapabilities.Credential`; archil), the pool machine's listener takes one
-too, and the server holds two (`pooledge.go`, ADR 26-11-16-619 §2):
+too. The server holds two (`pooledge.go`, ADR 26-11-16-619 §2), and the
+pool agent mints a third kind itself, one per warm build:
 
 - **Its own**, for every call to the pool's agent at the ingress URL, the
   control-plane channel's included (`acquireAgentClient`): sent in the header
@@ -443,6 +444,14 @@ too, and the server holds two (`pooledge.go`, ADR 26-11-16-619 §2):
   token's life and renewal (owner, 2026-11-21): the bootstrap is read once at
   start and is in the placement's fingerprint, so a token renewed in it would
   restart the agent and proxy at every renewal.
+- **A warm build's**, minted by the pool agent for that build alone and
+  revoked by its handle before the image is committed (ADR 26-11-23-564 §7,
+  [pool-agent](../../../pool-agent/DESIGN.md#repository-warm-images)). The server only
+  names the pool's own machine to it: `bundle.MachineHostEnv` in the agent's
+  environment (`poolmachine.go`), not its bootstrap, which an older agent
+  decodes strictly. The environment is in the placement's fingerprint, so an
+  archil pool placed before it is placed again once, by hand-over, on the
+  first reconcile after an upgrade.
 
 The agent probes its edge with the sandboxes' credential once a minute and
 reports the verdict as its `sandboxEdge` condition

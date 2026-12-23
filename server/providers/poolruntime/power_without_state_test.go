@@ -19,7 +19,7 @@ import (
 // the power reconcile, and the sandbox runs for ever (#2251).
 func TestPoolProviderPowerDownWithoutProviderStateAsksThePool(t *testing.T) {
 	runtimeProvider := newClearCacheRuntimeProvider(t, poolagentserver.ScopeSandboxRead, poolagentserver.ScopeSandboxWrite)
-	if _, err := runtimeProvider.runtime.CreateSandbox(context.Background(), &workerapimodel.PoolSandboxCreateRequest{SandboxId: "sandbox-1"}); err != nil {
+	if _, err := runtimeProvider.runtime.CreateSandbox(context.Background(), &workerapimodel.PoolSandboxCreateRequest{SandboxId: "sandbox-1"}, false); err != nil {
 		t.Fatal(err)
 	}
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
@@ -38,7 +38,7 @@ func TestPoolProviderPowerDownWithoutProviderStateAsksThePool(t *testing.T) {
 // on the pool the row names.
 func TestPoolProviderStopWithoutProviderStateStopsOnThePool(t *testing.T) {
 	runtimeProvider := newClearCacheRuntimeProvider(t, poolagentserver.ScopeSandboxRead, poolagentserver.ScopeSandboxWrite)
-	if _, err := runtimeProvider.runtime.CreateSandbox(context.Background(), &workerapimodel.PoolSandboxCreateRequest{SandboxId: "sandbox-1"}); err != nil {
+	if _, err := runtimeProvider.runtime.CreateSandbox(context.Background(), &workerapimodel.PoolSandboxCreateRequest{SandboxId: "sandbox-1"}, false); err != nil {
 		t.Fatal(err)
 	}
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
@@ -98,7 +98,7 @@ func TestPoolProviderPowerWithoutProviderStateOnAnUnreachablePoolIsNotNotFound(t
 // the pool the row names, which holds it.
 func TestPoolProviderUpdateWithoutProviderStateUpdatesOnThePool(t *testing.T) {
 	runtimeProvider := newClearCacheRuntimeProvider(t, poolagentserver.ScopeSandboxRead, poolagentserver.ScopeSandboxWrite)
-	if _, err := runtimeProvider.runtime.CreateSandbox(context.Background(), &workerapimodel.PoolSandboxCreateRequest{SandboxId: "sandbox-1"}); err != nil {
+	if _, err := runtimeProvider.runtime.CreateSandbox(context.Background(), &workerapimodel.PoolSandboxCreateRequest{SandboxId: "sandbox-1"}, false); err != nil {
 		t.Fatal(err)
 	}
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
