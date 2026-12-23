@@ -1,11 +1,13 @@
 # 26-12-23-322 — A pool machine authenticates in-machine only where its driver, checked with the provider's key, says it can
 
-- **Status**: Proposed (supersedes in part
+- **Status**: Accepted (supersedes in part
   [26-11-11-080](26-11-11-080-each-disco-vm-driver-is-a-provider-type-of-its-own-name-configured-by-its-own-fields.md)
   §9: that every boxd pool authenticates in-machine, that in-machine auth
   follows from the driver's definition, that a boxd pool machine is never
   shared, and, for an `org` key, its rejection of a sentinel for boxd's key)
 - **Date**: 2026-12-23
+
+  Accepted by merging #2825, 2026-12-23
 
 ## Context
 
