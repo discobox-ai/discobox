@@ -866,13 +866,25 @@ A machine pool can take minutes to read, so a box can publish a state after the
 poll has already read it. The poll records which boxes publish while it reads.
 After it reads, it takes the batch's number and that list of boxes in one step,
 under one mutex. A complete sync names each listed box in `unread`, and a delta
-says nothing about it. For a listed box, the poll keeps the state it last sent,
-or the state it just read when it has sent none. A later delta reports the box
-only when it reads a different state, and the next complete sync reports what it
-reads. A state
-published after that step has a higher number than the batch, so the control
-plane keeps it whichever of the two arrives first. The mutex is not held while
-the driver lists or while the batch is sent.
+says nothing about it.
+
+For a listed box, the next delta compares what it reads with the latest state
+the box published during the read:
+
+- If that state is `running`, `stopped`, `suspended`, or `starting`, the poll
+  compares with it.
+- If it is `stopping`, the poll compares with what it just read.
+
+A `starting` box can read stopped or paused, or have no machine yet. A delta
+says nothing about any of those while `starting` is the state compared with.
+The poll cannot tell whether it read a box before or after the box published.
+So a box that boots during a read and powers off before the next poll stays
+`starting` until the next complete sync, which reports what it reads. The poll
+keeps the compared states even when its own batch fails to send.
+
+A state published after that step has a higher number than the batch, so the
+control plane keeps it whichever of the two arrives first. The mutex is not
+held while the driver lists or while the batch is sent.
 
 `starting` and `stopping` are published by the power operations themselves
 (`sandboxruntime/power.go`): by the time a Docker event arrives the transition

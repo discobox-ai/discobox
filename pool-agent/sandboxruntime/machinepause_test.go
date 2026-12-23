@@ -1146,6 +1146,237 @@ func testAPollDuringAStart(t *testing.T, first bool, want []string) {
 	}
 }
 
+// stopBehindThePoolsBack stops sbx_w's machine with nothing published, as a
+// power-off from inside does.
+func stopBehindThePoolsBack(t *testing.T, f *machineFixture) {
+	stopMachineBehindThePoolsBack(t, f, "sbx_w")
+}
+
+func stopMachineBehindThePoolsBack(t *testing.T, f *machineFixture, sandboxID string) {
+	ctx := context.Background()
+	inst, err := f.runtime.instance(ctx, sandboxID)
+	if err == nil {
+		err = (&engine.Engine{Driver: f.owner, Pool: machineTestPool}).Stop(ctx, inst, time.Minute)
+	}
+	if err != nil {
+		t.Errorf("stop a sandbox machine behind the pool's back: %v", err)
+	}
+}
+
+// What a box publishes during a read is what the next delta compares with, not
+// the older state the poll last sent. Otherwise the poll restates a later
+// start as stopped, or misses a stop that follows a start.
+func TestAPollComparesWithWhatASandboxPublishedDuringTheRead(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// stopped has the box stopped before the watch starts.
+		stopped bool
+		// during runs inside one read, and next inside the read after it.
+		during, next func(*testing.T, *machineFixture)
+		// sleep has the box frozen before the watch starts.
+		sleep bool
+		// second adds a second running box, sbx_x.
+		second bool
+		want   []string
+	}{
+		{
+			name: "a start after a stop",
+			during: func(t *testing.T, f *machineFixture) {
+				if err := f.runtime.StopSandbox(context.Background(), "sbx_w", nil); err != nil {
+					t.Errorf("stop a sandbox while the pool is listed: %v", err)
+				}
+			},
+			// A start whose machine goes on reading stopped.
+			next: func(_ *testing.T, f *machineFixture) {
+				f.runtime.publishSandboxState(context.Background(), "sbx_w", StateStarting, nil)
+			},
+			want: []string{StateRunning, StateStopping, StateStopped, StateStarting},
+		},
+		{
+			name:    "a boot that finished during the read",
+			stopped: true,
+			during: func(t *testing.T, f *machineFixture) {
+				if err := f.runtime.StartSandbox(context.Background(), "sbx_w", nil); err != nil {
+					t.Errorf("start a sandbox while the pool is listed: %v", err)
+				}
+				f.runtime.AwaitBackground(context.Background())
+			},
+			// Nothing else reports the boot finished.
+			want: []string{StateStopped, StateStarting, StateRunning},
+		},
+		{
+			name:    "a stop after a resume",
+			stopped: true,
+			// What a resume publishes, its machine then running.
+			during: func(t *testing.T, f *machineFixture) {
+				ctx := context.Background()
+				inst, err := f.runtime.instance(ctx, "sbx_w")
+				if err == nil {
+					err = (&engine.Engine{Driver: f.owner, Pool: machineTestPool}).Start(ctx, inst, engine.StartOptions{Timeout: time.Minute})
+				}
+				if err != nil {
+					t.Errorf("start a sandbox machine behind the pool's back: %v", err)
+				}
+				f.runtime.publishSandboxState(ctx, "sbx_w", StateStarting, nil)
+				f.runtime.publishSandboxState(ctx, "sbx_w", StateRunning, nil)
+			},
+			next: stopBehindThePoolsBack,
+			want: []string{StateStopped, StateStarting, StateRunning, StateStopped},
+		},
+		{
+			name: "a start of a box that powered itself off unseen",
+			during: func(t *testing.T, f *machineFixture) {
+				stopBehindThePoolsBack(t, f)
+				f.runtime.publishSandboxState(context.Background(), "sbx_w", StateStarting, nil)
+			},
+			want: []string{StateRunning, StateStarting},
+		},
+		{
+			name:  "a restart of a box read frozen",
+			sleep: true,
+			during: func(_ *testing.T, f *machineFixture) {
+				f.runtime.publishSandboxState(context.Background(), "sbx_w", StateStarting, nil)
+			},
+			// The machine goes off mid-start, after it was read.
+			next: stopBehindThePoolsBack,
+			want: []string{StateSuspended, StateStarting},
+		},
+		{
+			name: "a start of a box whose machine is gone from the list",
+			during: func(t *testing.T, f *machineFixture) {
+				ctx := context.Background()
+				f.runtime.publishSandboxState(ctx, "sbx_w", StateStarting, nil)
+				inst, err := f.runtime.instance(ctx, "sbx_w")
+				if err == nil {
+					err = f.owner.Destroy(ctx, inst)
+				}
+				if err != nil {
+					t.Errorf("destroy a sandbox machine behind the pool's back: %v", err)
+				}
+			},
+			want: []string{StateRunning, StateStarting},
+		},
+		{
+			name: "a restart of a box already read running",
+			during: func(_ *testing.T, f *machineFixture) {
+				ctx := context.Background()
+				f.runtime.publishSandboxState(ctx, "sbx_w", StateStopping, nil)
+				f.runtime.publishSandboxState(ctx, "sbx_w", StateStopped, nil)
+				f.runtime.publishSandboxState(ctx, "sbx_w", StateStarting, nil)
+			},
+			// The machine goes off mid-start, after it was read.
+			next: stopBehindThePoolsBack,
+			want: []string{StateRunning, StateStopping, StateStopped, StateStarting},
+		},
+		{
+			name: "a restart after a resume",
+			during: func(t *testing.T, f *machineFixture) {
+				ctx := context.Background()
+				f.runtime.publishSandboxState(ctx, "sbx_w", StateStarting, nil)
+				f.runtime.publishSandboxState(ctx, "sbx_w", StateRunning, nil)
+				f.runtime.publishSandboxState(ctx, "sbx_w", StateStarting, nil)
+				stopBehindThePoolsBack(t, f)
+			},
+			want: []string{StateRunning, StateStarting, StateRunning, StateStarting},
+		},
+		{
+			name:   "a poll that fails to send",
+			second: true,
+			// The other box's stop gives the poll something to send, and
+			// that send fails.
+			during: func(t *testing.T, f *machineFixture) {
+				stopMachineBehindThePoolsBack(t, f, "sbx_x")
+				if err := f.runtime.StopSandbox(context.Background(), "sbx_w", nil); err != nil {
+					t.Errorf("stop a sandbox while the pool is listed: %v", err)
+				}
+			},
+			next: func(_ *testing.T, f *machineFixture) {
+				f.runtime.publishSandboxState(context.Background(), "sbx_w", StateStarting, nil)
+			},
+			want: []string{StateRunning, StateStopping, StateStopped, StateStarting},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			interval := machineStatePollInterval
+			machineStatePollInterval = 10 * time.Millisecond
+			t.Cleanup(func() { machineStatePollInterval = interval })
+			f := newMachineFixture(t, nil)
+			ctx := context.Background()
+			r := f.runtime
+			if _, err := r.CreateSandbox(ctx, machineCreate("sbx_w")); err != nil {
+				t.Fatal(err)
+			}
+			if tc.stopped {
+				if err := r.StopSandbox(ctx, "sbx_w", nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.sleep {
+				if _, err := r.PowerDownSandbox(ctx, "sbx_w", PowerDownSleep); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.AwaitBackground(ctx)
+
+			if tc.second {
+				if _, err := r.CreateSandbox(ctx, machineCreate("sbx_x")); err != nil {
+					t.Fatal(err)
+				}
+				r.AwaitBackground(ctx)
+			}
+
+			var hookRan atomic.Bool
+			next := func() {
+				if tc.next != nil {
+					tc.next(t, f)
+				}
+				hookRan.Store(true)
+			}
+			during := func() {
+				tc.during(t, f)
+				f.driver.beforeList.Store(&next)
+			}
+			watchCtx, cancel := context.WithCancel(ctx)
+			var mu sync.Mutex
+			var states []string
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				r.WatchSandboxStates(watchCtx, slog.Default(), func(_ context.Context, batch SandboxStateBatch) error {
+					mu.Lock()
+					defer mu.Unlock()
+					if batch.Complete {
+						f.driver.beforeList.Store(&during)
+					}
+					if state := reportedState(batch, "sbx_w"); state != "" {
+						states = append(states, state)
+					}
+					if !batch.Complete && reportedState(batch, "sbx_x") != "" {
+						return errors.New("the control plane is away")
+					}
+					return nil
+				})
+			}()
+			deadline := time.Now().Add(time.Minute)
+			for !hookRan.Load() {
+				if time.Now().After(deadline) {
+					t.Fatal("the second read did not begin")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			waitForLists(t, &f.driver.listsAnswered, f.driver.listsAnswered.Load()+5)
+			cancel()
+			<-done
+
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Equal(states, tc.want) {
+				t.Fatalf("reported %v, want %v", states, tc.want)
+			}
+		})
+	}
+}
+
 // The same holds for a box no poll has sent yet: a later poll with nothing to
 // send still keeps what it read of it, so the one after does not send it as a
 // change.

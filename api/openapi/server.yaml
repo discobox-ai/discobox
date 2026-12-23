@@ -8563,8 +8563,9 @@ components:
                     type: string
                 sequence:
                     description: |-
-                        Orders the batches that carry states within bootId, so a delayed delta cannot
-                        overwrite a newer sync. A batch that carries only progress is numbered separately.
+                        Orders every batch that carries `states` or `powerOperations` within bootId, so
+                        a delayed delta cannot overwrite a newer sync. Only batches that carry nothing
+                        but progress are numbered separately.
                     format: int64
                     type: integer
                 progress:
@@ -8597,8 +8598,10 @@ components:
                         On a complete sync, the sandboxes the agent has no state to give for in this batch:
                         it could not read their state, or their state was reported while it was reading.
                         The control plane leaves their recorded state as it is. A sandbox named for the
-                        second reason may have been removed since, which the next complete sync reports. `states` and `unread` together are every sandbox the agent
-                        hosts. A sandbox in both is read from `states`. On a delta it changes nothing.
+                        second reason may have been removed since, which the next complete sync reports.
+                        A sandbox in neither `states` nor `unread` is gone, and one in `unread` is not
+                        reported gone. A sandbox in both is read from `states`. On a delta it changes
+                        nothing.
                     items:
                         type: string
                     type: array

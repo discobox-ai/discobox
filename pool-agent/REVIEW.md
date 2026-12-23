@@ -478,10 +478,12 @@ durable state asks the same question.
   higher than the number of a state published in between, and the older poll
   result then overwrites that state.
 - **A delta states nothing about a box only because the box published.** The
-  poll keeps the state it last sent for the box, or the state it just read
-  when it has sent none. Why: a machine can read stopped while its start is
-  still running, and sending that records `stopped` over the start's
-  `starting` and marks the box for a pin upgrade.
+  poll compares what it reads next with the latest state the box published, or
+  with what it just read for `stopping`. While `starting` is compared with, a
+  delta reports the box only once it reads `running`, never as stopped, paused,
+  or gone. A failed send keeps these states. Why: an older state the poll sent,
+  or a read taken before the start, can each restate a box that is starting
+  again as `stopped`.
 
 ## A failed list of the pool is not an empty pool
 

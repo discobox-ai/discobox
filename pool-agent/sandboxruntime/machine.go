@@ -2688,6 +2688,12 @@ func (r *MachineSandboxRuntime) resumePaused(ctx context.Context, sandboxID stri
 // tests can shorten it.
 var machineStatePollInterval = 10 * time.Second
 
+// stillStarting reports a read that is no news about a sandbox whose baseline
+// is `starting`: its machine is not running yet.
+func stillStarting(baseline, read string) bool {
+	return baseline == StateStarting && (read == StateStopped || read == StateSuspended)
+}
+
 // WatchSandboxStates runs the state channel until ctx ends: each poll
 // publishes what changed since the last, and every sandboxStateSyncInterval
 // a complete sync. A machine whose state cannot be read is named unread in
@@ -2696,9 +2702,9 @@ var machineStatePollInterval = 10 * time.Second
 // still reported. A poll that cannot list the pool at all publishes nothing.
 //
 // A sandbox that published a state while a poll was reading is treated as
-// unread, since what the poll read of it may be older (stateOrder). A later
-// delta reports it only on a change, and the next complete sync reports what
-// it reads.
+// unread, since what the poll read of it may be older (stateOrder). The next
+// delta compares what it reads with what the sandbox published, and the next
+// complete sync reports what it reads.
 func (r *MachineSandboxRuntime) WatchSandboxStates(ctx context.Context, logger *slog.Logger, publish func(context.Context, SandboxStateBatch) error) {
 	if logger == nil {
 		logger = slog.Default()
@@ -2735,11 +2741,12 @@ func (r *MachineSandboxRuntime) WatchSandboxStates(ctx context.Context, logger *
 				if state, ok := last[u.sandboxID]; ok {
 					seen[u.sandboxID] = state
 				}
-				if complete && !newer[u.sandboxID] {
+				if _, published := newer[u.sandboxID]; complete && !published {
 					batch.Unread = append(batch.Unread, u.sandboxID)
 				}
 			}
 			var paused, settle []string
+			read := make(map[string]string, len(sandboxes))
 			for _, sb := range sandboxes {
 				switch sb.Status {
 				case StatusPaused:
@@ -2749,30 +2756,51 @@ func (r *MachineSandboxRuntime) WatchSandboxStates(ctx context.Context, logger *
 					settle = append(settle, sb.SandboxID)
 				}
 				state := stateFromStatus(sb.Status)
-				seen[sb.SandboxID] = state
-				if newer[sb.SandboxID] {
+				seen[sb.SandboxID], read[sb.SandboxID] = state, state
+				if _, published := newer[sb.SandboxID]; published {
 					continue
 				}
-				transition := last[sb.SandboxID] != state
+				if !complete && stillStarting(last[sb.SandboxID], state) {
+					seen[sb.SandboxID] = StateStarting
+					continue
+				}
+				transition := last[sb.SandboxID] != state && !stillStarting(last[sb.SandboxID], state)
 				if complete || transition {
 					batch.States = append(batch.States, SandboxStateObservation{SandboxID: sb.SandboxID, State: state, Transition: transition, StartedFrom: sb.StartedFrom})
 				}
 			}
-			// A sandbox that published during the read keeps the state last
-			// sent for it, as an unread one does, or with none sent, the one
-			// just read. Either way the next delta sends it only on a change:
-			// sending whatever is read of it next would report a box still
-			// starting as stopped, over the start's own report.
-			for sandboxID := range newer {
-				if state, ok := last[sandboxID]; ok {
-					seen[sandboxID] = state
+			// What the next delta compares a sandbox that published during
+			// the read with: the latest state it published, which is what it
+			// was last reported as, so an older one the poll sent would
+			// restate a later start as stopped. A `starting` baseline is kept
+			// until the box reads running: a starting box can read stopped or
+			// paused, and the poll cannot tell a read taken before the start
+			// from one taken after. So a box that booted during the read and
+			// powered off before the next poll waits for the next complete
+			// sync, as a publish that failed to send does. While it is
+			// stopping, what was just read is the baseline.
+			for sandboxID, published := range newer {
+				got, isRead := read[sandboxID]
+				switch {
+				case published != StateStopping:
+					seen[sandboxID] = published
+				case isRead:
+					seen[sandboxID] = got
+				default:
+					if state, ok := last[sandboxID]; ok {
+						seen[sandboxID] = state
+					}
 				}
 				if complete {
 					batch.Unread = append(batch.Unread, sandboxID)
 				}
 			}
-			for sandboxID := range last {
+			for sandboxID, state := range last {
 				if _, ok := seen[sandboxID]; !ok && !complete {
+					if state == StateStarting {
+						seen[sandboxID] = state
+						continue
+					}
 					batch.States = append(batch.States, SandboxStateObservation{SandboxID: sandboxID, State: StateStopped})
 				}
 			}
@@ -2791,6 +2819,14 @@ func (r *MachineSandboxRuntime) WatchSandboxStates(ctx context.Context, logger *
 			// sandbox left out above that no poll had sent.
 			if sent {
 				last = seen
+			} else {
+				// What a sandbox published stands whether or not this
+				// batch got through.
+				for sandboxID := range newer {
+					if state, ok := seen[sandboxID]; ok {
+						last[sandboxID] = state
+					}
+				}
 			}
 			// Resumed only once the batch that reports the pause is out: a
 			// resume publishes its own states, reported after this batch's
