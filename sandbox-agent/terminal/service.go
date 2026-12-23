@@ -54,9 +54,9 @@ type CreateRequest struct {
 
 type Installer interface {
 	EnsureInstalled(context.Context, config.Harness, string, map[string]string) error
-	// RestoreSecretFiles re-installs the harness files whose delivered sentinel
-	// is no longer in the file on disk, and returns the paths it restored. See
-	// secretfiles.go for why a delivered credential needs restoring at all.
+	// RestoreSecretFiles puts the delivered logins back wherever the box
+	// holds something else, and returns the files it changed, which it can do
+	// beside an error. See secretfiles.go.
 	RestoreSecretFiles(context.Context, config.Harness, map[string]string) ([]string, error)
 }
 
@@ -1073,10 +1073,11 @@ func (i CompositeInstaller) RestoreSecretFiles(ctx context.Context, harness conf
 			continue
 		}
 		paths, err := installer.RestoreSecretFiles(ctx, harness, env)
+		// A failed pass can have rewritten files first.
+		restored = append(restored, paths...)
 		if err != nil {
 			return restored, err
 		}
-		restored = append(restored, paths...)
 	}
 	return restored, nil
 }
@@ -1144,7 +1145,12 @@ func (i FileInstaller) EnsureInstalled(ctx context.Context, harness config.Harne
 		// keeps there, a login made in the box included (ADR 26-12-23-117
 		// §1).
 		if _, err := i.restore(harness.Declaration, home, document, true); err != nil {
-			return fmt.Errorf("harness %q file %q: %w", harness.ID, document.path, err)
+			// A file the harness is not given, or one a link takes out of
+			// the home, is the box's own: it is no reason to fail a launch.
+			if document.configured && !errors.Is(err, errLinksOutOfHome) {
+				return fmt.Errorf("harness %q file %q: %w", harness.ID, document.path, err)
+			}
+			slog.Warn("leave a harness credential file alone", "harness", harness.ID, "path", document.path, "error", err)
 		}
 	}
 	for _, file := range harness.Files {

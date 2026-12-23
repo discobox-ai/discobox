@@ -52,6 +52,11 @@ func lockCredentials(ctx context.Context, home string, user *execs.User, wait ti
 		if err == nil {
 			return func() { release(); <-credentialHeld }, nil
 		}
+		// Only a holder is waited for: any other failure would fail again.
+		if !errors.Is(err, filelock.ErrBusy) {
+			<-credentialHeld
+			return nil, err
+		}
 		select {
 		case <-ctx.Done():
 			<-credentialHeld

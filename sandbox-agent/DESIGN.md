@@ -1425,9 +1425,11 @@ flowchart LR
   credentials, never opens the home's `.config/discobox`. The lock file keeps its old capture name
   because every bundle's launcher takes it at that path, an older bundle's
   launcher too. The agent opens the lock file through `os.Root`, so opening it
-  never follows a symlink out of the home. An install
+  never follows a symlink out of the home, and fails on a symlink with an
+  absolute target. An install
   waits up to 3 minutes for the lock, the longest a restore command may run,
-  since a command holds it while a CLI rewrites its store. A restore doesn't wait: it tries again at its next
+  since a command holds it while a CLI rewrites its store. It waits only while
+  another writer holds the lock, and fails at once on any other error. A restore doesn't wait: it tries again at its next
   tick.
 - **The sentinel history** (`terminal/sentinels.go`, `SentinelHistory`). The
   agent records each sentinel it delivers. It keeps 32 sentinels per variable,
@@ -1463,8 +1465,12 @@ flowchart LR
   JSON, and a document whose schema types no field, like Copilot's
   `config.json`.
 - **A restore never widens a file or leaves the home.** A rewritten file keeps
-  its permissions. The agent reads credential documents through `os.Root`, so
-  a link out of the home is reported and not followed. A file that changed
+  its permissions. The agent follows a symlink on a credential document's path
+  while it stays in the home, whether its target is relative or absolute, and
+  writes where it leads, so the link stays. A file that a link takes out of
+  the home is neither read nor written, because the agent reads as root. The
+  agent warns about it, and terminal create and revive carry on. They carry on
+  too past a failure in a declared file the harness is not given. A file that changed
   between the read and the rename is left for the next pass, since a CLI
   writes it without the lock.
 - **The bundle's restore command** (`terminal/restorecommand.go`,
