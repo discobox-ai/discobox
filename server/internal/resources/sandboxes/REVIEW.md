@@ -314,7 +314,8 @@
   client's delivery has no source in its workspace, so the source must be
   delivered before anything starts it (ADR 26-11-03-618 §2). Don't write that the
   delivery starts the sandbox. It starts only one whose container or machine has
-  never run (ADR 26-12-22-301). Twice a path got this wrong: repair re-parked
+  never run (ADR 26-12-22-301), and not even that one if it was stopped while it
+  waited. Twice a path got this wrong: repair re-parked
   such a sandbox and started it anyway (#70), and a start instruction let a
   parked one through on the theory that a wait held it, which only an action
   has.
