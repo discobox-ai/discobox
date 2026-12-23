@@ -48,6 +48,14 @@ type AuditDNSQuery = audit.DNSQuery
 // set here, as with AuditQuery.
 type AuditDNSQueryOptions = audit.DNSQueryOptions
 
+// AuditSOCKSEvent is one audited SOCKS or SSH event, as the control API returns
+// it.
+type AuditSOCKSEvent = audit.SOCKSConnect
+
+// AuditSOCKSQueryOptions narrows a control API SOCKS audit read; ClientID is not
+// set here, as with AuditQuery.
+type AuditSOCKSQueryOptions = audit.SOCKSQueryOptions
+
 // AuditQuery narrows a control API audit read. ClientID is not set here: a
 // ControlClient takes the sandbox separately and puts it both in the token it
 // signs and in the query (see sandboxParams).
@@ -189,6 +197,60 @@ func (c *ControlClient) ListDNS(ctx context.Context, sandboxID string, query Aud
 	var rows []AuditDNSQuery
 	if err := json.NewDecoder(resp.Body).Decode(&rows); err != nil {
 		return nil, fmt.Errorf("decode proxy dns audit rows: %w", err)
+	}
+	return rows, nil
+}
+
+// ListSOCKS returns audited SOCKS and SSH events, newest first unless the query
+// asks for ascending. sandboxID scopes the read as it does ListHTTP's.
+func (c *ControlClient) ListSOCKS(ctx context.Context, sandboxID string, query AuditSOCKSQueryOptions) ([]AuditSOCKSEvent, error) {
+	claims := c.claims
+	claims.SandboxID = sandboxID
+	token, err := CreateControlToken(c.key, claims)
+	if err != nil {
+		return nil, err
+	}
+	params := sandboxParams(sandboxID)
+	if query.Host != "" {
+		params.Set("host", query.Host)
+	}
+	if !query.Since.IsZero() {
+		params.Set("since", query.Since.UTC().Format(time.RFC3339Nano))
+	}
+	if !query.Until.IsZero() {
+		params.Set("until", query.Until.UTC().Format(time.RFC3339Nano))
+	}
+	if query.Blocked != nil {
+		params.Set("blocked", strconv.FormatBool(*query.Blocked))
+	}
+	if query.Limit > 0 {
+		params.Set("limit", strconv.Itoa(query.Limit))
+	}
+	if query.Ascending {
+		params.Set("order", "asc")
+	}
+	if query.AfterID > 0 {
+		params.Set("after_id", query.AfterID.String())
+	}
+	if query.ID > 0 {
+		params.Set("id", query.ID.String())
+	}
+	target := c.baseURL + "/audit/socks"
+	if len(params) > 0 {
+		target += "?" + params.Encode()
+	}
+	resp, err := c.get(ctx, target, token)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, fmt.Errorf("proxy control API answered %d: %s", resp.StatusCode, strings.TrimSpace(string(detail)))
+	}
+	var rows []AuditSOCKSEvent
+	if err := json.NewDecoder(resp.Body).Decode(&rows); err != nil {
+		return nil, fmt.Errorf("decode proxy socks audit rows: %w", err)
 	}
 	return rows, nil
 }

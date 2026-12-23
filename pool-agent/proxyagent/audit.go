@@ -57,7 +57,7 @@ func (b *credentialBroker) AuditHTTP(ctx context.Context, query agentcreds.Audit
 }
 
 func (b *credentialBroker) AuditSOCKS(ctx context.Context, query agentcreds.AuditQuery) ([]agentcreds.AuditSOCKSEvent, error) {
-	rows, err := b.proxy.ClientSOCKSAudit(ctx, b.sandboxID, proxy.AuditQuery{
+	rows, err := b.proxy.ClientSOCKSAudit(ctx, b.sandboxID, proxy.AuditSOCKSQueryOptions{
 		Host: query.Host, Blocked: query.Blocked, Since: query.Since, Limit: query.Limit,
 	})
 	if err != nil {

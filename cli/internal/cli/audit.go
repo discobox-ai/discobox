@@ -33,6 +33,7 @@ func (a *App) newAuditCommand() *cobra.Command {
 	cmd.AddCommand(a.newAuditGetCommand())
 	cmd.AddCommand(a.newAuditRefreshCommand())
 	cmd.AddCommand(a.newAuditHTTPCommand())
+	cmd.AddCommand(a.newAuditSOCKSCommand())
 	cmd.AddCommand(a.newAuditDNSCommand())
 	cmd.AddCommand(a.newAuditHooksCommand())
 	cmd.AddCommand(a.newAuditExecsCommand())

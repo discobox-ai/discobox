@@ -2596,6 +2596,7 @@ per ADR 0112. Each trail is read where it is kept, through the control plane:
 | Command | Trail | Kept | Record ID | Cursor |
 | --- | --- | --- | --- | --- |
 | `http` | `list-http-audit`, `get-http-audit`, and the hand-wired recording route for `--body` | each pool | `http_<row>` | row id, per pool |
+| `socks` | `list-socks-audit`; `get` reads one row through it by `id` | each pool | `socks_<row>` | row id, per pool |
 | `dns` | `list-dns-audit`; `get` reads one row through it by `id` | each pool | `dns_<row>` | row id, per pool |
 | `refresh` | `list-secret-refreshes`; `get` reads a request's events through it by `id` | control plane | `sreq_…` | time |
 | `hooks` | `list-harness-hooks` | inside the discobox | `evt_…` | time |
@@ -2671,7 +2672,7 @@ records.
 - **`list` prints time, source, ID and the record.** Not the discobox, because
   every record in the listing is that one discobox's, and not the pool, because
   a discobox runs on one. `SOURCE` is also what says how much a record is worth
-  (ADR 0130 §2): `http` is the proxy's own observation, `hooks` and `execs` are
+  (ADR 0130 §2): `http` and `socks` are the proxy's own observation, `hooks` and `execs` are
   the discobox's account of itself, and a `refresh` record reads `answered` with how the client says it made the value.
   The attestor stays a field in `-o json`.
 - **`get DISCOBOX RECORD_ID` routes on the ID.** `http_…` is read from
@@ -2686,7 +2687,7 @@ records.
   exist, and a line on stderr says how to read them.
 - **`--follow` reads forward from a cursor** (`readAudit`). It prints the last
   `--limit` oldest first, then reads forward, printing only what it has not
-  printed. The pool trail is read by row id per pool, which is the write order;
+  printed. The pool trails are read by row id per pool, which is the write order;
   the other three number their records at random, so each is read by time from
   its own `auditWriterLookback` behind its own newest record. That lookback is
   not caution — a single writer committing as it records can still interleave

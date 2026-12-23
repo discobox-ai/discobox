@@ -1736,8 +1736,10 @@ The control API (`ControlHandler`, served by `ListenAndServeControl` only when
 one client's audit (below). It lists HTTP and SOCKS audit rows
 (`GET /audit/http`, `/audit/socks`, filtered by `client_id`, `host`, `since`
 and `until` (RFC 3339, both inclusive, compared in UTC because rows are written
-in UTC), `order`, `limit` (100 by default, up to 1000), and on HTTP rows an
-`http_` `after_id`), returns one HTTP row with every field
+in UTC), `order`, `limit` (100 by default, up to 1000), and `blocked` and
+`after_id` on HTTP rows with an `http_` cursor and on SOCKS rows with a `socks_`
+one; SOCKS rows are also read by exact `id`, and refuse the status filters),
+returns one HTTP row with every field
 (`GET /audit/http/{id}`),
 and DNS rows (`GET /audit/dns`, by `client_id`, `name`, `since`, `until`, `order`,
 `limit`, and a `dns_` `after_id` or exact `id`, refusing every exchange-only filter and an
@@ -1835,12 +1837,13 @@ ignores the token, is still narrowed by the query. It also reads recorded
 bodies and upgraded streams (`OpenHTTPArtifact`), scoped the same way, and
 passes `order=asc` for a follower reading forward from a `since` bound and
 `until` for a reader paging back newest first;
-`min_status`, `max_status`, `blocked` and `after_id` filter HTTP rows, and the
-SOCKS route refuses them. `Usage` reads a sandbox's tokens and its task since a
+`min_status` and `max_status` filter HTTP rows only, and the SOCKS route refuses
+them. `ListSOCKS` reads SOCKS and SSH rows scoped and ordered the same way. `Usage` reads a sandbox's tokens and its task since a
 time, and `GetHTTP` returns one row whole, with the model responses a
 WebSocket connection's row carried.
 
-A row's ID is written `http_<row>` (a DNS row's `dns_<row>`) wherever it leaves
+A row's ID is written `http_<row>` (a SOCKS row's `socks_<row>`, a DNS row's
+`dns_<row>`) wherever it leaves
 this package ([`auditid`](../pkg/auditid)): `audit.HTTPExchange.ID` is an integer in the database
 and in Go, and the prefixed string in JSON and on every path and parameter that
 names a record. The integer is what the write order and the cursor need; the

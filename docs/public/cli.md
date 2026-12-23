@@ -248,7 +248,7 @@ Print everything recorded about one audit record, by the ID "audit ls"
 reports for it.
 
 The ID says which trail to read: http_<row> is an exchange the pool's proxy
-recorded, dns_<row> a lookup the pool answered, sreq_… an ask for a new value
+recorded, socks_<row> a SOCKS or SSH event it recorded, dns_<row> a lookup the pool answered, sreq_… an ask for a new value
 of a token and how it was answered, and evt_…
 either a harness hook or an exec event, both of which the discobox keeps inside
 itself.
@@ -280,7 +280,7 @@ Examples:
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for get Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
-| --pool | string |  | Pool that recorded an http_ or dns_ record, when the discobox is gone and cannot name it |
+| --pool | string |  | Pool that recorded an http_, socks_ or dns_ record, when the discobox is gone and cannot name it |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -393,6 +393,9 @@ it is worth:
 
   http   the pool's proxy recorded the request from what crossed the wire. The
          discobox cannot alter it.
+  socks  the pool's proxy recorded a SOCKS connect, or what happened on an SSH
+         session it terminated: a host-key check, a key offered, a command
+         run or a refusal. The discobox cannot alter it.
   dns    the pool recorded a name the discobox looked up, and what came back.
          The discobox cannot alter it. Read only when --source names it:
          lookups outnumber everything else.
@@ -434,7 +437,7 @@ Examples:
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --since | duration&#124;time |  | Only records from this long ago (e.g. 1h) or since this RFC 3339 time |
-| --source | stringSlice | [] | Only these trails: http, dns, refresh, hooks, execs (default all but dns) |
+| --source | stringSlice | [] | Only these trails: http, socks, dns, refresh, hooks, execs (default all but dns) |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 | --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
@@ -476,6 +479,73 @@ Examples:
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --secret | string |  | Only asks for a new value of this secret, by name or ID |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --since | duration&#124;time |  | Only events from this long ago (e.g. 1h) or since this RFC 3339 time |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox admin audit socks
+
+~~~~text
+List the SOCKS connections discoboxes made through their pool's proxy, and
+what happened on the SSH sessions the pool terminated, newest first, from every
+pool in the project. With --follow, print the last --limit oldest first and keep
+printing events as they are recorded.
+
+OPERATION says what an event records:
+
+  connect        the SOCKS connect itself
+  ssh-host-key   the check of the remote's host key
+  ssh-auth       an SSH key offered to the remote, or one that could not be
+                 used there
+  ssh-exec, ssh-subsystem
+                 a command or subsystem the session ran
+  ssh-session    a session the pool could not take up
+  ssh-agent-forwarding, ssh-port-forwarding, ssh-request
+                 a request the pool refused
+
+RESULT is "refused" for anything that did not succeed: what the pool blocked,
+and also a key the remote did not accept or a connection that failed. REASON
+says which, and --blocked lists all of them.
+
+DETAIL is the host-key check's verdict, the user a key was offered as, the
+command run, or what a refused forward named. -o json also has the connection
+ID, which the events of one connection share.
+
+The pool records these, so a discobox cannot alter them. An event lives on the
+pool that recorded it for the audit retention window, after the discobox is
+removed, unless it is purged. A pool that cannot be read, including one whose
+agent is too old to list these events, is named on stderr (and under
+unavailablePools with -o json), and its events are missing from the list.
+
+The host, command and forward target are what the discobox sent, and are shown
+as data, with non-printing characters escaped.
+~~~~
+
+```text
+discobox admin audit socks [flags]
+```
+
+Examples:
+
+```text
+  discobox admin audit socks --discobox sbx_1 --since 1h
+  discobox admin audit socks --blocked --follow
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --blocked | bool | false | Only what was refused or failed; the reason says which Value when passed without an argument: true. |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --discobox | string |  | Only this discobox's events; a deleted one needs its full ID |
+| --follow, -f | bool | false | Keep printing events as they are recorded Value when passed without an argument: true. |
+| --help, -h | bool | false | help for socks Value when passed without an argument: true. |
+| --host | string |  | Only events for this destination host, or host:port |
+| --limit | int | 1000 | Maximum number of events to return |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --pool | string |  | Only events recorded by this pool |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --since | duration&#124;time |  | Only events from this long ago (e.g. 1h) or since this RFC 3339 time |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |

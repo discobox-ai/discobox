@@ -3838,6 +3838,52 @@ func (o OptPoolListHTTPAuditOrder) Or(d PoolListHTTPAuditOrder) PoolListHTTPAudi
 	return d
 }
 
+// NewOptPoolListSocksAuditOrder returns new OptPoolListSocksAuditOrder with value set to v.
+func NewOptPoolListSocksAuditOrder(v PoolListSocksAuditOrder) OptPoolListSocksAuditOrder {
+	return OptPoolListSocksAuditOrder{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptPoolListSocksAuditOrder is optional PoolListSocksAuditOrder.
+type OptPoolListSocksAuditOrder struct {
+	Value PoolListSocksAuditOrder
+	Set   bool
+}
+
+// IsSet returns true if OptPoolListSocksAuditOrder was set.
+func (o OptPoolListSocksAuditOrder) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptPoolListSocksAuditOrder) Reset() {
+	var v PoolListSocksAuditOrder
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptPoolListSocksAuditOrder) SetTo(v PoolListSocksAuditOrder) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptPoolListSocksAuditOrder) Get() (v PoolListSocksAuditOrder, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptPoolListSocksAuditOrder) Or(d PoolListSocksAuditOrder) PoolListSocksAuditOrder {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptPoolSandboxInstanceSourceDeliveries returns new OptPoolSandboxInstanceSourceDeliveries with value set to v.
 func NewOptPoolSandboxInstanceSourceDeliveries(v PoolSandboxInstanceSourceDeliveries) OptPoolSandboxInstanceSourceDeliveries {
 	return OptPoolSandboxInstanceSourceDeliveries{
@@ -6412,6 +6458,241 @@ func (s *PoolListHTTPAuditOrder) UnmarshalText(data []byte) error {
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
+}
+
+type PoolListSocksAuditOrder string
+
+const (
+	PoolListSocksAuditOrderAsc  PoolListSocksAuditOrder = "asc"
+	PoolListSocksAuditOrderDesc PoolListSocksAuditOrder = "desc"
+)
+
+// AllValues returns all PoolListSocksAuditOrder values.
+func (PoolListSocksAuditOrder) AllValues() []PoolListSocksAuditOrder {
+	return []PoolListSocksAuditOrder{
+		PoolListSocksAuditOrderAsc,
+		PoolListSocksAuditOrderDesc,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s PoolListSocksAuditOrder) MarshalText() ([]byte, error) {
+	switch s {
+	case PoolListSocksAuditOrderAsc:
+		return []byte(s), nil
+	case PoolListSocksAuditOrderDesc:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *PoolListSocksAuditOrder) UnmarshalText(data []byte) error {
+	switch PoolListSocksAuditOrder(data) {
+	case PoolListSocksAuditOrderAsc:
+		*s = PoolListSocksAuditOrderAsc
+		return nil
+	case PoolListSocksAuditOrderDesc:
+		*s = PoolListSocksAuditOrderDesc
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// One thing a sandbox's SOCKS connection did through the pool: the connect, or on SSH the pool
+// terminated, the host-key check, a key offered, a command run or a refusal.
+// Ref: #/components/schemas/PoolSOCKSAuditEvent
+type PoolSOCKSAuditEvent struct {
+	// A URL to the JSON Schema for this object.
+	Schema OptURI `json:"$schema"`
+	// False when it did not succeed: the pool blocked it, the remote did not accept the key, or the
+	// connection failed. blockedReason says which.
+	Allowed bool `json:"allowed"`
+	// The SSH key binding used, when a key was involved.
+	BindingId OptString `json:"bindingId"`
+	// Why it was refused.
+	BlockedReason OptString `json:"blockedReason"`
+	// Shared by every event of one SOCKS connection.
+	ConnectionId OptString `json:"connectionId"`
+	// When it happened.
+	CreatedAt time.Time `json:"createdAt"`
+	// The operation's own word: the host-key check's verdict, the user a key was offered as, the command
+	// run, or what a refused forward named. Written by the sandbox or the remote, so display data.
+	Detail OptString `json:"detail"`
+	// Destination host the sandbox asked for.
+	Host string `json:"host"`
+	// The remote's host key fingerprint.
+	HostKeyFingerprint OptString `json:"hostKeyFingerprint"`
+	// Audit record ID, written socks_<row>, unique within this pool and ordered by write.
+	ID string `json:"id"`
+	// What is recorded: connect for the SOCKS connect, and on a connection whose SSH the pool terminated,
+	//  ssh-session, ssh-host-key, ssh-auth, ssh-exec, ssh-subsystem, ssh-agent-forwarding,
+	// ssh-port-forwarding or ssh-request.
+	Operation string `json:"operation"`
+	// Destination port.
+	Port int `json:"port"`
+	// Sandbox whose client certificate connected.
+	SandboxId string `json:"sandboxId"`
+}
+
+// GetSchema returns the value of Schema.
+func (s *PoolSOCKSAuditEvent) GetSchema() OptURI {
+	return s.Schema
+}
+
+// GetAllowed returns the value of Allowed.
+func (s *PoolSOCKSAuditEvent) GetAllowed() bool {
+	return s.Allowed
+}
+
+// GetBindingId returns the value of BindingId.
+func (s *PoolSOCKSAuditEvent) GetBindingId() OptString {
+	return s.BindingId
+}
+
+// GetBlockedReason returns the value of BlockedReason.
+func (s *PoolSOCKSAuditEvent) GetBlockedReason() OptString {
+	return s.BlockedReason
+}
+
+// GetConnectionId returns the value of ConnectionId.
+func (s *PoolSOCKSAuditEvent) GetConnectionId() OptString {
+	return s.ConnectionId
+}
+
+// GetCreatedAt returns the value of CreatedAt.
+func (s *PoolSOCKSAuditEvent) GetCreatedAt() time.Time {
+	return s.CreatedAt
+}
+
+// GetDetail returns the value of Detail.
+func (s *PoolSOCKSAuditEvent) GetDetail() OptString {
+	return s.Detail
+}
+
+// GetHost returns the value of Host.
+func (s *PoolSOCKSAuditEvent) GetHost() string {
+	return s.Host
+}
+
+// GetHostKeyFingerprint returns the value of HostKeyFingerprint.
+func (s *PoolSOCKSAuditEvent) GetHostKeyFingerprint() OptString {
+	return s.HostKeyFingerprint
+}
+
+// GetID returns the value of ID.
+func (s *PoolSOCKSAuditEvent) GetID() string {
+	return s.ID
+}
+
+// GetOperation returns the value of Operation.
+func (s *PoolSOCKSAuditEvent) GetOperation() string {
+	return s.Operation
+}
+
+// GetPort returns the value of Port.
+func (s *PoolSOCKSAuditEvent) GetPort() int {
+	return s.Port
+}
+
+// GetSandboxId returns the value of SandboxId.
+func (s *PoolSOCKSAuditEvent) GetSandboxId() string {
+	return s.SandboxId
+}
+
+// SetSchema sets the value of Schema.
+func (s *PoolSOCKSAuditEvent) SetSchema(val OptURI) {
+	s.Schema = val
+}
+
+// SetAllowed sets the value of Allowed.
+func (s *PoolSOCKSAuditEvent) SetAllowed(val bool) {
+	s.Allowed = val
+}
+
+// SetBindingId sets the value of BindingId.
+func (s *PoolSOCKSAuditEvent) SetBindingId(val OptString) {
+	s.BindingId = val
+}
+
+// SetBlockedReason sets the value of BlockedReason.
+func (s *PoolSOCKSAuditEvent) SetBlockedReason(val OptString) {
+	s.BlockedReason = val
+}
+
+// SetConnectionId sets the value of ConnectionId.
+func (s *PoolSOCKSAuditEvent) SetConnectionId(val OptString) {
+	s.ConnectionId = val
+}
+
+// SetCreatedAt sets the value of CreatedAt.
+func (s *PoolSOCKSAuditEvent) SetCreatedAt(val time.Time) {
+	s.CreatedAt = val
+}
+
+// SetDetail sets the value of Detail.
+func (s *PoolSOCKSAuditEvent) SetDetail(val OptString) {
+	s.Detail = val
+}
+
+// SetHost sets the value of Host.
+func (s *PoolSOCKSAuditEvent) SetHost(val string) {
+	s.Host = val
+}
+
+// SetHostKeyFingerprint sets the value of HostKeyFingerprint.
+func (s *PoolSOCKSAuditEvent) SetHostKeyFingerprint(val OptString) {
+	s.HostKeyFingerprint = val
+}
+
+// SetID sets the value of ID.
+func (s *PoolSOCKSAuditEvent) SetID(val string) {
+	s.ID = val
+}
+
+// SetOperation sets the value of Operation.
+func (s *PoolSOCKSAuditEvent) SetOperation(val string) {
+	s.Operation = val
+}
+
+// SetPort sets the value of Port.
+func (s *PoolSOCKSAuditEvent) SetPort(val int) {
+	s.Port = val
+}
+
+// SetSandboxId sets the value of SandboxId.
+func (s *PoolSOCKSAuditEvent) SetSandboxId(val string) {
+	s.SandboxId = val
+}
+
+// Ref: #/components/schemas/PoolSOCKSAuditResponse
+type PoolSOCKSAuditResponse struct {
+	// A URL to the JSON Schema for this object.
+	Schema OptURI `json:"$schema"`
+	// Matching events, newest first.
+	Events []PoolSOCKSAuditEvent `json:"events"`
+}
+
+// GetSchema returns the value of Schema.
+func (s *PoolSOCKSAuditResponse) GetSchema() OptURI {
+	return s.Schema
+}
+
+// GetEvents returns the value of Events.
+func (s *PoolSOCKSAuditResponse) GetEvents() []PoolSOCKSAuditEvent {
+	return s.Events
+}
+
+// SetSchema sets the value of Schema.
+func (s *PoolSOCKSAuditResponse) SetSchema(val OptURI) {
+	s.Schema = val
+}
+
+// SetEvents sets the value of Events.
+func (s *PoolSOCKSAuditResponse) SetEvents(val []PoolSOCKSAuditEvent) {
+	s.Events = val
 }
 
 // Ref: #/components/schemas/PoolSandboxCreateRequest

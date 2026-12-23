@@ -125,6 +125,7 @@ var PersonRoutes = []PersonRoute{
 	// Recorded traffic.
 	{Method: "GET", Path: "audit/dns", Need: member, own: ownSandboxQuery},
 	{Method: "GET", Path: "audit/http", Need: member, own: ownSandboxQuery},
+	{Method: "GET", Path: "audit/socks", Need: member, own: ownSandboxQuery},
 	{Method: "GET", Path: "pools/*/audit/http/*", Need: member, own: ownSandboxQuery},
 	{Method: "GET", Path: "pools/*/audit/http/*/*", Need: member, own: ownSandboxQuery},
 

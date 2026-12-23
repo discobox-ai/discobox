@@ -382,3 +382,19 @@ func TestPoolAgentClientDNSAuditMintsASandboxScopedAuditToken(t *testing.T) {
 		t.Fatalf("list dns audit against an agent without the route = %v, want ErrPoolAgentUnsupported", err)
 	}
 }
+
+// An agent from before the SOCKS listing answers its route 404, which names the
+// pool as too old rather than the read as failed or empty.
+func TestPoolAgentClientSOCKSAuditNamesAnAgentWithoutTheRoute(t *testing.T) {
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(old.Close)
+	oldAgent := newTestRuntimeProvider(t, "project-1", "pool-1")
+	oldAgent.baseURL = old.URL
+	oldAgent.client = old.Client()
+	provider := New(oldAgent, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: activePool("pool-1"), schedulable: true}, nil, nil)
+	if _, err := provider.ListSOCKSAudit(context.Background(), activePool("pool-1"), sandbox.SOCKSAuditFilter{}); !errors.Is(err, sandbox.ErrPoolAgentUnsupported) {
+		t.Fatalf("list socks audit against an agent without the route = %v, want ErrPoolAgentUnsupported", err)
+	}
+}

@@ -430,6 +430,39 @@ type PoolDNSAuditQuery struct {
 	sandbox.DNSAuditQuery
 }
 
+// SOCKSAuditFilter narrows ListSOCKSAudit. Its fields mean what
+// HTTPAuditFilter's do; Host is the destination host, at any port unless written
+// host:port.
+type SOCKSAuditFilter struct {
+	// ID reads the one event with this ID, from each pool asked; IDs are only
+	// unique within a pool, so a caller wanting one record names the pool too.
+	ID        auditid.SOCKSEventID
+	SandboxID string
+	PoolID    string
+	Host      string
+	Since     time.Time
+	Until     time.Time
+	Blocked   *bool
+	Ascending bool
+	After     map[string]auditid.SOCKSEventID
+	Limit     int
+}
+
+// SOCKSAuditResult is a merged read of every pool that was asked.
+type SOCKSAuditResult struct {
+	Events []PoolSOCKSAuditEvent `json:"events"`
+	// UnavailablePools are the pools asked that did not answer. A non-empty
+	// list means events may be missing, and the caller must be told.
+	UnavailablePools []UnavailableAuditPool `json:"unavailablePools"`
+}
+
+// PoolSOCKSAuditEvent is an audited SOCKS event and the pool that recorded it.
+// Row IDs are only unique within a pool.
+type PoolSOCKSAuditEvent struct {
+	PoolID string `json:"poolId"`
+	sandbox.SOCKSAuditEvent
+}
+
 // UnavailableAuditPool is a pool whose part of the trail could not be read.
 type UnavailableAuditPool struct {
 	PoolID string `json:"poolId"`
@@ -479,6 +512,10 @@ type PoolService interface {
 	// their sandboxes, from every pool the filter allows, merged as
 	// ListHTTPAudit merges (ADR 0148).
 	ListDNSAudit(ctx context.Context, projectID string, filter DNSAuditFilter) (*DNSAuditResult, error)
+	// ListSOCKSAudit reads the SOCKS and SSH events the project's pool proxies
+	// audited, from every pool the filter allows, merged as ListHTTPAudit
+	// merges.
+	ListSOCKSAudit(ctx context.Context, projectID string, filter SOCKSAuditFilter) (*SOCKSAuditResult, error)
 	// OpenPoolPprof fetches one profile from one of the pool's processes —
 	// agent, proxy or mediator — through the pool's agent, on a pool with
 	// profiling on. The caller closes the profile's body.

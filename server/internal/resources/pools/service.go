@@ -620,6 +620,53 @@ func (s *Service) ListDNSAudit(ctx context.Context, projectID string, filter ser
 	}, nil
 }
 
+// ListSOCKSAudit reads the SOCKS and SSH events the project's pool proxies
+// audited and merges them exactly as ListHTTPAudit merges exchanges.
+func (s *Service) ListSOCKSAudit(ctx context.Context, projectID string, filter services.SOCKSAuditFilter) (*services.SOCKSAuditResult, error) {
+	pools, err := s.auditPools(ctx, projectID, filter.PoolID, filter.SandboxID)
+	if err != nil {
+		return nil, err
+	}
+	query := sandbox.SOCKSAuditFilter{
+		ID:        filter.ID,
+		SandboxID: filter.SandboxID,
+		Host:      filter.Host,
+		Since:     filter.Since,
+		Until:     filter.Until,
+		Blocked:   filter.Blocked,
+		Ascending: filter.Ascending,
+		Limit:     filter.Limit,
+	}
+	pages, unavailable := readAuditPools(ctx, pools, func(ctx context.Context, pool *model.Pool) ([]services.PoolSOCKSAuditEvent, error) {
+		poolQuery := query
+		poolQuery.AfterID = filter.After[pool.ID]
+		runtime, err := s.auditRuntime(ctx, pool)
+		if err != nil {
+			return nil, err
+		}
+		events, err := runtime.ListSOCKSAudit(ctx, pool, poolQuery)
+		if err != nil {
+			return nil, auditReadError(err)
+		}
+		if poolQuery.AfterID == 0 {
+			if err := checkAuditUntil(events, poolQuery.Until, func(e sandbox.SOCKSAuditEvent) time.Time { return e.CreatedAt }); err != nil {
+				return nil, err
+			}
+		}
+		page := make([]services.PoolSOCKSAuditEvent, 0, len(events))
+		for _, event := range events {
+			page = append(page, services.PoolSOCKSAuditEvent{PoolID: pool.ID, SOCKSAuditEvent: event})
+		}
+		return page, nil
+	})
+	return &services.SOCKSAuditResult{
+		Events: mergeAuditPages(pages, filter.Limit, filter.Ascending, func(e services.PoolSOCKSAuditEvent) auditOrder {
+			return auditOrder{at: e.CreatedAt, id: uint64(e.ID), pool: e.PoolID}
+		}),
+		UnavailablePools: unavailable,
+	}, nil
+}
+
 // readAuditPools reads one page from each pool concurrently, each under
 // auditPoolReadTimeout, and reports the pools that could not be read by name
 // with why. A pool with no agent to ask is reported without being asked.
@@ -787,7 +834,7 @@ func checkAuditUntil[T any](rows []T, until time.Time, at func(T) time.Time) err
 
 func auditReadError(err error) error {
 	if errors.Is(err, sandbox.ErrPoolAgentUnsupported) {
-		return errors.New("its pool agent predates the audit read; the pool moves onto the current agent when it is next reconciled")
+		return errors.New("its pool agent predates this audit read; the pool moves onto the current agent when it is next reconciled")
 	}
 	return err
 }

@@ -1747,3 +1747,9 @@ route's own would land inside the helper's.
   upstream hop is not such a rule (`proxy/REVIEW.md`). Why: an upstream
   exempted automatically let a build step, and then `buildkitd`, ask it for any
   private address.
+
+## Request parameters
+
+- **Never key a map by parameter values to parse them.** Two parameters with
+  one value become one entry, and the other is silently dropped, as `afterId`
+  was when `id` equalled it. Range over pairs.
