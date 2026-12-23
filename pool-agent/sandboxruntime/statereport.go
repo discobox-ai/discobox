@@ -88,7 +88,7 @@ type SandboxStateBatch struct {
 }
 
 // stateOrder gives each state batch of a run its place in order, and holds
-// which sandboxes published a state while a pool was being read.
+// what each sandbox published while a pool was being read.
 //
 // A complete sync built from a listing takes time, and a state published
 // meanwhile is newer than what the listing read. endRead takes the sync's
@@ -99,8 +99,9 @@ type SandboxStateBatch struct {
 type stateOrder struct {
 	mu   sync.Mutex
 	last int64
-	// published is nil before a first read and after an endRead.
-	published map[string]bool
+	// published is nil before a first read and after an endRead. It holds
+	// the latest state each sandbox published since beginRead.
+	published map[string]string
 }
 
 // next takes the place of a batch.
@@ -112,27 +113,27 @@ func (o *stateOrder) next() int64 {
 }
 
 // publish takes the place of a batch that states one sandbox's state.
-func (o *stateOrder) publish(sandboxID string) int64 {
+func (o *stateOrder) publish(sandboxID, state string) int64 {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.last++
 	if o.published != nil {
-		o.published[sandboxID] = true
+		o.published[sandboxID] = state
 	}
 	return o.last
 }
 
-// beginRead starts recording which sandboxes publish a state. One read at a
+// beginRead starts recording what sandboxes publish. One read at a
 // time: the state channel's.
 func (o *stateOrder) beginRead() {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.published = map[string]bool{}
+	o.published = map[string]string{}
 }
 
-// endRead takes the place of the batch built from the read, and names the
-// sandboxes that published a state since beginRead.
-func (o *stateOrder) endRead() (int64, map[string]bool) {
+// endRead takes the place of the batch built from the read, and returns what
+// each sandbox published since beginRead.
+func (o *stateOrder) endRead() (int64, map[string]string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.last++
@@ -162,7 +163,7 @@ func (r *sandboxCore) publishSandboxState(ctx context.Context, sandboxID, state 
 		return
 	}
 	batch := SandboxStateBatch{
-		Sequence:   r.stateOrder.publish(sandboxID),
+		Sequence:   r.stateOrder.publish(sandboxID, state),
 		ReportedAt: time.Now().UTC(),
 		States:     []SandboxStateObservation{{SandboxID: sandboxID, State: state, StartedFrom: from}},
 	}
