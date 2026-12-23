@@ -1898,3 +1898,48 @@ func TestRelaunchKeepsThatTheExecRan(t *testing.T) {
 		t.Fatalf("relaunched = startedAt %v, ran %t, %v; want it to have run", relaunched.StartedAt, relaunched.HasRun(), err)
 	}
 }
+
+// An exec created while a sweep is reading is not judged lost: its unit has not
+// started yet, and only a reboot leaves a record with no runtime file.
+func TestSweepDoesNotLoseAnExecCreatedWhileItReads(t *testing.T) {
+	audit := &creatingAudit{recordingAudit: newRecordingAudit()}
+	dir := shorttmp.Dir(t)
+	manager, err := NewManagerWithConfig(ManagerConfig{
+		WorkingRoot: dir,
+		RuntimeDir:  filepath.Join(dir, "rt"),
+		Units:       &fakeUnitManager{},
+		Audit:       audit,
+	})
+	if err != nil {
+		t.Fatalf("new manager: %v", err)
+	}
+	var created Exec
+	audit.create = func() {
+		created, err = manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"true"}})
+		if err != nil {
+			t.Fatalf("create: %v", err)
+		}
+	}
+
+	manager.Sweep(context.Background())
+
+	got, ok := manager.readRuntime(created.ID)
+	if !ok || got.Status != StatusStarting {
+		t.Fatalf("exec = %+v, want it still starting", got)
+	}
+}
+
+// creatingAudit creates an exec as the records are first read, ahead of the
+// answer.
+type creatingAudit struct {
+	*recordingAudit
+	create func()
+}
+
+func (a *creatingAudit) LoadExecRecords(ctx context.Context) ([]Exec, error) {
+	if create := a.create; create != nil {
+		a.create = nil
+		create()
+	}
+	return a.recordingAudit.LoadExecRecords(ctx)
+}
