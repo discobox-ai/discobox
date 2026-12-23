@@ -6221,7 +6221,7 @@ components:
                     pattern: ^dns_[0-9]+$
                     type: string
                 name:
-                    description: The name asked, lowercased and without the trailing dot
+                    description: "The name asked, lowercased and without the trailing dot. Inside a label, a dot or a backslash is written after a backslash, and a space, or a byte outside printable ASCII, as a backslash and three digits"
                     type: string
                 poolId:
                     description: Pool that answered the query
@@ -16024,11 +16024,11 @@ paths:
                   schema:
                     description: Only queries answered by this pool
                     type: string
-                - description: Only queries for this name
+                - description: Only queries for this name, written as a record has it
                   in: query
                   name: name
                   schema:
-                    description: Only queries for this name
+                    description: Only queries for this name, written as a record has it
                     type: string
                 - description: Only the query with this record ID, which is only unique within a pool
                   in: query

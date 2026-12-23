@@ -3154,7 +3154,9 @@ type DNSAuditQuery struct {
 	Error OptString `json:"error"`
 	// Audit record ID, written dns_<row>, unique within its pool and ordered by write.
 	ID string `json:"id"`
-	// The name asked, lowercased and without the trailing dot.
+	// The name asked, lowercased and without the trailing dot. Inside a label, a dot or a backslash is
+	// written after a backslash, and a space, or a byte outside printable ASCII, as a backslash and
+	// three digits.
 	Name string `json:"name"`
 	// Pool that answered the query.
 	PoolId string `json:"poolId"`

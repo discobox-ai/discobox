@@ -388,8 +388,8 @@ func TestCatchingUpSeeksByRowID(t *testing.T) {
 	}
 }
 
-// The longest name a lookup can carry is recorded whole. Each byte that is not
-// UTF-8 is three once the name is lowercased.
+// The longest name a lookup can carry is recorded whole. A space, and each byte
+// outside printable ASCII, is written as four.
 func TestALookupsNameIsNeverCut(t *testing.T) {
 	recorder := openBounded(t, filepath.Join(t.TempDir(), "audit.db"), 0)
 	label := strings.Repeat("\xff", 63)
@@ -414,7 +414,7 @@ func TestALookupsNameIsNeverCut(t *testing.T) {
 	if lookup.Name != name || connect.Destination != name {
 		t.Fatalf("recorded %q and %q, want %q", lookup.Name, connect.Destination, name)
 	}
-	if worst := strings.ToLower(strings.Repeat("\xff", 255)); cutText(worst, hostTextBytes) != worst {
+	if worst := strings.Repeat(`\255`, 255); cutText(worst, hostTextBytes) != worst {
 		t.Fatalf("a name of %d bytes is cut", len(worst))
 	}
 }

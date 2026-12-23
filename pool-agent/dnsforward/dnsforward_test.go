@@ -27,7 +27,7 @@ import (
 func udpAnswer(query string) string { return "\x00\x00\x00answer:" + query }
 
 // startUpstream answers each message over UDP with udpAnswer and over TCP with
-// "tcp:" + the message, on one port. A query starting "big" is answered over
+// "tcp:" + the message, on one port. A query for a name starting "big" is answered over
 // UDP with only a header with TC set, the way a resolver answers what does not
 // fit a datagram.
 func startUpstream(t *testing.T) string {
@@ -42,7 +42,7 @@ func startUpstream(t *testing.T) string {
 				return
 			}
 			answer := []byte(udpAnswer(string(buf[:n])))
-			if bytes.HasPrefix(buf[:n], []byte("big")) {
+			if bytes.Contains(buf[:n], []byte("\x03big")) {
 				answer = []byte{0, 0, 0x02} // just a header with TC set
 			}
 			_, _ = udp.WriteTo(answer, from)
@@ -213,7 +213,8 @@ func ask(t *testing.T, conn net.Conn, query string) string {
 func TestServerAnswersSeveralQueriesOnOneConnection(t *testing.T) {
 	c := newCerts(t, "sbx_a")
 	conn := dial(t, startServer(t, c.server, startUpstream(t)), c.clients["sbx_a"])
-	for _, query := range []string{"first", "second"} {
+	for _, name := range []string{"first.example.", "second.example."} {
+		query := string(dnsQuery(t, name, dnsmessage.TypeA))
 		if got, want := ask(t, conn, query), udpAnswer(query); got != want {
 			t.Fatalf("answer = %q, want %q", got, want)
 		}
@@ -223,7 +224,8 @@ func TestServerAnswersSeveralQueriesOnOneConnection(t *testing.T) {
 func TestServerRetriesATruncatedAnswerOverTCP(t *testing.T) {
 	c := newCerts(t, "sbx_a")
 	conn := dial(t, startServer(t, c.server, startUpstream(t)), c.clients["sbx_a"])
-	if got, want := ask(t, conn, "big query"), "tcp:big query"; got != want {
+	query := string(dnsQuery(t, "big.example.", dnsmessage.TypeTXT))
+	if got, want := ask(t, conn, query), "tcp:"+query; got != want {
 		t.Fatalf("answer = %q, want %q", got, want)
 	}
 }
@@ -253,8 +255,9 @@ func TestServerCapsConnectionsPerSandbox(t *testing.T) {
 	addr := startServer(t, c.server, startUpstream(t))
 	// Each held connection is answered once, so it has been admitted before
 	// the next is opened.
+	query := string(dnsQuery(t, "first.example.", dnsmessage.TypeA))
 	for range maxConnsPerClient {
-		ask(t, dial(t, addr, c.clients["sbx_a"]), "q")
+		ask(t, dial(t, addr, c.clients["sbx_a"]), query)
 	}
 	over := dial(t, addr, c.clients["sbx_a"])
 	_ = writeMessage(over, []byte("q"))
@@ -265,7 +268,7 @@ func TestServerCapsConnectionsPerSandbox(t *testing.T) {
 		t.Fatalf("connection over the sandbox's cap: read = %d, %v, want a closed connection", n, err)
 	}
 	// Another sandbox is not starved by the first one's connections.
-	if got := ask(t, dial(t, addr, c.clients["sbx_b"]), "q"); got != udpAnswer("q") {
+	if got := ask(t, dial(t, addr, c.clients["sbx_b"]), query); got != udpAnswer(query) {
 		t.Fatalf("other sandbox's answer = %q", got)
 	}
 }
@@ -380,7 +383,8 @@ func TestServerExemptsOnlyTheSourceItIsTold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := ask(t, conn, "q"); got != udpAnswer("q") {
+	query := string(dnsQuery(t, "first.example.", dnsmessage.TypeA))
+	if got := ask(t, conn, query); got != udpAnswer(query) {
 		t.Fatalf("answer past the per-source count from the exempt source = %q", got)
 	}
 }
@@ -445,8 +449,9 @@ func TestServerAuditsEachQueryUnderItsSandbox(t *testing.T) {
 	c := newCerts(t, "sbx_a")
 	addr, trail := startAuditedServer(t, c.server, startUpstream(t))
 	conn := dial(t, addr, c.clients["sbx_a"])
-	ask(t, conn, "first")
-	ask(t, conn, "second")
+	for _, name := range []string{"first.example.", "second.example."} {
+		ask(t, conn, string(dnsQuery(t, name, dnsmessage.TypeA)))
+	}
 	events := trail.all()
 	if len(events) != 2 {
 		t.Fatalf("audited %d queries, want 2", len(events))
@@ -458,10 +463,8 @@ func TestServerAuditsEachQueryUnderItsSandbox(t *testing.T) {
 		if event.Time.IsZero() {
 			t.Fatal("event has no time")
 		}
-		// The fake upstream's messages are not DNS; the trail says so rather
-		// than dropping the query.
-		if !strings.HasPrefix(event.Error, "query does not decode") {
-			t.Fatalf("event error = %q", event.Error)
+		if !strings.HasSuffix(event.Name, ".example") || event.Type != "A" {
+			t.Fatalf("event question = %q %q", event.Name, event.Type)
 		}
 	}
 }
@@ -529,7 +532,8 @@ func TestADrainClosesAnIdleConnection(t *testing.T) {
 	served := make(chan struct{})
 	go func() { server.Serve(context.Background(), tls.NewListener(tcp, c.server)); close(served) }()
 	conn := dial(t, tcp.Addr().String(), c.clients["sbx_a"])
-	if got, want := ask(t, conn, "first"), udpAnswer("first"); got != want {
+	query := string(dnsQuery(t, "first.example.", dnsmessage.TypeA))
+	if got, want := ask(t, conn, query), udpAnswer(query); got != want {
 		t.Fatalf("answer = %q, want %q", got, want)
 	}
 
@@ -574,6 +578,99 @@ func TestALookupTheTrailHasNoRoomForIsRefusedAndNotSent(t *testing.T) {
 	}
 	if events := trail.all(); len(events) != 0 {
 		t.Fatalf("recorded %+v: the trail had no room", events)
+	}
+}
+
+// A dot inside a label is allowed in DNS, so the lookup is sent. The trail names
+// it with the dot escaped, which no other name is recorded as.
+func TestANameWithADotInsideALabelIsSentAndRecorded(t *testing.T) {
+	c := newCerts(t, "sbx_a")
+	addr, trail := startAuditedServer(t, c.server, startUpstream(t))
+	conn := dial(t, addr, c.clients["sbx_a"])
+	query := dnsQuery(t, "My-Printer._ipp._tcp.example.", dnsmessage.TypeSRV)
+	query = bytes.Replace(query, []byte("My-Printer"), []byte("My.Printer"), 1)
+	if got := ask(t, conn, string(query)); got != udpAnswer(string(query)) {
+		t.Fatalf("answer = %q", got)
+	}
+	events := trail.all()
+	if len(events) != 1 || events[0].Name != `my\.printer._ipp._tcp.example` || events[0].Type != "SRV" {
+		t.Fatalf("recorded %+v", events)
+	}
+}
+
+// Names that differ only in bytes that are not text are recorded as different
+// names: a name can carry data out, and the trail says which.
+func TestANamesBytesAreRecordedAsTheyWereSent(t *testing.T) {
+	for bytesSent, want := range map[string]string{
+		"\xff\x01\x80 ": `\255\001\128\032.evil.example`,
+		"\xfe\x01\x80 ": `\254\001\128\032.evil.example`,
+		`A\.z`:          `a\\\.z.evil.example`,
+	} {
+		query := bytes.Replace(dnsQuery(t, "labl.evil.example.", dnsmessage.TypeA), []byte("labl"), []byte(bytesSent), 1)
+		if event := questionEvent(query); event.Name != want || event.Error != "" {
+			t.Errorf("%q recorded as %q (%s), want %q", bytesSent, event.Name, event.Error, want)
+		}
+	}
+}
+
+// A query is refused, recorded with why, and never sent when the trail cannot
+// name what it asks for: the name could carry data out unrecorded.
+func TestAQueryWithoutOneReadableQuestionIsRefusedAndNotSent(t *testing.T) {
+	c := newCerts(t, "sbx_a")
+	udp, tcp := listenUDPAndTCP(t)
+	defer func() { _ = udp.Close(); _ = tcp.Close() }()
+	addr, trail := startAuditedServer(t, c.server, udp.LocalAddr().String())
+
+	one := dnsQuery(t, "secret.evil.example.", dnsmessage.TypeA)
+	compressed := append(append([]byte{}, one[:12]...), 0xc0, 4, 0, 1, 0, 1)
+	two := dnsQuery(t, "harmless.example.", dnsmessage.TypeA)
+	two = append(two, dnsQuery(t, "secret.evil.example.", dnsmessage.TypeA)[12:]...)
+	two[5] = 2
+	none := dnsQuery(t, "harmless.example.", dnsmessage.TypeA)[:12]
+	none[5] = 0
+	cases := []struct {
+		query []byte
+		want  string
+	}{
+		{one[:len(one)-3], "query does not decode: its question is cut short"},
+		{one[:20], "query does not decode: its name is cut short"},
+		{compressed, "query does not decode: its name is too long or compressed"},
+		{two, "query does not decode: it has 2 questions"},
+		{none, "query does not decode: it has 0 questions"},
+	}
+	conn := dial(t, addr, c.clients["sbx_a"])
+	for i, tc := range cases {
+		var answer dnsmessage.Message
+		if err := answer.Unpack([]byte(ask(t, conn, string(tc.query)))); err != nil {
+			t.Fatal(err)
+		}
+		if !answer.Response || answer.RCode != dnsmessage.RCodeRefused || answer.ID != 1 {
+			t.Fatalf("answer %d = %+v, want REFUSED", i, answer)
+		}
+	}
+	// One too short to be answered is recorded as well.
+	if err := writeMessage(conn, []byte("short")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readMessage(conn); err == nil {
+		t.Fatal("a message without a header was answered")
+	}
+	_ = udp.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+	if n, _, err := udp.ReadFrom(make([]byte, 512)); err == nil {
+		t.Fatalf("the upstream was sent %d bytes of a refused query", n)
+	}
+	events := trail.all()
+	if len(events) != len(cases)+1 {
+		t.Fatalf("recorded %d queries, want %d", len(events), len(cases)+1)
+	}
+	for i, event := range events {
+		want := "query does not decode"
+		if i < len(cases) {
+			want = cases[i].want
+		}
+		if event.ClientID != "sbx_a" || event.Name != "" || !strings.HasPrefix(event.Error, want) {
+			t.Fatalf("query %d recorded as %+v, want the error %q", i, event, want)
+		}
 	}
 }
 

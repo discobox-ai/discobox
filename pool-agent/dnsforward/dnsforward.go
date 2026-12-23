@@ -16,7 +16,9 @@
 // proxy's trail beside the sandbox's HTTP (ADR 0148).
 //
 // A lookup whose record would not fit the sandbox's audit limit is answered
-// REFUSED here and never sent upstream (ADR 26-12-21-741 §3).
+// REFUSED here and never sent upstream (ADR 26-12-21-741 §3). So is a message
+// the trail can hold no question of: one that does not decode, or that does not
+// ask exactly one question.
 package dnsforward
 
 import (
@@ -99,7 +101,8 @@ type Server struct {
 }
 
 // New returns a server that answers from upstream, a host:port, and records
-// every query it sent there in trail.
+// in trail every query it sent there, and every query it refused because it
+// could not read its question.
 func New(logger *slog.Logger, upstream string, trail Trail) *Server {
 	if logger == nil {
 		logger = slog.Default()
@@ -273,9 +276,14 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) {
 // with its outcome. A lookup the trail has no room for is answered REFUSED and
 // not sent: DNS carries data out in the names it asks for, so one that went
 // unrecorded would be a way past the trail. REFUSED is an answer, so a resolver
-// does not wait for a timeout.
+// does not wait for a timeout. A query whose question cannot be read is refused
+// the same way, and recorded with why (questionEvent).
 func (s *Server) answer(ctx context.Context, query []byte, event proxy.DNSAuditEvent) ([]byte, error) {
 	event.Time = time.Now().UTC()
+	if event.Error != "" {
+		s.trail.RecordDNS(event)
+		return refusal(query)
+	}
 	admission, ok := s.trail.AdmitDNS(event)
 	if !ok {
 		return refusal(query)
@@ -401,28 +409,80 @@ func (s *Server) exchangeTCP(ctx context.Context, query []byte) ([]byte, error) 
 }
 
 // questionEvent is what the trail keeps of a query before it is answered: the
-// question. A message that does not decode is still recorded, as that, since
-// what a sandbox sent is the point of the trail.
+// question. Error says why there is none to keep, and the query must then not be
+// sent: it does not decode, or it does not hold exactly one question, which is
+// what a row holds.
 func questionEvent(query []byte) proxy.DNSAuditEvent {
-	var event proxy.DNSAuditEvent
+	name, qtype, err := readQuestion(query)
+	if err != nil {
+		return proxy.DNSAuditEvent{Error: "query does not decode: " + err.Error()}
+	}
+	return proxy.DNSAuditEvent{Name: name, Type: strings.TrimPrefix(qtype.String(), "Type")}
+}
+
+// headerBytes is a DNS message's header (RFC 1035 §4.1.1).
+const headerBytes = 12
+
+// readQuestion is the name and type a query with one question asks for. The name
+// is as RFC 1035 §5.1 writes one, with its letters lowercased: a dot or a
+// backslash inside a label follows a backslash, and a space, or a byte outside
+// printable ASCII, is a backslash and three digits. So two different names never
+// read the same, but for the case of their letters. dnsmessage cannot read such a name, which DNS
+// allows: a DNS-SD service is often named "My.Printer" in one label. A compressed
+// name is refused, because a query's only name has nothing before it to point to.
+func readQuestion(query []byte) (string, dnsmessage.Type, error) {
 	var parser dnsmessage.Parser
 	if _, err := parser.Start(query); err != nil {
-		event.Error = "query does not decode: " + err.Error()
-		return event
+		return "", 0, err
 	}
-	if question, err := parser.Question(); err == nil {
-		event.Name = strings.ToLower(strings.TrimSuffix(question.Name.String(), "."))
-		event.Type = strings.TrimPrefix(question.Type.String(), "Type")
+	if questions := binary.BigEndian.Uint16(query[4:6]); questions != 1 {
+		return "", 0, fmt.Errorf("it has %d questions, want 1", questions)
 	}
-	return event
+	var name strings.Builder
+	rest := query[headerBytes:]
+	for size := 0; ; {
+		if len(rest) == 0 {
+			return "", 0, errors.New("its name is cut short")
+		}
+		length := int(rest[0])
+		rest = rest[1:]
+		if length == 0 {
+			break
+		}
+		// A label is at most 63 bytes, and a name 255 with its length bytes.
+		if size += 1 + length; length > 63 || size > 254 {
+			return "", 0, errors.New("its name is too long or compressed")
+		}
+		if len(rest) < length {
+			return "", 0, errors.New("its name is cut short")
+		}
+		if name.Len() > 0 {
+			name.WriteByte('.')
+		}
+		for _, c := range rest[:length] {
+			switch {
+			case c == '.' || c == '\\':
+				name.WriteByte('\\')
+				name.WriteByte(c)
+			case c <= ' ' || c > '~':
+				fmt.Fprintf(&name, `\%03d`, c)
+			case 'A' <= c && c <= 'Z':
+				name.WriteByte(c + 'a' - 'A')
+			default:
+				name.WriteByte(c)
+			}
+		}
+		rest = rest[length:]
+	}
+	if len(rest) < 4 {
+		return "", 0, errors.New("its question is cut short")
+	}
+	return name.String(), dnsmessage.Type(binary.BigEndian.Uint16(rest)), nil
 }
 
 // withOutcome is a query's event with how it ended: an rcode and the answers'
 // data, or why there was no answer.
 func withOutcome(event proxy.DNSAuditEvent, answer []byte, exchangeErr error) proxy.DNSAuditEvent {
-	if event.Error != "" {
-		return event
-	}
 	if exchangeErr != nil {
 		event.Error = exchangeErr.Error()
 		return event

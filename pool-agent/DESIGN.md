@@ -3318,8 +3318,8 @@ flowchart LR
 - The upstream is the pool's own resolver, so a sandbox can resolve the names
   of containers on the pool's egress network too. It cannot reach them.
 - The server applies no destination policy: DNS is not subject to the
-  proxy's allowlist. The only lookups it refuses are those past the audit bound,
-  described in the next item. It decodes each exchange — the name and type asked,
+  proxy's allowlist. It refuses lookups past the audit bound, and lookups it
+  cannot name in the trail. The next two items describe them. It decodes each exchange — the name and type asked,
   the rcode, the answers' addresses and targets, or why there was no answer —
   and records it through the proxy's `RecordDNS` under the sandbox its
   certificate names, into the same trail, queue and retention as its HTTP.
@@ -3328,6 +3328,12 @@ flowchart LR
   lookup's record (`Trail.AdmitDNS`). A lookup whose record would not fit the
   sandbox's share of its [audit bound](../proxy/DESIGN.md#client-bound) is
   answered REFUSED and not sent, because a name can carry data out.
+- A query is also answered REFUSED and not sent when the trail could not name
+  what it asks for (`questionEvent`): the query does not decode, or it does not
+  hold exactly one question. The record says which in its error. A name with a
+  dot inside a label is legal, so it is sent, and recorded with the dot escaped.
+  A space, or a byte outside printable ASCII, is recorded as a backslash and
+  three digits, so the record says what the name carried.
 
 ## Pools Behind An Edge
 

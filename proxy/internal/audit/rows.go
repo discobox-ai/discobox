@@ -15,11 +15,12 @@ const RequestLineBytes = 16 << 10
 // request's URL is the exception: it is never cut on a request that was sent.
 const (
 	// hostTextBytes is a host's. A DNS name is at most 255 bytes on the wire,
-	// but lowercasing makes three bytes of each one that is not valid UTF-8. A
+	// but a lookup's row writes a space, and each one outside printable ASCII, as
+	// four (\DDD). A
 	// name is never cut, because the sandbox could then choose which part of a
 	// lookup that is sent goes unrecorded. An HTTP row's URL holds a longer
 	// host whole.
-	hostTextBytes = 3 * 256
+	hostTextBytes = 4 * 256
 	// reasonTextBytes is a refusal's reason, which can quote an origin's
 	// certificate or a control plane's answer.
 	reasonTextBytes = 1 << 10

@@ -338,7 +338,8 @@ type DNSQuery struct {
 	ClientSubject string
 	ClientSerial  string
 	// Name is the name asked, lowercased and without the root's trailing dot:
-	// the form a reader filters by.
+	// the form a reader filters by. Bytes that are not plain text, and a dot or
+	// a backslash inside a label, are escaped (dnsforward's readQuestion).
 	Name  string `gorm:"index"`
 	Type  string
 	RCode string

@@ -193,7 +193,7 @@ Examples:
 | --follow, -f | bool | false | Keep printing lookups as they are recorded Value when passed without an argument: true. |
 | --help, -h | bool | false | help for dns Value when passed without an argument: true. |
 | --limit | int | 1000 | Maximum number of lookups to return |
-| --name | string |  | Only lookups of this name |
+| --name | string |  | Only lookups of this name, in full, as "discobox admin audit get" shows it |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --pool | string |  | Only lookups answered by this pool |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
