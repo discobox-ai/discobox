@@ -1097,22 +1097,28 @@ mapped. Stalled is an outcome the pool does not know: a step its window cut
 gRPC `Unavailable`/`DeadlineExceeded`, and a Docker daemon the moby client
 cannot reach, `client.IsErrConnectionFailed`, which carries no transport
 error), `machine.ErrExists`, and a stop
-whose driver failed, which the stop marks where it is made (`stopMachine`,
-the in-place restart in `startLocked`, `stopContainer`). Such a stop is
+whose driver failed, which the stop marks where it is made (`powerOff` for a
+machine, `stopContainer` for a container). Such a stop is
 stalled unless the machine or container is then read stopped by a read that
 proves it: a container's (the daemon's), or that of a machine driver whose
 read is the host's own view of the machine (`stoppedReadProves`: libkrun,
 vz, disco-vm's docker and fake). Archil's read of stopped can be a stop
 still stuck, and no other driver is trusted until shown not to be (#2476).
 A machine stop the driver reports done is stalled too when the machine then
-reads running or paused (`stopContradicted`, at both stop sites). A stalled
-stop answers 503 typed `operation-stalled`. The check catches a stop that
-did nothing because the driver answered that the machine is not running,
-which makes `engine.Stop` return nil. It does not catch #2518's case:
+reads running or paused (`stopContradicted`). A stalled stop answers 503 typed
+`operation-stalled`.
+
+The `stopContradicted` check catches a stop that did nothing because the
+driver answered that the machine is not running, which makes `engine.Stop`
+return nil. It does not catch #2518's case:
 disco-vm's archil driver answers not running for a sandbox whose pause is
 pending (its `Attach`), and reads pending as stopped too. That driver is to
 be fixed in discobox-ai/vm (discobox-ai/vm#362). Until then the next start's
-handover covers it (`machineRecord.PoweredDown`, below). A refusal, a
+handover covers it (`machineRecord.PoweredDown`, below). Archil also answers
+not running for a sandbox that it is still stopping, so a stop retried after an
+unconfirmed one can be recorded as stopped too early. #2476 decides which
+answers prove a stop on each driver. Until then a start that finds the machine
+still running continues on it (`bootMachine`). A refusal, a
 known exit and the sandbox agent's own wait (`errAgentNeverUp`) are failed
 whatever else they carry, and an error nothing classifies stays failed, so
 a new error shape joins the stalled list on purpose. A verdict that needs a
@@ -1741,7 +1747,8 @@ flowchart LR
   (`<machine>.abandoned`, a shared mark, so the agent a handover starts sees
   it) until its driver returns, while its holder returns and lets go of the
   power lock. Until then a stop that reads the
-  machine stopped is done without the driver (`offUnderAbandoned`). Any other
+  machine stopped is done without the driver (`offUnderAbandoned`), but only
+  on a driver whose read of stopped is proof (`stoppedReadProves`). Any other
   stop or removal, and every start, resume, freeze or create
   (`awaitSandboxMachine`), waits for that call while its own context lives.
   A teardown whose wait outlives its request is unanswered, not refused, so
@@ -1758,7 +1765,8 @@ flowchart LR
     go of the power lock while the provider may still be stopping the machine.
     After a failed start, the sandbox is reported stopped at that point. The
     next start, resume, freeze, or removal waits for the abandoned stop. Another
-    stop waits too, unless the machine already reads stopped.
+    stop waits too, unless the machine reads stopped and the driver's read is
+    proof (`stoppedReadProves`), which it is not on archil or boxd.
   - A start whose guest cannot be told where its service listens kills the
     machine inside `engine.Start`, which is never abandoned (deferred by ADR
     26-12-02-430). On archil one `engine.Start` call may take 21 minutes: 10 for
@@ -1779,6 +1787,16 @@ flowchart LR
     delete the machine. The build has already held the lock since it began. A
     cache clear waits for that lock. `driveDown` would not free the lock sooner,
     because the removal waits for an abandoned stop to return.
+- **A start that finds the machine already running places what it boots on.**
+  The machine can read stopped when the start begins and running when
+  `engine.Start` reads it again. `engine.Start` then returns an error without
+  asking the driver to start anything. `bootMachine` recognizes that case, and
+  the start continues as it does for a machine that read running from the
+  beginning. The machine is not stopped. Its agent is told it resumed if the
+  pool had frozen it or powered it down. If the driver was asked to start the
+  machine and failed, the start fails and stops the machine. The restart that
+  boots a machine onto a new placement cannot continue this way, because the
+  machine has not booted on that placement. That restart is stalled.
 - **A sleep and a suspend freeze the machine where its driver can**
   ([ADR 26-11-21-395](../docs/adr/26-11-21-395-a-machine-pool-freezes-a-sleeping-sandbox-where-its-driver-can-and-stops-it-where-it-cannot.md)),
   as a container is paused: on a driver that reports `Capabilities.Pause`

@@ -1129,24 +1129,21 @@ is #2285 again.
   process's memory** (`<machine>.abandoned`, `handover.Mark`). Why: a
   handover's old agent lets go of the power lock with its abandoned stop
   still running, and the new agent must see it before it starts the machine.
-- **Every stop site through `driveDown` checks `ctx.Err()` before it trusts a
-  state read under that context** (`stopMachine`, the in-place restart in
-  `startLocked`). Why: a driver may answer a cancelled read with what it last
-  knew (disco-vm's fake driver reads stopped), which made an abandoned stop
-  read as done and let a start follow it. The second site was missed once.
+- **A stop through `driveDown` checks `ctx.Err()` before it trusts a
+  state read under that context** (`stopConfirmed`). Why: a driver may answer
+  a cancelled read with what it last knew (disco-vm's fake driver reads stopped), which made an abandoned stop
+  read as done and let a start follow it.
 - **Check `ctx.Err()` before recording a state read with `observe`**, as
   `status` does. Why: `readSandboxes` cancels the reads still running when one
   fails. A driver that answers a cancelled read "stopped" would make stopped
   the state last seen of a running machine, and the next read that gets no
   answer would report it.
-- **Both stop sites classify a failed driver stop the same way**
-  (`stopConfirmed`, then `outcomeUnknown`, ADR 26-12-12-853 §1): a change to
-  how one reads or marks a failed stop is made at the other in the same
-  change, and so does a stop the driver reports done (`stopContradicted`).
-  Why: the in-place restart's stop was left unmarked once, and its
-  failure on archil (`did not stop within … may still be running`, no
-  sentinel) settled a create `failed`, which is #2441's case. #2518's review
-  found the same gap for a stop reported done.
+- **Every stop of a sandbox's machine goes through `powerOff`**, which decides
+  whether the stop is confirmed (ADR 26-12-12-853 §1). Do not call
+  `engine.Stop` for a sandbox's machine anywhere else. Why: `stopMachine` and
+  the in-place restart in `startLocked` used to make that decision separately.
+  The restart did not mark a failed stop as an unknown outcome, so a stop that
+  failed on archil settled a create as `failed` (#2441).
 - **A driver's errors are read in one place, `sandboxruntime.DriverUnanswered`**,
   which the server's `providers/discovm.unreachable` calls too: a remote
   driver or transport is added there, and each caller keeps only its own
@@ -1161,6 +1158,24 @@ is #2285 again.
   machine that is not running or paused, stopping included, so the retried
   stop reads as done and the stuck stop settles one backoff later. That
   stays open until #2476 decides what archil's read can prove.
+- **A read of stopped is checked with `stoppedReadProves` wherever it ends a
+  stop**, including while an abandoned stop is still running
+  (`offUnderAbandoned`). Why: a restart on archil recorded a machine as
+  stopped while it was still running, and its start then failed with "already
+  running" (#2676).
+- **Boot a sandbox's machine with `bootMachine`, not `engine.Start`.** Do not
+  use the machine's state alone to learn why a boot failed. Why: a machine that
+  was already running and a machine whose boot failed halfway both read
+  running. The first must be kept, and the second must be stopped. A resume
+  (`resumeLocked`) calls `engine.Start` and may use the state alone, because a
+  resumed machine that reads running is kept whoever resumed it.
+- **Check `bootMachine` against `engine.Start` each time disco-vm is updated.**
+  Why: it relies on `engine.Start` returning its "already running" error before
+  it asks the driver to start the machine.
+- **Code in `startLocked` that finds the machine already running must handle
+  `Frozen`, `PoweredDown`, and `pausedSleep`** as the first state read does.
+  Why: without them the agent is never told that it resumed, or the state
+  poll's start uses up the record that the wake's start needs (#2518).
 - **Waiting on an abandoned call ends with the caller's context, as an
   error that wraps it**, never as a refusal. Why: the server settles a
   teardown the agent refuses as `failed`, and retries one it gets no answer
