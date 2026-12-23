@@ -96,14 +96,15 @@ func (m *Manager) pruneExec(ctx context.Context, durable Exec, before time.Time)
 	if exec, ok := m.readRuntime(id); ok {
 		lock = m.lockRecord
 		// The run is of this boot, so its unit may still be up: a shim stays
-		// for the clients still attached to it. Stopped before the lock,
-		// which is never held across a systemd call; stopping an ended run's
-		// unit is harmless should the exec turn out to have moved on, since a
-		// relaunch runs in a unit of its own.
+		// for the clients still attached to it, and a kept rex run has its
+		// keeper. Released as Delete releases it, before the lock, which is
+		// never held across a systemd or rex call. The exec cannot have moved
+		// on by the time the lock is held: only the execs keep names, which
+		// the caller never passes here, are run again.
 		if !endedBefore(withRecordedEnd(exec, durable), before) {
 			return false, nil
 		}
-		if err := m.units.Stop(ctx, unitName(exec)); err != nil {
+		if err := m.release(ctx, exec); err != nil {
 			return false, err
 		}
 	}
@@ -122,6 +123,11 @@ func (m *Manager) pruneExec(ctx context.Context, durable Exec, before time.Time)
 	}
 	if !endedBefore(withRecordedEnd(exec, durable), before) {
 		return false, nil
+	}
+	// A run of an earlier boot has no unit or block left, but restore still
+	// lists its rex run. One of this boot had it deleted by release.
+	if err := m.deleteRexRun(ctx, exec); err != nil {
+		return false, err
 	}
 	if err := m.discard(ctx, record, exec); err != nil {
 		return false, err
