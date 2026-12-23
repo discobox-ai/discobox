@@ -354,6 +354,8 @@ if [ "${1-}" = auth ]; then
 			end)' "$store" >"$store.tmp" && mv "$store.tmp" "$store" ;;
 	logout)
 		[ -z "${STUB_FAIL_LOGOUT-}" ] || exit 1
+		# A pass stopped partway: the shell that ran this command dies.
+		[ -z "${STUB_KILL_LOGOUT-}" ] || { kill -9 "$PPID"; exit 1; }
 		for id in "$@"; do :; done
 		jq --arg id "$id" '(map(select(.id == $id))[0]) as $out
 			| map(select(.id != $id))
@@ -468,6 +470,48 @@ func TestCredentialsRestoreFailsOnAnEmptyExport(t *testing.T) {
 	sync.store(t, delivered)
 	if out, err := sync.attempt(t, "STUB_EMPTY_EXPORT=1"); err == nil {
 		t.Fatalf("a restore that could not read the store succeeded: %s", out)
+	}
+}
+
+// A pass stopped partway, by the agent's time limit or a box stopping, leaves
+// no record that the store is synced, so the next launch compares it again.
+func TestCredentialsSyncAfterAStoppedPass(t *testing.T) {
+	sync := newSyncEnv(t)
+	delivered := storeEntry("cred_discobox_zai", "zai", map[string]any{"type": "key", "key": "S-ZAI"})
+	sync.deliver(t, delivered)
+	sync.run(t)
+	sync.store(t, storeEntry("cred_discobox_zai", "zai", map[string]any{"type": "key", "key": "HAND"}))
+	sync.mode = "restore"
+	if out, err := sync.attempt(t, "STUB_KILL_LOGOUT=1"); err == nil {
+		t.Fatalf("a restore that was killed succeeded:\n%s", out)
+	}
+	sync.mode = "sync"
+	sync.run(t)
+	if got := sync.keys(t); got["cred_discobox_zai"] != "S-ZAI" {
+		t.Fatalf("store = %v, want the delivered credential", got)
+	}
+}
+
+// A variable the launching shell exports stays out of the environment of what
+// the script runs, so nothing the store holds lands there.
+func TestCredentialsSyncExportsNothingOfTheStore(t *testing.T) {
+	sync := newSyncEnv(t)
+	jq, err := exec.LookPath("jq")
+	if err != nil {
+		t.Skip("no jq")
+	}
+	seen := filepath.Join(sync.bin, "env")
+	writeExecutable(t, filepath.Join(sync.bin, "jq"), "#!/bin/sh\nenv >>'"+seen+"'\nexec '"+jq+"' \"$@\"\n")
+	delivered := storeEntry("cred_discobox_zai", "zai", map[string]any{"type": "key", "key": "S-ZAI"})
+	sync.deliver(t, delivered)
+	sync.store(t, delivered, map[string]any{"id": "cred_hand", "integrationID": "xai", "label": "mine", "active": true,
+		"value": map[string]any{"type": "key", "key": "REAL-TOKEN"}})
+	//nolint:misspell // signins is the script's variable.
+	if out, err := sync.attempt(t, "out=x", "want=x", "have=x", "changes=x", "missing=x", "signins=x", "list=x"); err != nil {
+		t.Fatalf("credentials.sh sync: %v\n%s", err, out)
+	}
+	if env := readFile(t, seen); strings.Contains(env, "REAL-TOKEN") {
+		t.Fatal("the store's export reached a command's environment")
 	}
 }
 

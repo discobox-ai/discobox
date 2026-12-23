@@ -25,6 +25,9 @@ These apply to every harness; a harness's own pitfalls are in its
   bundle's launcher. Without the lock, a writer working from a stale snapshot
   can undo a repair the agent just made, or lose concurrent trust edits.
 
+- A shell script that holds a token in a variable unsets the name first. An
+  assignment to a variable the caller exported stays exported, so the token
+  would go into the environment of every command the script runs after it.
 - Pass host paths into POSIX test launchers as quoted data, not interpolated
   shell source. Windows backslashes are consumed as shell escapes, and spaces,
   quotes and dollar signs in a checkout path can change the command before the

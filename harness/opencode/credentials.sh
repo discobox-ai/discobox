@@ -28,6 +28,10 @@
 # variables and pipes: never on a command line, in an environment or in a file.
 set -eu
 
+# An assignment to a variable the caller exported stays exported, so these,
+# which hold what a store holds, are unset first.
+unset out want have changes missing signins list
+
 # Home-relative, as harness files are.
 CREDENTIALS_PATH=.config/discobox/opencode-credentials.json
 LEGACY_AUTH_PATH=.local/share/opencode/auth.json
@@ -200,6 +204,9 @@ apply() {
 		return 0
 	fi
 	failed=0
+	# The record goes before the first write, so a pass stopped partway does
+	# not leave a launch believing the store is synced.
+	rm -f "$synced"
 	changes=$(printf '%s\n%s\n' "$want" "$have" | plan)
 	each logout stale
 	missing=$(printf '%s' "$changes" | jq -c '.missing')
@@ -216,7 +223,6 @@ apply() {
 		fi
 	fi
 	if [ "$failed" -ne 0 ]; then
-		rm -f "$synced"
 		return 1
 	fi
 	record "$synced" "$want"

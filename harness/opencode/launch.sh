@@ -60,13 +60,10 @@ if [ -n "${prompt-}" ]; then
 	export DISCOBOX_OPENCODE_LAUNCH="$launch"
 fi
 
-# A client sign-in (ADR 26-12-15-359 §3) is written before every launch into
-# the file opencode-credentials sync imports from, over the configured entry
-# for its provider; once it is signed out, what was written for it is taken
-# out. A failure is reported and the launch goes on.
 mkdir -p "$HOME/.config/discobox"
 # The configured credentials live in opencode's database, which only opencode
-# writes (ADR 26-10-15-848 §3). A failure is said and not fatal: opencode still
+# writes (ADR 26-10-15-848 §3). This also puts in a client's sign-ins (ADR
+# 26-12-15-359 §3). A failure is said and not fatal: opencode still
 # runs, on whatever it already holds or on its free models.
 if ! /usr/local/libexec/discobox/opencode-credentials sync; then
 	printf '%s\n' "discobox: could not load the configured opencode credentials; starting without them" >&2
