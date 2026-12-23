@@ -1537,11 +1537,15 @@ cannot reach anything.
 A create waits for the host it was placed on. Placement trusts the agent's
 last-reported `Ready`/`Schedulable`, which outlive its container until the agent
 is noticed gone, so a pool whose container is being replaced or restarted is
-still handed out, and a create is one attempt that settles the sandbox failed.
-When the lease cannot be acquired, the create marks the pool for reconcile and
-polls the driver on the placement wait's budget, ending early on a settled
-failure and at `poolAgentWaitCeiling` for recovery, since routine reconciles
-stamp progress too. Only a pool that never registered settles: a created
+still handed out. When the lease cannot be acquired, the create marks the pool
+for reconcile and polls the driver on the placement wait's budget, ending early
+on a settled failure and at `poolAgentWaitCeiling` for recovery, since routine
+reconciles stamp progress too. The ceiling ends one attempt, not the create: an
+attempt that ends with the host still not answering reports the driver's last
+error, `sandbox.ErrPoolNotReachable` for a host that is not there. What the
+sandbox reconciler does with it depends on the pool, as below
+([sandboxes](../internal/resources/sandboxes/DESIGN.md), ADR 26-12-10-666).
+A created
 pool whose reconcile or repair fails keeps its runtime and its state, with an
 `ErrorMessage` against the generation, and goes on serving, so a create waits
 it out on the budget and ceiling rather than settling the box with the pool's
@@ -1550,8 +1554,9 @@ has served before (`EverCreated`: re-registering after a server restart, its
 agent handed over, its box re-applied) returns `sandbox.PoolComingBack`
 around its error, from placement, the host wait, or a create the agent kept
 leaving. The sandbox reconciler retries such a create rather than settling it,
-up to its own cap (`resources/sandboxes`, #2281). A pool that never registered
-fails as before. Eligible initial bootstrap instead uses durable executor
+up to its own cap (`resources/sandboxes`, #2281). On a pool that never registered
+it is retried with no ceiling when its attempt ends as `ErrPoolNotReachable`,
+and otherwise settles. Eligible initial bootstrap instead uses durable executor
 work evidence as described below. It polls the driver, not the row: the mark is drift, which
 bumps no generation, so the row reads converged throughout. Every other
 operation does not wait for the host: it retries once, after any reconcile the
@@ -1575,8 +1580,12 @@ running it, and the attempt sent again waits behind it on the sandbox's lock
 for as long as a machine takes to boot. Cutting it at the deadline recorded the
 create failed while the first finished, leaving a running sandbox with no state
 (#2251). Attempts back off to `poolAgentResendMaxInterval`, since most drivers'
-acquires cannot see an agent that is not answering yet. Any answer the agent
-gives is still the create's one verdict.
+acquires cannot see an agent that is not answering yet. A host that is not back
+by the deadline is reported as `sandbox.ErrPoolNotReachable` with the lost
+request's transport error (`poolAgentLostError`), so the sandbox reconciler
+retries the create: under its cap on a pool that has served before, with no
+ceiling otherwise. Any answer the agent gives is
+still the create's one verdict.
 
 A power instruction (start, stop, restart, suspend, ensure-running) is sent
 once. One the agent was not there to answer is reported as

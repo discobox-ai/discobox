@@ -377,9 +377,11 @@ func loadSandboxSkills(db *gorm.DB, sandbox *model.Sandbox) (*model.Sandbox, err
 // caller that tries another handle does so in a new one.
 var ErrSandboxNameTaken = errors.New("a sandbox in this project already holds that name")
 
-// SandboxDeliveryPoolKey reads the immutable assignment for a delivery's
-// project/sandbox dirty ID. Use the sandbox primary key for the lookup.
-func SandboxDeliveryPoolKey(db *gorm.DB) clause.Expression {
+// SandboxPoolKey reads, at claim time, the pool a sandbox is assigned to from
+// its project/sandbox dirty ID: the reconcile partition of every per-sandbox
+// type that calls the sandbox's pool. Use the sandbox primary key for the
+// lookup.
+func SandboxPoolKey(db *gorm.DB) clause.Expression {
 	slash := "instr(reconcile_dirty.resource_id, '/')"
 	if db.Name() == "postgres" {
 		slash = "strpos(reconcile_dirty.resource_id, '/')"
