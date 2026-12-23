@@ -6220,15 +6220,17 @@ components:
         SandboxWake:
             additionalProperties: false
             description: |-
-                The start the server holds for the sandbox: the wake its last power-down carried, which the
-                server sends a start at. Present from the power-down until its pool takes the start, so a
-                sandbox down for a wake shows when the server will start it, and a wake that is due but not
-                yet sent (its pool is away) shows inSeconds 0. Absent when no wake is held. A person's or a
-                lead's start, stop or restart and an archive clear it; a start made by use (an attach, a
-                request) does not, so a running sandbox can carry one until its next power-down. Both fields are the server's own reckoning, from the
-                time it holds and its own clock, so a wake the sandbox named wrongly (a clock or time zone
-                off) shows here as a start far from the one asked for. A client shows inSeconds and does not
-                subtract at from its own clock, which can differ from the server's.
+                The start the server holds for the sandbox, and sends when it falls due: the wake its last
+                power-down carried, or, for one that went down waiting on a person, the immediate start the
+                server sets when its request is answered. It is dropped once the sandbox's pool takes the
+                start, so a wake that is due but not yet sent (its pool is away) shows inSeconds 0, and a
+                running sandbox can carry one for the moment between. Absent when none is held. A person's
+                or a lead's start, stop or restart, a repair, and an archive or delete clear it; a suspend
+                does not. A start made by use (an attach, a request) does not either, so a running sandbox
+                can carry one until its next power-down. Both fields are the server's own reckoning, from
+                the time it holds and its own clock, so a wake the sandbox named wrongly (a clock or time
+                zone off) shows here as a start far from the one asked for. A client shows inSeconds and
+                does not subtract at from its own clock, which can differ from the server's.
             properties:
                 at:
                     description: When the server will send the start.

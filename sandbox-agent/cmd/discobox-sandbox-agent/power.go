@@ -110,8 +110,7 @@ func sleep(d powerDirs, args []string, now time.Time, out io.Writer) error {
 			return err
 		}
 		fmt.Fprintf(out, "wake at %s by this box's clock\n", when.Local().Format(time.RFC3339))
-		fmt.Fprintln(out, serverWakeHint)
-		warnUnwoken(d, out)
+		noteWake(d, out)
 	} else if *note != "" {
 		if err := put(filepath.Join(d.wake, autostop.WakeNextDir), "sleep", *note, now); err != nil {
 			return err
@@ -158,8 +157,7 @@ func wake(d powerDirs, args []string, now time.Time, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(out, "wake %s at %s by this box's clock\n", name, when.Local().Format(time.RFC3339))
-	fmt.Fprintln(out, serverWakeHint)
-	warnUnwoken(d, out)
+	noteWake(d, out)
 	return nil
 }
 
@@ -170,11 +168,14 @@ func wake(d powerDirs, args []string, now time.Time, out io.Writer) error {
 // hours off shows as such.
 const serverWakeHint = "this is this box's own estimate; once the box is down, `discobox get` on it shows when the server will start it (wakes in ...)"
 
-// warnUnwoken says so when nothing will act on a wake: the pool has not handed
-// the sandbox's power to the control plane, so a stopped sandbox stays
-// stopped until someone uses it (ADR 26-10-16-337 §8).
-func warnUnwoken(d powerDirs, out io.Writer) {
+// noteWake says what follows a wake being set: where the server's time for it
+// is, or, when nothing will act on it, that nothing will start the sandbox.
+// The pool has not handed the sandbox's power to the control plane then, so a
+// stopped sandbox stays stopped until someone uses it (ADR 26-10-16-337 §8),
+// and there is no server time to point to.
+func noteWake(d powerDirs, out io.Writer) {
 	if _, err := os.Stat(d.controlPlane); err == nil {
+		fmt.Fprintln(out, serverWakeHint)
 		return
 	}
 	fmt.Fprintln(out, "warning: this sandbox's pool does not wake sandboxes yet; once it stops, nothing starts it at that time")

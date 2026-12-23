@@ -543,10 +543,24 @@ func sandboxWakeToAPI(sandbox *model.Sandbox, now time.Time) serverapi.OptSandbo
 		return serverapi.OptSandboxWake{}
 	}
 	// Rounded up: a wake still ahead is never 0, which means it has passed.
+	// Sub saturates for a wake centuries off, which the sandbox can name with
+	// the date of a file, so the rounding is a division and no addition that
+	// could overflow into a negative the API refuses.
+	// The time is the sandbox's own to name, through its status or a file's
+	// date, and the API's date-time is four digits of year: one outside them
+	// would encode as a value every client refuses to read, for the whole
+	// listing. A wake that far off is never started on, so none is shown.
+	if year := sandbox.WakeAt.UTC().Year(); year < 0 || year > 9999 {
+		return serverapi.OptSandboxWake{}
+	}
 	in := max(sandbox.WakeAt.Sub(now), 0)
+	seconds := int64(in / time.Second)
+	if in%time.Second > 0 {
+		seconds++
+	}
 	return serverapi.NewOptSandboxWake(serverapi.SandboxWake{
 		At:        sandbox.WakeAt.UTC(),
-		InSeconds: int64((in + time.Second - 1) / time.Second),
+		InSeconds: seconds,
 	})
 }
 

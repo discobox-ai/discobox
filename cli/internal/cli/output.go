@@ -403,8 +403,22 @@ func formatClockTime(at time.Time) string {
 
 // downSentence is why a stopped or paused discobox is down, for the console's
 // row under the cursor: the power-down it asked for itself, or the pool
-// restart that stopped it, whichever came last. "" when it is neither.
+// restart that stopped it, whichever came last, then when the server will
+// start it again. The wake is said with no reason too: a box a use started
+// early and that then crashed still holds one. "" when it is none of them.
 func downSentence(sandbox apimodel.Sandbox) string {
+	sentence := downReasonSentence(sandbox)
+	wake := sandboxWakeSentence(sandbox)
+	switch {
+	case sentence == "":
+		return wake
+	case wake == "":
+		return sentence
+	}
+	return sentence + ", " + wake
+}
+
+func downReasonSentence(sandbox apimodel.Sandbox) string {
 	restart, restarted := sandbox.Runtime.PoolRestart.Get()
 	if !restarted {
 		return powerDownSentence(sandbox)
@@ -525,14 +539,6 @@ func sandboxWakeSentence(sandbox apimodel.Sandbox) string {
 // row under the cursor, where it takes the name's place and so is kept as
 // short as a name: "" when it did not, or for a reason this CLI does not know.
 func powerDownSentence(sandbox apimodel.Sandbox) string {
-	sentence := powerDownReasonSentence(sandbox)
-	if wake := sandboxWakeSentence(sandbox); sentence != "" && wake != "" {
-		sentence += ", " + wake
-	}
-	return sentence
-}
-
-func powerDownReasonSentence(sandbox apimodel.Sandbox) string {
 	powerDown, ok := sandbox.Runtime.PowerDown.Get()
 	if !ok {
 		return ""

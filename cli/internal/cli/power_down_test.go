@@ -101,6 +101,23 @@ func TestTheStateSaysWhenTheServerWillWakeADiscobox(t *testing.T) {
 	if got := toTUISandbox(sb, "").Down; got != "put to sleep, wakes in 2m" {
 		t.Errorf("console row says %q", got)
 	}
+	// The wake is said with no reason, and beside a pool restart's.
+	noReason := poweredDownSandbox(apiclientgen.SandboxRuntimeDisplayStateStopped, apiclientgen.SandboxPowerDownReasonSleep)
+	noReason.Runtime.PowerDown = apiclientgen.OptSandboxPowerDown{}
+	noReason.Runtime.Wake = sb.Runtime.Wake
+	if got := downSentence(noReason); got != "wakes in 2m" {
+		t.Errorf("a wake with no power-down says %q", got)
+	}
+	restarted := noReason
+	restarted.Runtime.PoolRestart = apiclientgen.NewOptSandboxPoolRestart(apiclientgen.SandboxPoolRestart{At: time.Now(), Reason: "memory"})
+	if got := downSentence(restarted); !strings.HasSuffix(got, ", wakes in 2m") || strings.HasPrefix(got, ",") {
+		t.Errorf("a pool restart's sentence says %q", got)
+	}
+	noWake := noReason
+	noWake.Runtime.Wake = apiclientgen.OptSandboxWake{}
+	if got := downSentence(noWake); got != "" {
+		t.Errorf("neither says %q", got)
+	}
 	// A box that is up shows no wake it holds: the sentence is for a box that is down.
 	up := poweredDownSandbox(apiclientgen.SandboxRuntimeDisplayStateRunning, apiclientgen.SandboxPowerDownReasonSleep)
 	up.Runtime.Wake = sb.Runtime.Wake

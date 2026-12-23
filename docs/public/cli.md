@@ -5777,8 +5777,10 @@ is one that was idle for its pool's idle timeout, "paused (asleep)" or
 exited)" one whose primary terminal's shell exited, and "paused (waiting on
 you)" or "stopped (waiting on you)" one that was idle for its pool's idle
 timeout while waiting on a person, which answering its request starts again.
-A plain "stopped" was stopped by a person or went down another way, such
-as a crash. One stopped by a restart of its pool's VM says when and why in
+A box the server will start again adds when, by the server's clock, in the
+parentheses: "paused (asleep, wakes in 2m)", or "wake due" for one whose start
+is not sent yet. A plain "stopped" was stopped by a person or went down
+another way, such as a crash. One stopped by a restart of its pool's VM says when and why in
 ERROR until it runs again.
 
 AGENT is what the program in a running discobox's primary terminal last said

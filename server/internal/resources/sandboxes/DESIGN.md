@@ -334,7 +334,9 @@ a dirty row no other reconcile returns over.
 - **The wake is published as the server will run it.** The API's
   `runtime.wake` is `WakeAt` and `inSeconds`, the distance to it by the
   server's clock when it answers (`sandboxWakeToAPI`), present from the
-  power-down until the pool takes the start and 0 while it is due and unsent.
+  power-down (or, for a box down waiting on a person, from its request being
+  answered) until the pool takes the start and 0 while it is due and unsent.
+  A time the API's four-digit year cannot hold reports none.
   The sandbox's own account of when it asked to wake (its clock, its time zone)
   is never what is shown, so a wake set hours off reads as hours when a person
   looks. It reaches clients only: nothing carries it into a running sandbox,
