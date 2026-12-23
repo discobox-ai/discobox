@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -954,5 +955,80 @@ func TestCreateProjectCopyLeavesASignInBehind(t *testing.T) {
 	// binds the sign-in's variable, so a box's install leaves its entry out.
 	if !slices.Contains(configs[0].FileOverrides, file) {
 		t.Fatalf("copied files = %+v, want the person's file as it was", configs[0].FileOverrides)
+	}
+}
+
+// stubTwoHarnesses seeds two built-ins, so a source can have swapped their
+// names.
+type stubTwoHarnesses struct{ st *store.Store }
+
+func (s stubTwoHarnesses) SeedBuiltIns(ctx context.Context, projectID string) error {
+	for _, seed := range []struct{ slug, name string }{{"codex", "Codex"}, {"shell", "Shell"}} {
+		if err := s.st.CreateHarnessConfig(ctx, &model.HarnessConfig{
+			ProjectID: projectID, Slug: seed.slug, Name: seed.name, BuiltIn: true, Bundle: seed.slug + ":current",
+			FileOverrides: []model.HarnessConfigFile{},
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// A copy carries every harness config's name. The seeded built-ins start under
+// their original names, which the source may have given to other configs.
+func TestCreateProjectCopyCarriesHarnessConfigNames(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		names map[string]string // by slug; myshell and mine are configs a person made
+		want  map[string]string // names when nil
+	}{
+		{"a renamed built-in", map[string]string{"codex": "Codex", "shell": "Sheller"}, nil},
+		{"a renamed built-in's old name on another config", map[string]string{"codex": "Codex", "shell": "Sheller", "myshell": "Shell"}, nil},
+		{"two built-ins with swapped names", map[string]string{"codex": "Shell", "shell": "Codex"}, nil},
+		// A project from before a harness was added does not have its built-in.
+		{"a built-in renamed to one the source lacks", map[string]string{"codex": "Shell"},
+			map[string]string{"codex": "Shell", "shell": "Shell 2"}},
+		{"another config named as built-ins the source lacks", map[string]string{"myshell": "Shell", "mine": "Shell 2"},
+			map[string]string{"codex": "Codex", "shell": "Shell 3", "myshell": "Shell", "mine": "Shell 2"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, st, ctx := newService(t)
+			svc := projects.NewService(st, stubProviders{st}, stubPools{st}, stubTwoHarnesses{st}, stubSandboxes{new([]string)}, stubGateways{new(int)}, func() {})
+			source := &model.Project{ID: id.NewString(id.PrefixProject), OwnerUserID: testUserID, Name: "Source", Default: true}
+			if err := st.CreateProject(ctx, source); err != nil {
+				t.Fatalf("create source project: %v", err)
+			}
+			if _, err := st.CreateProjectMemberIfNotExists(ctx, &model.ProjectMember{ProjectID: source.ID, UserID: testUserID, Role: "owner"}); err != nil {
+				t.Fatalf("create membership: %v", err)
+			}
+			for slug, name := range test.names {
+				if err := st.CreateHarnessConfig(ctx, &model.HarnessConfig{
+					ProjectID: source.ID, Slug: slug, Name: name, BuiltIn: slug == "codex" || slug == "shell", Bundle: slug + ":source",
+					FileOverrides: []model.HarnessConfigFile{},
+				}); err != nil {
+					t.Fatalf("create source harness config %s: %v", slug, err)
+				}
+			}
+
+			project, err := svc.CreateProject(ctx, services.CreateProjectBody{Name: "Copy", CopyFromProjectId: apigen.NewOptString(source.ID)})
+			if err != nil {
+				t.Fatalf("copy project: %v", err)
+			}
+			configs, err := st.ListHarnessConfigs(ctx, project.ID)
+			if err != nil {
+				t.Fatalf("list harness configs: %v", err)
+			}
+			got := map[string]string{}
+			for _, config := range configs {
+				got[config.Slug] = config.Name
+			}
+			want := test.want
+			if want == nil {
+				want = test.names
+			}
+			if !maps.Equal(got, want) {
+				t.Fatalf("copied harness config names = %v, want %v", got, want)
+			}
+		})
 	}
 }

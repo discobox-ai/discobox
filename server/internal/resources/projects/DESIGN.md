@@ -115,7 +115,7 @@ for what is copied and why.
   (ADR 26-11-22-507 §1).
 - Harness config copies, their secrets, and the bindings on them and on the
   project are written through the store, each recorded as the system's copy. A seeded built-in takes only the
-  source's file overrides, environment overrides, and egress level, never its bundle; a user-created config is copied
+  source's name, file overrides, environment overrides, and egress level, never its bundle; a user-created config is copied
   whole. A server job moves what save-back saved into each config's file
   overrides and bound secrets. If that job has not yet reached the source
   config, the copy is made as the job would leave it (`TakeSavedData`). The
@@ -132,6 +132,14 @@ for what is copied and why.
 Ordering is load-bearing: providers and harnesses are database-only and roll
 the project back on failure, so pools — which schedule real hosts — run last. A
 pool failure leaves the project and the pools already created in place.
+
+The seeded built-ins take their source names in one transaction before any
+harness config is created: a source config may hold a renamed built-in's
+original name. Each built-in that changes name takes its ID as a temporary
+name first, because two of them may have swapped names. A project from before a
+harness was added lacks that built-in, and may use its name for another config.
+The copy keeps the source's name, and the seeded built-in gets the first free
+numbered name ("Shell 2").
 
 Harness roots are copied before variants, remapping parent IDs into the
 destination project. Variant insertion reads the current destination parent's
