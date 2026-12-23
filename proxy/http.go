@@ -342,14 +342,18 @@ func (h *httpProxy) policy() *filter.Filter {
 }
 
 func (h *httpProxy) setupMITM() {
-	tlsConfig := func(host string, _ *goproxy.ProxyCtx) (*tls.Config, error) {
+	tlsConfig := func(host string, proxyCtx *goproxy.ProxyCtx) (*tls.Config, error) {
+		var clientID string
+		if proxyCtx != nil {
+			clientID = requestClient(proxyCtx.Req, proxyCtx.UserData).ID
+		}
 		// The leaf names the host the client asked for (hostscope.Host),
 		// which it verifies the leaf against: a fully qualified name
 		// (CONNECT host.:443) gets a leaf for host, since a dNSName SAN never
 		// carries the trailing dot (RFC 5280) and a strict verifier refuses
 		// one that does, but an address is not read as policy reads it, since
 		// a NAT64 address is not equal to the IPv4 address it embeds (#2021).
-		cert, err := h.certs.SignHost(hostscope.Host(host))
+		cert, err := h.certs.SignHost(clientID, hostscope.Host(host))
 		if err != nil {
 			return nil, err
 		}
