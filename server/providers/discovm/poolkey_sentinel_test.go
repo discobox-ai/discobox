@@ -557,3 +557,97 @@ func TestFakePoolMachineBlocksAnOlderRecordWithNothingPlaced(t *testing.T) {
 		t.Fatalf("made %d machines, want none", len(driver.created))
 	}
 }
+
+// A repair that removes the pool's machine keeps the kind of key the pool was
+// made with: when the machine it makes next fails, a key of the other kind
+// still blocks the pool, and its deletion.
+func TestFakePoolMachineRemovedByARepairKeepsItsKeysKind(t *testing.T) {
+	for made, now := range map[string]string{"member": "org", "org": "member"} {
+		t.Run(made+" then "+now, func(t *testing.T) {
+			r, driver := newFakePool(t, "")
+			ctx := context.Background()
+			pool := &model.Pool{ID: "pool-repaired-" + made, ProjectID: "project-1"}
+			asBoxd(t, r, driver, made, "bxd_first")
+			maker := newTestMaker()
+			if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.RepairPool(ctx, nil, nil, pool, maker, "", nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			driver.createErr = errors.New("no room")
+			if err := r.RepairPool(ctx, nil, nil, pool, maker, "", nil, nil); !errors.Is(err, driver.createErr) {
+				t.Fatalf("RepairPool() = %v, want the re-create to fail", err)
+			}
+			driver.createErr = nil
+			before := len(driver.created)
+
+			withKey(t, r, driver, now, "bxd_second")
+			for what, err := range map[string]error{
+				"EnsurePool()": r.EnsurePool(ctx, nil, nil, pool, maker, nil),
+				"RemovePool()": r.RemovePool(ctx, nil, nil, pool),
+			} {
+				if err == nil || !strings.Contains(err.Error(), "restore a key of that kind") {
+					t.Fatalf("%s = %v, want the pool blocked", what, err)
+				}
+			}
+			if len(driver.created) != before {
+				t.Fatalf("made %d machines on the other kind of key", len(driver.created)-before)
+			}
+			withKey(t, r, driver, made, "bxd_third")
+			if err := r.RemovePool(ctx, nil, nil, pool); err != nil {
+				t.Fatalf("RemovePool() with a key of the pool's kind = %v", err)
+			}
+		})
+	}
+}
+
+// While the check fails, a found pool set up in-machine is handled as before,
+// whatever says so: its record's Way alone, a machine with nothing placed, or
+// an older server's issued key.
+func TestFakePoolMachineInMachineIsDeletedWhileTheCheckFails(t *testing.T) {
+	for name, keep := range map[string]func(*poolRuntimeState){
+		"way alone":      func(r *poolRuntimeState) { r.Key = nil },
+		"nothing placed": func(r *poolRuntimeState) { r.Key, r.Way = nil, "" },
+		"issued key":     func(r *poolRuntimeState) { r.Key, r.Way = &poolKeyRecord{Issued: true, ID: "key-1"}, "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, driver := newFakePool(t, "")
+			ctx := context.Background()
+			pool := &model.Pool{ID: "pool-unchecked-own", ProjectID: "project-1"}
+			asBoxd(t, r, driver, "member", "bxd_first")
+			if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); err != nil {
+				t.Fatal(err)
+			}
+			record := recordOf(t, pool)
+			keep(&record)
+			state, err := json.Marshal(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pool.RuntimeState = state
+			withKey(t, r, driver, "member", "bxd_first")
+			failCheck(driver)
+			if err := r.RemovePool(ctx, nil, nil, pool); err != nil {
+				t.Fatalf("RemovePool() while the check fails = %v", err)
+			}
+		})
+	}
+}
+
+// The provider's check refuses an account no pool could authenticate with,
+// saying why the pool would: a boxd org token.
+func TestFakePoolMachineCheckRefusesAnOrgToken(t *testing.T) {
+	r, driver := newFakePool(t, "")
+	ctx := context.Background()
+	asBoxd(t, r, driver, "org", "eyJ.org.token")
+	if err := r.Check(ctx); err == nil || !strings.Contains(err.Error(), "run time") {
+		t.Fatalf("Check() on an org token = %v, want it refused over where the token is sent", err)
+	}
+	for kind, key := range map[string]string{"org": "bxd_THEORGSOWN", "member": "eyJ.member.token"} {
+		withKey(t, r, driver, kind, key)
+		if err := r.Check(ctx); err != nil {
+			t.Fatalf("Check() on the %s key %s = %v", kind, key, err)
+		}
+	}
+}

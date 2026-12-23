@@ -174,15 +174,16 @@ func (k poolKeys) settle(ctx context.Context, pool *model.Pool, record poolRunti
 	placed := record.Key != nil && record.Key.Sentinel != ""
 	sentinel := placed || (record.Key == nil && record.Way == model.PoolHostKeySentinel)
 	inMachine := record.Key != nil && record.Key.InMachine
-	// own is a machine set up to call as itself, or keyed by an older server
+	// own is a pool set up to call as itself, or keyed by an older server
 	// with a key only a member's session issues: any recorded machine that is
-	// not a sentinel's. One with nothing placed on it counts too, since a
-	// record from before Way was kept says nothing else of it, and a sentinel
-	// is recorded from the moment its machine is.
-	own := !sentinel && record.Instance != ""
+	// not a sentinel's, or a record that says in-machine. A machine with
+	// nothing placed on it counts too, since a record from before Way was kept
+	// says nothing else of it, and a sentinel is recorded from the moment its
+	// machine is.
+	own := !sentinel && (record.Instance != "" || record.Way == model.PoolHostKeyInMachine)
 	if err := k.checked(ctx); err != nil {
 		switch {
-		case found && inMachine:
+		case found && own:
 			return wayInMachine, nil
 		case found && placed && !removing:
 			return waySentinel, nil
@@ -216,10 +217,15 @@ func (k poolKeys) keyable(pool *model.Pool, way keyWay) error {
 // blocked is the error of a pool whose machine its driver gives no key: the
 // provider's own key is never placed there (ADR 26-11-11-080 §9).
 func (k poolKeys) blocked(pool *model.Pool, err error) error {
+	return fmt.Errorf("pool %s is blocked: %w", pool.ID, k.noWay(err))
+}
+
+// noWay is why no pool's machine can be given a key on this driver, for err.
+func (k poolKeys) noWay(err error) error {
 	if k.noSends != nil {
 		err = fmt.Errorf("%w; %w", err, k.noSends)
 	}
-	return fmt.Errorf("pool %s is blocked: the %s driver neither authenticates its machines in-machine, nor can issue one a key (%w), nor declares where it sends its key for the pool's proxy to swap a sentinel for it, and the provider's own key is never placed on a pool's machine", pool.ID, k.driver.Name(), err)
+	return fmt.Errorf("the %s driver neither authenticates its machines in-machine, nor can issue one a key (%w), nor declares where it sends its key for the pool's proxy to swap a sentinel for it, and the provider's own key is never placed on a pool's machine", k.driver.Name(), err)
 }
 
 // poolKeyRecord is how a pool's machine authenticates, as the provider's
