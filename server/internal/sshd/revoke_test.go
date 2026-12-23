@@ -27,13 +27,33 @@ func requireConnectionEnds(t *testing.T, client *ssh.Client, within time.Duratio
 	}
 }
 
-// requireConnectionOpen checks the connection still answers after several
-// re-checks have had the chance to end it.
+// requireConnectionOpen checks the connection still answers once a re-check
+// has had time to end it.
 func requireConnectionOpen(t *testing.T, client *ssh.Client) {
 	t.Helper()
 	time.Sleep(5 * testRecheckInterval)
 	if _, _, err := client.SendRequest("keepalive@openssh.com", true, nil); err != nil {
 		t.Fatalf("the SSH connection ended, want it open: %v", err)
+	}
+}
+
+// requireHeld waits until the server holds n connections. It registers one
+// just after the client's dial returns. Once it is already re-checking another
+// connection, a re-check asked for before then can miss the new one.
+func requireHeld(t *testing.T, h *testHarness, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		h.grants.mu.Lock()
+		held := len(h.grants.held)
+		h.grants.mu.Unlock()
+		if held == n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the server holds %d connections, want %d", held, n)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 
@@ -124,10 +144,11 @@ func TestRemovingAFileKeyEndsItsConnectionWhenTheProjectStillHasIt(t *testing.T)
 }
 
 // Removing another key ends nothing: only the connections whose own grant is
-// gone end.
+// gone end. The harness keeps the server's interval, so no re-check reads
+// authorized_keys while the test is rewriting it.
 func TestRemovingAnotherKeyKeepsTheConnection(t *testing.T) {
 	t.Parallel()
-	h := newTestHarnessRecheckingEvery(t, testRecheckInterval)
+	h := newTestHarness(t)
 	fileSigner, projectSigner, otherSigner := newTestSigner(t), newTestSigner(t), newTestSigner(t)
 	writeAuthorizedKeys(t, h.server.dataDir, fileSigner, otherSigner)
 	acme := createRouteFixtureProject(t, h.server.store, "proj_acme00000000", "Acme")
@@ -145,6 +166,7 @@ func TestRemovingAnotherKeyKeepsTheConnection(t *testing.T) {
 		t.Fatalf("dial with the project key: %v", err)
 	}
 	defer projectClient.Close()
+	requireHeld(t, h, 2)
 
 	writeAuthorizedKeys(t, h.server.dataDir, fileSigner)
 	if err := h.server.store.DeleteSSHKey(context.Background(), acme, other.ID); err != nil {
@@ -156,10 +178,12 @@ func TestRemovingAnotherKeyKeepsTheConnection(t *testing.T) {
 }
 
 // A re-check that cannot answer ends nothing: an unreadable authorized_keys
-// says nothing about whether the key is still in it.
+// says nothing about whether the key is still in it. The harness keeps the
+// server's interval, so no re-check finds the file missing before the
+// directory replaces it.
 func TestUnreadableAuthorizedKeysEndsNothing(t *testing.T) {
 	t.Parallel()
-	h := newTestHarnessRecheckingEvery(t, testRecheckInterval)
+	h := newTestHarness(t)
 	signer := newTestSigner(t)
 	writeAuthorizedKeys(t, h.server.dataDir, signer)
 	acme := createRouteFixtureProject(t, h.server.store, "proj_acme00000000", "Acme")
@@ -179,5 +203,6 @@ func TestUnreadableAuthorizedKeysEndsNothing(t *testing.T) {
 	if err := os.Mkdir(path, 0o700); err != nil {
 		t.Fatalf("make authorized_keys unreadable: %v", err)
 	}
+	h.grants.Recheck()
 	requireConnectionOpen(t, client)
 }
