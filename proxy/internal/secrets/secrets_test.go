@@ -1333,3 +1333,46 @@ func TestApplyEchoesWhatAQuerySwapWrote(t *testing.T) {
 		})
 	}
 }
+
+// A request that read the entry as soft-expired before a background refresh
+// stored its new value must not start a second refresh once that one is done:
+// the entry it read is gone, and the stored one is not due.
+func TestSoftRefreshNotRepeatedForStaleRead(t *testing.T) {
+	base := time.Unix(1000, 0)
+	now := base
+	resolver := &fakeResolver{fn: func(ResolveRequest) (ResolveResult, error) {
+		return ResolveResult{Value: "v", ExpiresAt: base.Add(time.Hour)}, nil
+	}}
+	sw := New(resolver, Config{
+		Sentinels:       map[string][]string{"sandbox-1": {"SENTINEL"}},
+		RefreshInterval: 30 * time.Second,
+	})
+	sw.now = func() time.Time { return now }
+	swapAuth(t, sw, "sandbox-1", "SENTINEL")
+	var key cacheKey
+	sw.mu.Lock()
+	for k := range sw.cache {
+		key = k
+	}
+	sw.mu.Unlock()
+
+	now = base.Add(31 * time.Second)
+	sw.triggerRefresh(key)
+	waitFor(t, func() bool {
+		sw.mu.Lock()
+		defer sw.mu.Unlock()
+		_, busy := sw.refreshing[key]
+		return !busy && resolver.calls.Load() == 2
+	})
+	// The interleaving the race hits: a request that read the old entry calls
+	// triggerRefresh only now, after the refresh above stored and finished.
+	sw.triggerRefresh(key)
+	// A refresh is claimed before triggerRefresh returns, so no wait is needed:
+	// one that started is still claimed, or has already called the resolver.
+	sw.mu.Lock()
+	_, started := sw.refreshing[key]
+	sw.mu.Unlock()
+	if calls := resolver.calls.Load(); started || calls != 2 {
+		t.Fatalf("refresh started = %v, resolver called %d times, want none started and 2 calls: the entry is no longer due", started, calls)
+	}
+}

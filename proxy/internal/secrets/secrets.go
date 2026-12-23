@@ -1198,8 +1198,16 @@ func entryFor(st *settings, result ResolveResult, now time.Time) (cacheEntry, bo
 // caches the denial; on a transient failure it keeps serving the cached value
 // and only pushes the soft bound forward so a sustained outage does not refetch
 // on every request.
+//
+// The caller read the entry under an earlier lock, so a refresh may have
+// answered since: whether one is still due is decided again here.
 func (s *Swapper) triggerRefresh(key cacheKey) {
 	s.mu.Lock()
+	entry, ok := s.cache[key]
+	if !ok || entry.denied || entry.refreshAt.IsZero() || s.now().Before(entry.refreshAt) {
+		s.mu.Unlock()
+		return
+	}
 	if _, inflight := s.refreshing[key]; inflight {
 		s.mu.Unlock()
 		return
