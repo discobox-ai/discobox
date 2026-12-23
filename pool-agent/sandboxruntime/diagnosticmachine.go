@@ -32,7 +32,7 @@ func (r *MachineSandboxRuntime) describeRecord(sandboxID string, pool *sandboxdi
 		return fmt.Errorf("read the machine record: %w", err)
 	}
 	if ok {
-		pool.GuestRepairNeeded, pool.Started, pool.Frozen = &record.GuestRepairNeeded, &record.Started, &record.Frozen
+		pool.GuestRepairNeeded, pool.RootLost, pool.Started, pool.Frozen = &record.GuestRepairNeeded, &record.RootLost, &record.Started, &record.Frozen
 		pool.StartedReason = record.StartedReason
 	}
 	return nil

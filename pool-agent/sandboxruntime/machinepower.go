@@ -77,7 +77,7 @@ func (r *MachineSandboxRuntime) RestartSandbox(ctx context.Context, sandboxID st
 				return struct{}{}, err
 			}
 			if ok {
-				if err := startRefusal(sandboxID, record); err != nil {
+				if err := startRefusal(ctx, sandboxID, record); err != nil {
 					return struct{}{}, err
 				}
 			}
@@ -567,7 +567,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	if !ok {
 		return ErrNoContainer
 	}
-	if err := startRefusal(sandboxID, record); err != nil {
+	if err := startRefusal(ctx, sandboxID, record); err != nil {
 		return err
 	}
 	// What the start finds says what it does: boots a stopped machine,

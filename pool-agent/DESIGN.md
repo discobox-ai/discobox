@@ -1224,13 +1224,19 @@ sequenceDiagram
   is, or that the operation was not one to do. A stall behind a driver call
   that an earlier operation abandoned, and a start refused because the guest
   needs a repair or the root is lost, take none and name the earlier
-  operation's snapshot
-  (`earlierError`). The abandoned call's mark holds that ID, so the other
-  agent of a handover has it, and so does `machineRecord.RefusalDiagnostic`.
+  operation's snapshot (`earlierError`). The abandoned call's mark holds that
+  ID, so the other agent of a handover has it, and so does
+  `machineRecord.RefusalDiagnostic`. A refused start whose record has no
+  snapshot to name (an earlier release wrote it, or its snapshot was not
+  kept) takes one, which the record keeps for the refusals after. One that
+  repeats a recent snapshot names it, and the record keeps nothing: a repeat
+  may be of an unlike failure that only shares its key.
   A power-down whose freeze failed and whose stop then worked takes none.
 - **A repeat names the one before.** An outcome with the same kind, outcome,
   step, and problem type within 10 minutes (`diagnosticRepeat`) takes no new
-  snapshot. `diagnostics.json`, in the sandbox's tree, records the captures,
+  snapshot, unless it records what refuses every later start: those refusals
+  name its snapshot, so it is always one of its own. `diagnostics.json`, in
+  the sandbox's tree, records the captures,
   and whether the run of failures is still open. The run ends when an
   operation boots or resumes the sandbox (`cameUp`), so the next snapshot is
   marked `first`.

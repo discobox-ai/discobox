@@ -51062,6 +51062,12 @@ func (s *SandboxDiagnosticPool) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.RootLost.Set {
+			e.FieldStart("rootLost")
+			s.RootLost.Encode(e)
+		}
+	}
+	{
 		if s.Started.Set {
 			e.FieldStart("started")
 			s.Started.Encode(e)
@@ -51121,19 +51127,20 @@ func (s *SandboxDiagnosticPool) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSandboxDiagnosticPool = [12]string{
+var jsonFieldsNameOfSandboxDiagnosticPool = [13]string{
 	0:  "powerLock",
 	1:  "abandonedCalls",
 	2:  "guestRepairNeeded",
-	3:  "started",
-	4:  "startedReason",
-	5:  "frozen",
-	6:  "layer",
-	7:  "pins",
-	8:  "poolAgentVersion",
-	9:  "sandboxAgentVersion",
-	10: "error",
-	11: "truncated",
+	3:  "rootLost",
+	4:  "started",
+	5:  "startedReason",
+	6:  "frozen",
+	7:  "layer",
+	8:  "pins",
+	9:  "poolAgentVersion",
+	10: "sandboxAgentVersion",
+	11: "error",
+	12: "truncated",
 }
 
 // Decode decodes SandboxDiagnosticPool from json.
@@ -51180,6 +51187,16 @@ func (s *SandboxDiagnosticPool) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"guestRepairNeeded\"")
+			}
+		case "rootLost":
+			if err := func() error {
+				s.RootLost.Reset()
+				if err := s.RootLost.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"rootLost\"")
 			}
 		case "started":
 			if err := func() error {

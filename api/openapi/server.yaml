@@ -3134,6 +3134,9 @@ components:
                 guestRepairNeeded:
                     description: Whether the pool records the sandbox's init as lost, so that only a repair brings it back
                     type: boolean
+                rootLost:
+                    description: Whether the pool records the sandbox's machine as booting without the service that runs its init, so that every start is refused and a repair, which starts the same disk, cannot bring it back
+                    type: boolean
                 started:
                     description: Whether the pool records the sandbox as having come up since its last stop
                     type: boolean

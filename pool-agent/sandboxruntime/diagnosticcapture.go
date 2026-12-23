@@ -170,9 +170,12 @@ func (r *sandboxCore) SendDiagnostics(ctx context.Context, logger *slog.Logger, 
 // goroutine of its own.
 func (r *sandboxCore) diagnose(attempt *powerAttempt, err error, outcome string) (string, func()) {
 	document := attempt.document(err, outcome)
-	entry, id := r.recordCapture(&document)
+	attempt.mu.Lock()
+	refusesStarts := attempt.refusesStartsAfter
+	attempt.mu.Unlock()
+	entry, id := r.recordCapture(&document, !refusesStarts)
 	if id != "" {
-		attempt.nameIn(id)
+		attempt.nameIn(id, entry != nil)
 	}
 	if entry == nil {
 		return id, attempt.hold.release
@@ -191,13 +194,15 @@ func (r *sandboxCore) diagnose(attempt *powerAttempt, err error, outcome string)
 }
 
 // recordCapture gives document its ID, writes it to the outbox and records it,
-// in that order, unless it repeats a recent capture, whose ID it returns with
-// no entry.
-func (r *sandboxCore) recordCapture(document *sandboxdiagnostic.Document) (*diagnosticoutbox.Entry, string) {
+// in that order, unless it may repeat a recent capture and does, whose ID it
+// returns with no entry. A failure that records what refuses every later
+// start may not: each of those refusals names its snapshot, which has to be
+// of that failure.
+func (r *sandboxCore) recordCapture(document *sandboxdiagnostic.Document, mayRepeat bool) (*diagnosticoutbox.Entry, string) {
 	r.diagnosticsMu.Lock()
 	defer r.diagnosticsMu.Unlock()
 	record, _ := r.readDiagnostics(document.SandboxID)
-	if earlier, ok := record.Captures[captureKey(document.Operation)]; ok {
+	if earlier, ok := record.Captures[captureKey(document.Operation)]; ok && mayRepeat {
 		if age := document.At.Sub(earlier.At); age >= 0 && age < diagnosticRepeat {
 			return nil, earlier.ID
 		}
@@ -239,8 +244,11 @@ func (a *powerAttempt) document(err error, outcome string) sandboxdiagnostic.Doc
 		Provider: &sandboxdiagnostic.Provider{Status: sandboxdiagnostic.Status{Error: notRead}},
 		Guest:    &sandboxdiagnostic.Guest{Status: sandboxdiagnostic.Status{Error: notRead}},
 	}
-	if outcome == sandboxdiagnostic.OutcomeStalled {
+	switch {
+	case outcome == sandboxdiagnostic.OutcomeStalled:
 		document.Operation.ProblemType = workerapimodel.ErrorTypeOperationStalled
+	case errors.Is(err, ErrRootLost):
+		document.Operation.ProblemType = workerapimodel.ErrorTypeSandboxRootLost
 	}
 	document.Pool = a.core.describePool(a.sandboxID)
 	held := a.hold.began.UTC()
@@ -252,14 +260,17 @@ func (a *powerAttempt) document(err error, outcome string) sandboxdiagnostic.Doc
 
 // nameIn keeps the snapshot's ID with what the operation left for a later one
 // to meet: the driver calls it abandoned, and what refuses every later start.
-func (a *powerAttempt) nameIn(id string) {
+// The record that refuses starts keeps only a snapshot of its own (fresh): a
+// repeat may be of an unlike failure that shares no more than its key, as a
+// start refused before its first step shares a key with any other.
+func (a *powerAttempt) nameIn(id string, fresh bool) {
 	a.mu.Lock()
-	abandoned, refusesStarts := a.abandoned, a.refusesStartsAfter
+	abandoned, keepsRefusal := a.abandoned, a.keepsRefusal
 	a.mu.Unlock()
 	for _, call := range abandoned {
 		call.name(id)
 	}
-	if refusesStarts {
+	if keepsRefusal && fresh {
 		if err := a.core.boxes.recordRefusalDiagnostic(a.sandboxID, id); err != nil {
 			slog.Warn("record the diagnostic snapshot of a failure that refuses every start", "sandboxId", a.sandboxID, "diagnosticId", id, "error", err)
 		}

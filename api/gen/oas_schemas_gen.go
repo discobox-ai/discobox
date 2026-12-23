@@ -32480,6 +32480,9 @@ type SandboxDiagnosticPool struct {
 	AbandonedCalls []SandboxDiagnosticAbandonedCall `json:"abandonedCalls"`
 	// Whether the pool records the sandbox's init as lost, so that only a repair brings it back.
 	GuestRepairNeeded OptBool `json:"guestRepairNeeded"`
+	// Whether the pool records the sandbox's machine as booting without the service that runs its init,
+	// so that every start is refused and a repair, which starts the same disk, cannot bring it back.
+	RootLost OptBool `json:"rootLost"`
 	// Whether the pool records the sandbox as having come up since its last stop.
 	Started OptBool `json:"started"`
 	// Why the pool records it as not having come up.
@@ -32513,6 +32516,11 @@ func (s *SandboxDiagnosticPool) GetAbandonedCalls() []SandboxDiagnosticAbandoned
 // GetGuestRepairNeeded returns the value of GuestRepairNeeded.
 func (s *SandboxDiagnosticPool) GetGuestRepairNeeded() OptBool {
 	return s.GuestRepairNeeded
+}
+
+// GetRootLost returns the value of RootLost.
+func (s *SandboxDiagnosticPool) GetRootLost() OptBool {
+	return s.RootLost
 }
 
 // GetStarted returns the value of Started.
@@ -32573,6 +32581,11 @@ func (s *SandboxDiagnosticPool) SetAbandonedCalls(val []SandboxDiagnosticAbandon
 // SetGuestRepairNeeded sets the value of GuestRepairNeeded.
 func (s *SandboxDiagnosticPool) SetGuestRepairNeeded(val OptBool) {
 	s.GuestRepairNeeded = val
+}
+
+// SetRootLost sets the value of RootLost.
+func (s *SandboxDiagnosticPool) SetRootLost(val OptBool) {
+	s.RootLost = val
 }
 
 // SetStarted sets the value of Started.

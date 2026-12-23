@@ -2038,15 +2038,24 @@ func rootLostMessage(sandboxID string) string {
 // startRefusal is why a start of a sandbox whose machine record is record is
 // refused before it asks the driver anything, or nil. It names the
 // diagnostic snapshot of the failure that recorded why, so the refused start
-// takes none of its own.
-func startRefusal(sandboxID string, record machineRecord) error {
+// takes none of its own. A record with no snapshot (one an earlier release
+// wrote, or whose snapshot was not kept) has the refused start take one, and
+// keeps it for the refusals after (nameIn).
+func startRefusal(ctx context.Context, sandboxID string, record machineRecord) error {
+	var err error
 	switch {
 	case record.RootLost:
-		return &earlierError{err: &rootLostError{err: errors.New(rootLostMessage(sandboxID))}, diagnostic: record.RefusalDiagnostic}
+		err = &rootLostError{err: errors.New(rootLostMessage(sandboxID))}
 	case record.GuestRepairNeeded:
-		return &earlierError{err: &GuestRepairError{SandboxID: sandboxID}, diagnostic: record.RefusalDiagnostic}
+		err = &GuestRepairError{SandboxID: sandboxID}
+	default:
+		return nil
 	}
-	return nil
+	if record.RefusalDiagnostic == "" {
+		attemptFrom(ctx).keepRefusalSnapshot()
+		return err
+	}
+	return &earlierError{err: err, diagnostic: record.RefusalDiagnostic}
 }
 
 // applyCommand is `discobox-provision apply` on a machine placed before with

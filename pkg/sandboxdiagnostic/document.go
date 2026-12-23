@@ -98,6 +98,7 @@ type Pool struct {
 	PowerLock           *PowerLock      `json:"powerLock,omitempty"`
 	AbandonedCalls      []AbandonedCall `json:"abandonedCalls,omitempty"`
 	GuestRepairNeeded   *bool           `json:"guestRepairNeeded,omitempty"`
+	RootLost            *bool           `json:"rootLost,omitempty"`
 	Started             *bool           `json:"started,omitempty"`
 	StartedReason       string          `json:"startedReason,omitempty"`
 	Frozen              *bool           `json:"frozen,omitempty"`

@@ -263,8 +263,11 @@ func TestARefusalForALostRootNamesTheSnapshotOfWhatFoundIt(t *testing.T) {
 	err := r.StartSandbox(ctx, "sbx_1", nil)
 	document := wantSnapshots(t, &r.sandboxCore, "sbx_1", 1)[0]
 	wantNamed(t, err, document.ID)
-	if !errors.Is(err, ErrRootLost) || document.Operation.Outcome != "failed" {
+	if !errors.Is(err, ErrRootLost) || document.Operation.Outcome != "failed" || document.Operation.ProblemType != workerapimodel.ErrorTypeSandboxRootLost {
 		t.Fatalf("start = %v, operation = %+v", err, document.Operation)
+	}
+	if lost := document.Pool.RootLost; lost == nil || !*lost {
+		t.Fatalf("the snapshot's pool section = %+v, want the root recorded lost", document.Pool)
 	}
 	ageCaptures(t, &r.sandboxCore, "sbx_1")
 	for name, err := range map[string]error{
@@ -283,6 +286,67 @@ func TestARefusalForALostRootNamesTheSnapshotOfWhatFoundIt(t *testing.T) {
 	if record, _, err := r.readMachineRecord("sbx_1"); err != nil || record.RootLost || record.RefusalDiagnostic != "" {
 		t.Fatalf("record after an archive = %+v, %v", record, err)
 	}
+}
+
+// A failure that records what refuses every later start takes a snapshot of
+// its own even where it repeats an earlier outcome, since each of those
+// refusals names it; any other repeat names the earlier one.
+func TestAFailureThatRefusesLaterStartsIsNeverARepeat(t *testing.T) {
+	f := createdMachine(t, "sbx_1")
+	r := &f.runtime.sandboxCore
+	capture := func(mayRepeat bool) string {
+		t.Helper()
+		document := sandboxdiagnostic.Document{
+			SandboxID: "sbx_1", At: time.Now().UTC(),
+			Operation: sandboxdiagnostic.Operation{Kind: string(opStart), Outcome: sandboxdiagnostic.OutcomeFailed, Step: PhaseStartingContainer, Message: "failed"},
+		}
+		entry, id := r.recordCapture(&document, mayRepeat)
+		if entry != nil {
+			if err := entry.Finish(document); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return id
+	}
+	first := capture(true)
+	if repeat := capture(true); repeat != first {
+		t.Fatalf("a repeat named %s, want the earlier %s", repeat, first)
+	}
+	if own := capture(false); own == "" || own == first {
+		t.Fatalf("a failure that refuses later starts named %q, want a snapshot of its own", own)
+	}
+}
+
+// A record that refuses starts with no snapshot to name, as one an earlier
+// release wrote, has the next refused start take one and keep it, and the
+// refusals after it name that one.
+func TestARefusalWithNoSnapshotTakesOneAndKeepsIt(t *testing.T) {
+	ctx := context.Background()
+	f := createdMachine(t, "sbx_1")
+	r := f.runtime
+	if err := r.StopSandbox(ctx, "sbx_1", nil); err != nil {
+		t.Fatal(err)
+	}
+	record, _, err := r.readMachineRecord("sbx_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.RootLost = true
+	if err := r.writeMachineRecord("sbx_1", record); err != nil {
+		t.Fatal(err)
+	}
+	err = r.StartSandbox(ctx, "sbx_1", nil)
+	document := wantSnapshots(t, &r.sandboxCore, "sbx_1", 1)[0]
+	wantNamed(t, err, document.ID)
+	if !errors.Is(err, ErrRootLost) {
+		t.Fatalf("start = %v, want it refused as a lost root", err)
+	}
+	if record, _, err := r.readMachineRecord("sbx_1"); err != nil || record.RefusalDiagnostic != document.ID {
+		t.Fatalf("record = %+v, %v, want it to keep diagnostic %s", record, err, document.ID)
+	}
+	ageCaptures(t, &r.sandboxCore, "sbx_1")
+	wantNamed(t, r.StartSandbox(ctx, "sbx_1", nil), document.ID)
+	wantSnapshots(t, &r.sandboxCore, "sbx_1", 1)
 }
 
 // An answer that says what the sandbox is, or an operation never accepted,

@@ -1219,6 +1219,19 @@ is #2285 again.
 - **What follows a step notes its own.** Why: a removal's audit purge ran under
   `removing_container` once the container was gone, and its failure named the
   snapshot of an earlier container removal.
+- **A failure that records what refuses every later start (`refusesStarts`)
+  takes a snapshot of its own, never a repeat's, and a refused start that
+  names an earlier snapshot names the one that record keeps
+  (`RefusalDiagnostic`).** Why: a repeat matches on kind, outcome, step and
+  problem type, so a lost root found by a start minutes after an unlike
+  failure at the same step kept that failure's snapshot, and every refusal
+  after it named a snapshot that never said the root was lost. Unlike
+  failures repeating each other has now happened twice.
+- **A new machine record flag that decides what a box does next is copied
+  into the snapshot's pool section (`describeRecord`, `sandboxdiagnostic.Pool`)
+  and shown by the CLI.** Why: `RootLost` refused every start but no
+  snapshot said so, so the snapshot of a later failed stop read as a box with
+  nothing recorded against it.
 - **A new error that says what a sandbox is, or refuses an operation before
   it did anything, joins `powerRefusal`.** Why: left out, every client that
   asks again takes a snapshot of nothing, and pushes out one of a failure.

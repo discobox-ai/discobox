@@ -131,6 +131,10 @@ type powerAttempt struct {
 	// later start: the guest needing a repair (recordGuestInitFailure), or
 	// the root lost (recordRootLost).
 	refusesStartsAfter bool
+	// keepsRefusal is that the operation's snapshot is kept with that
+	// record: set with refusesStartsAfter, and by a start refused for a
+	// record that has no snapshot to name (startRefusal).
+	keepsRefusal bool
 }
 
 type attemptKey struct{}
@@ -273,12 +277,24 @@ func (a *powerAttempt) abandons(call *abandonedCall) {
 // refusesStarts notes that the operation recorded what refuses every later
 // start of the sandbox.
 func (a *powerAttempt) refusesStarts() {
+	a.keepRefusalSnapshot()
 	if a == nil {
 		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.refusesStartsAfter = true
+}
+
+// keepRefusalSnapshot notes that the operation's snapshot is kept with the
+// record that refuses the sandbox's starts.
+func (a *powerAttempt) keepRefusalSnapshot() {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.keepsRefusal = true
 }
 
 // end is the operation's outcome: settle, and the power lock let go of.
