@@ -1,4 +1,4 @@
-# 26-12-21-349 — A pool console command's stdin is acknowledged in bytes, and its signals never wait on it
+# 26-12-21-918 — A pool console command's stdin is acknowledged in bytes, and its signals never wait on it
 
 - **Status**: Proposed
 - **Date**: 2026-12-21
