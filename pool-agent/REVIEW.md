@@ -461,6 +461,30 @@ outside the set it answers (`WatchSandboxVolumes`, ADR 26-10-01-876), and an
 unanswered ask is never an empty set. A new path that reclaims per-sandbox
 durable state asks the same question.
 
+## A state batch takes its sequence number from the runtime
+
+- **Take `SandboxStateBatch.Sequence` from `stateOrder`, never from the
+  sender.** The control plane ignores what a batch says about a box when it
+  already holds a higher number for that box, so a batch with no number is
+  dropped.
+- **On a machine pool, publish a box's state outside the poll through
+  `publishSandboxState`.** It takes the number with `publish`, which records
+  that the box published while the pool was being read. Why: a box that isn't
+  recorded can be left out of a complete sync, which records the box as
+  stopped (#2816). A Docker pool's event deltas use `next`, because its syncs
+  never call `beginRead`.
+- **A machine pool's poll calls `beginRead` before it reads and `endRead`
+  after.** Why: a number taken later, such as when the batch is sent, can be
+  higher than the number of a state published in between, and the older poll
+  result then overwrites that state.
+- **A delta states nothing about a box only because the box published.** The
+  poll compares what it reads next with the latest state the box published, or
+  with what it just read for `stopping`. While `starting` is compared with, a
+  delta reports the box only once it reads `running`, never as stopped, paused,
+  or gone. A failed send keeps these states. Why: an older state the poll sent,
+  or a read taken before the start, can each restate a box that is starting
+  again as `stopped`.
+
 ## A failed list of the pool is not an empty pool
 
 - **A caller of `ListSandboxes` that gets an error skips its work.** It never

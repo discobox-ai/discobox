@@ -3492,6 +3492,7 @@ func compactLogTail(logs string) string {
 
 // MemorySandboxRuntime is a lightweight runtime for tests and non-Docker embeds.
 type MemorySandboxRuntime struct {
+	stateOrder      stateOrder
 	pendingSuspends map[string]suspendCompletion
 	CompleteSuspend func(context.Context, string, string, int64) error
 	AuthorizeStart  func(context.Context, string, int64) error
@@ -3941,7 +3942,7 @@ func (r *MemorySandboxRuntime) WatchSandboxStates(ctx context.Context, logger *s
 			states = append(states, SandboxStateObservation{SandboxID: sandboxID, State: stateFromStatus(sb.Status)})
 		}
 		r.mu.Unlock()
-		batch := SandboxStateBatch{Complete: true, ReportedAt: time.Now().UTC(), States: states}
+		batch := SandboxStateBatch{Sequence: r.stateOrder.next(), Complete: true, ReportedAt: time.Now().UTC(), States: states}
 		if err := publish(ctx, batch); err != nil && ctx.Err() == nil {
 			logger.Warn("publish sandbox state sync", "error", err)
 		}

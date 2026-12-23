@@ -513,7 +513,7 @@ type SandboxStateRequest struct {
 	PoolID          string             `json:"-"`
 	PrivateKey      ed25519.PrivateKey `json:"-"`
 
-	// BootID identifies this run of the agent and Sequence counts batches
+	// BootID identifies this run of the agent and Sequence places a batch
 	// within it. Together they let the control plane drop a delayed delta that
 	// would otherwise overwrite a newer full sync; across boots the sequence
 	// restarts and means nothing, so ReportedAt decides.
@@ -525,8 +525,8 @@ type SandboxStateRequest struct {
 	// here and that both omit no longer has a container.
 	Complete bool           `json:"complete"`
 	States   []SandboxState `json:"states"`
-	// Unread names the sandboxes a complete sync holds and could not read the
-	// state of (ADR 26-12-05-569 §1). Omitted when empty, so a server older
+	// Unread names the sandboxes a complete sync states nothing about and does
+	// not report gone (SandboxStateBatch.Unread). Omitted when empty, so a server older
 	// than the field still takes every batch that has none.
 	Unread []string `json:"unread,omitempty"`
 	// Progress is always a delta and is unaffected by Complete, which describes

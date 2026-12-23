@@ -768,7 +768,7 @@ control plane holds no opinion about power state and never asks for one.
 
 The channel is part of `sandboxruntime.Runtime`: `Serve` subscribes with
 `WatchSandboxStates` and holds the progress sink with `WatchSandboxProgress`,
-and stamps every batch with its boot ID and sequence. Where an observation comes
+and stamps every batch with its boot ID. Where an observation comes
 from is the runtime's — Docker events and container listings below, a
 hypervisor for a host-VM runtime — and nothing above the interface knows.
 
@@ -848,16 +848,43 @@ The Docker runtime makes three deliveries, all load-bearing:
   this agent hosts. A dropped delta heals at the next sync, where a delta-only
   channel drifts permanently the first time a post fails. A sandbox the control
   plane believes is here and that the sync omits has no container. A sync may
-  also name sandboxes it holds and could not read (`unread`); the control
-  plane leaves their rows as they are. Only the machine runtime sends any.
+  also name sandboxes it states nothing about (`unread`): ones it holds and
+  could not read, and ones that published a state while it was reading. The
+  control plane leaves their rows as they are. Only the machine runtime sends
+  any.
 - **The end of every create**, which is the case the event stream cannot cover:
   a create that was not asked to start anything produces no container
   transition, so an unarchive or a rebuild after the container was lost would
   otherwise go unreported until the next sync (ADR 0034 §4). `CreateSandbox`
   reads the container back and publishes what it sees before returning.
 
-Batches carry the agent's boot ID and a per-boot sequence, so a delayed delta
-cannot overwrite a newer sync. The interval's arrival doubles as pool liveness.
+State batches carry the agent's boot ID and a sequence number, so a delayed
+delta cannot overwrite a newer sync. The runtime assigns the number
+(`stateOrder`). The interval's arrival doubles as pool liveness.
+
+A machine pool can take minutes to read, so a box can publish a state after the
+poll has already read it. The poll records which boxes publish while it reads.
+After it reads, it takes the batch's number and that list of boxes in one step,
+under one mutex. A complete sync names each listed box in `unread`, and a delta
+says nothing about it.
+
+For a listed box, the next delta compares what it reads with the latest state
+the box published during the read:
+
+- If that state is `running`, `stopped`, `suspended`, or `starting`, the poll
+  compares with it.
+- If it is `stopping`, the poll compares with what it just read.
+
+A `starting` box can read stopped or paused, or have no machine yet. A delta
+says nothing about any of those while `starting` is the state compared with.
+The poll cannot tell whether it read a box before or after the box published.
+So a box that boots during a read and powers off before the next poll stays
+`starting` until the next complete sync, which reports what it reads. The poll
+keeps the compared states even when its own batch fails to send.
+
+A state published after that step has a higher number than the batch, so the
+control plane keeps it whichever of the two arrives first. The mutex is not
+held while the driver lists or while the batch is sent.
 
 `starting` and `stopping` are published by the power operations themselves
 (`sandboxruntime/power.go`): by the time a Docker event arrives the transition
