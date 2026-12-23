@@ -20,10 +20,18 @@ for attempt in 1 2 3; do
     echo "Go download attempt $attempt/3"
     # A failed HTTP transfer or tar extraction retries the entire download.
     # Do not reuse any files from an incomplete extraction.
-    rm -rf "$stage/go"
+    rm -rf "$stage/go" "$stage/unzip" "$stage/go.zip"
+    # The toolchain comes from the Go module proxy, as the module
+    # golang.org/toolchain@v0.0.1-<version>.linux-<arch> (the source GOTOOLCHAIN
+    # downloads from), not from go.dev/dl: that redirects to dl.google.com/go,
+    # which answers 404 to boxes (#2561). The zip holds the whole GOROOT under
+    # the module's path; unzip keeps the executables' modes.
     if version="$(curl -fsSL --connect-timeout 30 --max-time 60 'https://go.dev/VERSION?m=text' | head -1)" &&
         [[ "$version" =~ ^go[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] &&
-        curl -fsSL --connect-timeout 30 --speed-limit 1 --speed-time 60 "https://go.dev/dl/${version}.linux-${arch}.tar.gz" | tar -C "$stage" -xz &&
+        module="golang.org/toolchain@v0.0.1-${version}.linux-${arch}" &&
+        curl -fsSL --connect-timeout 30 --speed-limit 1 --speed-time 60 "https://proxy.golang.org/golang.org/toolchain/@v/v0.0.1-${version}.linux-${arch}.zip" >"$stage/go.zip" &&
+        unzip -q "$stage/go.zip" -d "$stage/unzip" &&
+        mv "$stage/unzip/$module" "$stage/go" &&
         "$stage/go/bin/go" version; then
         if [[ -e /usr/local/go ]]; then
             mv /usr/local/go "$stage/previous"
