@@ -3,10 +3,13 @@ package terminal
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"sync/atomic"
@@ -136,8 +139,8 @@ func TestRestoreSecretFilesLeavesAnIntactFileAlone(t *testing.T) {
 	}
 }
 
-// A harness rewriting a file it owns keeps its own content, as long as the
-// sentinel it was delivered is still in there.
+// A harness rewriting a file it owns keeps its own content, as long as what
+// it was delivered is still in there.
 func TestRestoreSecretFilesKeepsHarnessEditsAroundTheSentinel(t *testing.T) {
 	home := t.TempDir()
 	installer := credentialsInstaller(home)
@@ -148,7 +151,7 @@ func TestRestoreSecretFilesKeepsHarnessEditsAroundTheSentinel(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(home, credentialsPath)
-	edited := `{"claudeAiOauth":{"accessToken":"sk-ant-oat01-sentinel","subscriptionType":"pro"}}`
+	edited := `{"mcpOAuth":{},"claudeAiOauth":{"accessToken":"sk-ant-oat01-sentinel","refreshToken":"discobox-refresh-happens-in-the-control-plane","expiresAt":4102444800000,"scopes":["user:inference"],"subscriptionType":"max","rateLimitTier":"default"}}`
 	if err := os.WriteFile(path, []byte(edited), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -260,37 +263,13 @@ func TestWatchSecretFilesReconcilesOnStart(t *testing.T) {
 	}
 }
 
-// A login made in the box is the box's own: the loop leaves its whole file
-// alone, however many ticks it runs.
-func TestRestoreSecretFilesLeavesALoginMadeInTheBoxAlone(t *testing.T) {
-	home := t.TempDir()
-	installer := credentialsInstaller(home)
-	harness := credentialsHarness()
-	if err := installer.EnsureInstalled(t.Context(), harness, "", nil); err != nil {
-		t.Fatal(err)
-	}
-	login := `{"claudeAiOauth":{"accessToken":"sk-ant-oat01-a-real-login","refreshToken":"local-refresh"}}`
-	path := filepath.Join(home, credentialsPath)
-	if err := os.WriteFile(path, []byte(login), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for range 3 {
-		restored, err := installer.RestoreSecretFiles(t.Context(), harness, nil)
-		if err != nil || len(restored) != 0 {
-			t.Fatalf("restored = %v, %v; want nothing", restored, err)
-		}
-	}
-	if raw, err := os.ReadFile(path); err != nil || string(raw) != login {
-		t.Fatalf("file = %s, %v; want the box's login", raw, err)
-	}
-}
-
-// The install leaves a login made in the box alone too, at a revive as at
-// the first launch.
-func TestInstallLeavesALoginMadeInTheBoxAlone(t *testing.T) {
+// The install puts the delivered login back over one made in the box too, at a
+// revive as at the first launch, and keeps the box's logins for providers
+// nothing is delivered for.
+func TestInstallPutsTheDeliveredLoginBackAndKeepsTheBoxsOthers(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, "auth.json")
-	login := `{"anthropic":{"type":"api_key","key":"sk-a-real-key"}}`
+	login := `{"anthropic":{"type":"oauth","access":"a-real-token","refresh":"a-real-refresh"},"openai":{"type":"api_key","key":"sk-the-boxs-own"}}`
 	if err := os.WriteFile(path, []byte(login), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -299,8 +278,224 @@ func TestInstallLeavesALoginMadeInTheBoxAlone(t *testing.T) {
 	if err := installer.EnsureInstalled(t.Context(), harness, "", nil); err != nil {
 		t.Fatal(err)
 	}
-	if raw, err := os.ReadFile(path); err != nil || string(raw) != login {
-		t.Fatalf("file = %s, %v; want the box's login", raw, err)
+	got := readJSON(t, path)
+	want := map[string]any{
+		"anthropic": map[string]any{"type": "api_key", "key": "sentinel-a"},
+		"openai":    map[string]any{"type": "api_key", "key": "sk-the-boxs-own"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("file = %v, want %v", got, want)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %v, %v; want the box's 0600 kept", info.Mode(), err)
+	}
+}
+
+// Every value Discobox writes counts, not the token alone: the account a
+// sentinel stands for can change under it.
+func TestRestoreSecretFilesRestoresEveryDeliveredValue(t *testing.T) {
+	home := t.TempDir()
+	installer := credentialsInstaller(home)
+	harness := credentialsHarness()
+	if err := installer.EnsureInstalled(t.Context(), harness, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, credentialsPath)
+	want := readJSON(t, path)
+	got := readJSON(t, path)
+	oauth := got["claudeAiOauth"].(map[string]any)
+	oauth["subscriptionType"] = "somebody-elses"
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := installer.RestoreSecretFiles(t.Context(), harness, nil)
+	if err != nil || len(restored) != 1 {
+		t.Fatalf("restored = %v, %v; want the file", restored, err)
+	}
+	if got := readJSON(t, path); !reflect.DeepEqual(got, want) {
+		t.Fatalf("file = %v, want %v", got, want)
+	}
+}
+
+// codexLike is Codex's auth.json: one document holding either kind of login,
+// with the fields Codex would use instead of the delivered one.
+func codexLike() harnesscred.Declaration {
+	return harnesscred.Declaration{CredentialFiles: []string{"auth.json"}, CredentialSettings: []harnesscred.Setting{{
+		Path: "auth.json", Format: "json",
+		Fields: map[string]string{
+			"OPENAI_API_KEY": "secret-or-null", "tokens.access_token": "secret",
+			"tokens.refresh_token": "placeholder", "last_refresh": "string",
+		},
+		Competing: []string{"auth_mode", "tokens", "OPENAI_API_KEY"},
+	}}}
+}
+
+// A login made with an API key over a delivered ChatGPT one leaves fields the
+// CLI would use instead, and they go with it; the values the document sets
+// besides the login come back.
+func TestRestoreSecretFilesRemovesWhatTheCLIWouldUseInstead(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "auth.json")
+	installer := FileInstaller{HomeDirectory: home, Secrets: func() map[string]string { return map[string]string{"A": "sentinel-a"} }}
+	harness := config.Harness{ID: "codex", Declaration: codexLike(), Files: []config.HarnessFile{{Path: "auth.json", Content: `{"OPENAI_API_KEY":null,"tokens":{"access_token":{"$secret":"A"},"refresh_token":"placeholder"},"last_refresh":"2099-01-01T00:00:00Z"}`}}}
+	if err := installer.EnsureInstalled(t.Context(), harness, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	want := readJSON(t, path)
+	if err := os.WriteFile(path, []byte(`{"auth_mode":"apikey","OPENAI_API_KEY":"sk-real","last_refresh":"2026-01-01T00:00:00Z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installer.RestoreSecretFiles(t.Context(), harness, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := readJSON(t, path); !reflect.DeepEqual(got, want) {
+		t.Fatalf("file = %v, want %v", got, want)
+	}
+}
+
+// A login no longer delivered goes with the sentinel it was written with, and
+// the file with it when nothing else is in it. One the box made stays.
+func TestRestoreSecretFilesRemovesALoginNoLongerDelivered(t *testing.T) {
+	for name, tc := range map[string]struct{ add, want string }{
+		"nothing else":        {},
+		"the box's own entry": {add: `"openai":{"type":"api_key","key":"sk-the-boxs-own"}`, want: `{"openai":{"type":"api_key","key":"sk-the-boxs-own"}}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			path := filepath.Join(home, "auth.json")
+			sentinels := map[string]string{"A": "sentinel-a"}
+			installer := FileInstaller{HomeDirectory: home, Secrets: func() map[string]string { return sentinels },
+				History: LoadSentinelHistory(filepath.Join(t.TempDir(), "history.json"))}
+			harness := config.Harness{ID: "pi", Declaration: piLike(), Files: []config.HarnessFile{{Path: "auth.json", Content: `{"anthropic":{"type":"api_key","key":{"$secret":"A"}}}`}}}
+			if err := installer.EnsureInstalled(t.Context(), harness, "", nil); err != nil {
+				t.Fatal(err)
+			}
+			if tc.add != "" {
+				if err := os.WriteFile(path, []byte(`{"anthropic":{"type":"api_key","key":"sentinel-a"},`+tc.add+`}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sentinels = map[string]string{}
+			if _, err := installer.RestoreSecretFiles(t.Context(), harness, nil); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(path)
+			if tc.want == "" {
+				if !errors.Is(err, fs.ErrNotExist) {
+					t.Fatalf("file = %s, %v; want it gone", raw, err)
+				}
+				return
+			}
+			var got, want any
+			if err != nil || json.Unmarshal(raw, &got) != nil || json.Unmarshal([]byte(tc.want), &want) != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("file = %s, %v; want %s", raw, err, tc.want)
+			}
+		})
+	}
+}
+
+// What the CLI derives from a delivered login and stores itself is not a
+// difference.
+func TestRestoreSecretFilesLeavesDerivedValues(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "auth.json")
+	declaration := piLike()
+	declaration.CredentialSettings[0].Derived = []string{"*.access", "*.expires"}
+	declaration.CredentialSettings[0].Fields = map[string]string{"*.type": "string", "*.refresh": "secret", "*.access": "secret-or-placeholder", "*.expires": "number"}
+	installer := FileInstaller{HomeDirectory: home, Secrets: func() map[string]string { return map[string]string{"A": "sentinel-a"} }}
+	harness := config.Harness{ID: "pi", Declaration: declaration, Files: []config.HarnessFile{{Path: "auth.json", Content: `{"github-copilot":{"type":"oauth","refresh":{"$secret":"A"},"access":"placeholder","expires":1}}`}}}
+	if err := installer.EnsureInstalled(t.Context(), harness, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	exchanged := `{"github-copilot":{"type":"oauth","refresh":"sentinel-a","access":"exchanged","expires":99}}`
+	if err := os.WriteFile(path, []byte(exchanged), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, again := range []func() error{
+		func() error {
+			_, err := installer.RestoreSecretFiles(t.Context(), harness, nil)
+			return err
+		},
+		func() error { return installer.EnsureInstalled(t.Context(), harness, "", nil) },
+	} {
+		if err := again(); err != nil {
+			t.Fatal(err)
+		}
+		if raw, err := os.ReadFile(path); err != nil || string(raw) != exchanged {
+			t.Fatalf("file = %s, %v; want the derived values kept", raw, err)
+		}
+	}
+}
+
+// A link out of the home is not followed: the agent reads as root and writes
+// what it read back as the box's user.
+func TestRestoreSecretFilesFollowsNoLinkOutOfTheHome(t *testing.T) {
+	home, outside := t.TempDir(), filepath.Join(t.TempDir(), "secret.json")
+	if err := os.WriteFile(outside, []byte(`{"token":"root-only"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(home, credentialsPath)); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := credentialsInstaller(home).RestoreSecretFiles(t.Context(), credentialsHarness(), nil)
+	if err == nil || len(restored) != 0 {
+		t.Fatalf("restored = %v, %v; want it refused", restored, err)
+	}
+	if info, err := os.Lstat(filepath.Join(home, credentialsPath)); err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		t.Fatalf("the link was replaced: %v", err)
+	}
+}
+
+// An install waits for a launcher that holds the credential lock.
+func TestInstallWaitsForTheCredentialLock(t *testing.T) {
+	home := t.TempDir()
+	release, err := lockCredentials(t.Context(), home, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- credentialsInstaller(home).EnsureInstalled(context.Background(), credentialsHarness(), "", nil)
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("install finished while the lock was held: %v", err)
+	case <-time.After(3 * lockRetry):
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The restore command runs as part of a pass, in the box's home, once there
+// is a context for it to compare with.
+func TestRestoreSecretFilesRunsTheBundlesRestoreCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell")
+	}
+	home := t.TempDir()
+	harness := credentialsHarness()
+	harness.CredentialRestoreCommand = []string{"/bin/sh", "-c", `printf x >> "$HOME/ran"`}
+	nothing := FileInstaller{HomeDirectory: home}
+	if _, err := nothing.RestoreSecretFiles(t.Context(), harness, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "ran")); err == nil {
+		t.Fatal("ran with nothing ever delivered")
+	}
+	if _, err := credentialsInstaller(home).RestoreSecretFiles(t.Context(), harness, nil); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(home, "ran")); err != nil || string(raw) != "x" {
+		t.Fatalf("ran = %q, %v; want once", raw, err)
 	}
 }
 
@@ -325,14 +520,6 @@ func TestRestoreSecretFilesRepairsAnEarlierSentinel(t *testing.T) {
 	got := readJSON(t, filepath.Join(home, credentialsPath))
 	if token := got["claudeAiOauth"].(map[string]any)["accessToken"]; token != current {
 		t.Fatalf("accessToken = %v, want the current sentinel", token)
-	}
-	// A value no history holds is a login: an agent that lost the history
-	// leaves the file alone.
-	current = "sk-ant-oat01-next"
-	fresh := credentialsInstaller(home)
-	fresh.Secrets = installer.Secrets
-	if restored, err := fresh.RestoreSecretFiles(t.Context(), harness, nil); err != nil || len(restored) != 0 {
-		t.Fatalf("restored with no history = %v, %v; want nothing", restored, err)
 	}
 }
 
@@ -420,7 +607,7 @@ func TestSentinelHistoryIsKeptAndPublished(t *testing.T) {
 		}
 	}
 	again := LoadSentinelHistory(path)
-	if again.Delivered("A", "sentinel-0") || !again.Delivered("A", "sentinel-1") || !again.Delivered("A", fmt.Sprint("sentinel-", maxSentinelsPerVariable)) {
+	if again.DeliveredAny("sentinel-0") || !again.DeliveredAny("sentinel-1") || !again.DeliveredAny(fmt.Sprint("sentinel-", maxSentinelsPerVariable)) {
 		t.Fatal("the history did not keep the newest sentinels across a restart")
 	}
 	// Windows files have no Unix mode to check.
@@ -675,15 +862,16 @@ func shippedDeclaration(t *testing.T, id string) harnesscred.Declaration {
 	if len(manifest.Harness.CredentialFiles) != 1 {
 		t.Fatalf("%s declares credential files %v, want one", id, manifest.Harness.CredentialFiles)
 	}
+	// The command is the image's own, installed nowhere a test runs.
+	manifest.Harness.CredentialRestoreCommand = nil
 	return manifest.Harness
 }
 
-// A credential document whose secret leaves hold Discobox's own values is not
-// a login made in the box: a placeholder a sign-in writer put at a refresh
-// token, and a {"$secret": NAME} reference an agent that read no declaration
-// wrote literally. Only a value Discobox did not deliver is the box's. Each
-// case uses a harness's shipped credentialSettings.
-func TestDiscoboxsOwnValuesAreNotALoginMadeInTheBox(t *testing.T) {
+// A restore leaves a document holding what was delivered untouched, and puts
+// it back over a {"$secret": NAME} reference an agent that read no declaration
+// wrote literally, and over a login made in the box. Each case uses a
+// harness's shipped credentialSettings.
+func TestRestoreUsesTheShippedSchemas(t *testing.T) {
 	const sentinel = "sentinel-anthropic"
 	const refresh = "discobox-refresh-happens-in-the-control-plane"
 	ref := `{"$secret":"ANTHROPIC_OAUTH"}`
@@ -707,10 +895,10 @@ func TestDiscoboxsOwnValuesAreNotALoginMadeInTheBox(t *testing.T) {
 		file := config.HarnessFile{Path: path, Content: tc.shape(ref, quote(refresh))}
 		for _, c := range []struct {
 			name, onDisk string
-			owned        bool
+			differs      bool
 		}{
 			{"the sentinel and the placeholder", tc.shape(quote(sentinel), quote(refresh)), false},
-			{"the reference written literally", tc.shape(ref, quote(refresh)), false},
+			{"the reference written literally", tc.shape(ref, quote(refresh)), true},
 			{"a login made in the box", tc.shape(quote("sk-ant-oat01-real"), quote("sk-ant-ort01-real")), true},
 		} {
 			home := t.TempDir()
@@ -722,12 +910,13 @@ func TestDiscoboxsOwnValuesAreNotALoginMadeInTheBox(t *testing.T) {
 				t.Fatal(err)
 			}
 			installer := FileInstaller{HomeDirectory: home, Secrets: func() map[string]string { return map[string]string{"ANTHROPIC_OAUTH": sentinel} }}
-			owned, err := installer.boxOwnsFile(declaration, full, file)
+			harness := config.Harness{ID: tc.id, Declaration: declaration, Files: []config.HarnessFile{file}}
+			restored, err := installer.RestoreSecretFiles(t.Context(), harness, nil)
 			if err != nil {
 				t.Fatalf("%s, %s: %v", tc.id, c.name, err)
 			}
-			if owned != c.owned {
-				t.Errorf("%s, %s: box owns it = %t, want %t", tc.id, c.name, owned, c.owned)
+			if differs := len(restored) == 1; differs != c.differs {
+				t.Errorf("%s, %s: restored = %v, want a restore %t", tc.id, c.name, restored, c.differs)
 			}
 		}
 	}

@@ -188,46 +188,26 @@ func TestLaunchDeliversThePrompt(t *testing.T) {
 	}
 }
 
-// TestLaunchImportsTheCredentials covers the delivery half of ADR 26-10-14-718
-// §2: the launcher hands the harness's credentials file to omp's own import
-// before it starts omp, on every launch, and a failed import does not keep omp
-// from starting.
-func TestLaunchImportsTheCredentials(t *testing.T) {
+// TestLaunchRestoresTheCredentials covers the delivery half of ADR
+// 26-12-23-117 §2: the launcher runs the harness's credential restore command
+// before it starts omp, and its failure does not keep omp from starting.
+func TestLaunchRestoresTheCredentials(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the harness image's scripts run on Linux")
 	}
-	for _, tc := range []struct {
-		name        string
-		credentials string
-		importFails bool
-		want        []string
-	}{
-		{"no credentials file starts omp alone", "", false, []string{"--auto-approve --allow-home"}},
-		{"a credentials file is imported first", `{"version":1,"credentials":[]}`, false,
-			[]string{"auth import HOME/" + credentialsPath, "--auto-approve --allow-home"}},
-		{"a failed import still starts omp", `{"version":1,"credentials":[]}`, true,
-			[]string{"auth import HOME/" + credentialsPath, "--auto-approve --allow-home"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	for name, status := range map[string]string{"restored first": "0", "a failure still starts omp": "1"} {
+		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			home, bin := filepath.Join(dir, "home"), filepath.Join(dir, "bin")
-			for _, d := range []string{bin, filepath.Join(home, ".config", "discobox")} {
+			for _, d := range []string{bin, home} {
 				if err := os.MkdirAll(d, 0o755); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if tc.credentials != "" {
-				if err := os.WriteFile(filepath.Join(home, credentialsPath), []byte(tc.credentials), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			failure := ""
-			if tc.importFails {
-				failure = `if [ "$1" = auth ]; then echo "bad export" >&2; exit 1; fi`
-			}
-			writeExecutable(t, filepath.Join(bin, "omp"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >>\"$LOG\"\n"+failure+"\n")
+			writeExecutable(t, filepath.Join(bin, "omp"), "#!/bin/sh\nprintf '%s\\n' \"omp $*\" >>\"$LOG\"\n")
+			writeExecutable(t, filepath.Join(bin, "node"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >>\"$LOG\"\nexit "+status+"\n")
 			launcher := filepath.Join(dir, "launch.sh")
-			writeExecutable(t, launcher, strings.ReplaceAll(readFile(t, "launch.sh"), "/usr/local/libexec/discobox/omp-capture", "true"))
+			writeExecutable(t, launcher, readFile(t, "launch.sh"))
 			cmd := exec.CommandContext(t.Context(), "sh", launcher) //nolint:gosec // The launcher under test.
 			log := filepath.Join(dir, "log")
 			// The launcher reads the box's prompt, session directory and data
@@ -239,16 +219,12 @@ func TestLaunchImportsTheCredentials(t *testing.T) {
 					cmd.Env = append(cmd.Env, kv)
 				}
 			}
-			out, err := cmd.CombinedOutput()
-			if err != nil {
+			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("launch.sh: %v\n%s", err, out)
 			}
-			if tc.importFails && !strings.Contains(string(out), "could not import") {
-				t.Errorf("a failed import was not reported: %q", out)
-			}
-			got := strings.Split(strings.TrimSpace(strings.ReplaceAll(readFile(t, log), home, "HOME")), "\n")
-			if !slices.Equal(got, tc.want) {
-				t.Fatalf("omp ran %q, want %q", got, tc.want)
+			want := []string{"/usr/local/libexec/discobox/omp-credentials.cjs launch", "omp --auto-approve --allow-home"}
+			if got := strings.Split(strings.TrimSpace(readFile(t, log)), "\n"); !slices.Equal(got, want) {
+				t.Fatalf("launch ran %q, want %q", got, want)
 			}
 		})
 	}

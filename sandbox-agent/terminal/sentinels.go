@@ -18,19 +18,20 @@ import (
 
 // The bounds of the sentinel history: how many sentinels one variable keeps,
 // its oldest dropped first, and how many variables have one. A sentinel the
-// history no longer holds reads as a login made in the box, so the restore
-// loop leaves its file alone: the bounds fail toward keeping a file.
+// history no longer holds reads as a login made in the box, so a restore does
+// not remove it once nothing is delivered in its place: the bounds fail toward
+// keeping it.
 const (
 	maxSentinelsPerVariable = 32
 	maxSentinelVariables    = 128
 )
 
 // SentinelHistory is every sentinel this box was delivered, per variable
-// (ADR 26-12-18-506 §5). The restore loop reads it to tell a sentinel it
-// delivered earlier from a login made in the box, and the launchers read it
-// (knownSentinels in harness-sentinels.json) to tell the same in their own
-// stores. It is kept in a file the run user cannot write, so a value the user
-// put there cannot make the loop overwrite their login, and it outlives the
+// (ADR 26-12-18-506 §5). A restore reads it to tell a sentinel it delivered
+// earlier, which it removes once nothing is delivered in its place, from a
+// login made in the box, and the restore commands read it (knownSentinels in
+// harness-sentinels.json) to tell the same in their own stores. It is kept in a file the run user cannot write, so a value the user
+// put there cannot make a restore remove their login, and it outlives the
 // agent and the box's restarts, since a home keeps an earlier sentinel across
 // both.
 type SentinelHistory struct {
@@ -158,14 +159,6 @@ func (h *SentinelHistory) add(name, value string) bool {
 	}
 	h.known[name] = values
 	return true
-}
-
-// Delivered reports whether value is a sentinel this box was delivered for
-// name.
-func (h *SentinelHistory) Delivered(name, value string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return value != "" && slices.Contains(h.known[name], value)
 }
 
 // DeliveredAny reports whether value is a sentinel this box was delivered

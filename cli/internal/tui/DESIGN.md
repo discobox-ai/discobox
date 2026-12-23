@@ -51,8 +51,9 @@ flowchart LR
 The harnesses screen has no setup to run, because every harness can run (ADR
 26-11-02-152). A person signs a harness in to a provider from this screen
 (`l`) without opening a box (ADR 26-12-15-359). Nothing reads a harness's
-files out of a box (ADR 26-12-18-506), so a login made inside a discobox
-stays in that discobox. The screen has these keys:
+files out of a box (ADR 26-12-18-506), so a login made inside a discobox is
+never saved. A login delivered from the harness config is put back over it
+(ADR 26-12-23-117). The screen has these keys:
 
 - `s` sets the project default.
 - `v` or Enter opens the config card.
@@ -838,7 +839,7 @@ palette's remedy command is off with the reason, and the band names
 the dismiss key. The band and the refusal key tell the person to sign in
 again from a client with `discobox admin harness login`, never inside a box.
 A box can provoke the refusal and read a login typed inside it, and a login
-made in a box stays in that box (ADR 26-12-18-506). At narrow widths, the
+made in a box is not saved for other boxes (ADR 26-12-18-506). At narrow widths, the
 band drops this advice whole. For any other secret, the person replaces the
 value outside the box, from the same card the secrets screen opens, and the
 band's call says *on this machine*. The console polls the rejections beside

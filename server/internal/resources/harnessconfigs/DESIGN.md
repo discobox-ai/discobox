@@ -217,7 +217,8 @@ There is no enable flag (ADR 26-11-02-152 §1). Create, a harness change, a
 transfer, and project copy select any registered harness. None of them blocks
 a harness because nothing binds a credential it declares. The box starts its
 harness signed out instead. A person can sign in inside the box, and that
-login stays in that box. A person can instead sign in from a client, which puts
+login is never saved. A login the box is delivered is put back over it (ADR
+26-12-23-117). A person can instead sign in from a client, which puts
 the credential on the config for every box. See
 [Sign-ins from a client](#sign-ins-from-a-client). A person can also bind a
 secret of their own to the config at a declared variable.

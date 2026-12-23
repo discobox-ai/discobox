@@ -161,38 +161,29 @@ and scopes pi's xAI login uses).
   access token, `refresh` a placeholder that can never be spent (or the
   sentinel, where the access token is also the refresh field), and `expires`
   far future where the control plane renews the token, so opencode never
-  attempts a refresh the sandbox could not complete. The launcher runs
-  `opencode-credentials sync` before opencode starts. Each `opencode auth`
-  command is a standalone server start (10 to 40 seconds on a loaded machine),
-  so it runs nothing while what it last synced is still what is delivered;
-  otherwise it exports (unless there is no database yet), logs out and
-  imports only the image-owned credentials that differ, and switches an
-  image-owned credential that is not active to active wherever its provider
-  has another credential (import activates one only for a provider that has
-  none, and logging out a provider's active credential promotes another). A
-  credential the user connected by hand in a sandbox has another id and is
-  never logged out or changed, though a changed configuration takes back
-  which one is active. A configuration made under ADR
-  0127 delivers opencode 1's `auth.json` instead; the helper reads it with
-  opencode's own legacy mapping, so it keeps working until a new sign-in
-  replaces it. On a sandbox that ran opencode 1, the switch keeps it active
-  over opencode's own import of the same file. The helper is the one place the
-  image's entries are made (`own`). Its guard (`opencode-capture guard`)
-  lets sync run only while the store holds nothing but what Discobox
-  delivered. The store passes when it has no provider outside
-  `harness.providers`, and when each credential's key or access token matches
-  one of these:
-  - a known sentinel of its own provider's variable;
-  - the value in the record that sync keeps of its image-owned credentials.
-    That record includes a client sign-in's entry. Sync writes the record
-    from a fresh export even after a sync that failed;
-  - the delivered document's value, when there is no record.
+  attempts a refresh the sandbox could not complete.
+- **`opencode-credentials` puts the delivered accounts in the store.** The
+  launcher runs `opencode-credentials sync` before opencode starts, and the
+  sandbox agent runs `opencode-credentials restore`, the bundle's
+  `credentialRestoreCommand`, every 30 seconds. Delivered is each entry of the
+  document and of the sign-ins that holds a sentinel the box has now. The
+  script compares them with `opencode auth export`, and only when something
+  differs takes the credential lock and:
+  1. logs out a `cred_discobox_` account that holds another value or whose
+     provider is no longer delivered;
+  2. imports the accounts that are missing;
+  3. switches to a delivered account that is not active;
+  4. then logs out every other account of a delivered provider, one the person
+     connected by hand included.
 
-  A login made with `/login` in the box fails that test. Sync is then skipped,
-  and the login stays in that box. The guard needs the record because a
-  sign-in is not in the delivered document. With nothing else bound, there is
-  no delivered document at all, and a sign-in or sign-out after the first
-  launch would never be synced.
+  An account of a provider nothing is delivered for is left alone. `restore`
+  leaves a database opencode has not created yet for the launch. `sync` runs
+  no `opencode` command while what it last synced is still what is delivered,
+  since each command is a standalone server start (10 to 40 seconds on a
+  loaded machine). Between a logout and the import a request has no credential.
+  A configuration made under ADR 0127 delivers opencode 1's `auth.json`
+  instead. The helper reads it with opencode's own legacy mapping. The helper
+  is the one place the image's entries are made (`own`).
 - **The policy baseline is `--auto`** on the launch, approving every tool use a
   rule does not deny. opencode's system layer, `/etc/opencode`, is its *managed*
   configuration, which outranks a project's own rules, and the user's global
@@ -215,6 +206,6 @@ and scopes pi's xAI login uses).
 value}`, where the value is `{type: key, key}` or `{type: oauth, methodID,
 access, refresh, expires}` with the sentinel as the access token (see
 [A sign-in in the launcher](../DESIGN.md#a-sign-in-in-the-launcher)).
-`credentials.sh`'s sync then drops the delivered document's entries for an
+`credentials.sh` then drops the delivered document's entries for an
 integration a sign-in holds, and delivers the sign-in's entries in their
-place. Sync never edits opencode's own `auth.json`.
+place. It never edits opencode's own `auth.json`.

@@ -21,7 +21,8 @@ ways. They sign in from a client, outside any box, with the sign-in a
 provider declares, or they bind a secret to the harness. Every box on the
 harness then receives that credential as a sentinel in the CLI's own store
 (ADR 26-12-15-359). Nothing reads a harness's files out of a box (ADR
-26-12-18-506), so a login made inside a box stays in that box. Two things
+26-12-18-506), so a login made inside a box reaches no other box, and a login
+the box is delivered is put back over it (ADR 26-12-23-117). Two things
 follow for a new harness. A first launch with no login has to work. And a
 sentinel has to be able to stand in for the login in the place where the CLI
 keeps it.
@@ -154,31 +155,33 @@ Write these down before writing scripts; most become ADR sections.
 Built-in harness builds use the repository-root context (`docker build -f
 harness/<id>/Dockerfile .`), so COPY sources include `harness/<id>/`.
 
-A harness with a `providers` entry needs a sign-in writer,
-`<id>-signin.cjs`. Its `launch.sh` runs the writer through
-`harness/capture/signin.cjs` before the CLI starts (`harness/DESIGN.md`, A
-sign-in in the launcher).
+A harness with a `providers` entry has to write its sign-ins
+(`harness/DESIGN.md`, "A sign-in in the launcher"). When its logins are files,
+it needs a sign-in writer, `<id>-signin.cjs`. Its `credentialRestoreCommand`
+runs the writer through `harness/capture/signin.cjs ... restore`, and its
+`launch.sh` runs the same before the CLI starts. When its logins are in a
+database, its own restore command applies the sign-ins, as omp's does with no
+`<id>-signin.cjs`.
 
-Some launchers also ship `harness/capture/runtime.cjs` and a `capture.sh`
-wrapper installed as `<id>-capture`. The wrapper runs the launcher's `guard`
-or `init` command. A launcher needs them when it imports a delivered
-document into a store (omp, opencode), or when it initializes a file from
-the sentinel context (Claude Code).
+A CLI that keeps logins in a database needs a restore command of its own, as
+`omp-credentials.cjs` and opencode's `credentials.sh` are. Claude Code also
+ships `harness/capture/runtime.cjs` and a `capture.sh` wrapper installed as
+`claude-code-capture`, which runs its `init`.
 
 Copy only the helpers the launcher runs. The harness's feature requires Node
 to run them. The platform carries none of these helpers.
 
 | File | Contract |
 | --- | --- |
-| `provision.yaml` | the harness's feature (`sandbox-agent/provision/DESIGN.md`): `requires` the platform features the CLI runs on (`node`; omp `bun` too); a `cli` step, `run: install-cli.sh` with `check: check-cli.sh`; `file` steps for `agent.conf` → `/usr/local/libexec/discobox/agent.conf`, hook/system config, the launcher's helpers (`<id>-signin.cjs`, and `capture.sh` → `/usr/local/libexec/discobox/<id>-capture` (`0755`) with `runtime.cjs` when the launcher runs `guard` or `init`), `launch.sh` → `/usr/local/bin/discobox-harness-run` (`0755`) |
+| `provision.yaml` | the harness's feature (`sandbox-agent/provision/DESIGN.md`): `requires` the platform features the CLI runs on (`node`; omp `bun` too); a `cli` step, `run: install-cli.sh` with `check: check-cli.sh`; `file` steps for `agent.conf` → `/usr/local/libexec/discobox/agent.conf`, hook/system config, the launcher's helpers (`<id>-signin.cjs` with `signin.cjs`, or the harness's own restore command), `launch.sh` → `/usr/local/bin/discobox-harness-run` (`0755`) |
 | `install-cli.sh` | executable; `exec /usr/local/libexec/discobox/npm-global install <pkg>` — never `npm install -g`, which installs with whatever npm PATH finds into its default prefix (on boxd one user's nvm; see `sandbox-agent/provision/DESIGN.md`, "Where a feature installs") |
 | `check-cli.sh` | executable; `exec /usr/local/libexec/discobox/npm-global check <pkg>`, and both scripts copied by the `Dockerfile` |
 | `Dockerfile` | The bundle alone, as every harness's: one `FROM scratch AS bundle` stage that labels `io.discobox.image.v1` from `HARNESS_METADATA` through `${HARNESS_METADATA:?...}` and `COPY`s every file `provision.yaml` names, and it, into `/features/<id>/` (`harness/feature_test.go` checks the copy is whole). No harness is an image: a box applies the bundle |
-| `image.json` | `apiVersion`, `platformAPIVersion` (`discobox.ai/platform/v1`, which registration requires), `env` (auto-update off, policy env), `harness.{id,name,description,vendor,icon,accentColor,homepage,secrets,files,providers,credentialFiles,credentialSettings}`: the description worded for a person picking a harness, the icon SVG path data alone in a 24×24 view box from a source whose licence allows it (`harness/DESIGN.md`, Presentation), every provider whose credential the harness can hold in `providers` (`harness/DESIGN.md`, Providers), with a `signIn` when a client outside a box can run the CLI's own login, naming the same `clientId`, `tokenUrl` and encoding as its `oauth`, and the credential documents with their schemas. A `saveBack` is refused at registration (ADR 26-12-18-506). No `runCommand` — the convention is the command. No `config`: a configure command or its ports is refused at registration (ADR 26-11-02-152) |
+| `image.json` | `apiVersion`, `platformAPIVersion` (`discobox.ai/platform/v1`, which registration requires), `env` (auto-update off, policy env), `harness.{id,name,description,vendor,icon,accentColor,homepage,secrets,files,providers,credentialFiles,credentialSettings,credentialRestoreCommand}`: the description worded for a person picking a harness, the icon SVG path data alone in a 24×24 view box from a source whose licence allows it (`harness/DESIGN.md`, Presentation), every provider whose credential the harness can hold in `providers` (`harness/DESIGN.md`, Providers), with a `signIn` when a client outside a box can run the CLI's own login, naming the same `clientId`, `tokenUrl` and encoding as its `oauth`, and the credential documents with their schemas. A `saveBack` is refused at registration (ADR 26-12-18-506). No `runCommand` — the convention is the command. No `config`: a configure command or its ports is refused at registration (ADR 26-11-02-152) |
 | `agent.conf` | `AGENT_PACKAGE`, `AGENT_BIN` for the pool-cached version store |
 | `driver.go` | `ID()` and `Definition()` naming `Bundle: harness.BundleRef("discobox-harness-<id>")` |
 | `launch.sh` | the prompt from `discobox-harness-prompt --message` when `DISCOBOX_PROMPT_FILE` is set (never `"$@"`: nothing but `--resume` is typed after the command, ADR 26-12-01-209), passed so the CLI cannot read it as flags or files (omp: after `--`); `--resume` → the CLI's resume when a session exists, else a fresh launch with the prompt; any other argument ignored; `exec` the CLI with the policy flags |
-| `capture.sh` | only for a launcher that runs `guard` or `init` (see below) |
+| `capture.sh` | only for a launcher that runs `init` (Claude Code) |
 | `harness-restart.json`, `check-restart.sh` | every harness bundle (not the shell, which has none), `{}` when the CLI reports nothing, so a switch never keeps the last harness's: `reports`, `prepare` (a command the launcher runs too) and `rules`, with a `restart` step checked by `check-restart.sh`, installed root-owned at `/usr/local/libexec/discobox/harness-restart.json` (`sandbox-agent/terminal`, `Restart`) |
 | hook config | in the CLI's own schema, at its system layer. A JavaScript hook (opencode, omp, pi) publishes an allowlist of events, and each payload is an allowlist too, never a list of field names to drop: the transcript travels under many names. Projecting by shape (scalars, a tool's input) holds only while nothing large is a scalar — pi's `before_agent_start.systemPrompt` is a string, so pi's extension names the fields it keeps per event; check every scalar of every published event's type |
 
@@ -194,11 +197,13 @@ emptied or deleted. Each of these lessons cost a bug:
 - The first launch is signed out. The launcher has to reach the CLI's sign-in
   with nothing delivered, and must not treat a missing credential file as an
   error.
-- A login made in the box belongs to the person. The sandbox agent leaves
-  alone a credential file that holds such a login. A launcher that imports
-  into a store runs its `guard` command first. The guard allows the import
-  only while the store holds nothing but delivered sentinels. The guard
-  never overwrites a login it cannot account for.
+- A delivered login wins over one made in the box. The sandbox agent puts
+  back the credential files itself. Declare the fields the CLI would use
+  instead as `competing`, and the leaves it derives and stores itself as
+  `derived`. A CLI that keeps logins in a store of its own needs a
+  `credentialRestoreCommand`, which the launcher runs too
+  (`harness/DESIGN.md`, "Putting delivered logins back"). A login for a
+  provider nothing is delivered for belongs to the person and stays.
 - Keep settings literal. Launchers own local trust and onboarding. File
   templates and settings suffixes are unsupported.
 - Look at the token a sign-in produced, not the action that produced it.
@@ -252,11 +257,12 @@ In `harness/<id>/`, mirroring the siblings:
   none.
 - **Manifest**: secrets, delivery, policy env, no command override, the
   Dockerfile installs each script where the contract says.
-- **The guard and init commands, behaviorally**, in
-  `harness/capture/runtime.test.cjs`. Stub the CLI with the storage shape you
-  measured. Cover these cases: a first launch with no store, a store holding
-  only delivered sentinels, an earlier sentinel from the sentinel history, a
-  login made in the box, and a provider the harness does not declare. Check
+- **The restore and init commands, behaviorally**, in
+  `harness/capture/signin.test.cjs` and `runtime.test.cjs`. Stub the CLI with
+  the storage shape you measured. Cover these cases: a first launch with no
+  store, a store holding what is delivered (which writes nothing), an earlier
+  sentinel from the sentinel history, a login made in the box, and a provider
+  nothing is delivered for. Check
   that each test fails when the behavior it names is broken. Break the
   behavior and run the test, because most first drafts pass something.
 - **The credential document.** Test it against
@@ -287,7 +293,7 @@ passed, is the template:
    variable holds its sentinel: write the credential into the CLI's store in
    that box on stdin (`discobox exec <box> -- sh -c 'umask 077; cat > …'`,
    below), never typed into the TUI. Ask the CLI a question with a checkable
-   answer. The login stays in that box.
+   answer. The login reaches no other box.
    To test delivery, sign in from the client (`discobox admin harness login
    <id> [provider]`) or bind the credential as the harness's secret. Then run
    `discobox new --no-source -d -H <id> -p <one-line question with a
@@ -361,13 +367,12 @@ harness among the precedents if it is now the clearest example of something.
 
 ## Launcher credential helpers
 
-- A launcher's `guard` and `init` commands read provider metadata from the
-  bundle's installed `image.json` (`harness.providers`). Do not maintain a
-  second client table.
-- A launcher that imports into a database takes
-  `~/.config/discobox/harness-capture.lock` and runs `guard` first. The
-  sandbox agent takes the same lock while it installs and restores
-  credential files.
+- A restore command reads provider metadata from the bundle's installed
+  `image.json` (`harness.providers`). Do not maintain a second client table.
+- A restore command reads without `~/.config/discobox/harness-capture.lock`,
+  takes it only when something differs, and reads again under it. It never
+  puts what the CLI exports on a command line or in a log.
+- Run it twice against the real CLI. The second run must write nothing.
 - Process-based deferral must be scoped to the sandbox's HOME as well as the
   CLI invocation: concurrently running harness test fixtures otherwise look
   like a live writer in the target database. Verify real CLI argv at runtime.

@@ -48,10 +48,10 @@ so the entry is `token`-typed and declares no renewal.
   account `lastLoggedInUser` names. A sandbox has no keychain, and Copilot
   stores the token in plaintext only under `storeTokenPlaintext`. The harness
   declares `config.json` a credential file with no secret leaves. A login
-  made with `/login` in a box therefore stays in that box, and the agent's
-  restore loop never writes over it. The sandbox agent writes a delivered
+  made with `/login` in a box therefore stays in that box, real token
+  included, and the agent's restore loop never writes over it. The sandbox agent writes a delivered
   `config.json`, such as one from a file override, only when the home has no
-  `config.json` yet (`boxOwns`, ADR 26-12-18-506 §8). The agent cannot tell
+  `config.json` yet (ADR 26-12-18-506 §8). The agent cannot tell
   the delivered file from one that Copilot rewrote, because nothing in the
   file marks which is which. A change to that file override reaches a new
   box, but not a box that already has the file.

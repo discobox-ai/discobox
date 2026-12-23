@@ -1808,10 +1808,12 @@ func buildSandboxDocument(paths sandboxpath.Paths, projectID, sandboxID, poolID,
 		// that does not validate is refused rather than delivered, since the
 		// box would install its documents as literal files.
 		doc.Image.CredentialFiles = resolved.CredentialFiles.Or(nil)
+		doc.Image.CredentialRestoreCommand = resolved.CredentialRestoreCommand.Or(nil)
 		for _, setting := range resolved.CredentialSettings.Or(nil) {
 			doc.Image.CredentialSettings = append(doc.Image.CredentialSettings, harnesscred.Setting{
 				Path: setting.Path, Format: setting.Format, Fields: map[string]string(setting.Fields.Or(nil)),
 				Exclude: setting.Exclude, CreateOnly: setting.CreateOnly.Or(false),
+				Competing: setting.Competing, Derived: setting.Derived,
 			})
 		}
 		if err := doc.Image.Validate(); err != nil {

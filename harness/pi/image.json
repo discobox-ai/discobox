@@ -421,6 +421,7 @@
         ]
       }
     ],
+    "credentialRestoreCommand": ["node", "/usr/local/libexec/discobox/harness-capture/signin.cjs", "pi", "/usr/local/libexec/discobox/pi-image.json", "/usr/local/libexec/discobox/pi-signin.cjs", "restore"],
     "credentialFiles": [
       ".pi/agent/auth.json"
     ],
@@ -428,6 +429,7 @@
       {
         "path": ".pi/agent/auth.json",
         "format": "json",
+        "derived": ["github-copilot.access", "github-copilot.expires"],
         "fields": {
           "*.type": "string",
           "*.key": "secret",

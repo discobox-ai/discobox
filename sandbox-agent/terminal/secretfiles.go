@@ -1,16 +1,16 @@
 package terminal
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/harnesscred"
@@ -37,27 +37,28 @@ import (
 // restarts — but it makes the next launch a signed-in one instead of leaving
 // every launch after the first 401 logged out.
 //
-// The invariant is narrow on purpose: an entry of a declared credential
-// document delivered with a sentinel still holds it, unless the box logged in
-// itself. Nothing else about the file is reconciled, so a harness that
-// legitimately rewrote its own settings keeps them.
+// The invariant: every login Discobox delivers into a credential document is
+// what the document holds, whether what differs is a login made in the box, an
+// emptied field or an earlier sentinel (ADR 26-12-23-117). Nothing else of the
+// file is reconciled, so a harness that legitimately rewrote its own settings
+// keeps them. The logins a CLI keeps in stores of its own are put back by the
+// bundle's restore command (restorecommand.go).
 
-// secretFilesInterval is how often the files are re-checked. Latency does not
-// matter the way it does for a config watcher: the harness that cleared the
-// file has already cached its own logged-out state, so what this loop restores
-// is the *next* launch, not the running one.
+// secretFilesInterval is how often the files and the logins the restore
+// command owns are compared with what is delivered. A running Claude Code,
+// opencode, or omp session uses a restored credential on its next request.
 const secretFilesInterval = 30 * time.Second
 
-// RestoreSecretFiles repairs this harness's credential documents whose
-// delivered sentinel has gone missing from the file on disk, returning the
-// paths it wrote (FileInstaller.RestoreSecretFiles).
+// RestoreSecretFiles puts this harness's delivered logins back, returning the
+// credential documents it changed (FileInstaller.RestoreSecretFiles).
 func (s *Service) RestoreSecretFiles(ctx context.Context) ([]string, error) {
 	return s.installer.RestoreSecretFiles(ctx, s.harness, s.installEnv())
 }
 
 // installEnv is the environment the file installer resolves a home directory
-// against: the same base a terminal is created with, minus anything a specific
-// create request would have added. Home is all it reads it for.
+// against, and the whole environment of the bundle's restore command: the same
+// base a terminal is created with, minus anything a specific create request
+// would have added.
 func (s *Service) installEnv() map[string]string {
 	return s.execs.Environment(nil, s.defaultUser)
 }
@@ -94,30 +95,21 @@ func (s *Service) WatchSecretFiles(ctx context.Context, logger *slog.Logger) {
 	}
 }
 
-// RestoreSecretFiles repairs the entries of each declared credential document
-// this box was delivered that lost their sentinel, and returns the paths it
-// wrote (ADR 26-12-18-506 §5). It publishes the launchers' context first, so a
-// sign-in or sign-out reaches them while the box runs.
+// RestoreSecretFiles puts back what this box is delivered wherever it holds
+// something else, and returns the credential documents it changed (ADR
+// 26-12-23-117). It publishes the launchers' context first, so a sign-in or
+// sign-out reaches them while the box runs, then repairs the credential
+// documents under the credential lock and runs the bundle's restore command,
+// which takes that lock itself.
 //
-// Only an entry whose delivered form carries a sentinel is considered, so a
-// document delivered with none is never restored. A file any of whose secret
-// leaves holds a value that is neither empty nor a sentinel this box was
-// delivered for its variable holds a login made in the box, and is left alone
-// whole: a CLI that logs in may change other entries of its file too, so
-// judging each entry alone could undo part of that login. Otherwise each
-// considered entry whose secret leaves do not all hold the current sentinel
-// (absent, emptied, or holding an earlier one) is written back as delivered,
-// and the rest of the file is kept. A missing file is every entry absent.
-//
-// A sign-in's rules apply as they do to the install (ADR 26-12-15-359 §3):
-// an entry a sign-in holds or displaces, or whose variable has no sentinel,
-// is not delivered, so not considered.
+// A sign-in's rules apply as they do to the install (ADR 26-12-15-359 §3): an
+// entry a sign-in holds or displaces, or whose variable has no sentinel, is
+// not delivered, so is left to the sign-in's writer.
 //
 // createOnly files are left alone. That flag says the sandbox owns the file
 // after its first write, and restoring one would take a file back from the
-// harness it was handed to. A credential delivered that way is delivered once
-// by contract; reconciling it would break the contract rather than the bug.
-func (i FileInstaller) RestoreSecretFiles(_ context.Context, harness config.Harness, env map[string]string) ([]string, error) {
+// harness it was handed to.
+func (i FileInstaller) RestoreSecretFiles(ctx context.Context, harness config.Harness, env map[string]string) ([]string, error) {
 	home, err := resolveHomeDir(i.HomeDirectory, i.User, env)
 	if err != nil {
 		if !i.publishes() {
@@ -126,250 +118,199 @@ func (i FileInstaller) RestoreSecretFiles(_ context.Context, harness config.Harn
 		return nil, fmt.Errorf("harness %q has files to restore but %w", harness.ID, err)
 	}
 	home = filepath.Clean(home)
-	release, err := lockCredentials(home, i.User)
+	restored, run, err := i.restoreFiles(ctx, home, harness)
+	if run && len(harness.CredentialRestoreCommand) > 0 {
+		err = errors.Join(err, i.runRestoreCommand(ctx, home, harness.CredentialRestoreCommand, env))
+	}
+	return restored, err
+}
+
+// restoreFiles is the credential documents' half of RestoreSecretFiles, under
+// the credential lock. run reports whether Discobox has ever had something to
+// say to the harness's launchers, which is when the restore command has
+// something to compare with.
+func (i FileInstaller) restoreFiles(ctx context.Context, home string, harness config.Harness) (restored []string, run bool, err error) {
+	release, err := lockCredentials(ctx, home, i.User, 0)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer release()
 	if err := i.publish(home); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	sentinels := i.sentinels()
-	if len(sentinels) == 0 {
-		return nil, nil
+	_, statErr := os.Lstat(filepath.Join(home, sentinelContextPath))
+	run = statErr == nil
+	documents, err := i.credentialDocuments(harness)
+	if err != nil {
+		return nil, run, err
 	}
-	var restored []string
-	for _, file := range harness.Files {
-		if !harness.Credential(file.Path) || file.CreateOnly {
+	var failed []error
+	for _, document := range documents {
+		wrote, err := i.restore(harness.Declaration, home, document, false)
+		if err != nil {
+			failed = append(failed, fmt.Errorf("harness %q file %q: %w", harness.ID, document.path, err))
 			continue
-		}
-		path, err := homeRelativePath(home, file.Path)
-		if err != nil {
-			return restored, fmt.Errorf("harness %q file %q: %w", harness.ID, file.Path, err)
-		}
-		wrote, err := i.restore(harness.Declaration, path, file, sentinels)
-		if err != nil {
-			return restored, fmt.Errorf("harness %q file %q: %w", harness.ID, file.Path, err)
 		}
 		if wrote {
-			restored = append(restored, file.Path)
+			restored = append(restored, document.path)
 		}
 	}
-	return restored, nil
+	return restored, run, errors.Join(failed...)
 }
 
-// restore repairs one credential document at path, and reports whether it
-// wrote it.
-func (i FileInstaller) restore(declaration harnesscred.Declaration, path string, file config.HarnessFile, sentinels map[string]string) (bool, error) {
-	delivered, entries, err := deliveredEntries(declaration, file, sentinels, i.metadata())
-	if err != nil || len(entries) == 0 {
+// credentialDocument is one declared credential document as this box is to
+// have it.
+type credentialDocument struct {
+	path string
+	// configured reports whether the harness is given the file at all. A
+	// declared one it isn't given is still restored: a login made in the box
+	// can sit in it (ADR 26-12-23-117 §1).
+	configured bool
+	createOnly bool
+	// written is the file as given, delivered what is installed of it, its
+	// references resolved, and entries the logins in that.
+	written   string
+	delivered string
+	entries   []harnesscred.CredentialEntry
+	// loggedIn reports whether any of the harness's documents delivers a
+	// login.
+	loggedIn bool
+}
+
+// credentialDocuments are the harness's declared credential documents, those
+// it is given first and in that order.
+func (i FileInstaller) credentialDocuments(harness config.Harness) ([]credentialDocument, error) {
+	sentinels, metadata := i.sentinels(), i.metadata()
+	withheld := func(env string) bool { return sandboxconfig.Withheld(metadata, env) }
+	var documents []credentialDocument
+	seen := map[string]bool{}
+	loggedIn := false
+	for _, file := range harness.Files {
+		if !harness.Credential(file.Path) {
+			continue
+		}
+		seen[file.Path] = true
+		given := harnesscred.File{Path: file.Path, Content: file.Content}
+		unresolved, _, err := harness.WithoutCredentialEntries(given, func(env string) bool {
+			return sentinels[env] == "" || withheld(env)
+		})
+		if err != nil {
+			return nil, fmt.Errorf("resolve harness credential file %q: %w", file.Path, err)
+		}
+		entries, err := harness.CredentialEntries(harnesscred.File{Path: file.Path, Content: unresolved})
+		if err != nil {
+			return nil, fmt.Errorf("resolve harness credential file %q: %w", file.Path, err)
+		}
+		delivered, err := harness.InstallableCredential(given, sentinels, withheld)
+		if err != nil {
+			return nil, fmt.Errorf("resolve harness credential file %q: %w", file.Path, err)
+		}
+		loggedIn = loggedIn || len(entries) > 0
+		documents = append(documents, credentialDocument{
+			path: file.Path, configured: true, createOnly: file.CreateOnly,
+			written: file.Content, delivered: delivered, entries: entries,
+		})
+	}
+	for _, path := range harness.CredentialFiles {
+		if !seen[path] {
+			documents = append(documents, credentialDocument{path: path})
+		}
+	}
+	for n := range documents {
+		documents[n].loggedIn = loggedIn
+	}
+	return documents, nil
+}
+
+// restore puts one credential document back, and reports whether it changed
+// it. install is an install at terminal create or revive, which also writes
+// what a file the harness is given holds besides its logins, and creates it
+// when it delivers none.
+func (i FileInstaller) restore(declaration harnesscred.Declaration, home string, document credentialDocument, install bool) (bool, error) {
+	path, err := homeRelativePath(home, document.path)
+	if err != nil {
 		return false, err
 	}
-	onDisk, err := os.ReadFile(path)
+	onDisk, err := readInHome(home, path)
 	if errors.Is(err, fs.ErrNotExist) {
-		content, install, err := i.credential(declaration, path, file)
-		if err != nil || !install {
-			return false, err
+		if document.delivered == "" || !install && (document.createOnly || len(document.entries) == 0) {
+			return false, nil
 		}
-		return true, writeHarnessFile(path, content, false, i.uid(), i.gid())
+		return true, writeHarnessFile(path, document.delivered, document.createOnly, nil, i.uid(), i.gid())
 	}
 	if err != nil {
 		return false, err
 	}
-	if i.boxOwns(declaration, file.Path, entries, onDisk, sentinels) {
+	if document.createOnly {
 		return false, nil
 	}
-	// A file that is not JSON is not one this document can merge into.
-	var tree any
-	if err := json.Unmarshal(onDisk, &tree); err != nil {
-		return false, nil //nolint:nilerr // nothing to restore into, which is not a failure
-	}
-	var template any
-	if err := json.Unmarshal([]byte(delivered), &template); err != nil {
-		return false, err
-	}
-	changed := false
-	for _, entry := range entries {
-		current := true
-		for _, leaf := range entry.Leaves {
-			if value, ok := jsonAt(tree, leaf.Path); !ok || value != sentinels[leaf.Env] {
-				current = false
-			}
-		}
-		if current {
-			continue
-		}
-		want, _ := jsonAt(template, entry.Path)
-		want = resolveEntry(want, entry.Path, entry.Leaves, sentinels)
-		var ok bool
-		if tree, ok = jsonSet(tree, entry.Path, want); !ok {
-			// The file's shape is not the document's: nothing in it is a
-			// login (above), so it is written whole, as delivered.
-			content, install, err := i.credential(declaration, path, file)
-			if err != nil || !install {
-				return false, err
-			}
-			return true, writeHarnessFile(path, content, false, i.uid(), i.gid())
-		}
-		changed = true
-	}
-	if !changed {
-		return false, nil
-	}
-	content, err := json.MarshalIndent(tree, "", "  ")
-	if err != nil {
-		return false, err
-	}
-	return true, writeHarnessFile(path, string(content)+"\n", false, i.uid(), i.gid())
-}
-
-// boxOwns reports whether the credential document on disk at path is the
-// box's own: one whose schema types no field, one that no longer reads as
-// JSON, or one any of whose secret leaves holds a login made in the box. A
-// leaf holds no login when it is empty, holds one of Discobox's placeholders
-// (harnesscred.Placeholder), holds a {"$secret": NAME} reference an agent
-// wrote without resolving it, or holds a sentinel this box was delivered for
-// that leaf's variable. entries are the delivered document's, which name each
-// leaf's variable.
-func (i FileInstaller) boxOwns(declaration harnesscred.Declaration, path string, entries []harnesscred.CredentialEntry, onDisk []byte, sentinels map[string]string) bool {
-	if !declaration.Typed(path) {
-		// Nothing in an untyped document, such as Copilot's config.json,
-		// can be told apart, so the one there is the box's: a /login
-		// writes into it.
-		return true
-	}
-	values, err := declaration.SecretValues(harnesscred.File{Path: path, Content: string(onDisk)})
-	if err != nil {
-		return true
-	}
-	variable := map[string]string{}
-	for _, entry := range entries {
-		for _, leaf := range entry.Leaves {
-			variable[strings.Join(leaf.Path, ".")] = leaf.Env
-		}
-	}
-	for _, v := range values {
-		if v.Value == nil || v.Value == "" || harnesscred.Placeholder(v.Value) {
-			continue
-		}
-		if _, ok := harnesscred.SecretReference(v.Value); ok {
-			// Discobox's own reference, written literally by an agent that
-			// read no credential declaration (ADR 26-12-18-506 §6): the
-			// install replaces it with the sentinel.
-			continue
-		}
-		value, ok := v.Value.(string)
-		if !ok {
-			return true
-		}
-		if name, declared := variable[strings.Join(v.Path, ".")]; declared {
-			if !i.delivered(sentinels, name, value) {
-				return true
-			}
-		} else if !i.deliveredAny(sentinels, value) {
-			// A leaf the delivered document does not have, such as an
-			// entry a sign-in's writer added: any sentinel of this box's
-			// is still not a login made in it.
-			return true
-		}
-	}
-	return false
-}
-
-// deliveredEntries is the credential document as the box is delivered it,
-// its references unresolved so each entry still names its variable, and its
-// entries, which sit where the install puts them, a list's elements included.
-func deliveredEntries(declaration harnesscred.Declaration, file config.HarnessFile, sentinels map[string]string, metadata map[string]sandboxconfig.SecretMetadata) (string, []harnesscred.CredentialEntry, error) {
-	delivered, _, err := declaration.WithoutCredentialEntries(harnesscred.File{Path: file.Path, Content: file.Content}, func(env string) bool {
-		return sentinels[env] == "" || sandboxconfig.Withheld(metadata, env)
+	sentinels := slices.Collect(maps.Values(i.sentinels()))
+	current := func(value string) bool { return value != "" && slices.Contains(sentinels, value) }
+	content, action := declaration.Restore(harnesscred.Restore{
+		Path:      document.path,
+		Existing:  string(onDisk),
+		Delivered: document.delivered,
+		Entries:   document.entries,
+		Written:   document.written,
+		LoggedIn:  document.loggedIn,
+		Current:   current,
+		Stale: func(value string) bool {
+			return !current(value) && i.History != nil && i.History.DeliveredAny(value)
+		},
+		Install: install && document.configured,
 	})
+	// A CLI keeps state in these files too, such as Claude Code's
+	// .claude.json, and takes no lock of ours: one it changed since it was
+	// read is left for the next pass rather than written over.
+	switch action {
+	case harnesscred.RestoreWrite:
+		err = writeHarnessFile(path, content, false, onDisk, i.uid(), i.gid())
+	case harnesscred.RestoreRemove:
+		err = removeUnchanged(path, onDisk)
+	default:
+		return false, nil
+	}
+	if errors.Is(err, errChangedUnderneath) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// errChangedUnderneath is a file that changed between being read and being
+// replaced.
+var errChangedUnderneath = errors.New("the file changed while it was being restored")
+
+// readInHome reads path, which is under home, refusing to follow a link out
+// of it: the agent reads as root and writes what it read back as the box's
+// user.
+func readInHome(home, path string) ([]byte, error) {
+	relative, err := filepath.Rel(home, path)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
-	entries, err := declaration.CredentialEntries(harnesscred.File{Path: file.Path, Content: delivered})
-	return delivered, entries, err
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.ReadFile(relative)
 }
 
-// delivered reports whether value is a sentinel this box was delivered for
-// name: its current one or an earlier one.
-func (i FileInstaller) delivered(sentinels map[string]string, name, value string) bool {
-	return value == sentinels[name] || (i.History != nil && i.History.Delivered(name, value))
+// unchanged fails with errChangedUnderneath unless path still holds content.
+func unchanged(path string, content []byte) error {
+	now, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err != nil || !bytes.Equal(now, content) {
+		return errChangedUnderneath
+	}
+	return nil
 }
 
-// deliveredAny reports whether value is a sentinel this box was delivered for
-// any variable.
-func (i FileInstaller) deliveredAny(sentinels map[string]string, value string) bool {
-	for _, sentinel := range sentinels {
-		if value == sentinel {
-			return true
-		}
+func removeUnchanged(path string, content []byte) error {
+	if err := unchanged(path, content); err != nil {
+		return err
 	}
-	return i.History != nil && i.History.DeliveredAny(value)
-}
-
-// resolveEntry is an entry of the delivered document, at path, with each of
-// its references replaced by its variable's current sentinel.
-func resolveEntry(entry any, path []string, leaves []harnesscred.CredentialLeaf, sentinels map[string]string) any {
-	for _, leaf := range leaves {
-		entry, _ = jsonSet(entry, leaf.Path[len(path):], sentinels[leaf.Env])
-	}
-	return entry
-}
-
-// jsonAt is the value at path in a decoded JSON document, and whether there
-// is one.
-func jsonAt(tree any, path []string) (any, bool) {
-	for _, key := range path {
-		switch v := tree.(type) {
-		case map[string]any:
-			child, ok := v[key]
-			if !ok {
-				return nil, false
-			}
-			tree = child
-		case []any:
-			n, err := strconv.Atoi(key)
-			if err != nil || n < 0 || n >= len(v) {
-				return nil, false
-			}
-			tree = v[n]
-		default:
-			return nil, false
-		}
-	}
-	return tree, true
-}
-
-// jsonSet is tree with value at path, making the objects on the way, and
-// whether the path fits the tree. A list's element past its end is added at
-// its end.
-func jsonSet(tree any, path []string, value any) (any, bool) {
-	if len(path) == 0 {
-		return value, true
-	}
-	key := path[0]
-	if _, err := strconv.Atoi(key); err == nil {
-		list, ok := tree.([]any)
-		if !ok && tree != nil {
-			return tree, false
-		}
-		n, _ := strconv.Atoi(key)
-		if n >= len(list) {
-			child, ok := jsonSet(nil, path[1:], value)
-			return append(list, child), ok
-		}
-		child, ok := jsonSet(list[n], path[1:], value)
-		list[n] = child
-		return list, ok
-	}
-	object, ok := tree.(map[string]any)
-	if !ok {
-		if tree != nil {
-			return tree, false
-		}
-		object = map[string]any{}
-	}
-	child, ok := jsonSet(object[key], path[1:], value)
-	object[key] = child
-	return object, ok
+	return os.Remove(path)
 }

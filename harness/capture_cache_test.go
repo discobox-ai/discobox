@@ -21,7 +21,7 @@ func TestNodeScriptsAreInputsOfTheTestCache(t *testing.T) {
 	}
 	for test, files := range map[string][]string{
 		"TestCaptureRuntime": {"capture/runtime.test.cjs", "capture/runtime.cjs"},
-		"TestSignInWriters":  {"capture/signin.test.cjs", "capture/runtime.cjs"},
+		"TestSignInWriters":  {"capture/signin.test.cjs", "capture/runtime.cjs", "omp/omp-credentials.cjs"},
 	} {
 		log := filepath.Join(t.TempDir(), "testlog")
 		out, err := exec.CommandContext(t.Context(), self, "-test.run=^"+test+"$", "-test.testlogfile="+log).CombinedOutput() //nolint:gosec // G204: this test binary

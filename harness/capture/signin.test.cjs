@@ -187,44 +187,115 @@ test("an opencode sign-in is an entry of the file sync imports", () => {
 // launcher it stands in for runs only in a Linux discobox.
 const noShell = process.platform === "win32" && "a shell script stands in for bun";
 
-test("omp's sign-in replaces the provider's accounts through its own store", { skip: noShell }, () => {
-  const h = home();
-  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "signin-bun-"));
-  const told = path.join(bin, "told.json");
-  fs.writeFileSync(path.join(bin, "bun"), `#!/bin/sh\ncat >> "${told}"\necho >> "${told}"\n`, { mode: 0o755 });
-  const PATH = process.env.PATH;
-  process.env.PATH = bin + path.delimiter + PATH;
-  try {
-    h.context(
-      { OMP_GITHUB_COPILOT_CREDENTIAL: "sentinel-gh", OMP_OPENAI_CODEX_CREDENTIAL: "sentinel-c" },
-      {
-        OMP_GITHUB_COPILOT_CREDENTIAL: signedIn("github-copilot", "token"),
-        OMP_OPENAI_CODEX_CREDENTIAL: signedIn("openai-codex", "oauth", { claims: { accountId: "acct-1" } }),
-      },
-    );
-    run("omp", image("omp"), writer("omp", "omp"));
-    h.context({ OMP_OPENAI_CODEX_CREDENTIAL: "sentinel-c" }, { OMP_OPENAI_CODEX_CREDENTIAL: signedIn("openai-codex", "oauth", { claims: { accountId: "acct-1" } }) });
-    run("omp", image("omp"), writer("omp", "omp"));
-    assert.equal(h.exists(".config/discobox/omp-signin.json"), true);
-    // Signed out of both: nothing is recorded, so the record goes and the
-    // next launch runs no store call.
-    h.context({}, {});
-    run("omp", image("omp"), writer("omp", "omp"));
-    assert.equal(h.exists(".config/discobox/omp-signin.json"), false);
-    run("omp", image("omp"), writer("omp", "omp"));
-  } finally {
-    process.env.PATH = PATH;
-  }
-  const calls = fs.readFileSync(told, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-  const codex = { type: "oauth", access: "sentinel-c", refresh: "discobox-refresh-happens-in-the-control-plane", expires: 4102444800000, accountId: "acct-1" };
-  assert.deepEqual(calls, [
-    {
-      apply: { "github-copilot": { type: "oauth", access: "sentinel-gh", refresh: "sentinel-gh", expires: 4102444800000 }, "openai-codex": codex },
-      remove: {},
+// ompLibexec is omp's capture scripts laid out as its image installs them,
+// with a stand-in `omp` whose export is store.json and a stand-in `bun` that
+// records what it is told to write.
+function ompLibexec(h) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-libexec-"));
+  fs.mkdirSync(path.join(dir, "harness-capture"));
+  for (const [from, to] of [
+    ["../omp/omp-credentials.cjs", "omp-credentials.cjs"],
+    ["../omp/image.json", "omp-image.json"],
+    ["signin.cjs", "harness-capture/signin.cjs"],
+  ])
+    fs.copyFileSync(path.join(__dirname, from), path.join(dir, to));
+  const told = path.join(dir, "told.json");
+  fs.writeFileSync(path.join(dir, "bun"), `#!/bin/sh\ncat >> "${told}"\necho >> "${told}"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, "omp"), `#!/bin/sh\n[ "$*" = "auth export" ] && cat "${path.join(h.dir, "store.json")}"\n`, { mode: 0o755 });
+  return {
+    run(mode) {
+      const result = require("child_process").spawnSync(process.execPath, [path.join(dir, "omp-credentials.cjs"), mode], {
+        encoding: "utf8",
+        env: { ...process.env, HOME: h.dir, PATH: dir + path.delimiter + process.env.PATH },
+      });
+      assert.equal(result.status, 0, result.stderr);
     },
-    { apply: { "openai-codex": codex }, remove: { "github-copilot": "sentinel-gh" } },
-    { apply: {}, remove: { "openai-codex": "sentinel-c" } },
-  ]);
+    // writes are what the store was told to write since the last call.
+    writes() {
+      if (!fs.existsSync(told)) return [];
+      const lines = fs.readFileSync(told, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+      fs.rmSync(told);
+      return lines;
+    },
+  };
+}
+
+test("omp's restore makes a delivered provider hold its login and no other", { skip: noShell }, () => {
+  const h = home();
+  const omp = ompLibexec(h);
+  const key = (provider, value) => ({ provider, credential: { type: "api_key", key: value } });
+  h.context({ OMP_OPENAI_CREDENTIAL: "sentinel-o" }, {});
+  h.write(".config/discobox/omp-credentials.json", {
+    version: 1,
+    credentials: [key("openai", "sentinel-o"), key("anthropic", "sentinel-unbound")],
+  });
+  // A store omp has not created yet is the launch's to write.
+  omp.run("restore");
+  assert.deepEqual(omp.writes(), []);
+  omp.run("launch");
+  assert.deepEqual(omp.writes(), [{ apply: { openai: [{ type: "api_key", key: "sentinel-o" }] }, remove: {} }]);
+
+  h.write(".omp/agent/agent.db", "database-marker");
+  h.write("store.json", { credentials: [key("openai", "sentinel-o"), key("groq", "the-boxs-own")] });
+  omp.run("restore");
+  assert.deepEqual(omp.writes(), []);
+
+  // A login made in the box for a delivered provider, beside or in place of
+  // the delivered one.
+  h.write("store.json", { credentials: [key("openai", "sentinel-o"), key("openai", "sk-real")] });
+  omp.run("restore");
+  assert.deepEqual(omp.writes(), [{ apply: { openai: [{ type: "api_key", key: "sentinel-o" }] }, remove: {} }]);
+});
+
+test("omp's restore writes a sign-in in place of its provider's entry, and takes it out after", { skip: noShell }, () => {
+  const h = home();
+  const omp = ompLibexec(h);
+  h.context(
+    { OMP_OPENAI_CODEX_CREDENTIAL: "sentinel-c" },
+    { OMP_OPENAI_CODEX_CREDENTIAL: signedIn("openai-codex", "oauth", { claims: { accountId: "acct-1" } }) },
+  );
+  h.write(".omp/agent/agent.db", "database-marker");
+  h.write("store.json", { credentials: [] });
+  omp.run("restore");
+  const codex = { type: "oauth", access: "sentinel-c", refresh: "discobox-refresh-happens-in-the-control-plane", expires: 4102444800000, accountId: "acct-1" };
+  assert.deepEqual(omp.writes(), [{ apply: { "openai-codex": [codex] }, remove: {} }]);
+
+  // The same sentinel now stands for another account.
+  h.write("store.json", { credentials: [{ provider: "openai-codex", credential: { ...codex, accountId: "acct-0" } }] });
+  omp.run("restore");
+  assert.deepEqual(omp.writes(), [{ apply: { "openai-codex": [codex] }, remove: {} }]);
+
+  h.write("store.json", { credentials: [{ provider: "openai-codex", credential: codex }] });
+  h.write(".config/discobox/harness-sentinels.json", {
+    sentinels: {},
+    knownSentinels: { OMP_OPENAI_CODEX_CREDENTIAL: ["sentinel-c"] },
+  });
+  omp.run("restore");
+  assert.deepEqual(omp.writes(), [{ apply: {}, remove: { "openai-codex": ["sentinel-c"] } }]);
+});
+
+test("a restore of a sign-in writes only what differs, and leaves what the CLI derives", { skip: noShell }, () => {
+  const h = home();
+  h.context(
+    { PI_GITHUB_COPILOT_CREDENTIAL: "sentinel-gh" },
+    { PI_GITHUB_COPILOT_CREDENTIAL: signedIn("github-copilot", "token") },
+  );
+  run("pi", image("pi"), writer("pi", "pi"));
+  const doc = h.read(".pi/agent/auth.json");
+  doc["github-copilot"] = { ...doc["github-copilot"], access: "exchanged", expires: 99, extra: true };
+  h.write(".pi/agent/auth.json", doc);
+  assert.equal(run("pi", image("pi"), writer("pi", "pi"), true), false);
+  doc["github-copilot"].refresh = "a-real-token";
+  h.write(".pi/agent/auth.json", doc);
+  assert.equal(run("pi", image("pi"), writer("pi", "pi"), true), true);
+  assert.equal(h.read(".pi/agent/auth.json")["github-copilot"].refresh, "a-real-token", "a dry run wrote");
+  const restore = require("child_process").spawnSync(
+    process.execPath,
+    [path.join(__dirname, "signin.cjs"), "pi", path.join(__dirname, "../pi/image.json"), path.join(__dirname, "../pi/pi-signin.cjs"), "restore"],
+    { encoding: "utf8" },
+  );
+  assert.equal(restore.status, 0, restore.stderr);
+  assert.equal(h.read(".pi/agent/auth.json")["github-copilot"].refresh, "sentinel-gh");
 });
 
 test("withheld is the server's rule: a sign-in, what it displaces and their numbered forms", () => {

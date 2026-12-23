@@ -19,8 +19,9 @@ import (
 // 26-12-18-506 §6).
 func TestCreateTransmitsTheCredentialDeclarationAndNoSaveBack(t *testing.T) {
 	declared := harnesscred.Declaration{
-		CredentialFiles:    []string{"~/.vendor/auth.json"},
-		CredentialSettings: []harnesscred.Setting{{Path: "~/.vendor/auth.json", Format: "json", Fields: map[string]string{"token": "secret"}, Exclude: []string{"env"}}},
+		CredentialFiles:          []string{"~/.vendor/auth.json"},
+		CredentialRestoreCommand: []string{"vendor-credentials", "restore"},
+		CredentialSettings:       []harnesscred.Setting{{Path: "~/.vendor/auth.json", Format: "json", Fields: map[string]string{"token": "secret"}, Exclude: []string{"env"}, Competing: []string{"auth_mode"}, Derived: []string{"*.expires"}}},
 	}
 	var got struct {
 		ResolvedHarnessConfig map[string]json.RawMessage `json:"resolvedHarnessConfig"`
@@ -43,7 +44,7 @@ func TestCreateTransmitsTheCredentialDeclarationAndNoSaveBack(t *testing.T) {
 		t.Fatal("create never reached pool")
 	}
 	var sent harnesscred.Declaration
-	for key, target := range map[string]any{"credentialFiles": &sent.CredentialFiles, "credentialSettings": &sent.CredentialSettings} {
+	for key, target := range map[string]any{"credentialFiles": &sent.CredentialFiles, "credentialSettings": &sent.CredentialSettings, "credentialRestoreCommand": &sent.CredentialRestoreCommand} {
 		if err := json.Unmarshal(got.ResolvedHarnessConfig[key], target); err != nil {
 			t.Fatalf("%s: %v", key, err)
 		}

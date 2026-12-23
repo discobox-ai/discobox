@@ -23,7 +23,6 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
-	"github.com/discobox-ai/discobox/pkg/harnesscred"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/sandbox-agent/config"
@@ -1231,10 +1230,11 @@ type FileInstaller struct {
 }
 
 // EnsureInstalled writes the harness's files into the run user's home, each
-// credential document as InstallableCredential leaves it, and publishes the
+// credential document as a restore would keep it, and publishes the
 // launchers' sentinel context. It holds the credential lock throughout, so a
-// launcher's credential writer never interleaves with it.
-func (i FileInstaller) EnsureInstalled(_ context.Context, harness config.Harness, _ string, env map[string]string) error {
+// launcher's credential writer never interleaves with it, and waits for that
+// lock up to installLockWait.
+func (i FileInstaller) EnsureInstalled(ctx context.Context, harness config.Harness, _ string, env map[string]string) error {
 	home, err := resolveHomeDir(i.HomeDirectory, i.User, env)
 	if err != nil {
 		if len(harness.Files) == 0 && !i.publishes() {
@@ -1253,7 +1253,7 @@ func (i FileInstaller) EnsureInstalled(_ context.Context, harness config.Harness
 			return nil
 		}
 	}
-	release, err := lockCredentials(home, i.User)
+	release, err := lockCredentials(ctx, home, i.User, installLockWait)
 	if err != nil {
 		return err
 	}
@@ -1261,34 +1261,27 @@ func (i FileInstaller) EnsureInstalled(_ context.Context, harness config.Harness
 	if err := i.publish(home); err != nil {
 		return err
 	}
+	documents, err := i.credentialDocuments(harness)
+	if err != nil {
+		return err
+	}
+	for _, document := range documents {
+		// What an install puts in a credential document is what a restore
+		// keeps there, a login made in the box included (ADR 26-12-23-117
+		// §1).
+		if _, err := i.restore(harness.Declaration, home, document, true); err != nil {
+			return fmt.Errorf("harness %q file %q: %w", harness.ID, document.path, err)
+		}
+	}
 	for _, file := range harness.Files {
 		path, err := homeRelativePath(home, file.Path)
 		if err != nil {
 			return fmt.Errorf("harness %q file %q: %w", harness.ID, file.Path, err)
 		}
-		content := file.Content
 		if harness.Credential(file.Path) {
-			// A login made in the box is the box's own, at a revive too
-			// (ADR 26-12-18-506 §8).
-			if owned, err := i.boxOwnsFile(harness.Declaration, path, file); err != nil || owned {
-				if err != nil {
-					return fmt.Errorf("harness %q file %q: %w", harness.ID, file.Path, err)
-				}
-				continue
-			}
-			var install bool
-			content, install, err = i.credential(harness.Declaration, path, file)
-			if err != nil {
-				return fmt.Errorf("resolve harness credential file %q: %w", file.Path, err)
-			}
-			if !install {
-				continue
-			}
-			if err := writeHarnessFile(path, content, file.CreateOnly, i.uid(), i.gid()); err != nil {
-				return fmt.Errorf("harness %q file %q: %w", harness.ID, file.Path, err)
-			}
 			continue
 		}
+		content := file.Content
 		// Any other file is written when it is missing, or when what is
 		// delivered differs from what was last written there, so an edit
 		// made in the box lasts until the harness config changes the file.
@@ -1299,7 +1292,7 @@ func (i FileInstaller) EnsureInstalled(_ context.Context, harness config.Harness
 				return fmt.Errorf("harness %q file %q: %w", harness.ID, file.Path, err)
 			}
 		}
-		if err := writeHarnessFile(path, content, file.CreateOnly, i.uid(), i.gid()); err != nil {
+		if err := writeHarnessFile(path, content, file.CreateOnly, nil, i.uid(), i.gid()); err != nil {
 			return fmt.Errorf("harness %q file %q: %w", harness.ID, file.Path, err)
 		}
 		// The file is written, so a record that can't be written down only
@@ -1310,24 +1303,6 @@ func (i FileInstaller) EnsureInstalled(_ context.Context, harness config.Harness
 		}
 	}
 	return nil
-}
-
-// boxOwnsFile reports whether the credential document at path holds a login
-// made in the box (boxOwns). A file not there holds none.
-func (i FileInstaller) boxOwnsFile(declaration harnesscred.Declaration, path string, file config.HarnessFile) (bool, error) {
-	onDisk, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	sentinels := i.sentinels()
-	_, entries, err := deliveredEntries(declaration, file, sentinels, i.metadata())
-	if err != nil {
-		return false, err
-	}
-	return i.boxOwns(declaration, file.Path, entries, onDisk, sentinels), nil
 }
 
 // publishes reports whether there is a context for the launchers to read:
@@ -1359,35 +1334,6 @@ func (i FileInstaller) publish(home string) error {
 		}
 	}
 	return publishSentinelContext(home, i.User, sentinels, known, i.metadata())
-}
-
-// credential is what to install of a credential document at path, and
-// whether to install anything (ADR 26-12-15-359 §3). The entries a sign-in
-// delivers or displaces, or that reference a variable with no sentinel, are
-// left out, and a document left with nothing is not installed. While a
-// sign-in applies, or when an entry was left out, what is left is written
-// into the file already there, keeping its other fields: the launcher's entry
-// for the sign-in is one of them, whether or not the document has an entry
-// for that provider.
-func (i FileInstaller) credential(declaration harnesscred.Declaration, path string, file config.HarnessFile) (string, bool, error) {
-	metadata := i.metadata()
-	content, partial, err := declaration.InstallableCredential(harnesscred.File{Path: file.Path, Content: file.Content}, i.sentinels(),
-		func(env string) bool { return sandboxconfig.Withheld(metadata, env) })
-	if err != nil || (!partial && !sandboxconfig.HasSignIn(metadata)) {
-		return content, err == nil, err
-	}
-	if content == "" {
-		return "", false, nil
-	}
-	existing, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return content, true, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	content, err = harnesscred.MergeCredential(string(existing), content)
-	return content, err == nil, err
 }
 
 func (i FileInstaller) metadata() map[string]sandboxconfig.SecretMetadata {
@@ -1466,7 +1412,10 @@ func homeRelativePath(home, requested string) (string, error) {
 	return cleaned, nil
 }
 
-func writeHarnessFile(path, content string, createOnly bool, uid, gid *int64) error {
+// writeHarnessFile writes content to path, keeping the permissions of a file
+// already there. previous, when not nil, is what the file must still hold for
+// it to be replaced (errChangedUnderneath).
+func writeHarnessFile(path, content string, createOnly bool, previous []byte, uid, gid *int64) error {
 	createdDirs, err := mkdirAllTracked(filepath.Dir(path), 0o755)
 	if err != nil {
 		return err
@@ -1499,7 +1448,13 @@ func writeHarnessFile(path, content string, createOnly bool, uid, gid *int64) er
 	if _, err := temp.WriteString(content); err != nil {
 		return err
 	}
-	if err := temp.Chmod(0o644); err != nil {
+	// Never wider than the file it replaces: it may hold a real token for a
+	// provider Discobox delivers nothing for.
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	if err := temp.Chmod(mode); err != nil {
 		return err
 	}
 	if uid != nil && gid != nil {
@@ -1518,6 +1473,11 @@ func writeHarnessFile(path, content string, createOnly bool, uid, gid *int64) er
 			return err
 		}
 		return nil
+	}
+	if previous != nil {
+		if err := unchanged(path, previous); err != nil {
+			return err
+		}
 	}
 	return temp.Commit()
 }

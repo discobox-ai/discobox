@@ -2159,14 +2159,36 @@ func (s *HarnessCredentialSetting) encodeFields(e *jx.Encoder) {
 		e.FieldStart("path")
 		e.Str(s.Path)
 	}
+	{
+		if s.Competing != nil {
+			e.FieldStart("competing")
+			e.ArrStart()
+			for _, elem := range s.Competing {
+				e.Str(elem)
+			}
+			e.ArrEnd()
+		}
+	}
+	{
+		if s.Derived != nil {
+			e.FieldStart("derived")
+			e.ArrStart()
+			for _, elem := range s.Derived {
+				e.Str(elem)
+			}
+			e.ArrEnd()
+		}
+	}
 }
 
-var jsonFieldsNameOfHarnessCredentialSetting = [5]string{
+var jsonFieldsNameOfHarnessCredentialSetting = [7]string{
 	0: "createOnly",
 	1: "exclude",
 	2: "fields",
 	3: "format",
 	4: "path",
+	5: "competing",
+	6: "derived",
 }
 
 // Decode decodes HarnessCredentialSetting from json.
@@ -2240,6 +2262,44 @@ func (s *HarnessCredentialSetting) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"path\"")
+			}
+		case "competing":
+			if err := func() error {
+				s.Competing = make([]string, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem string
+					v, err := d.Str()
+					elem = string(v)
+					if err != nil {
+						return err
+					}
+					s.Competing = append(s.Competing, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"competing\"")
+			}
+		case "derived":
+			if err := func() error {
+				s.Derived = make([]string, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem string
+					v, err := d.Str()
+					elem = string(v)
+					if err != nil {
+						return err
+					}
+					s.Derived = append(s.Derived, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"derived\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)
@@ -12631,6 +12691,12 @@ func (s *ResolvedHarnessConfig) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.CredentialRestoreCommand.Set {
+			e.FieldStart("credentialRestoreCommand")
+			s.CredentialRestoreCommand.Encode(e)
+		}
+	}
+	{
 		if s.CredentialSettings.Set {
 			e.FieldStart("credentialSettings")
 			s.CredentialSettings.Encode(e)
@@ -12706,21 +12772,22 @@ func (s *ResolvedHarnessConfig) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfResolvedHarnessConfig = [14]string{
+var jsonFieldsNameOfResolvedHarnessConfig = [15]string{
 	0:  "credentialFiles",
-	1:  "credentialSettings",
-	2:  "files",
-	3:  "configuredFiles",
-	4:  "fileOverrides",
-	5:  "id",
-	6:  "name",
-	7:  "description",
-	8:  "runCommand",
-	9:  "relaunchCommand",
-	10: "env",
-	11: "volumes",
-	12: "secrets",
-	13: "additionalGroups",
+	1:  "credentialRestoreCommand",
+	2:  "credentialSettings",
+	3:  "files",
+	4:  "configuredFiles",
+	5:  "fileOverrides",
+	6:  "id",
+	7:  "name",
+	8:  "description",
+	9:  "runCommand",
+	10: "relaunchCommand",
+	11: "env",
+	12: "volumes",
+	13: "secrets",
+	14: "additionalGroups",
 }
 
 // Decode decodes ResolvedHarnessConfig from json.
@@ -12741,6 +12808,16 @@ func (s *ResolvedHarnessConfig) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"credentialFiles\"")
+			}
+		case "credentialRestoreCommand":
+			if err := func() error {
+				s.CredentialRestoreCommand.Reset()
+				if err := s.CredentialRestoreCommand.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"credentialRestoreCommand\"")
 			}
 		case "credentialSettings":
 			if err := func() error {
@@ -12783,7 +12860,7 @@ func (s *ResolvedHarnessConfig) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"fileOverrides\"")
 			}
 		case "id":
-			requiredBitSet[0] |= 1 << 5
+			requiredBitSet[0] |= 1 << 6
 			if err := func() error {
 				v, err := d.Str()
 				s.ID = string(v)
@@ -12795,7 +12872,7 @@ func (s *ResolvedHarnessConfig) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"id\"")
 			}
 		case "name":
-			requiredBitSet[0] |= 1 << 6
+			requiredBitSet[0] |= 1 << 7
 			if err := func() error {
 				v, err := d.Str()
 				s.Name = string(v)
@@ -12886,7 +12963,7 @@ func (s *ResolvedHarnessConfig) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [2]uint8{
-		0b01100000,
+		0b11000000,
 		0b00000000,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {

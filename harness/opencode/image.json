@@ -455,6 +455,7 @@
         ]
       }
     ],
+    "credentialRestoreCommand": ["/usr/local/libexec/discobox/opencode-credentials", "restore"],
     "credentialFiles": [
       ".config/discobox/opencode-credentials.json"
     ],

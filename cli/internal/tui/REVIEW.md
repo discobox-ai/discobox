@@ -466,8 +466,9 @@
   configure a harness outside a box, because that setup step was removed.
   The login picker (`l`) is the one exception. It signs in to a provider the
   bundle declares, and a harness does not need it to run.
-- **Nothing offers to save what a box changed.** A login made in a box stays
-  in that box (ADR 26-12-18-506). A card, band, or help line must not say
+- **Nothing offers to save what a box changed.** A login made in a box is
+  never saved (ADR 26-12-18-506), and a delivered login is put back over it
+  (ADR 26-12-23-117). A card, band, or help line must not say
   that a box's settings or login can be reviewed, saved, or shared, because
   that feature is gone. To share a login with other boxes, a person signs in
   from here or binds a secret.

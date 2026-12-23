@@ -4175,7 +4175,8 @@ is a server only half the CLI can reach.
 
 There is no configure step (ADR 26-11-02-152). Every registered harness runs.
 Nothing reads a harness's files out of a box (ADR 26-12-18-506), so a login
-made inside a discobox stays in that discobox. A login reaches every discobox
+made inside a discobox is never saved, and a login delivered from the harness
+config is put back over it (ADR 26-12-23-117). A login reaches every discobox
 on a harness config in one of two ways: a sign-in from here (see below), or a
 bound secret. A file reaches every discobox on the config as an override,
 which `harnesses update --file` and `harnesses edit` write.
