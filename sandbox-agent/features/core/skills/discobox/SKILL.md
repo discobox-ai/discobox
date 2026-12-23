@@ -414,6 +414,12 @@ discobox-power status                                           # leases, sleep,
   wake.** Discobox starts the box at that time; the note, if you left one, is
   the file's contents. It survives the stop, and the box being started early
   by use — someone attaching, a request to it — which does not cancel it.
+- **The time `sleep` and `wake` print is this box's own estimate.** The server
+  records the wake when the box powers down and starts it by its own clock.
+  From outside, `discobox get` and the console show the server's "wakes in ..."
+  for a box that is down, so a wake set an hour or a time zone off reads as
+  that, not as the time you asked for. It cannot be read from inside the
+  box, which is down when the server sets it.
 - **A note with no wake is kept for the next start.** `sleep --note` without
   `--wake-in` or `--wake-at` writes it to `~/.discobox/wake/.next/sleep`. It
   starts nothing: the box sleeps until someone uses it. Whatever starts it
