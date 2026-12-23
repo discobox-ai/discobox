@@ -121,7 +121,8 @@ func (m Meta) Validate() error {
 }
 
 // ValidateRecorded checks meta already recorded — the file as the sandbox
-// holds it, and what the sandbox reports of it. It is Validate, except that a
+// holds it, what the sandbox reports of it, and the seed the server recorded
+// when it created the sandbox. It is Validate, except that a
 // name spelled as an ID (IsIDReference) is let through: one given before
 // names were refused for it, or written into the file by the sandbox itself,
 // is no reason to refuse the file and with it every later change to the
