@@ -7,6 +7,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	"gorm.io/gorm"
 
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -49,8 +50,13 @@ func newProvisionDuration() metric.Float64Histogram {
 // to newer intent, or whose write failed and is retried, records nothing.
 func (r *SandboxReconciler) settleCreate(ctx context.Context, sandbox *model.Sandbox, generation int64, firstCreate bool, outcome string) error {
 	ended := false
-	if err := r.updateAfterCreate(ctx, sandbox, generation, func(txStore *store.Store) (err error) {
-		ended, err = txStore.EndSandboxProvisioning(ctx, sandbox.ProjectID, sandbox.ID)
+	if err := r.updateAfterCreate(ctx, sandbox, generation, func(txStore *store.Store, txDB *gorm.DB) (err error) {
+		if ended, err = txStore.EndSandboxProvisioning(ctx, sandbox.ProjectID, sandbox.ID); err != nil {
+			return err
+		}
+		// A stop is of the create it interrupted. Left set, it would hold
+		// down a sandbox that a rebuild takes back to waiting for its source.
+		_, err = txStore.SetSandboxStoppedBeforeRunTx(ctx, txDB, sandbox.ProjectID, sandbox.ID, false)
 		return err
 	}); err != nil {
 		return err

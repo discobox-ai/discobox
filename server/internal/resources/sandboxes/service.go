@@ -1104,7 +1104,9 @@ func purgePending(cause string, err error) error {
 // StartSandbox, StopSandbox, and RestartSandbox forward an instruction to the
 // pool agent hosting the sandbox and return the sandbox as it currently reads.
 //
-// They write no state. The returned sandbox is therefore a snapshot from
+// They write no lifecycle state. A stop of a sandbox that has yet to run is
+// recorded, so that its first create does not start it
+// (model.Sandbox.StoppedBeforeRun). The returned sandbox is therefore a snapshot from
 // *before* the instruction takes effect, and deliberately so: the state that
 // results arrives on the pool agent's reporting channel a moment later. A
 // caller that needs to know the outcome re-reads the sandbox rather than
@@ -1264,7 +1266,9 @@ func (s *Service) reconcileInline(ctx context.Context, projectID, sandboxID stri
 // reconcile replaces it, is not settled either: the engine goes on retrying it
 // (teardownNotAnswered, applyHarnessChange). None is a fault of the server's
 // and the work is not over, so the caller hears that and why rather than a
-// bare 500 (#2339). The error type is enough because only an unsettled
+// bare 500 (#2339). Nor is a create whose start the pool did not find current
+// (ErrStartNotAuthorized): the engine sends it again on the row as it is by
+// then. The error type is enough because only an unsettled
 // reconcile returns one: a create that met an away pool that has not served
 // before settles the sandbox failed, with the same error, and reconcileLoaded
 // answers that as converged, so the request reads the failure off the row
@@ -1285,6 +1289,11 @@ func waitingOnPool(what, poolID string, err error) error {
 		// asks again, and settles it only once it has stalled for as long
 		// as the pool's ceiling (ADR 26-12-12-853 §4).
 		waitingFor = ", which lost sight of it, and goes on in the background"
+	case errors.Is(err, ErrStartNotAuthorized):
+		// The pool refused the create's start, or a start took a stop back
+		// while a create without one was under way. The engine sends the
+		// create again on what the row says by then.
+		waitingFor = ", which did not take its start because a later instruction overtook it or the pool could not check it, and goes on in the background"
 	default:
 		return nil
 	}
@@ -1326,7 +1335,7 @@ func (s *Service) instructSandbox(ctx context.Context, projectID, sandboxID stri
 		}
 	}
 	var upgradeGeneration int64
-	var checkedAutomaticUpgrade bool
+	var checkedAutomaticUpgrade, tookBackStop bool
 	policy := waitOnceRebuilding
 	if instruction == sandboxStart {
 		policy = waitForStartPool
@@ -1350,6 +1359,10 @@ func (s *Service) instructSandbox(ctx context.Context, projectID, sandboxID stri
 		if sb.DesiredState != model.DesiredStatePresent {
 			return sb, apperrors.NewStatusError(http.StatusConflict, "sandbox is archived or being deleted")
 		}
+		// Before admission, so that a start refused here changes nothing. Moved
+		// after it, a refused start would move the epoch, and so cancel the
+		// start that a client on the origin host is waiting to send once it has
+		// delivered the source (ADR 26-12-22-301 §3).
 		if instruction == sandboxStart || instruction == sandboxRestart {
 			if err := owedSourceRefusal(sb); err != nil {
 				return sb, err
@@ -1358,12 +1371,13 @@ func (s *Service) instructSandbox(ctx context.Context, projectID, sandboxID stri
 		// Admission happens once, even when provider resolution finds an absent
 		// pool. A failed later stop still supersedes this request.
 		if epoch == nil && instruction != sandboxSuspend {
-			token, err := s.cancelSandboxWake(ctx, projectID, sandboxID, expected)
+			admitted, err := s.cancelSandboxWake(ctx, projectID, sandboxID, instruction, expected)
 			if err != nil {
 				return sb, err
 			}
-			epoch = &token
-			sb.WakeEpoch = token
+			epoch = &admitted.WakeEpoch
+			tookBackStop = sb.StoppedBeforeRun && !admitted.StoppedBeforeRun
+			sb.WakeEpoch, sb.StoppedBeforeRun = admitted.WakeEpoch, admitted.StoppedBeforeRun
 		}
 		if instruction == sandboxStart && !checkedAutomaticUpgrade {
 			sb, err = s.maybeRepinStoppedSandbox(ctx, sb, automaticRepinStart)
@@ -1417,6 +1431,21 @@ func (s *Service) instructSandbox(ctx context.Context, projectID, sandboxID stri
 				if readErr == nil && current.WakeEpoch != *epoch {
 					return current, errStartSuperseded
 				}
+			}
+			// The pool holds nothing to stop yet, and the create that makes it
+			// will not start it (startsOnCreate): the sandbox is stopped as
+			// asked.
+			if instruction == sandboxStop && sb.StoppedBeforeRun && (errors.Is(err, ErrNotFound) || errors.Is(err, ErrNoContainer)) {
+				return sb, nil
+			}
+			// Nor does it hold anything to start, but a start that took back a
+			// stop has done what it was sent for: the create that makes the
+			// sandbox starts it, and admission made that create due. A create
+			// sent without a start before then is sent again
+			// (ensureSandboxCreated). Any other start of a sandbox still being
+			// created is refused.
+			if instruction == sandboxStart && sandboxHasNeverRun(sb.State) && tookBackStop && (errors.Is(err, ErrNotFound) || errors.Is(err, ErrNoContainer)) {
+				return sb, nil
 			}
 			return sb, runtimeRefusal(err, instruction.String(), sb)
 		}

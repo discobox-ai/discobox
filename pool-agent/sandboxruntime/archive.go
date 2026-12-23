@@ -104,6 +104,9 @@ func (r *DockerSandboxRuntime) ArchiveSandbox(ctx context.Context, sandboxID str
 	if err := os.Remove(r.harnessFencePath(sandboxID)); err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	if err := r.clearRebuildRunning(sandboxID); err != nil {
+		return err
+	}
 
 	sb, err := r.GetSandbox(ctx, sandboxID)
 	if err != nil && !errors.Is(err, ErrNotFound) {

@@ -1781,6 +1781,15 @@ type Sandbox struct {
 	// writing it. Every such instruction moves it, wake or no wake; the
 	// reconcile's writes are conditional on the value it read.
 	WakeEpoch int64 `gorm:"column:wake_epoch;not null;default:0" json:"-" doc:"Moved by every outside power instruction; guards WakeAt"`
+	// StoppedBeforeRun is that the last outside power instruction on a sandbox
+	// that has yet to run was a stop, so the create still converging it does
+	// not start it (#2734). A stop writes it as it is admitted, and a start,
+	// a restart or a repair clears it. The first create settling clears it
+	// too, and so does an archive or a delete: the stop is of the create it
+	// interrupted, and a sandbox taken back to waiting for its source later
+	// is not held down by it. Only store.SetSandboxStoppedBeforeRunTx writes
+	// it.
+	StoppedBeforeRun bool `gorm:"column:stopped_before_run;not null;default:false" json:"-"`
 	// PowerDown is the last power-down the sandbox asked for itself and the
 	// runtime confirmed: why, and when. The power reconcile writes it with the
 	// wake, on the same epoch; every outside power instruction clears it, and

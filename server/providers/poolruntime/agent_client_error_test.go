@@ -20,6 +20,7 @@ import (
 	poolapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 	sandboxruntime "github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 	"github.com/discobox-ai/discobox/server/internal/sandbox"
+	"github.com/discobox-ai/discobox/server/internal/transport"
 )
 
 func poolStatusError(status int, errorType string) error {
@@ -394,5 +395,38 @@ func TestAnOperationTheAgentGoesOnWithIsNotACallDeadline(t *testing.T) {
 	running := fmt.Errorf("%w: a start is running", sandbox.ErrPoolOperationRunning)
 	if got := expiredCallError(ctx, callCtx, running, "start", "pool-1", "sb-1", time.Minute); got != nil {
 		t.Fatalf("expiredCallError = %v, want nil so the operation running is returned as it is", got)
+	}
+}
+
+// A create that asks for a start carries the epoch the start was decided on.
+// The pool does not check a create without one, so losing the field would let a
+// create undo a stop with no error (#2734). A create that asks for no start has
+// nothing to check.
+func TestACreateSendsTheEpochItsStartWasDecidedOn(t *testing.T) {
+	epoch := int64(7)
+	for _, start := range []bool{true, false} {
+		var body atomic.Value
+		agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			data, _ := io.ReadAll(r.Body)
+			body.Store(data)
+			http.Error(w, "enough", http.StatusTeapot)
+		}))
+		pool := activePool("pool-1")
+		client := newPoolAgentClient(pool, &fakePoolManager{pool: pool}, transport.NewHTTPClientLeaseWithBaseURL(agent.Client(), agent.URL, func() {}))
+		_, _, _ = client.Create(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: "sandbox-1", StartEpoch: &epoch}, nil, sandbox.CreateOptions{Start: start})
+		agent.Close()
+		sent, _ := body.Load().([]byte)
+		var decoded struct {
+			StartEpoch *int64 `json:"startEpoch"`
+		}
+		if err := json.Unmarshal(sent, &decoded); err != nil {
+			t.Fatalf("start=%v: decode %q: %v", start, sent, err)
+		}
+		if start && (decoded.StartEpoch == nil || *decoded.StartEpoch != epoch) {
+			t.Fatalf("a create that starts sent %s, want startEpoch %d", sent, epoch)
+		}
+		if !start && decoded.StartEpoch != nil {
+			t.Fatalf("a create that does not start sent %s, want no startEpoch", sent)
+		}
 	}
 }

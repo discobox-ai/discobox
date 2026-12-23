@@ -102,6 +102,21 @@
   the sandbox is frozen finds it not running and is refused. Do not move it
   back before the send.
 
+- **Never record a power instruction on the pool to decide a later create.** A
+  flag on the pool cannot tell a create sent before a stop from one sent after
+  a newer start, because a start the server admitted may never have reached
+  the pool. Send the `WakeEpoch` the decision was made on, and let the pool ask
+  whether it is still current. Why: the first version of the fix for #2734 kept
+  such a flag, and it would have held a box down after a `restart` the pool
+  never heard. The pool's `rebuild-running` file is not such a flag. It records
+  what a container was doing when the pool itself removed it, and a stop or an
+  archive deletes it.
+- **`Start` on a create starts only a runtime that has never run.** Clearing
+  `StoppedBeforeRun` does not start a box whose container ran and was stopped,
+  which is usual for one stopped while it waited for its source. Send the pool a
+  start instruction. A test provider that only records `CreateOptions.Start`
+  does not show the difference.
+
 ## Settling a failure
 
 - **A teardown settles only on the pool's answer.** Archive and a repair's
@@ -299,7 +314,8 @@
   client's delivery has no source in its workspace, so the source must be
   delivered before anything starts it (ADR 26-11-03-618 §2). Don't write that the
   delivery starts the sandbox. It starts only one whose container or machine has
-  never run (ADR 26-12-22-301). Twice a path got this wrong: repair re-parked
+  never run (ADR 26-12-22-301), and not even that one if it was stopped while it
+  waited. Twice a path got this wrong: repair re-parked
   such a sandbox and started it anyway (#70), and a start instruction let a
   parked one through on the theory that a wait held it, which only an action
   has.

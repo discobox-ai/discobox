@@ -38,6 +38,7 @@ var ErrArchived = contract.ErrArchived
 var ErrNoContainer = contract.ErrNoContainer
 var ErrPowerDownRefused = contract.ErrPowerDownRefused
 var ErrPoolAgentUnsupported = contract.ErrPoolAgentUnsupported
+var ErrStartNotAuthorized = contract.ErrStartNotAuthorized
 
 const PowerDownIdle = contract.PowerDownIdle
 const PowerDownSleep = contract.PowerDownSleep

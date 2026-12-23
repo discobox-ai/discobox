@@ -753,6 +753,15 @@ sequenceDiagram
   recorded layer; a machine pool makes the machine again in place itself, from
   the bootstrap it kept (`rebuildForProjectLayer`). It takes the primary's slug from `project-layer.json`, and settles
   nothing for a record from before that named one: only a create can say.
+  The container a container pool removes here was running, and the create that
+  replaces it asks for no start. The pool therefore writes `rebuild-running` in
+  the sandbox's root before it removes the container. The create reads the file
+  and starts the new container, as it does when it replaces a running one
+  itself. The file stays until a container of the sandbox starts, whether a
+  create or a start instruction starts it. A stop or an archive also deletes
+  the file. A stop that finds the file and no container succeeds, because the
+  sandbox then stays stopped. A restart that finds no container fails and
+  leaves the file, so the rebuilt container still starts.
 - **Upgrade.** A checkout a pool cloned before this keeps the empty marker it
   wrote, which the agent reads as materialized; one from before the marker —
   a commit checked out and an `origin` that is a filesystem path — is adopted
@@ -1135,8 +1144,8 @@ agent owns once it accepts it (ADR 26-12-12-825): a server restart that ends the
 request does not cut it. `runOp` (`sandboxruntime/operation.go`) takes each
 through acceptance, the same for both runtimes. The request registers on the
 sandbox's record, waits for the start gate and the power lock, and is accepted
-once the fence under the lock passes: the start epoch's authorization, and for a
-create its early snapshot question (a create still waiting on it answers
+once the fence under the lock passes: the start epoch's authorization, for a
+create that asks for a start too, and for a create its early snapshot question (a create still waiting on it answers
 "pending" and was never accepted). The body then runs on a context made with
 `context.WithoutCancel`, holding the lock until it ends, and counted in the
 runtime's background set. A create's source pull (`WithSourcePull`) starts at
@@ -1613,9 +1622,11 @@ flowchart LR
   placed an agent in it, and the create leaves the machine stopped. If it does
   not, no placement is recorded, and a create that asks for a start starts the
   machine. A placement can go unrecorded after a forced stop ("Every start
-  places", below), and such a machine is started too. So is a machine that a
-  person stopped after its first start failed and before the retry, because
-  the pool sees only the stop (#2734). If the driver gave the machine another
+  places", below), and such a machine is started too. The pool does not
+  remember that a person stopped the machine. The server does, and it asks for
+  no start on a create it sends after the stop. A create that it sent before
+  the stop carries an older epoch and is refused
+  ([Fenced explicit starts](#fenced-explicit-starts)). If the driver gave the machine another
   instance ID, the file names the old one and proves nothing, so the create
   leaves a stopped machine stopped.
 - **A machine first placed on is refused when its base carries no
@@ -4313,6 +4324,13 @@ the control plane using the pool's signed identity. A missing validator or a
 failed check refuses the start. The check is never cached, so an unanswered
 request delayed across a stop or an agent restart cannot start afterwards.
 Scheduled wakes and actions omit the epoch and retain their existing policy.
+
+A create that asks for a start carries `startEpoch` too, and either runtime
+checks it the same way before it accepts the create (`authorizeCreateStart`).
+A create that a later stop or start has overtaken is refused with nothing made,
+and the server sends it again on what it has recorded by then (#2734). An agent
+from before the field reports an older create revision, so the server waits for
+its replacement rather than sending a create with no check.
 
 An explicit suspend carries `suspendId`. Under the power lock, the Docker
 runtime, and the machine runtime alike (`suspendWithCompletion` on

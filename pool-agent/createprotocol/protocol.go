@@ -19,8 +19,17 @@ import (
 	"github.com/coder/websocket"
 )
 
-// Revision advances whenever the required create contract changes.
-const Revision = 5
+// Revision advances whenever the required create contract changes. Say below what
+// the new revision requires. Two branches that take the same number then
+// conflict on that line, where the number alone would merge as one.
+//
+//   - 4: a harness's credential documents replace save-back.
+//   - 5: a harness declares how the logins delivered to it are put back over
+//     one made in the sandbox.
+//   - 6: a create that starts carries the epoch its start was decided on, and
+//     the pool refuses it when a later stop or start has moved the epoch.
+const Revision = 6
+
 const Subprotocol = "discobox-create.v1"
 
 type Discovery struct {

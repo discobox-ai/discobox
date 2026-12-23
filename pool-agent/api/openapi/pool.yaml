@@ -907,6 +907,10 @@ components:
                         $ref: '#/components/schemas/BundlePin'
                     nullable: true
                     type: array
+                startEpoch:
+                    description: Admission epoch the control plane decided config.start on. The pool validates it with the control plane under its power lock before it accepts the create, and refuses one that a later stop or start has superseded. Sent only with a create that asks for a start.
+                    type: integer
+                    format: int64
                 harnessChangeId:
                     description: Durable stopped-only harness change fence to apply. Must match the pool reservation when one exists.
                     minLength: 1
@@ -1947,7 +1951,7 @@ paths:
             operationId: pool-discover-create-protocol
             description: >-
                 Opens the discobox-create.v1 WebSocket. Its first text message is
-                a stable JSON envelope with integer createRevision (currently 5).
+                a stable JSON envelope with integer createRevision (currently 6).
                 Subsequent binary messages carry HTTP/1.1 create requests and
                 responses on this agent instance only. Reconnect requires fresh
                 discovery. Unknown envelope members must be ignored.

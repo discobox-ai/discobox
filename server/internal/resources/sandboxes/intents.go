@@ -139,6 +139,12 @@ func (s *Service) recordSandboxIntent(ctx context.Context, projectID, sandboxID,
 			if _, err := txStore.CancelSandboxWakeTx(ctx, txDB, projectID, sandboxID, nil); err != nil {
 				return err
 			}
+			// A stop made before the sandbox first ran goes with it: an archive
+			// or a delete ends the create it interrupted, and a repair ends in a
+			// start.
+			if _, err := txStore.SetSandboxStoppedBeforeRunTx(ctx, txDB, projectID, sandboxID, false); err != nil {
+				return err
+			}
 			if err := s.engine.MarkDirtyTx(ctx, txDB, SandboxPowerResourceType, SandboxDirtyID(projectID, sandboxID)); err != nil {
 				return err
 			}
