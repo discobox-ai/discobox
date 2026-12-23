@@ -1499,11 +1499,20 @@ func TestRefreshAbandonedMidQuestionRecordsNothing(t *testing.T) {
 // and says how until it is released.
 type deadShimUnits struct {
 	fakeUnitManager
+	// mu guards released: a shim handler's reconcile releases while the Start
+	// that launched it does.
+	mu       sync.Mutex
 	released []string
 }
 
+func (u *deadShimUnits) releasedUnits() []string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return slices.Clone(u.released)
+}
+
 func (u *deadShimUnits) Status(_ context.Context, unit string) (UnitStatus, error) {
-	if len(u.released) > 0 {
+	if len(u.releasedUnits()) > 0 {
 		return UnitStatus{Unit: unit, Status: StatusLost}, nil
 	}
 	code := int64(127)
@@ -1511,6 +1520,8 @@ func (u *deadShimUnits) Status(_ context.Context, unit string) (UnitStatus, erro
 }
 
 func (u *deadShimUnits) Release(_ context.Context, unit string) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
 	u.released = append(u.released, unit)
 	return nil
 }
@@ -1536,8 +1547,8 @@ func TestManagerStartRecordsHowAShimThatNeverListenedEnded(t *testing.T) {
 	if err == nil || !strings.HasPrefix(started.Error, want) || started.Status != StatusFailed {
 		t.Fatalf("start = %+v, %v; want a failed exec saying %q", started, err, want)
 	}
-	if !slices.Equal(units.released, []string{created.Unit}) {
-		t.Fatalf("released = %q, want the run's unit once", units.released)
+	if !slices.Equal(units.releasedUnits(), []string{created.Unit}) {
+		t.Fatalf("released = %q, want the run's unit once", units.releasedUnits())
 	}
 }
 
@@ -1612,8 +1623,8 @@ func TestManagerGetRecordsAShimThatDiedBeforeItWasAskedToStart(t *testing.T) {
 	if !ok || got.Status != StatusFailed || got.Error != want || !got.NeverRan() {
 		t.Fatalf("get = %+v, %v; want a failed run that never ran saying %q", got, ok, want)
 	}
-	if !slices.Equal(units.released, []string{created.Unit}) {
-		t.Fatalf("released = %q, want the run's unit once", units.released)
+	if !slices.Equal(units.releasedUnits(), []string{created.Unit}) {
+		t.Fatalf("released = %q, want the run's unit once", units.releasedUnits())
 	}
 }
 
