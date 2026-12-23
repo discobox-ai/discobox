@@ -537,38 +537,74 @@ func (r *MachineSandboxRuntime) sandbox(ctx context.Context, sandboxID string, i
 	if err != nil {
 		return nil, err
 	}
-	metadata := map[string]string{"driver": r.engine.Driver.Name(), "instance": inst.ID}
+	sb := r.sandboxView(sandboxID, inst.ID, status, record)
+	sb.CreatedAt = inst.Created
+	return sb, nil
+}
+
+// sandboxView is a sandbox's machine of ID instance as the runtime reports it.
+func (r *MachineSandboxRuntime) sandboxView(sandboxID, instance string, status Status, record machineRecord) *Sandbox {
 	return &Sandbox{
-		ID:          inst.ID,
+		ID:          instance,
 		SandboxID:   sandboxID,
 		Status:      status,
 		Image:       r.snapshotBase(),
-		CreatedAt:   inst.Created,
-		Metadata:    metadata,
+		Metadata:    map[string]string{"driver": r.engine.Driver.Name(), "instance": instance},
 		Env:         copyMap(record.Env),
 		StartedFrom: record.startedFrom(),
-	}, nil
+	}
 }
 
 // GetSandbox is the sandbox's machine. An archived sandbox keeps its machine,
 // whose disk is what archiving keeps, but has no box to use until it is
 // created again, as a container's has none (powerTarget).
 func (r *MachineSandboxRuntime) GetSandbox(ctx context.Context, sandboxID string) (*Sandbox, error) {
-	if !r.hostsSandbox(sandboxID) || r.isArchived(sandboxID) {
-		return nil, ErrNotFound
-	}
-	record, ok, err := r.readMachineRecord(sandboxID)
+	record, err := r.hostedRecord(sandboxID)
 	if err != nil {
 		return nil, err
-	}
-	if !ok {
-		return nil, ErrNotFound
 	}
 	inst, err := r.instance(ctx, sandboxID)
 	if err != nil {
 		return nil, err
 	}
 	return r.sandbox(ctx, sandboxID, inst, record)
+}
+
+// recordedSandbox is the sandbox's machine as the pool's record has it, with
+// no call to the driver, which may not answer while it starts, thaws or
+// freezes a machine. A removal drops the record once the machine is gone,
+// before the proxy record (removeSandbox). Its status is the one last seen,
+// or what the record says where none was: it answers a push, and nothing acts
+// on it. It has no creation time, which only the driver knows.
+func (r *MachineSandboxRuntime) recordedSandbox(_ context.Context, sandboxID string) (*Sandbox, error) {
+	record, err := r.hostedRecord(sandboxID)
+	if err != nil {
+		return nil, err
+	}
+	status, seen := r.lastObserved(sandboxID)
+	switch {
+	case record.Frozen:
+		status = StatusSuspended
+	case seen:
+	case record.Started:
+		status = StatusStopped
+	default:
+		status = StatusCreated
+	}
+	return r.sandboxView(sandboxID, record.Instance, status, record), nil
+}
+
+// hostedRecord is the machine record of a sandbox of this pool that is not
+// archived, and ErrNotFound for any other.
+func (r *MachineSandboxRuntime) hostedRecord(sandboxID string) (machineRecord, error) {
+	if !r.hostsSandbox(sandboxID) || r.isArchived(sandboxID) {
+		return machineRecord{}, ErrNotFound
+	}
+	record, ok, err := r.readMachineRecord(sandboxID)
+	if err == nil && !ok {
+		err = ErrNotFound
+	}
+	return record, err
 }
 
 // ListSandboxes is every sandbox of this pool with a machine, archived ones
@@ -2480,6 +2516,11 @@ func (r *MachineSandboxRuntime) removeSandbox(ctx context.Context, sandboxID str
 	}
 	r.observed.Delete(sandboxID)
 	r.endpoints.Delete(sandboxID)
+	// Before the proxy record: a push looks for this one and not the driver
+	// (recordedSandbox).
+	if err := fsdurable.Remove(r.machineRecordPath(sandboxID)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove sandbox %s's machine record: %w", sandboxID, err)
+	}
 	if err := r.removeProxyRecord(ctx, sandboxID); err != nil {
 		return err
 	}

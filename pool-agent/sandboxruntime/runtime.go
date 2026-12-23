@@ -1867,6 +1867,12 @@ func prepareOwnedMountpoint(dir string, uid, gid int) error {
 	return os.Lchown(dir, uid, gid)
 }
 
+// recordedSandbox is GetSandbox: the pool's own engine answers while a
+// container is starting.
+func (r *DockerSandboxRuntime) recordedSandbox(ctx context.Context, sandboxID string) (*Sandbox, error) {
+	return r.GetSandbox(ctx, sandboxID)
+}
+
 func (r *DockerSandboxRuntime) GetSandbox(ctx context.Context, sandboxID string) (*Sandbox, error) {
 	containers, err := r.client.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: r.filters(sandboxID)})
 	if err != nil {
@@ -2064,7 +2070,7 @@ func (r *sandboxCore) UpdateSandbox(ctx context.Context, sandboxID string, req *
 			}
 		}
 	}
-	return r.boxes.GetSandbox(ctx, sandboxID)
+	return r.boxes.recordedSandbox(ctx, sandboxID)
 }
 
 // updateSandboxSecretEnv records the sandbox's secret environment, and the
@@ -2103,17 +2109,40 @@ func (r *sandboxCore) updateSandboxSecretEnv(ctx context.Context, sandboxID stri
 //
 // It steps aside for anything holding the sandbox's power lock rather than
 // waiting on it (ADR 26-12-10-861 §4): a power operation, the status poll's
-// own convergence, a reaper, another push's delivery. A create or start ends
-// in its own delivery, which decides again, and a delete or archive in no
-// sandbox. Otherwise the status poll's convergence decides again once the
+// own convergence, a reaper, another push's delivery. It steps aside too for a
+// boot under way, which may hold no lock once its caller has left, and whose
+// agent does not answer yet. Whether the box runs is read from it now, never
+// from the status last seen: a request to a box its provider paused may resume
+// it. The read and the delivery share pushDeliveryTimeout, so a box or agent
+// that does not answer holds the push no longer, and a delivery cut off there
+// is left to convergence. A create or start ends in its own delivery, which
+// decides again, and a delete or archive in no sandbox. Otherwise the status poll's convergence decides again once the
 // lock is free and delivers what was missed, so the sandbox's document can
 // lag the push by up to one poll.
 func (r *sandboxCore) redeliverRuntimeConfig(ctx context.Context, sandboxID string) error {
+	bounded, cancel := context.WithTimeout(ctx, pushDeliveryTimeout)
+	defer cancel()
+	err := r.redeliverIfFree(bounded, sandboxID)
+	if err != nil && ctx.Err() == nil && errors.Is(bounded.Err(), context.DeadlineExceeded) {
+		slog.WarnContext(ctx, "leave a push's runtime-config delivery to convergence", "sandboxId", sandboxID, "error", err)
+		return nil
+	}
+	return err
+}
+
+// pushDeliveryTimeout bounds what a push waits to deliver the runtime-config
+// document. A variable so tests can shorten it.
+var pushDeliveryTimeout = 10 * time.Second
+
+func (r *sandboxCore) redeliverIfFree(ctx context.Context, sandboxID string) error {
 	unlock, locked, err := r.tryLockPower(sandboxID, "runtime-config delivery")
 	if err != nil || !locked {
 		return err
 	}
 	defer unlock()
+	if r.SandboxBooting(sandboxID) {
+		return nil
+	}
 	sb, err := r.boxes.GetSandbox(ctx, sandboxID)
 	if errors.Is(err, ErrNotFound) || (err == nil && r.isArchived(sandboxID)) {
 		return nil
@@ -2229,7 +2258,7 @@ func (r *sandboxCore) updateSandboxProxyPolicy(ctx context.Context, sandboxID st
 		return err
 	}
 	defer unlock()
-	if _, err := r.boxes.GetSandbox(ctx, sandboxID); err != nil {
+	if _, err := r.boxes.recordedSandbox(ctx, sandboxID); err != nil {
 		return err
 	}
 	if r.isArchived(sandboxID) {
@@ -2559,7 +2588,9 @@ func (r *sandboxCore) reapSandboxMaterial(ctx context.Context, logger *slog.Logg
 		return
 	}
 	defer unlockRecord()
-	if _, err := r.boxes.GetSandbox(ctx, sandboxID); !errors.Is(err, ErrNotFound) {
+	// The look a push takes, so no push writes back what this removes, and
+	// the driver is not waited on under the proxy-record lock.
+	if _, err := r.boxes.recordedSandbox(ctx, sandboxID); !errors.Is(err, ErrNotFound) {
 		if err != nil {
 			logger.Warn("look up sandbox container before reaping its proxy material", "sandboxID", sandboxID, "error", err)
 		}
