@@ -1073,11 +1073,15 @@ succeeds then too.
   marks the sandbox dirty in the same transaction (`cancelSandboxWake`). The
   create is then due at once. Without the mark, a start that answered success
   could wait up to five minutes for the retry.
-- **A sandbox still owed its source.** The pool is not asked to run it, so a
-  start is refused. The refused start is admitted all the same, so it clears
-  the column. On the origin host, `discobox start` delivers the source in place
-  of the start. The delivery does not clear the column, so a stopped sandbox
-  stays stopped. A start sent after the delivery runs it.
+- **A sandbox still owed its source.** A start or a restart is refused before
+  it is admitted. It clears nothing and leaves the epoch as it was, so it can't
+  cancel the start that a client on the origin host sends after it delivers the
+  source. The delivery does not clear the column, so a stopped sandbox stays
+  stopped. The start that `discobox start` sends after the delivery runs it
+  ([ADR 26-12-22-301](../../../../docs/adr/26-12-22-301-a-start-that-delivers-a-stopped-boxs-source-also-starts-the-box.md)).
+- **A start that a newer instruction superseded.** `cancelSandboxWake` compares
+  the epoch before it writes the column, so the start does not take back the
+  stop that superseded it.
 - **A runtime that has already run.** The container of a sandbox waiting for its
   source is usually running, and a stop leaves it stopped. A create does not
   start a runtime that has run, whatever the column says

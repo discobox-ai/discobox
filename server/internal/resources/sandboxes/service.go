@@ -1359,6 +1359,15 @@ func (s *Service) instructSandbox(ctx context.Context, projectID, sandboxID stri
 		if sb.DesiredState != model.DesiredStatePresent {
 			return sb, apperrors.NewStatusError(http.StatusConflict, "sandbox is archived or being deleted")
 		}
+		// Before admission, so that a start refused here changes nothing. Moved
+		// after it, a refused start would move the epoch, and so cancel the
+		// start that a client on the origin host is waiting to send once it has
+		// delivered the source (ADR 26-12-22-301 §3).
+		if instruction == sandboxStart || instruction == sandboxRestart {
+			if err := owedSourceRefusal(sb); err != nil {
+				return sb, err
+			}
+		}
 		// Admission happens once, even when provider resolution finds an absent
 		// pool. A failed later stop still supersedes this request.
 		if epoch == nil && instruction != sandboxSuspend {
@@ -1369,14 +1378,6 @@ func (s *Service) instructSandbox(ctx context.Context, projectID, sandboxID stri
 			epoch = &admitted.WakeEpoch
 			tookBackStop = sb.StoppedBeforeRun && !admitted.StoppedBeforeRun
 			sb.WakeEpoch, sb.StoppedBeforeRun = admitted.WakeEpoch, admitted.StoppedBeforeRun
-		}
-		// After admission: the pool is not asked to run a sandbox owed its
-		// source, but whoever asked wants it to run, so an earlier stop is
-		// taken back. The first create then starts it if nothing has yet.
-		if instruction == sandboxStart || instruction == sandboxRestart {
-			if err := owedSourceRefusal(sb); err != nil {
-				return sb, err
-			}
 		}
 		if instruction == sandboxStart && !checkedAutomaticUpgrade {
 			sb, err = s.maybeRepinStoppedSandbox(ctx, sb, automaticRepinStart)

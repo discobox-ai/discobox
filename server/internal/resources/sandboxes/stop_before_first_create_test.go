@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -231,16 +233,11 @@ func TestAStopBeforeThePoolHoldsTheBoxSucceeds(t *testing.T) {
 	}
 }
 
-// What takes back a stop of a box owed its source: a start, though it is
-// refused, and an archive. The delivery itself does not.
+// What takes back a stop of a box owed its source: a start sent after the
+// delivery, and an archive. The delivery itself does not.
 func TestWhatTakesBackAStopOfABoxOwedItsSource(t *testing.T) {
 	ctx := context.Background()
 	for name, takeBack := range map[string]func(*testing.T, *Service, string){
-		"start": func(t *testing.T, s *Service, id string) {
-			if _, err := s.StartSandbox(ctx, "project-1", id, services.StartSandboxBody{}); err == nil {
-				t.Fatal("a start of a box owed its source was not refused")
-			}
-		},
 		"start after the delivery": func(t *testing.T, s *Service, id string) {
 			deliverOwed(t, s, id)
 			if sb, err := s.store.GetSandbox(ctx, "project-1", id); err != nil || !sb.StoppedBeforeRun {
@@ -270,6 +267,71 @@ func TestWhatTakesBackAStopOfABoxOwedItsSource(t *testing.T) {
 				t.Fatal("the pool was asked to run a box owed its source")
 			}
 		})
+	}
+}
+
+// A start or a restart of a box owed its source is refused and changes
+// nothing. The stop stays, and so does the power revision, so the start that a
+// client on the origin host sends once it has delivered the source is still
+// taken (ADR 26-12-22-301 §3).
+func TestARefusedStartOfABoxOwedItsSourceChangesNothing(t *testing.T) {
+	ctx := context.Background()
+	for name, instruct := range map[string]func(*Service, string) error{
+		"start": func(s *Service, id string) error {
+			_, err := s.StartSandbox(ctx, "project-1", id, services.StartSandboxBody{})
+			return err
+		},
+		"restart": func(s *Service, id string) error {
+			_, err := s.RestartSandbox(ctx, "project-1", id, services.RestartSandboxBody{})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, provider, _ := stoppedBeforeFirstCreate(t)
+			owe(t, f)
+			read := f.load(t).WakeEpoch
+			requireStatus(t, instruct(f.svc, f.sandboxID), http.StatusConflict)
+			if sb := f.load(t); !sb.StoppedBeforeRun || sb.WakeEpoch != read {
+				t.Fatalf("after the refusal: stopped %v, epoch %d; want the stop kept and epoch %d", sb.StoppedBeforeRun, sb.WakeEpoch, read)
+			}
+			if provider.starts != 0 {
+				t.Fatal("the pool was asked to run a box owed its source")
+			}
+			deliverOwed(t, f.svc, f.sandboxID)
+			if _, err := f.svc.StartSandbox(ctx, "project-1", f.sandboxID, startIfRevision(strconv.FormatInt(read, 10))); err != nil {
+				t.Fatalf("the start that waited for the delivery = %v, want it taken", err)
+			}
+		})
+	}
+}
+
+// A start refused because a newer stop superseded it does not take that stop
+// back, so the create that is retried does not start the box.
+func TestASupersededStartLeavesTheStopThatSupersededIt(t *testing.T) {
+	ctx := context.Background()
+	f, provider, r := stoppedBeforeFirstCreate(t)
+	if _, err := f.svc.StartSandbox(ctx, "project-1", f.sandboxID, services.StartSandboxBody{}); err != nil {
+		t.Fatal(err)
+	}
+	read := f.load(t).WakeEpoch
+	if _, err := f.svc.StopSandbox(ctx, "project-1", f.sandboxID, services.StopSandboxBody{}); err != nil {
+		t.Fatal(err)
+	}
+	stopped := f.load(t).WakeEpoch
+	starts := provider.starts
+	_, err := f.svc.StartSandbox(ctx, "project-1", f.sandboxID, startIfRevision(strconv.FormatInt(read, 10)))
+	requireSuperseded(t, err)
+	if sb := f.load(t); !sb.StoppedBeforeRun || sb.WakeEpoch != stopped {
+		t.Fatalf("after the refusal: stopped %v, epoch %d; want the stop kept and epoch %d", sb.StoppedBeforeRun, sb.WakeEpoch, stopped)
+	}
+	if provider.starts != starts {
+		t.Fatal("the pool was asked to run the box")
+	}
+	if _, err := r.ReconcileSandbox(ctx, f.load(t)); err != nil {
+		t.Fatal(err)
+	}
+	if len(provider.creates) != 2 || provider.creates[1] {
+		t.Fatalf("creates = %v, want a retry that asks for no start", provider.creates)
 	}
 }
 
@@ -403,10 +465,11 @@ func TestAStartAfterAStopBeforeTheFirstCreateRunsTheBox(t *testing.T) {
 }
 
 // A delivery alone does not run a box that was stopped while it waited for its
-// source, whether or not its runtime had run by then. `discobox start` on the
-// origin host is that delivery (ADR 26-11-03-618 §2). The box is ready and
-// stopped, and the next start runs it.
-func TestADeliveryLeavesAStoppedBoxForTheNextStart(t *testing.T) {
+// source, whether or not its runtime had run by then. The box is ready and
+// stopped. `discobox start` on the origin host then sends a start on the power
+// revision it read before the delivery, and that start runs the box (ADR
+// 26-12-22-301).
+func TestTheStartAfterADeliveryRunsAStoppedBox(t *testing.T) {
 	ctx := context.Background()
 	for name, ranFirst := range map[string]bool{"its runtime had run": true, "its runtime had never run": false} {
 		t.Run(name, func(t *testing.T) {
@@ -437,12 +500,13 @@ func TestADeliveryLeavesAStoppedBoxForTheNextStart(t *testing.T) {
 				t.Fatalf("runtime has run = %v, want %v", provider.hasRun, ranFirst)
 			}
 
+			read := f.load(t).WakeEpoch
 			deliverOwed(t, f.svc, f.sandboxID)
 			reconcile()
 			if sb := f.load(t); sb.State != model.SandboxStateReady || provider.running {
 				t.Fatalf("after the delivery: state %q, running %v; want ready and stopped", sb.State, provider.running)
 			}
-			if _, err := f.svc.StartSandbox(ctx, "project-1", f.sandboxID, services.StartSandboxBody{}); err != nil {
+			if _, err := f.svc.StartSandbox(ctx, "project-1", f.sandboxID, startIfRevision(strconv.FormatInt(read, 10))); err != nil {
 				t.Fatal(err)
 			}
 			if !provider.running {
