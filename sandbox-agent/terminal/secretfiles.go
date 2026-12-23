@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/harnesscred"
@@ -231,7 +232,14 @@ func (i FileInstaller) restore(declaration harnesscred.Declaration, home string,
 	if err != nil {
 		return false, err
 	}
-	onDisk, err := readInHome(home, path)
+	// What is read and written from here on is where the path leads, so a
+	// link stays a link.
+	root, relative, err := resolveInHome(home, path)
+	if err != nil {
+		return false, err
+	}
+	path = filepath.Join(root, relative)
+	onDisk, err := readInHome(root, relative)
 	if errors.Is(err, fs.ErrNotExist) {
 		if document.delivered == "" || !install && (document.createOnly || len(document.entries) == 0) {
 			return false, nil
@@ -280,20 +288,71 @@ func (i FileInstaller) restore(declaration harnesscred.Declaration, home string,
 // replaced.
 var errChangedUnderneath = errors.New("the file changed while it was being restored")
 
-// readInHome reads path, which is under home, refusing to follow a link out
-// of it: the agent reads as root and writes what it read back as the box's
-// user.
-func readInHome(home, path string) ([]byte, error) {
-	relative, err := filepath.Rel(home, path)
+// errLinksOutOfHome is a credential path that a link takes out of the home.
+// The agent reads as root and writes what it read back as the box's user, so
+// such a file is neither read nor written.
+var errLinksOutOfHome = errors.New("a link leads out of the home directory, so the file is left alone")
+
+// maxLinks is how many links resolveInHome follows, as many as Linux does.
+const maxLinks = 40
+
+// resolveInHome follows the links on path, which is under home, and returns
+// home with its own links followed and where path leads relative to that. A
+// link may be relative or absolute as long as it stays in the home, and the
+// file it leads to need not exist.
+func resolveInHome(home, path string) (root, relative string, err error) {
+	root, err = filepath.EvalSymlinks(home)
+	if err != nil {
+		return "", "", err
+	}
+	relative, err = filepath.Rel(home, path)
+	if err != nil {
+		return "", "", err
+	}
+	separator := string(filepath.Separator)
+	current, pending, links := root, strings.Split(relative, separator), 0
+	for len(pending) > 0 {
+		// Join cleans "" and ".", and takes ".." from a path whose links
+		// are already followed.
+		next := filepath.Join(current, pending[0])
+		pending = pending[1:]
+		info, err := os.Lstat(next)
+		if errors.Is(err, fs.ErrNotExist) || err == nil && info.Mode()&fs.ModeSymlink == 0 {
+			current = next
+			continue
+		}
+		if err != nil {
+			return "", "", err
+		}
+		if links++; links > maxLinks {
+			return "", "", fmt.Errorf("%s: too many links", path)
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			return "", "", err
+		}
+		if filepath.IsAbs(target) {
+			volume := filepath.VolumeName(target)
+			current, target = volume+separator, target[len(volume):]
+		}
+		pending = append(strings.Split(filepath.FromSlash(target), separator), pending...)
+	}
+	relative, err = filepath.Rel(root, current)
+	if err != nil || !filepath.IsLocal(relative) {
+		return "", "", errLinksOutOfHome
+	}
+	return root, relative, nil
+}
+
+// readInHome reads relative under root, a home, through a handle that refuses
+// a link out of it, one swapped in since the path was resolved included.
+func readInHome(root, relative string) ([]byte, error) {
+	dir, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, err
 	}
-	root, err := os.OpenRoot(home)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	return root.ReadFile(relative)
+	defer dir.Close()
+	return dir.ReadFile(relative)
 }
 
 // unchanged fails with errChangedUnderneath unless path still holds content.

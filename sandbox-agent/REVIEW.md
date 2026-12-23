@@ -1407,6 +1407,10 @@ user waits on every single start.
   delivered entry, a declared competing field, or an entry holding only
   earlier sentinels destroys a login the person made for a provider Discobox
   delivers nothing for.
+- **A link inside the home, on a credential document's path, is the box's own
+  arrangement.** Follow it, an absolute one included, through `resolveInHome`. `os.Root` alone refuses
+  every absolute target, so a home with `~/.claude` linked into its own
+  dotfiles directory would stop launching terminals.
 - **Nothing a restore reads may be logged or put on a command line.** A
   credential file, or a CLI's export, can hold a real token.
 - **The sentinel history belongs to the agent, never to the run user.** The
