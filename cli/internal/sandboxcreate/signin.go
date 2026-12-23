@@ -104,9 +104,9 @@ func AskToSignIn(name, slug string, state SignInState) SignInQuestion {
 		question.Body = fmt.Sprintf("It takes its login from %s, and there is no sign-in for that from here. A project admin can bind a secret to it with `discobox secret bind SECRET --harness %s --as VARIABLE`.",
 			strings.Join(needs, ", and from "), slug)
 	case !state.MaySignIn:
-		question.Body = fmt.Sprintf("Only a project admin can sign in for every discobox on %s. Ask one to run `discobox admin harness login %s`. You can also launch now and log in inside the discobox, where that login stays.", name, slug)
+		question.Body = fmt.Sprintf("Only a project admin can sign in for every discobox on %s. Ask one to run `discobox admin harness login %s`. You can also launch now and log in inside the discobox. That login reaches no other discobox.", name, slug)
 	default:
-		question.Body = fmt.Sprintf("Sign in now, and every discobox on %s gets the login. A login made inside a discobox stays in that discobox.", name)
+		question.Body = fmt.Sprintf("Sign in now, and every discobox on %s gets the login. A login made inside a discobox reaches no other discobox.", name)
 		question.Choices = append([]SignInChoice{{Answer: AnswerSignIn, Label: "Sign in", Detail: "then create the discobox"}}, question.Choices...)
 	}
 	return question

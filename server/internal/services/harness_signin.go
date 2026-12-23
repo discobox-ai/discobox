@@ -109,7 +109,7 @@ func DeliveredVariables(bindings store.EffectiveBindings, mayHoldRaw bool) []str
 // person can tell it from the answer's other warnings.
 func (h HarnessSignIn) Warning() string {
 	name, slug := PrintableName(h.Config.Name), h.Config.Slug
-	out := fmt.Sprintf("Discobox delivers no login to %s in this discobox, and a login made inside it stays in it. ", name)
+	out := fmt.Sprintf("Discobox delivers no login to %s in this discobox, and a login made inside it reaches no other discobox. ", name)
 	if h.ClientSignIn {
 		return out + fmt.Sprintf("A project admin can sign in for every discobox on the harness: run `discobox admin harness login %s` outside any discobox. This discobox uses that login from its next harness launch.", slug)
 	}
