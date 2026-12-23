@@ -377,6 +377,27 @@ func TestSandboxToAPIReportsTheWakeTheServerHolds(t *testing.T) {
 		t.Fatalf("a wake 300ms away reads in %ds, want 1", got.InSeconds)
 	}
 
+	// A wake centuries off, the date of a file a box can set, never reads
+	// negative: the listing every client reads would refuse it.
+	far := time.Date(2400, 1, 1, 0, 0, 0, 0, time.UTC)
+	sandbox.WakeAt = &far
+	if got, _ := sandboxWakeToAPI(sandbox, now).Get(); got.InSeconds <= 0 || !got.At.Equal(far) {
+		t.Fatalf("a wake in the year 2400 reads %+v", got)
+	}
+
+	// A time the API's four-digit year cannot hold, which a box can send as an
+	// offset time, reports no wake rather than one every client refuses.
+	for _, text := range []string{"9999-12-31T23:59:59-05:00", "0000-01-01T00:00:00+05:00"} {
+		beyond, err := time.Parse(time.RFC3339, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sandbox.WakeAt = &beyond
+		if got, ok := sandboxWakeToAPI(sandbox, now).Get(); ok {
+			t.Fatalf("a wake at %s reports %+v", text, got)
+		}
+	}
+
 	// Due is 0, never negative; no wake, or a sandbox no longer present, none.
 	past := now.Add(-time.Hour)
 	sandbox.WakeAt = &past
