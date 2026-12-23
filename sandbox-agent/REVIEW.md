@@ -18,6 +18,15 @@
   `Add`/`Remove` wait on that same reader, so one called from the loop that
   drains it blocks both for good once an error is sent mid-call (#1303).
 
+- **On macOS, `Add` on a directory fails when one of its files is renamed away
+  during the call.** kqueue lists the directory and then calls `lstat` on each
+  entry. An atomic write that renames its temp file between the two makes
+  `Add` return `fs.ErrNotExist`. Try again with a new watcher, because a
+  second `Add` on the same watcher succeeds without watching the files. Read
+  the watched files again once the watch is in place, because the rename that
+  made `Add` fail sent no event. Filtering the `Errors` channel does not
+  cover this error, which is why #2604 came back as #2806.
+
 ## The DNS stub's firewall
 
 - **A new way of putting a sandbox on a shared network keeps its interface
