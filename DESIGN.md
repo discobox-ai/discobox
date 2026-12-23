@@ -814,7 +814,14 @@ change of its own, made after that release's first point release.
 - **Go** is upstream's release, not Ubuntu's (older than `go.mod` asks for)
   and not a `golang` image (Debian): `GO_VERSION`, `GO_SHA256_AMD64` and
   `GO_SHA256_ARM64`, one pin wherever Go is installed (the Go builders and the
-  sandbox base), moved by `go tool task go:bump`. The builders run with
+  sandbox base), moved by `go tool task go:bump`. The builds, and the sandbox
+  agent's `go` feature, download Go from `proxy.golang.org` as the
+  `golang.org/toolchain` module zip, the source `GOTOOLCHAIN` uses, rather
+  than from `go.dev/dl`, which redirects to `dl.google.com` (that host
+  answered 404 to every Go tarball in December 2026). The checksums are of the
+  zips. The zip names every `go.mod` under `src/` `_go.mod`, so each install
+  renames them back, as `cmd/go` does. It has no `api/`, `doc/`, `misc/`, or
+  `test/` directory. The builders run with
   `GOTOOLCHAIN=local`, so a `go.mod` asking for a newer Go than the pin fails
   the build rather than fetching a toolchain.
 - **libkrun** boots libkrunfw's patched kernel, never Ubuntu's; only its build

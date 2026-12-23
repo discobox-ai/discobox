@@ -1362,7 +1362,7 @@ tasks:
       - scripts/ubuntu-pin.sh docker-bump "{{.VERSION}}" "{{.CONTAINERD}}"
 
   go:bump:
-    desc: "Move Go's pin, in every Dockerfile that installs Go (the Go builders and the sandbox base), to VERSION=<e.g. 1.27.3>, by default the newest stable Go, with its published checksums"
+    desc: "Move Go's pin, in every Dockerfile that installs Go (the Go builders and the sandbox base), to VERSION=<e.g. 1.27.3>, by default the newest stable Go, with the checksums of its toolchain module zips"
     cmds:
       - scripts/ubuntu-pin.sh go-bump "{{.VERSION}}"
 
