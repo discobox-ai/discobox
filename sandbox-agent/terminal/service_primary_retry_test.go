@@ -241,3 +241,55 @@ func TestAPrimaryStoppedBeforeItRanRunsAsNew(t *testing.T) {
 		t.Fatalf("launches = %q, want the run command", units.commands)
 	}
 }
+
+type unwritableLaunchState struct{ countingPrimaryState }
+
+func (s *unwritableLaunchState) MarkPrimaryTerminalLaunched(context.Context) error {
+	return errors.New("database is locked")
+}
+
+// A client starts the running primary on every attach, so a launch mark that
+// cannot be written fails neither the launch nor the attach.
+func TestAFailedLaunchMarkDoesNotFailAStart(t *testing.T) {
+	units := newDyingUnits(t, dieOnStart())
+	svc := newRetryService(t, units, &unwritableLaunchState{}, nil)
+	ctx := context.Background()
+	if err := svc.EnsurePrimary(ctx, nil); err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	primary, ok := svc.CurrentPrimary(ctx)
+	if !ok {
+		t.Fatal("no primary")
+	}
+
+	started, err := svc.Start(ctx, testCaller, primary)
+
+	if err != nil || started.Status != execs.StatusRunning {
+		t.Fatalf("start of the running primary = %s, %v", started.Status, err)
+	}
+}
+
+// The mark is written once, however often the running primary is started.
+func TestTheLaunchMarkIsWrittenOnce(t *testing.T) {
+	units := newDyingUnits(t, dieOnStart())
+	state := &countingPrimaryState{}
+	svc := newRetryService(t, units, state, nil)
+	ctx := context.Background()
+	if err := svc.EnsurePrimary(ctx, nil); err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	primary, ok := svc.CurrentPrimary(ctx)
+	if !ok {
+		t.Fatal("no primary")
+	}
+
+	for range 3 {
+		if _, err := svc.Start(ctx, testCaller, primary); err != nil {
+			t.Fatalf("start: %v", err)
+		}
+	}
+
+	if state.marks != 1 {
+		t.Fatalf("marks = %d, want 1", state.marks)
+	}
+}
