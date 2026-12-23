@@ -222,7 +222,13 @@ func (p *sandboxAgentStatusPoller) pollAndReport(ctx context.Context, running []
 					return
 				}
 				message := err.Error()
-				if errors.Is(err, machine.ErrGuestNotRunning) {
+				var repair *sandboxruntime.GuestRepairError
+				switch {
+				case errors.As(err, &repair):
+					// Recorded on the sandbox as it stands: the transport
+					// wrapping would bury the command it names.
+					message = repair.Error()
+				case errors.Is(err, machine.ErrGuestNotRunning):
 					message = fmt.Sprintf("guest init is down: %v; run discobox admin box repair %s", err, sandboxID)
 				}
 				entry = SandboxAgentStatusEntry{

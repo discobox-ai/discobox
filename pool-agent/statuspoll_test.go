@@ -28,10 +28,16 @@ type statusPollTestRuntime struct {
 	*sandboxruntime.MemorySandboxRuntime
 	servers       map[string]*httptest.Server
 	failSandboxID string
+	// failWith is failSandboxID's dial error, where a refused connection
+	// is not what the test is about.
+	failWith error
 }
 
 func (r *statusPollTestRuntime) SandboxDialer(_ context.Context, sandboxID string, _ int) (*sandboxruntime.Dialer, error) {
 	if sandboxID == r.failSandboxID {
+		if r.failWith != nil {
+			return nil, r.failWith
+		}
 		return nil, fmt.Errorf("simulated unreachable sandbox %s: %w", sandboxID, syscall.ECONNREFUSED)
 	}
 	srv, ok := r.servers[sandboxID]

@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -262,6 +263,12 @@ func (s *sandboxService) forwardToSandboxAgent(w http.ResponseWriter, r *http.Re
 	}
 	dial, err := s.runtime.SandboxDialer(r.Context(), chi.URLParam(r, "sandboxId"), sandboxruntime.SandboxAgentPort)
 	if err != nil {
+		// In the API's error shape, so that a client can decode the repair
+		// it names and show it.
+		if repair := (*sandboxruntime.GuestRepairError)(nil); errors.As(err, &repair) {
+			writeAgentProxyError(w, http.StatusConflict, repair.Error())
+			return
+		}
 		http.Error(w, err.Error(), statusCodeForGitError(mapRuntimeError(err)))
 		return
 	}
@@ -288,9 +295,17 @@ func (s *sandboxService) forwardToSandboxAgent(w http.ResponseWriter, r *http.Re
 // a bare 502 is no answer a generated client can decode. The commonest cause
 // is a sandbox restarting under the request.
 func sandboxAgentUnreachable(w http.ResponseWriter) {
+	writeAgentProxyError(w, http.StatusBadGateway, "the discobox could not be reached: it may be restarting; try again once it is running")
+}
+
+// writeAgentProxyError answers a sandbox-agent API request the pool could not
+// forward, in the API's error shape.
+func writeAgentProxyError(w http.ResponseWriter, status int, message string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(http.StatusBadGateway)
-	_, _ = io.WriteString(w, `{"error":"the discobox could not be reached: it may be restarting; try again once it is running"}`+"\n")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(map[string]string{"error": message}); err != nil {
+		slog.Warn("answer a sandbox agent request the pool could not forward", "error", err)
+	}
 }
 
 func authorizeProxyScope(r *http.Request, scope string) error {

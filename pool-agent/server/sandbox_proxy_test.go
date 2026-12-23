@@ -678,6 +678,40 @@ func TestSandboxPortProxyAnswersAnUnreachablePortInPlainText(t *testing.T) {
 	}
 }
 
+// A sandbox whose guest is recorded lost is answered with the repair it needs,
+// in the API's error shape on the sandbox-agent routes (#2610).
+func TestSandboxAgentProxyAnswersTheRepairALostGuestNeeds(t *testing.T) {
+	publicKey, sign := testPoolTokenSigner(t)
+	router, err := NewRouter(Config{
+		Identity:              Identity{ProjectID: "project-1", PoolID: "pool-1"},
+		Runtime:               &lostGuestRuntime{newProxyTestRuntime(t, &url.URL{Scheme: "http", Host: "127.0.0.1:1"})},
+		ControlPlanePublicKey: publicKey,
+	})
+	if err != nil {
+		t.Fatalf("new router: %v", err)
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/project/project-1/pool/pool-1/sandboxes/sandbox-1/execs", nil)
+	req.Header.Set("Authorization", "Bearer "+sign("project-1", "pool-1", "sandbox-1", ScopeExecRead))
+	req.Header.Set(sandboxAgentAuthorizationHeader, "Bearer agent-token")
+	resp := httptest.NewRecorder()
+	router.ServeHTTP(resp, req)
+
+	var body struct {
+		Error string `json:"error"`
+	}
+	if resp.Code != http.StatusConflict || json.Unmarshal(resp.Body.Bytes(), &body) != nil || !strings.Contains(body.Error, "admin box repair sandbox-1") {
+		t.Fatalf("status = %d, body = %q, want a 409 naming the repair in the API's error shape", resp.Code, resp.Body.String())
+	}
+}
+
+// lostGuestRuntime refuses every dial as a sandbox whose guest is recorded
+// lost is refused.
+type lostGuestRuntime struct{ sandboxruntime.Runtime }
+
+func (r *lostGuestRuntime) SandboxDialer(_ context.Context, sandboxID string, _ int) (*sandboxruntime.Dialer, error) {
+	return nil, &sandboxruntime.GuestRepairError{SandboxID: sandboxID}
+}
+
 // assertUnreachableAnswer checks a 502 is the API's error shape, says the
 // discobox could not be reached, and does not carry address.
 func assertUnreachableAnswer(t *testing.T, recorder *httptest.ResponseRecorder, address string) {

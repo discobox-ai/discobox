@@ -1512,6 +1512,12 @@ flowchart LR
   (`machineRecord.GuestRepairNeeded`, logged with its cause), and every
   later start refuses the sandbox with the repair it needs
   ([ADR 26-12-07-469](../docs/adr/26-12-07-469-a-running-box-can-have-an-unreachable-agent.md)).
+  Every connection to the agent of a sandbox recorded as lost is refused too
+  (`GuestRepairError` from `SandboxDialer`), because a guest with no init can
+  fail a dial with a plain EOF, as it does through archil's edge. The status
+  poll reports that error as why the agent is unreachable, so the sandbox
+  reads `degraded` with the `discobox admin box repair` command to run. The
+  sandbox-agent API proxy answers it as a 409 in the API's error shape.
   A caller gone during the wait records nothing. A start logs what it finds
   (status, frozen) before it acts, and a start that fails logs
   why.
@@ -1721,7 +1727,9 @@ flowchart LR
   credentialed provider edge. Only the pool URL for the agent's port is used.
 - **Power is the engine's.** State is read from the driver (`Driver.State`,
   which wakes nothing); one it cannot be asked for keeps the state last seen,
-  since a lost connection is not a stop. The state channel polls (no event
+  since a lost connection is not a stop. A warning is logged when a machine's
+  reads start failing, and another line when one succeeds again, so an outage
+  can be told from a machine read as running. The state channel polls (no event
   stream), so a machine its provider stopped or paused with no call from
   discobox is reported within a poll. A machine whose state cannot be read
   (no answer and none seen since the agent started, or an unreadable record)

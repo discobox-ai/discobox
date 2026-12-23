@@ -903,6 +903,17 @@ rule set per restart.
   `startUnlessRunning` do. Leave the power state itself alone: `status`
   reports what the provider reads, and the stop paths (`stopContradicted`,
   `stopConfirmed`) must see the machine still running to try again.
+- **A sandbox recorded as needing repair is reached for no agent.**
+  `SandboxDialer` answers `GuestRepairError` for it. Don't cache an endpoint
+  or dial around that check. Why: a dead guest behind archil's edge fails with
+  a plain EOF, which replaced the repair message on the sandbox's record
+  (#2610).
+- **A new error from `SandboxDialer` gets its pool API answer in the same
+  change.** Answer it in the API's error shape on the sandbox-agent proxy.
+  Why: unanswered, it is a plain-text 500 that a generated client cannot
+  decode. Don't give it an untyped 409 in `mapRuntimeError`: the server reads
+  an untyped 409 on a lifecycle route as "already exists" and drops the
+  message.
 
 ## A provider's pause is not a sleep
 
