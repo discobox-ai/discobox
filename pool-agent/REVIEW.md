@@ -908,6 +908,12 @@ rule set per restart.
   or dial around that check. Why: a dead guest behind archil's edge fails with
   a plain EOF, which replaced the repair message on the sandbox's record
   (#2610).
+- **Answer that refusal by route, not by header.** It is answered in two
+  places, `startOnUse` and `forwardToSandboxAgent`. The sandbox-agent API gets
+  JSON. The worktree git route and a sandbox's ports get plain text. The
+  worktree git route carries the sandbox-agent authorization header too, and
+  git prints no JSON body, so a header check hides the repair command from the
+  person fetching their work off the box (#2610).
 - **A new error from `SandboxDialer` gets its pool API answer in the same
   change.** Answer it in the API's error shape on the sandbox-agent proxy.
   Why: unanswered, it is a plain-text 500 that a generated client cannot

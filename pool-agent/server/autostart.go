@@ -95,6 +95,13 @@ func (s *sandboxService) startOnUse(need sandboxNeed, next http.Handler) http.Ha
 					return
 				}
 				if need == needsSandbox {
+					// The sandbox-agent API's caller decodes the API's error
+					// shape. Git and a browser on a sandbox's port print
+					// plain text, so they keep the answer below.
+					if repair := (*sandboxruntime.GuestRepairError)(nil); errors.As(err, &repair) && isAgentAPIRoute(r) {
+						writeGuestRepair(w, r, repair)
+						return
+					}
 					if errors.Is(err, sandboxruntime.ErrNotFound) {
 						http.Error(w, fmt.Sprintf("start sandbox %q: %v", sandboxID, err), http.StatusNotFound)
 						return

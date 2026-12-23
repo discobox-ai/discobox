@@ -1932,7 +1932,7 @@ func (r *MachineSandboxRuntime) recordGuestInitFailure(ctx context.Context, sand
 		record.GuestRepairNeeded = true
 		err = r.writeMachineRecord(sandboxID, record)
 	}
-	return &guestInitLostError{err: fmt.Errorf("%s: %w", guestRepairMessage(sandboxID), errors.Join(cause, err))}
+	return &guestInitLostError{err: fmt.Errorf("%w: %w", &GuestRepairError{SandboxID: sandboxID}, errors.Join(cause, err))}
 }
 
 // guestInitLostError is a guest's init recorded lost (recordGuestInitFailure),
@@ -1942,8 +1942,8 @@ type guestInitLostError struct{ err error }
 func (e *guestInitLostError) Error() string { return e.err.Error() }
 func (e *guestInitLostError) Unwrap() error { return e.err }
 
-// GuestRepairError refuses a connection to a sandbox whose guest init is
-// recorded lost (machineRecord.GuestRepairNeeded). A guest with no init can
+// GuestRepairError refuses a connection to, a start of, or a restart of a
+// sandbox whose guest init is recorded lost (machineRecord.GuestRepairNeeded). A guest with no init can
 // fail a dial with a plain transport error, an EOF through archil's edge,
 // which says nothing of the repair it needs (#2610).
 type GuestRepairError struct{ SandboxID string }
@@ -2017,7 +2017,7 @@ func startRefusal(sandboxID string, record machineRecord) error {
 	case record.RootLost:
 		return &rootLostError{err: errors.New(rootLostMessage(sandboxID))}
 	case record.GuestRepairNeeded:
-		return errors.New(guestRepairMessage(sandboxID))
+		return &GuestRepairError{SandboxID: sandboxID}
 	}
 	return nil
 }

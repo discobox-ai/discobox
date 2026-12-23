@@ -263,10 +263,8 @@ func (s *sandboxService) forwardToSandboxAgent(w http.ResponseWriter, r *http.Re
 	}
 	dial, err := s.runtime.SandboxDialer(r.Context(), chi.URLParam(r, "sandboxId"), sandboxruntime.SandboxAgentPort)
 	if err != nil {
-		// In the API's error shape, so that a client can decode the repair
-		// it names and show it.
 		if repair := (*sandboxruntime.GuestRepairError)(nil); errors.As(err, &repair) {
-			writeAgentProxyError(w, http.StatusConflict, repair.Error())
+			writeGuestRepair(w, r, repair)
 			return
 		}
 		http.Error(w, err.Error(), statusCodeForGitError(mapRuntimeError(err)))
@@ -296,6 +294,26 @@ func (s *sandboxService) forwardToSandboxAgent(w http.ResponseWriter, r *http.Re
 // is a sandbox restarting under the request.
 func sandboxAgentUnreachable(w http.ResponseWriter) {
 	writeAgentProxyError(w, http.StatusBadGateway, "the discobox could not be reached: it may be restarting; try again once it is running")
+}
+
+// isAgentAPIRoute reports a request on a route of the sandbox-agent API: one
+// that reaches into the sandbox and is neither the worktree git route nor a
+// port of the sandbox's own.
+func isAgentAPIRoute(r *http.Request) bool {
+	return !isWorktreeRoute(r) && !strings.Contains(chi.RouteContext(r.Context()).RoutePattern(), "/http/{port}")
+}
+
+// writeGuestRepair refuses a request on a sandbox that needs a repair, naming
+// it, as the request's route is read: in the API's error shape for the
+// sandbox-agent API, so that its client can decode it, and in plain text for
+// git, which prints no other body. The route says which, not the sandbox-agent
+// authorization header: the worktree git route carries that too.
+func writeGuestRepair(w http.ResponseWriter, r *http.Request, repair *sandboxruntime.GuestRepairError) {
+	if isWorktreeRoute(r) {
+		http.Error(w, repair.Error(), http.StatusConflict)
+		return
+	}
+	writeAgentProxyError(w, http.StatusConflict, repair.Error())
 }
 
 // writeAgentProxyError answers a sandbox-agent API request the pool could not
