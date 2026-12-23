@@ -914,6 +914,12 @@ rule set per restart.
   worktree git route carries the sandbox-agent authorization header too, and
   git prints no JSON body, so a header check hides the repair command from the
   person fetching their work off the box (#2610).
+- **Answer that refusal with the whole error, not the `GuestRepairError`
+  that `errors.As` finds.** A refused start's error ends with the diagnostic
+  snapshot it names (`diagnosedError`), and the `GuestRepairError` inside it
+  has only the repair's message. Why: on the start-on-use 409 the snapshot ID was lost
+  while the plain-text answers kept it, and for a box whose every start is
+  refused that ID is the only pointer to what happened.
 - **A new error from `SandboxDialer` gets its pool API answer in the same
   change.** Answer it in the API's error shape on the sandbox-agent proxy.
   Why: unanswered, it is a plain-text 500 that a generated client cannot

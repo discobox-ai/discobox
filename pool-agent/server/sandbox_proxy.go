@@ -264,7 +264,7 @@ func (s *sandboxService) forwardToSandboxAgent(w http.ResponseWriter, r *http.Re
 	dial, err := s.runtime.SandboxDialer(r.Context(), chi.URLParam(r, "sandboxId"), sandboxruntime.SandboxAgentPort)
 	if err != nil {
 		if repair := (*sandboxruntime.GuestRepairError)(nil); errors.As(err, &repair) {
-			writeGuestRepair(w, r, repair)
+			writeGuestRepair(w, r, err)
 			return
 		}
 		http.Error(w, err.Error(), statusCodeForGitError(mapRuntimeError(err)))
@@ -303,17 +303,20 @@ func isAgentAPIRoute(r *http.Request) bool {
 	return !isWorktreeRoute(r) && !strings.Contains(chi.RouteContext(r.Context()).RoutePattern(), "/http/{port}")
 }
 
-// writeGuestRepair refuses a request on a sandbox that needs a repair, naming
-// it, as the request's route is read: in the API's error shape for the
-// sandbox-agent API, so that its client can decode it, and in plain text for
-// git, which prints no other body. The route says which, not the sandbox-agent
-// authorization header: the worktree git route carries that too.
-func writeGuestRepair(w http.ResponseWriter, r *http.Request, repair *sandboxruntime.GuestRepairError) {
+// writeGuestRepair refuses a request on a sandbox that needs a repair, err
+// being the refusal (a GuestRepairError, or an error wrapping one), as the
+// request's route is read: in the API's error shape for the sandbox-agent
+// API, so that its client can decode it, and in plain text for git, which
+// prints no other body. The route says which, not the sandbox-agent
+// authorization header: the worktree git route carries that too. The answer
+// is err's whole text, so a refused start keeps the diagnostic snapshot it
+// names.
+func writeGuestRepair(w http.ResponseWriter, r *http.Request, err error) {
 	if isWorktreeRoute(r) {
-		http.Error(w, repair.Error(), http.StatusConflict)
+		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
-	writeAgentProxyError(w, http.StatusConflict, repair.Error())
+	writeAgentProxyError(w, http.StatusConflict, err.Error())
 }
 
 // writeAgentProxyError answers a sandbox-agent API request the pool could not

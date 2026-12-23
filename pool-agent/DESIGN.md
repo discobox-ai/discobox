@@ -1230,7 +1230,12 @@ sequenceDiagram
   snapshot to name (an earlier release wrote it, or its snapshot was not
   kept) takes one, which the record keeps for the refusals after. One that
   repeats a recent snapshot names it, and the record keeps nothing: a repeat
-  may be of an unlike failure that only shares its key.
+  may be of an unlike failure that only shares its key. The record keeps the
+  ID after the server prunes that snapshot: the server keeps a box's newest
+  five and its `first`, so five later snapshots of the box, its failed stops
+  or removals, can leave the refusals naming a snapshot it no longer has.
+  The pool is not told of a prune, and keeping the named snapshot would
+  change the retention the owner decided (#2445).
   A power-down whose freeze failed and whose stop then worked takes none.
 - **A repeat names the one before.** An outcome with the same kind, outcome,
   step, and problem type within 10 minutes (`diagnosticRepeat`) takes no new

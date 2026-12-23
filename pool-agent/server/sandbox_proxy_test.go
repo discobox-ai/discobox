@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -706,6 +707,11 @@ func TestSandboxAgentProxyAnswersTheRepairALostGuestNeeds(t *testing.T) {
 			if resp.Code != http.StatusConflict || json.Unmarshal(resp.Body.Bytes(), &body) != nil || !strings.Contains(body.Error, "admin box repair sandbox-1") {
 				t.Fatalf("status = %d, body = %q, want a 409 naming the repair in the API's error shape", resp.Code, resp.Body.String())
 			}
+			// A refused start names the snapshot of the failure that
+			// recorded the repair; the dial's refusal names none.
+			if starts := use != ""; starts != strings.HasSuffix(body.Error, lostGuestDiagnostic) {
+				t.Fatalf("error = %q, want it to end with %q only when the start is refused", body.Error, lostGuestDiagnostic)
+			}
 		})
 	}
 }
@@ -739,15 +745,18 @@ func TestWorktreeGitAnswersTheRepairALostGuestNeedsInPlainText(t *testing.T) {
 }
 
 // lostGuestRuntime refuses every start and dial as a sandbox whose guest is
-// recorded lost is refused.
+// recorded lost is refused. A refused start names lostGuestDiagnostic, as the
+// runtime names the snapshot of the failure that recorded the repair.
 type lostGuestRuntime struct{ sandboxruntime.Runtime }
+
+const lostGuestDiagnostic = " (diagnostic 01MAJA3A5WXBT7C5QBAW0BH1R7)"
 
 func (r *lostGuestRuntime) SandboxDialer(_ context.Context, sandboxID string, _ int) (*sandboxruntime.Dialer, error) {
 	return nil, &sandboxruntime.GuestRepairError{SandboxID: sandboxID}
 }
 
 func (r *lostGuestRuntime) EnsureSandboxRunning(_ context.Context, sandboxID string) error {
-	return &sandboxruntime.GuestRepairError{SandboxID: sandboxID}
+	return fmt.Errorf("%w%s", &sandboxruntime.GuestRepairError{SandboxID: sandboxID}, lostGuestDiagnostic)
 }
 
 // assertUnreachableAnswer checks a 502 is the API's error shape, says the

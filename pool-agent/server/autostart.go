@@ -99,7 +99,7 @@ func (s *sandboxService) startOnUse(need sandboxNeed, next http.Handler) http.Ha
 					// shape. Git and a browser on a sandbox's port print
 					// plain text, so they keep the answer below.
 					if repair := (*sandboxruntime.GuestRepairError)(nil); errors.As(err, &repair) && isAgentAPIRoute(r) {
-						writeGuestRepair(w, r, repair)
+						writeGuestRepair(w, r, err)
 						return
 					}
 					if errors.Is(err, sandboxruntime.ErrNotFound) {
