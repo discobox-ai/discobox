@@ -279,7 +279,9 @@ the change is written into this same file.
 }
 ```
 
-- `name` — what the box is called: one line, at most 128 bytes. It is the
+- `name` — what the box is called: one line, at most 128 bytes. A name spelled
+  as an ID (ending in `_` and 16 ID characters, like `sbx_…`) is never shown,
+  since a command takes it as that ID; `discobox rename` refuses one. It is the
   NAME the user's `discobox ls` shows, and what you are doing while you work
   is shown beside it, in its own ACTIVITY column, never in the name. When `name`
   is set your session's title is not shown. This is how you rename the box

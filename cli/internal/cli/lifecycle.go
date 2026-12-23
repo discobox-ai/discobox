@@ -5,12 +5,12 @@ import (
 	"fmt"
 
 	"github.com/discobox-ai/discobox/pkg/requestprogress"
+	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 
 	"github.com/spf13/cobra"
 
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
-	idpkg "github.com/discobox-ai/x/id"
 )
 
 // sandboxLifecycle is one of the root commands that change whether a discobox
@@ -147,7 +147,7 @@ fails does not hide the rest.
 // resolveSandboxReference takes as it stands, without the listing.
 func allFullSandboxIDs(args []string) bool {
 	for _, arg := range args {
-		if !idpkg.IsGenerated(idpkg.Canonical(idpkg.PrefixSandbox, arg)) {
+		if !sandboxmeta.IsIDReference(arg) {
 			return false
 		}
 	}

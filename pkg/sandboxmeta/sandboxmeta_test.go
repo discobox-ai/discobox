@@ -287,7 +287,7 @@ func TestTitle(t *testing.T) {
 		// ID acts on the discobox it names, not on this one.
 		{"", "sbx_01hqzhp60emtc2nx", "brave-otter", "", "brave-otter"},
 		{"", " sbx-01hqzhp60emtc2nx ", "brave-otter", "Running the tests", "brave-otter: Running the tests"},
-		{"", "redo sbx_01hqzhp60emtc2nx", "brave-otter", "", "redo sbx_01hqzhp60emtc2nx"},
+		{"", "redo sbx_01hqzhp60emtc2nx", "brave-otter", "", "brave-otter"},
 	}
 	for _, tc := range cases {
 		if got := Title(tc.name, tc.title, tc.fallback, tc.msg); got != tc.want {
@@ -306,9 +306,10 @@ func TestName(t *testing.T) {
 		{"", " Reaper cleanup ", "brave-otter", "Reaper cleanup"},
 		{"", "\x07", "brave-otter", "brave-otter"},
 		{"", "Reaper\x1b]0;x\x07 \u202ecleanup", "brave-otter", "Reaper]0;x cleanup"},
-		// A title spelled as a discobox ID is no title (IsDiscoboxID).
+		// A name or title spelled as an ID is none (IsIDReference).
 		{"", "sbx_01hqzhp60emtc2nx", "brave-otter", "brave-otter"},
-		{"", "redo sbx_01hqzhp60emtc2nx", "brave-otter", "redo sbx_01hqzhp60emtc2nx"},
+		{"sbx-01hqzhp60emtc2nx", "Reaper cleanup", "brave-otter", "Reaper cleanup"},
+		{"", "fix sbx_01hqzhp60emtc2nx later", "brave-otter", "fix sbx_01hqzhp60emtc2nx later"},
 	}
 	for _, tc := range cases {
 		if got := Name(tc.name, tc.title, tc.fallback); got != tc.want {
@@ -323,21 +324,57 @@ func TestName(t *testing.T) {
 // A command given a full discobox ID acts on the discobox with that ID without
 // looking at names, so a name spelled as one would show in the listing beside a
 // box the ID does not reach: `discobox rm <that name>` archives the other box.
-// Such a name is refused when it is set, and when the box writes it itself.
+// Such a name is refused when it is given.
 func TestNameCannotBeADiscoboxID(t *testing.T) {
-	for _, name := range []string{"sbx_01hqzhp60emtc2nx", "sbx-01hqzhp60emtc2nx"} {
+	// Every text a command takes as a full ID, as it stands (IsIDReference).
+	for _, name := range []string{"sbx_01hqzhp60emtc2nx", "sbx-01hqzhp60emtc2nx", "redo sbx_01hqzhp60emtc2nx", "pool_01hqzhp60emtc2nx"} {
 		if err := ValidateName(name); err == nil {
 			t.Errorf("ValidateName(%q) = nil, want a discobox ID refused as a name", name)
 		}
-		if _, err := Parse([]byte(`{"name": "` + name + `"}`)); err == nil {
-			t.Errorf("Parse(name %q) = nil error, want a discobox ID refused as a name", name)
+		if err := (Change{Name: &name}).Check(); err == nil {
+			t.Errorf("Change{Name: %q}.Check() = nil, want a discobox ID refused as a name", name)
+		}
+		if err := (Meta{Name: name}).Validate(); err == nil {
+			t.Errorf("Meta{Name: %q}.Validate() = nil, want a discobox ID refused as a name", name)
 		}
 	}
 	// A name that only mentions an ID, or a short one, is still a name.
-	for _, name := range []string{"sbx_01hq", "redo sbx_01hqzhp60emtc2nx", "sbx_a_01hqzhp60emtc2nx", "pool_01hqzhp60emtc2nx"} {
+	for _, name := range []string{"sbx_01hq", "fix sbx_01hqzhp60emtc2nx later"} {
 		if err := ValidateName(name); err != nil {
 			t.Errorf("ValidateName(%q) = %v, want it allowed", name, err)
 		}
+	}
+}
+
+// A meta file that already holds an ID-shaped name — given before such names
+// were refused, or written by the sandbox — is still read, and still takes
+// every other change, so the sandbox is not stuck with it; the name is never
+// shown, and a change that sets it again is refused.
+func TestARecordedIDNameIsReadButNeverShown(t *testing.T) {
+	meta, err := Parse([]byte(`{"name": "sbx_01hqzhp60emtc2nx", "tags": {"wip": ""}}`))
+	if err != nil {
+		t.Fatalf("Parse() = %v, want the file read", err)
+	}
+	if got := Name(meta.Name, "Reaper cleanup", "brave-otter"); got != "Reaper cleanup" {
+		t.Errorf("Name() = %q, want the ID-shaped name passed over for the title", got)
+	}
+	if got := Name(meta.Name, "", "brave-otter"); got != "brave-otter" {
+		t.Errorf("Name() = %q, want the ID-shaped name passed over for the fallback", got)
+	}
+	tagged, err := Apply(meta, Change{SetTags: map[string]string{"ticket": "ENG-12"}})
+	if err != nil {
+		t.Fatalf("Apply(tag change) = %v, want it to apply beside the recorded name", err)
+	}
+	if tagged.Name != meta.Name {
+		t.Errorf("Apply(tag change) name = %q, want %q left as it was", tagged.Name, meta.Name)
+	}
+	renamed := "Daily check"
+	if out, err := Apply(meta, Change{Name: &renamed}); err != nil || out.Name != renamed {
+		t.Errorf("Apply(rename) = %q, %v; want %q", out.Name, err, renamed)
+	}
+	again := "sbx-01hqzhp60emtc2nx"
+	if _, err := Apply(meta, Change{Name: &again}); err == nil {
+		t.Error("Apply(rename to an ID) = nil error, want it refused")
 	}
 }
 
