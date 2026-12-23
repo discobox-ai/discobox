@@ -1,6 +1,6 @@
 # 26-12-23-131 — The iroh admission gate is built with its store
 
-- **Status**: Accepted with #PR (supersedes
+- **Status**: Accepted with #2827 (supersedes
   [0095](0095-an-enrolled-iroh-id-is-a-managed-resource.md) §4's "learns the
   store later" and its wait for the store, as narrowed by
   [26-11-24-664](26-11-24-664-the-iroh-endpoint-key-is-kept-sealed-in-the-database-and-the-iroh-endpoint-binds-once-it-is-read.md)
