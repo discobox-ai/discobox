@@ -100,6 +100,11 @@ func (d Declaration) Validate() error {
 	if len(d.CredentialRestoreCommand) > 0 && d.CredentialRestoreCommand[0] == "" {
 		return errors.New("the credential restore command names no program")
 	}
+	// A layer's declaration replaces the one beneath it only when it names a
+	// credential document, so a command with none would be dropped.
+	if len(d.CredentialRestoreCommand) > 0 && len(d.CredentialFiles) == 0 {
+		return errors.New("a credential restore command needs a credential file")
+	}
 	schemas := map[string]bool{}
 	for _, s := range d.CredentialSettings {
 		if !seen[s.Path] || schemas[s.Path] {
