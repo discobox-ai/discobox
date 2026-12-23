@@ -2660,7 +2660,7 @@ records.
   whole `--limit`, since the newest records across trails can all be one
   trail's. `-o json` reads the same way (`readAuditAll`), and a pool or trail
   every page reports as unreadable is reported once.
-- **A merged batch is never cut.** Each trail is bounded by `--limit` on its
+- **A merged batch is never cut.** Each trail is bounded by a page on its
   own, and a record dropped from a merged batch would already have moved its
   trail's position — lost, with nothing to say so. Where a cut is real, in the
   backlog and in a one-off read, it is made by taking heads from each page
@@ -2697,7 +2697,13 @@ records.
   — a poll pages through its window, and the last page is only a sub-window, so
   a record an earlier page held with a higher ID would be handed back as new. A full page is read past at once, from its
   last record; a full page that nothing can get past (more records than a page
-  holds share one instant) waits instead of spinning.
+  holds share one instant) waits instead of spinning. Every poll asks for full
+  pages (`auditFollowPageSize`), and `--limit` sizes only the first records
+  printed. The API gives times in whole seconds, so records share a second
+  often, and a page as small as `--limit` could be one that nothing gets past.
+  For the same reason the first read takes at least a full page and prints the
+  last `--limit` of it: a poll reads again from the second those records began
+  in, and would print as new any record of that second it had not read.
 - **Nothing is read from before the tail began.** A trail is anchored on its own
   newest backlog record and floored at its own oldest — everything it answered
   is admitted, printed or cut, so a trail the cut left out still has a position
@@ -2706,7 +2712,7 @@ records.
   in it older than the backlog as new. A trail that answered with nothing takes
   the backlog's oldest printed record as its floor instead, because it has no
   time of its own to start from; a trail with no bound
-  at all is read as "the oldest `--limit` records I hold", and one busy pool can
+  at all is read as "the oldest page of records I hold", and one busy pool can
   fill the whole backlog, so that is ordinary rather than exotic. The floor is
   deliberately not shared any wider than that: one time for every trail is a
   foreign clock to all but one of them, which is the thing the per-trail
