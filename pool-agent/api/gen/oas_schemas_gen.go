@@ -8912,13 +8912,13 @@ type SentinelRoute struct {
 	// Path patterns, each matched against the whole request path one segment at a time: `*` is exactly
 	// one segment, `**` as the last segment is zero or more, anything else is literal, compared exactly,
 	// case and trailing dots included (so /repos/acme/** does not allow /Repos/ACME/...). A trailing /
-	// counts: /a does not allow /a/, which /a/ and /a/** do. Under any pattern but /**, a request
-	// carries no credential when its path, sent or decoded, holds a character outside ASCII, a control
-	// character, a \, ?, #, space or any other character a path carries only escaped, a ( then a letter
-	// then a ( (an ASP.NET cookieless token such as (S(x))), an empty segment, or a segment of dots,
-	// spaces and + alone (., .., ..., .+), or when its URL does not parse, since an upstream may read
-	// such a path another way. A pattern whose literal segment holds any of these, or a % escape, is
-	// refused. Empty is any path.
+	// counts: /a does not allow /a/, which /a/ and /a/** do. Under any pattern but /**, and under every
+	// pattern of a route with a Git block, a request carries no credential when its path, sent or
+	// decoded, holds a character outside ASCII, a control character, a \, ?, #, space or any other
+	// character a path carries only escaped, a ( then a letter then a ( (an ASP.NET cookieless token
+	// such as (S(x))), an empty segment, or a segment of dots, spaces and + alone (., .., ..., .+), or
+	// when its URL does not parse, since an upstream may read such a path another way. A pattern whose
+	// literal segment holds any of these, or a % escape, is refused. Empty is any path.
 	Paths     []string                  `json:"paths"`
 	SSH       OptSentinelRouteSSH       `json:"ssh"`
 	Git       OptSentinelRouteGit       `json:"git"`
@@ -9053,7 +9053,8 @@ func (s *SentinelRouteBody) SetPlaces(val []string) {
 // git removed, so github.com/acme/web matches fetches of both https://github.com/acme/web and
 // https://github.com/acme/web.git. A route with no paths matches a fetch or push of any repository
 // on its hosts. A route with a Git block matches no other request, names no methods, and has no
-// GraphQL, MCP, body or WebSocket block. Its credential goes in the headers or query, as Git sends a
+// other block. It refuses a request whose path an upstream may read another way under every path
+// pattern, /** and none included. Its credential goes in the headers or query, as Git sends a
 // password.
 // Ref: #/components/schemas/SentinelRouteGit
 type SentinelRouteGit struct {

@@ -86,3 +86,8 @@
   (`pathLimit`) and its readings' bytes (`readingBytes`): every ambiguity
   adds readings, and the proxy decides once for each sentinel and each
   WebSocket message. `TestRequestPathsAreBounded` pins both.
+- When a route's description or error says which blocks it cannot carry,
+  write "no other block" rather than listing them. A list goes stale when
+  the next block lands: the Git block's descriptions in both OpenAPI
+  documents listed GraphQL, MCP, body and WebSocket, and missed SSH when
+  SSH routes merged beside it.

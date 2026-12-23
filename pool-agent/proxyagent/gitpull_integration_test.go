@@ -111,7 +111,7 @@ func TestABoundPullFetchesThroughThePoolsProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	grant := []secretroute.Grant{{Lists: [][]secretroute.Route{gitTestRoutes(t, forgeHost+"/acme/repo git=fetch")}, Binding: "b-git"}}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{sentinel}, nil, map[string][]secretroute.Grant{sentinel: grant}, nil); err != nil {
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{sentinel}, nil, map[string][]secretroute.Grant{sentinel: grant}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	cfg := proxy.DefaultConfig()

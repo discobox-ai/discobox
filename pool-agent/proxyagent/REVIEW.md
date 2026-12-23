@@ -22,16 +22,20 @@
 - Read legacy blocked or judged routes as an explicit refusal of their
   entire required list, including routes stored outside the main lists.
   Preserve list boundaries through rewriting and rollback readers.
-- A field added to a route in SecretsFile is read past by an older agent's
-  `json.Unmarshal`, at the same `secretsDocVersion`, and a version bump does
-  not help, since a reader takes any version from its own up as its own. If
-  dropping the field widens the route (a body block read away leaves an open
-  route for the headers), keep such routes outside the lists an older agent
-  reads (`bodyRoutes`), so it holds the lists without them, never wider.
-  Each new kind of such route gets a key of its own (`websocketRoutes`): one
-  moved into a key an older agent already reads is read there without the
-  field, as wide as if it had stayed in the lists. A route with a Git block
-  has its own key too (`gitRoutes`).
+- Keep a route with a block an older reader may not know out of the lists
+  that reader reads, in a key of its own (`bodyRoutes`, `websocketRoutes`,
+  `gitRoutes`, `strictMethodRoutes`, `sshRoutes`). A proxy unit can run
+  older than its agent until it restarts. One from before strict route
+  decoding (83bdd0873, 2026-12-08) reads past an unknown field and keeps the
+  route without it, which can widen it: a body block read away leaves an
+  open route for the headers. One from after refuses the field, fails its
+  read of the whole file, and keeps its last policy for every box, which may
+  be wider than the new one. Neither reads past it safely, so never reason
+  from only one of them. A version bump does not help, since a reader takes
+  any version from its own up as its own. Each new kind gets its own key: a
+  route moved into a key an older reader already reads is met there. The
+  reason for the Git key was first written as "it would be read as a plain
+  path route", true only of the oldest readers.
 - A bound source pull's loopback proxy (`GitProxy`) carries a CONNECT to the
   remote's host and port only, and only from a caller holding its token. Any
   wider forward would let anything on the pool host reach any host as the

@@ -2448,10 +2448,11 @@ the source through the pool proxy as the box
   `BoundFailure` words its advice from the answer, and sends a person to the
   binding only when the binding is the likely cause.
 - **Older readers.** A route with a Git block is kept under the
-  `gitRoutes` key of `SecretsFile`, so a proxy that does not know Git
-  routes never reads one as a plain path route. The agent declares
-  `sentinelGit`, and the control plane sends Git routes only to an agent
-  that does.
+  `gitRoutes` key of `SecretsFile`, so a proxy unit older than its agent
+  never reads one. Depending on its age, such a unit would read past the
+  field and keep a plain path route, or fail its read of the whole file and
+  keep its last policy. The agent declares `sentinelGit`, and the control
+  plane sends Git routes only to an agent that does.
 
 Two callers reach an origin, on different routes:
 

@@ -467,25 +467,23 @@ func updateSecretsDoc(root layout.Root, projectID, poolID string, update func(*s
 }
 
 // secretsFile is SecretsFile as this pool agent writes it: secretsDoc, with
-// every route that has a body block (#1012) moved out of Routes into
-// BodyRoutes. A pool agent from before body places reads the file with no
-// error on a field it does not know and keeps a route whose body block it
-// drops, which would read an open body route as an open route for the
-// headers: a credential sent where nothing allowed it. Moved aside, such an
-// agent never sees the route at all, which only narrows its lists — it swaps
-// nothing in a body, and a list left with no route refuses everything — until
-// the control plane, told by its report, sends it routes it takes.
+// every route that has a block an older reader may not know moved out of
+// Routes into a key of its own. A proxy unit can run older than its agent
+// until it restarts, and an older reader meets an unknown route field in one
+// of two ways. One from before strict route decoding (83bdd0873, 2026-12-08)
+// reads past the field and keeps the route without it, so a body or SSH block
+// read away leaves an open route for HTTP to its hosts: a credential sent
+// where nothing allowed it. One from after refuses the field, fails its read
+// of the whole file, and keeps its last policy for every box on the pool,
+// which may be wider than the new one. Moved aside, the route is never seen
+// by such a reader, which only narrows its lists: a list left with no route
+// refuses everything. The control plane, told by the agent's report, sends a
+// route only to an agent that takes it.
 //
-// Every route with a WebSocket block (ADR 26-11-06-442) is moved aside the
-// same way, into a key of its own, WebSocketRoutes: an agent from after body
-// places but before message places reads BodyRoutes, and would read a
-// WebSocket route there as an open route for the headers.
-//
-// Every route with a Git block (ADR 26-12-21-520 §1) goes into GitRoutes for
-// the same reason. An agent from before Git blocks never reads that key, so
-// it holds the list without the route, which only narrows it. Left in
-// Routes, the route would fail that agent's read of the whole file, since it
-// refuses a route field it does not know.
+// Each kind of block gets its own key, since a reader from after one kind
+// reads that key and would meet the next kind there: BodyRoutes (#1012),
+// WebSocketRoutes (ADR 26-11-06-442), GitRoutes (ADR 26-12-21-520 §1),
+// StrictMethodRoutes and SSHRoutes.
 type secretsFile struct {
 	secretsDoc
 	// BodyRoutes are, per sandbox and sentinel, the body routes of Routes,
@@ -498,22 +496,20 @@ type secretsFile struct {
 	// StrictMethodRoutes are kept away from older readers, which accept
 	// unreadable or multipart POST bodies on method-scoped routes.
 	StrictMethodRoutes map[string]map[string][]placedRoute `json:"strictMethodRoutes,omitempty"`
-	// SSHRoutes are the ssh=auth routes of Routes, kept away from readers
-	// from before SSH routes, which would read one as an open route for
-	// HTTP to its hosts.
+	// SSHRoutes are the ssh=auth routes of Routes, the same way.
 	SSHRoutes map[string]map[string][]placedRoute `json:"sshRoutes,omitempty"`
 }
 
-// placedRoute is a body or WebSocket route and where in a sentinel's grants
-// it belongs.
+// placedRoute is a route moved aside from Routes and where in a sentinel's
+// grants it belongs.
 type placedRoute struct {
 	Grant int               `json:"grant"`
 	List  int               `json:"list"`
 	Route secretroute.Route `json:"route"`
 }
 
-// secretsFileOf moves doc's body and WebSocket routes aside, leaving doc as
-// it was.
+// secretsFileOf moves aside doc's routes that an older reader may not know,
+// leaving doc as it was.
 func secretsFileOf(doc secretsDoc) secretsFile {
 	file := secretsFile{secretsDoc: doc}
 	file.Routes = make(map[string]map[string][]secretroute.Grant, len(doc.Routes))
@@ -821,7 +817,7 @@ func readSecretsDoc(path string) (secretsDoc, []secretsDocNote, error) {
 			set(sandboxID, sentinel, grants)
 		}
 	}
-	// Body, WebSocket and Git routes go back where secretsFileOf took them from.
+	// Routes moved aside go back where secretsFileOf took them from.
 	// One that names a grant or list its sentinel no longer has belongs to
 	// nothing it can widen, and is left out.
 	for _, aside := range []map[string]map[string][]persistedPlacedRoute{onDisk.BodyRoutes, onDisk.WebSocketRoutes, onDisk.GitRoutes, onDisk.StrictMethodRoutes, onDisk.SSHRoutes} {

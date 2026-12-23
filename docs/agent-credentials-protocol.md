@@ -295,7 +295,7 @@ string
 ([ADR 26-10-27-880](adr/26-10-27-880-access-to-a-secret-is-a-binding-held-to-static-routes-and-no-judge-decides-it.md) §4):
 
 ```
-[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ git=fetch,push]
+[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]][ git=fetch,push]
 ```
 
 - `METHODS`, optional: upper-case methods joined by commas (`GET`,
@@ -313,7 +313,8 @@ string
   A request is held to every way upstreams read an ASCII path: decoded or
   not, with `;` parameters dropped, and decoded again until nothing changes, in every order. A path
   an upstream may read in other ways carries no credential under a route
-  that names a path, only under one that names none or `/**`: one holding,
+  with `git=`, or under any other route that names a path but `/**`: one
+  holding,
   sent or decoded, a character outside ASCII, a control character, a `\`, a
   `?`, `#`, space or other character a path carries only escaped, a `(`, a
   letter and a `(` (an ASP.NET cookieless token such as `(S(x))`, removed
@@ -361,6 +362,11 @@ string
   body, and a route without one, `*` included, in no message. A message
   holding the credential anywhere else, or past 64 KiB, is not sent and the
   connection is closed.
+- `ssh=auth[:PORTS]`: an SSH key's route. The pool signs in with the key,
+  for the sandbox, to the route's hosts at the ports it names, joined by
+  commas (`ssh.github.com ssh=auth:443`), or port 22 alone when it names
+  none. The key is used at no other port. A route with `ssh=` names hosts
+  and nothing else, and an SSH key takes only such routes.
 - `git=fetch`, `git=push` or `git=fetch,push`: the route matches only Git's
   smart-HTTP requests for the repositories its paths name, written without
   `.git`. `github.com/acme/web git=fetch` matches a clone or fetch of
@@ -369,7 +375,9 @@ string
   its archive downloads and the API stay closed. A route with no paths
   matches any repository on its hosts. A route with `git=` names no methods
   and no other block, and its credential goes in the headers, as Git sends a
-  password.
+  password. With no paths or `/**` it still refuses a path an upstream may
+  read another way, as above.
+
 Each required route list must positively cover every reading of the request
 and every place that carries the credential. A method-scoped route requires
 the effective methods, including applicable overrides, to be known. For
