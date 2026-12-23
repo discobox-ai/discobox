@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
+	"github.com/discobox-ai/discobox/pkg/fsdurable"
 	"github.com/discobox-ai/vm/pkg/engine"
 	"github.com/discobox-ai/vm/pkg/machine"
 
@@ -37,7 +38,9 @@ const (
 // pool makes under a sandbox's power lock to judge what a failed pause or
 // resume left, or to settle a freeze: a driver that does not answer holds
 // that lock, and every power operation on the sandbox, until the read gives
-// up. disco-vm caps a read at a minute (engine.State); this holds it to less.
+// up. It also bounds each read of a machine in the wait for its agent, so a
+// provider that hangs is found out before the wait ends (readForAgentWait).
+// disco-vm caps a read at a minute (engine.State); this holds it to less.
 // A read that times out is the state unknown. A variable so tests can shorten
 // it.
 var machineStateReadTimeout = 30 * time.Second
@@ -64,7 +67,15 @@ func (r *MachineSandboxRuntime) StopSandbox(ctx context.Context, sandboxID strin
 		return err
 	}
 	defer unlock()
-	return r.stopLocked(ctx, sandboxID)
+	if err := r.stopLocked(ctx, sandboxID); err != nil {
+		return err
+	}
+	// Asked for and known to be down, the sandbox stays stopped: a create
+	// retried after it no longer waits for this machine or starts it
+	// (agentUnseenName). A stop the pool makes on its own, of a failed start
+	// or before a start, keeps the mark: no start since has learned whether
+	// the box came up.
+	return fsdurable.Remove(r.agentUnseenPath(sandboxID))
 }
 
 func (r *MachineSandboxRuntime) RestartSandbox(ctx context.Context, sandboxID string, _ *workerapimodel.PoolSandboxOperationRequest) error {
@@ -192,6 +203,10 @@ func (r *MachineSandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID 
 				slog.Default().Warn("clear the record of a power-down that left the machine running", "sandboxId", sandboxID, "error", clearErr)
 			}
 		}
+		return Wake{}, err
+	}
+	// Down until its wake, as one stopped by StopSandbox is (agentUnseenName).
+	if err := fsdurable.Remove(r.agentUnseenPath(sandboxID)); err != nil {
 		return Wake{}, err
 	}
 	slog.Default().Info("stopped sandbox on its own request", "sandboxId", sandboxID, "reason", reason)
@@ -435,6 +450,10 @@ func (r *MachineSandboxRuntime) answersRunning(ctx context.Context, sandboxID st
 	if begun, err := r.createBegun(sandboxID); err != nil || begun {
 		return false
 	}
+	// Its agent may never have come up: a start waits for it.
+	if unseen, err := r.agentUnseen(sandboxID); err != nil || unseen {
+		return false
+	}
 	current, err := r.placementCurrent(ctx, sandboxID, record.Instance)
 	return err == nil && current
 }
@@ -466,7 +485,12 @@ func (r *MachineSandboxRuntime) startUnlessRunning(ctx context.Context, sandboxI
 				if err != nil {
 					return false, err
 				}
-				if !record.Frozen && !record.PoweredDown && !record.RootLost {
+				// One whose agent was never asked is waited for by the start too.
+				unseen, err := r.agentUnseen(sandboxID)
+				if err != nil {
+					return false, err
+				}
+				if !record.Frozen && !record.PoweredDown && !record.RootLost && !unseen {
 					if current, err := r.placementCurrent(stepCtx, sandboxID, sb.ID); err != nil || current {
 						return false, err
 					}
@@ -659,6 +683,15 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 			}
 			if err != nil {
 				return err
+			}
+			// A start whose wait for the agent ended without asking it left
+			// the machine running, so the retry of that start waits for the
+			// agent before it succeeds. The state poll's resume waits for
+			// nothing: no caller asked for it, and the next use waits.
+			if !pollResume {
+				if err := r.awaitUnseenAgent(ctx, sandboxID); err != nil {
+					return err
+				}
 			}
 			// The pool's own freeze is thawed with the after-thaw steps
 			// (afterThaw), and so is a paused machine the pool powered
@@ -877,7 +910,7 @@ func (r *MachineSandboxRuntime) resumeLocked(ctx context.Context, sandboxID stri
 		// something else, nothing would record it (#2613).
 		initMissing := errors.Is(err, machine.ErrGuestInitMissing)
 		statusCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), machineStateReadTimeout)
-		status, statusErr := r.status(statusCtx, sandboxID, inst, record)
+		status, _, statusErr := r.status(statusCtx, sandboxID, inst, record)
 		cancel()
 		if !initMissing && statusErr == nil && status == StatusRunning {
 			slog.InfoContext(ctx, "a paused sandbox machine was resumed by something else as the pool resumed it", "sandboxId", sandboxID, "error", err)

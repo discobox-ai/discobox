@@ -187,6 +187,9 @@ type Sandbox struct {
 	ID        string
 	SandboxID string
 	Status    Status
+	// stateHeld is a machine's Status that is the one last seen, because its
+	// driver could not be asked for it (MachineSandboxRuntime.status).
+	stateHeld bool
 	Image     string
 	CreatedAt time.Time
 	StartedAt *time.Time
