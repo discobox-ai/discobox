@@ -608,8 +608,9 @@ window.
 in newest-first order. An event gives the destination host and port and
 whether it was allowed, its `operation`, and a `connectionId` shared by the
 events of one connection. `connect` is the connect itself. On a connection
-whose SSH the implementation terminated, `ssh-session` is a session it
-could not take up (refused, with why), `ssh-host-key` is its check of the
+whose SSH the implementation terminated, `ssh-session` is its sign-in to the
+remote (`detail`: the user), or a session it could not take up (refused, with
+why), `ssh-host-key` is its check of the
 remote's host key (`detail`: `recorded`, `matched` or `refused`, with the
 fingerprint), `ssh-auth` is one SSH key offered to the remote (`detail`: the
 user, with the binding ID and, when refused, why), `ssh-exec` and

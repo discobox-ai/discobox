@@ -102,7 +102,12 @@ type requestMeta struct {
 	// already recorded as blocked. Its response is the proxy's own, so the
 	// response path neither records it again nor treats it as the upstream's
 	// word on a credential.
-	answered   bool
+	answered bool
+	// admission is the room reserved for the request's audit rows (admit), nil
+	// until it is admitted. The response path releases it once the exchange
+	// has ended: goproxy runs that path for every request, the ones answered
+	// before they were sent included.
+	admission  *audit.Admission
 	cacheKey   string
 	cacheError string
 	// gateway is the gateway the request falls under (ADR 26-10-16-470), and
@@ -131,8 +136,11 @@ type requestMeta struct {
 	swappedSecretIDs []string
 	// raw is what the request spent of raw bindings (rawwatch.go), and
 	// rawSet the client's raw values, which span attributes are redacted of.
-	raw    rawSpend
-	rawSet *secrets.RawSet
+	raw rawSpend
+	// bodyWatched is a body judged for raw values as it is sent
+	// (rawBodyWatch), whose refusal can leave a row of its own.
+	bodyWatched bool
+	rawSet      *secrets.RawSet
 	// swappedSentinels is which sentinels this request carried, kept beside the
 	// header names they were found in because a rejection has to name the
 	// credential and a header name cannot (ADR 0132 §1).
@@ -493,6 +501,28 @@ func (h *httpProxy) setupHandlers() {
 			}
 			return h.rejectConnect, host
 		}
+		if !h.audit.RequestLineFits(client.ID, http.MethodConnect, host) {
+			span.SetAttributes(append(clientAttrs(client), attribute.Bool("proxy.blocked", true))...)
+			h.audit.RecordHTTP(audit.HTTPEvent{
+				Context:       ctx,
+				Time:          time.Now().UTC(),
+				ClientID:      client.ID,
+				ClientSubject: client.Subject,
+				ClientSerial:  client.Serial,
+				Method:        http.MethodConnect,
+				Host:          host,
+				URL:           host,
+				Status:        http.StatusRequestURITooLong,
+				Blocked:       true,
+				BlockedReason: requestLineTooLongReason,
+			})
+			if proxyCtx != nil && proxyCtx.Req != nil {
+				//nolint:bodyclose // Handed to goproxy, which writes it to the client and closes it.
+				proxyCtx.Resp = refusalResponse(proxyCtx.Req, http.StatusRequestURITooLong, requestLineTooLongMessage)
+				proxyCtx.Resp.Close = true
+			}
+			return h.rejectConnect, host
+		}
 		// The gate host and the pool's own hosts are intercepted whatever the
 		// allowlist says: none reaches the internet, and what may reach them
 		// is the gate's, or the pool listener's, to decide.
@@ -691,6 +721,14 @@ func (h *httpProxy) setupHandlers() {
 			}
 		}
 
+		// The row keeps the whole URL of a request that is sent, so one it
+		// could not keep whole is refused, as oversized headers are above.
+		if !h.audit.RequestLineFits(client.ID, req.Method, requestURL(req)) {
+			resp := refusalResponse(req, http.StatusRequestURITooLong, requestLineTooLongMessage)
+			h.refuseUnsent(req, meta, resp, requestLineTooLongReason)
+			return req, resp
+		}
+
 		if swapper := h.swapper; swapper.IsGate(req.Host) {
 			return req, h.serveGate(req, meta, client, swapper)
 		}
@@ -739,6 +777,10 @@ func (h *httpProxy) setupHandlers() {
 		}
 		if viaGateway {
 			meta.recordGateway(applied)
+			if !h.audit.RequestLineFits(client.ID, req.Method, meta.forwardedURL) {
+				return req, h.refuseGateway(req, meta, client, http.StatusRequestURITooLong,
+					fmt.Sprintf("gateway: %s: the method and the URL it forwards to are together longer than 16 KiB", applied.route.Name))
+			}
 			// The pin that matters is the one for where the request goes.
 			endpoint = requestEndpoint(&http.Request{URL: applied.forwarded})
 		}
@@ -757,12 +799,16 @@ func (h *httpProxy) setupHandlers() {
 				trace.WithAttributes(attribute.String("proxy.cache.key", meta.rawSet.Redact(key))),
 			)
 			if entry, err := h.cache.Get(key); err == nil {
-				meta.cacheHit = true
 				lookupSpan.SetAttributes(attribute.Bool("proxy.cache.hit", true))
 				lookupSpan.End()
 				meta.ctx = lookupCtx
 				// A hit is always a 200 with a body, answering a GET.
 				resp := cache.RestoreResponse(entry, req)
+				if refused := h.admit(req, meta); refused != nil {
+					_ = resp.Body.Close()
+					return req, refused
+				}
+				meta.cacheHit = true
 				span.SetAttributes(attribute.Bool("proxy.cache.hit", true), attribute.Int("http.response.status_code", resp.StatusCode))
 				// The cache entry is the recorded body: spooling it again
 				// would write a second copy of every blob on every hit (ADR
@@ -802,6 +848,11 @@ func (h *httpProxy) setupHandlers() {
 				meta.refusing = nil
 			}
 		}
+		// Last, so that what policy refuses never takes the room of what is
+		// sent.
+		if refused := h.admit(req, meta); refused != nil {
+			return req, refused
+		}
 		h.bufferRetryBody(req, meta)
 		h.captureRequestBody(req, meta)
 		return req, nil
@@ -816,7 +867,12 @@ func (h *httpProxy) setupHandlers() {
 			traceCtx, span := proxyTracer().Start(ctx.Req.Context(), "proxy.http.request", trace.WithSpanKind(trace.SpanKindServer))
 			meta = &requestMeta{ctx: traceCtx, span: span, start: time.Now(), client: requestClient(ctx.Req, ctx.UserData)}
 		}
-		if meta.cacheHit || meta.answered {
+		if meta.answered {
+			meta.admission.Release()
+			return resp
+		}
+		if meta.cacheHit {
+			// Its body stream writes the row and releases the admission.
 			return resp
 		}
 		if retried := h.retryRejectedSwap(resp, ctx, meta); retried != nil {
@@ -824,6 +880,7 @@ func (h *httpProxy) setupHandlers() {
 			if meta.answered {
 				// The retry could not resolve the credential and answered
 				// the sandbox itself, already audited.
+				meta.admission.Release()
 				meta.span.End()
 				return resp
 			}
@@ -897,6 +954,7 @@ func (h *httpProxy) setupHandlers() {
 		if resp.Body == nil || !bodyAllowed(ctx.Req, resp) {
 			discardBody(ctx.Req, resp)
 			h.audit.RecordHTTP(h.auditEvent(ctx.Req, resp, meta, time.Since(meta.start), false))
+			meta.admission.Release()
 			meta.span.SetAttributes(attribute.Int("http.response.status_code", resp.StatusCode))
 			meta.span.End()
 			return resp
@@ -995,6 +1053,7 @@ func (h *httpProxy) auditEvent(req *http.Request, resp *http.Response, meta *req
 		RequestBodyFormat:    requestBodyFormat,
 		RequestBodyBytes:     requestBodyBytes,
 		RequestBodyError:     requestBodyError,
+		Admission:            meta.admission,
 	}
 }
 
@@ -1136,6 +1195,9 @@ func (h *httpProxy) refuseUnresolved(req *http.Request, meta *requestMeta, clien
 // fails after letting it in; what it refuses is answered here with a 403 and
 // recorded once, as blocked. Nothing is swapped on the way.
 func (h *httpProxy) serveGate(req *http.Request, meta *requestMeta, client clientIdentity, swapper *secrets.Swapper) *http.Response {
+	if refused := h.admit(req, meta); refused != nil {
+		return refused
+	}
 	admitted, err := swapper.Gate(meta.ctx, secrets.GateRequest{ClientID: client.ID, Request: req})
 	var refusal *secrets.GateRefusal
 	if err == nil || !errors.As(err, &refusal) {
@@ -1165,6 +1227,7 @@ func (h *httpProxy) serveGate(req *http.Request, meta *requestMeta, client clien
 		Blocked:        true,
 		BlockedReason:  "gate: " + err.Error(),
 		RequestHeaders: req.Header,
+		Admission:      meta.admission,
 	})
 	meta.span.End()
 	return resp
@@ -1297,12 +1360,13 @@ func proxyAnswer(req *http.Request, status int, message string) *http.Response {
 }
 
 // refusalResponse is the answer to a request the proxy refused and never
-// sent: proxyAnswer's, except that a 403 to a git smart-HTTP RPC is answered
-// in git's own form (gitRPCRefusal), a 200 whose content says it is refused,
-// since git reads no body of any other status. A refusal is recorded with the
-// status its response carries, never the one asked for here.
+// sent: proxyAnswer's, except that a 403 or a 507 to a git smart-HTTP RPC is
+// answered in git's own form (gitRPCRefusal), a 200 whose content says it is
+// refused, since git reads no body of any other status. A refusal is recorded
+// with the status its response carries, never the one asked for here.
 //
-// Only a 403 becomes git's form: any other status is part of what the answer
+// Only a 403, which policy refuses with, and a 507, which the audit limit does
+// (admit), become git's form: any other status is part of what the answer
 // says, and stays. The unresolved credential's 503 is the outage a client
 // retries (ADR 26-10-14-482 §2), an untrusted upstream's 502 with
 // UntrustedHostHeader is what discobox-access asks for trust on, and a 421 or
@@ -1310,7 +1374,7 @@ func proxyAnswer(req *http.Request, status int, message string) *http.Response {
 // out (an upstream that failed) keeps its status as well, through proxyAnswer,
 // so its audit row never reads as a 200.
 func refusalResponse(req *http.Request, status int, message string) *http.Response {
-	if status == http.StatusForbidden {
+	if status == http.StatusForbidden || status == http.StatusInsufficientStorage {
 		if resp := gitRPCRefusal(req, message); resp != nil {
 			return resp
 		}
@@ -1390,6 +1454,7 @@ func (h *httpProxy) recordRefusal(req *http.Request, meta *requestMeta, client c
 		Blocked:        true,
 		BlockedReason:  rec.reason,
 		RequestHeaders: rec.header,
+		Admission:      meta.admission,
 	})
 }
 
@@ -1906,6 +1971,7 @@ func (s *upgradedResponseStream) finish() {
 		duration := time.Since(s.meta.start)
 		event := s.auditEvent(duration)
 		s.audit.RecordHTTP(event)
+		s.meta.admission.Release()
 		s.meta.span.SetAttributes(
 			attribute.Int("http.response.status_code", s.status),
 			attribute.Bool("proxy.http.upgrade", true),
@@ -1948,6 +2014,7 @@ func (s *upgradedResponseStream) auditEvent(duration time.Duration) audit.HTTPEv
 		UsageFormat:          usageFormatOf(s.audit, s.req, s.meta, true),
 		UpgradeC2SBytes:      s.c2sBytes.Load(),
 		UpgradeS2CBytes:      s.s2cBytes.Load(),
+		Admission:            s.meta.admission,
 	}
 	if s.streamRecord != nil {
 		event.StreamSessionID = s.streamRecord.SessionID
@@ -2011,6 +2078,7 @@ func (h *httpProxy) refuseUpgrade(req *http.Request, resp *http.Response, meta *
 	event.Blocked = true
 	event.BlockedReason = "route: " + reason
 	h.audit.RecordHTTP(event)
+	meta.admission.Release()
 	meta.span.End()
 	return refused
 }
@@ -2115,8 +2183,10 @@ func (s *responseStream) finish(aborted bool, readErr error) {
 			ResponseBodyBytes:    responseBodyBytes,
 			ResponseBodyError:    responseBodyError,
 			UsageFormat:          usageFormat,
+			Admission:            s.meta.admission,
 		}
 		s.audit.RecordHTTP(event)
+		s.meta.admission.Release()
 		s.meta.span.SetAttributes(attribute.Int("http.response.status_code", s.status), attribute.Bool("proxy.cache.stored", cacheStored))
 		s.meta.span.End()
 	})

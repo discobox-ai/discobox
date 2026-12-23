@@ -374,6 +374,15 @@ so a per-sandbox cache size has no on-disk answer — and repeating the shared
 total per sandbox would leave the column summing to N times the truth. The figure
 covers `layout.PoolCache` whole, every user's partition included.
 
+**A sandbox's audit records are beside its figure, not in it.** The sweep reads
+from the proxy what each sandbox's rows hold of the audit database, their bound,
+and what the bound refused (`auditRecords`, `proxy.ControlClient.Standing`).
+They are not in the sandbox's `totalBytes`, because `proxyAuditBytes` already
+counts the database at the pool
+([ADR 26-12-21-741](../docs/adr/26-12-21-741-a-sandbox-past-its-audit-database-bound-has-its-requests-refused.md)
+§5). A sandbox the proxy does not answer for within the reads' shared deadline
+is reported without them.
+
 **Stopped and archived sandboxes still count.** Unlike the status poll, the
 report covers the union of the containers (`ListSandboxes`) and the durable
 trees (`StoredSandboxIDs`). A stopped sandbox uses no CPU but still holds its
@@ -3308,12 +3317,23 @@ flowchart LR
   behind an edge ([Pools Behind An Edge](#pools-behind-an-edge)).
 - The upstream is the pool's own resolver, so a sandbox can resolve the names
   of containers on the pool's egress network too. It cannot reach them.
-- The server relays messages and decides nothing: DNS is not subject to the
-  proxy's allowlist. It does decode each exchange — the name and type asked,
+- The server applies no destination policy: DNS is not subject to the
+  proxy's allowlist. It refuses lookups past the audit bound, and lookups it
+  cannot name in the trail. The next two items describe them. It decodes each exchange — the name and type asked,
   the rcode, the answers' addresses and targets, or why there was no answer —
   and records it through the proxy's `RecordDNS` under the sandbox its
   certificate names, into the same trail, queue and retention as its HTTP.
   `audit/dns` relays it like `audit/http`, narrowed the same way.
+- Before it sends a lookup upstream, `dnsforward` reserves room for the
+  lookup's record (`Trail.AdmitDNS`). A lookup whose record would not fit the
+  sandbox's share of its [audit bound](../proxy/DESIGN.md#client-bound) is
+  answered REFUSED and not sent, because a name can carry data out.
+- A query is also answered REFUSED and not sent when the trail could not name
+  what it asks for (`questionEvent`): the query does not decode, or it does not
+  hold exactly one question. The record says which in its error. A name with a
+  dot inside a label is legal, so it is sent, and recorded with the dot escaped.
+  A space, or a byte outside printable ASCII, is recorded as a backslash and
+  three digits, so the record says what the name carried.
 
 ## Pools Behind An Edge
 

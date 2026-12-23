@@ -1063,7 +1063,7 @@ components:
                     format: date-time
                     type: string
                 detail:
-                    description: 'The operation''s own word: the host-key check''s verdict, the user a key was offered as, the command run, or what a refused forward named. Written by the sandbox or the remote, so display data.'
+                    description: 'The operation''s own word: the host-key check''s verdict, the user name signed in with or a key was offered as, the command run, or what a refused forward named. Written by the sandbox or the remote, so display data.'
                     type: string
                 host:
                     description: 'Destination host the sandbox asked for'
@@ -1143,7 +1143,7 @@ components:
                     pattern: ^dns_[0-9]+$
                     type: string
                 name:
-                    description: The name asked, lowercased and without the trailing dot
+                    description: "The name asked, lowercased and without the trailing dot. Inside a label, a dot or a backslash is written after a backslash, and a space, or a byte outside printable ASCII, as a backslash and three digits"
                     type: string
                 rcode:
                     description: The answer's response code as DNS tools print it (NOERROR, NXDOMAIN, SERVFAIL, ...); empty when there was no answer
@@ -1256,7 +1256,7 @@ components:
                     description: True when the proxy refused the request itself and never sent it -- by its destination policy, by a credential's routes, at the discobox API's gate, or because the control plane could not resolve a credential it carries. blockedReason says which, and why.
                     type: boolean
                 blockedReason:
-                    description: Why the request was refused. It starts with what refused it -- "host denied" for the destination policy, "route:" for a credential whose routes do not allow the request, "gate:" for the discobox API's gate, "credential unavailable:" for a credential the control plane could not resolve, "gateway:" for a gateway that could not set its headers -- then the reason.
+                    description: Why the request was refused. It starts with what refused it -- "host denied" for the destination policy, "route:" for a credential whose routes do not allow the request, "gate:" for the discobox API's gate, "credential unavailable:" for a credential the control plane could not resolve, "gateway:" for a gateway that could not set its headers, "audit limit reached:" for a sandbox whose audit records reached their limit -- then the reason. A blocked record with no method and no URL is no request. It marks when the audit limit started to refuse requests or lookups, or to leave records out, and its reason says which.
                     type: string
                 cacheHit:
                     description: True when the response came from the pool's response cache
@@ -1364,7 +1364,7 @@ components:
                     description: True when the proxy refused the request itself and never sent it -- by its destination policy, by a credential's routes, at the discobox API's gate, or because the control plane could not resolve a credential it carries. blockedReason says which, and why.
                     type: boolean
                 blockedReason:
-                    description: Why the request was refused. It starts with what refused it -- "host denied" for the destination policy, "route:" for a credential whose routes do not allow the request, "gate:" for the discobox API's gate, "credential unavailable:" for a credential the control plane could not resolve, "gateway:" for a gateway that could not set its headers -- then the reason.
+                    description: Why the request was refused. It starts with what refused it -- "host denied" for the destination policy, "route:" for a credential whose routes do not allow the request, "gate:" for the discobox API's gate, "credential unavailable:" for a credential the control plane could not resolve, "gateway:" for a gateway that could not set its headers, "audit limit reached:" for a sandbox whose audit records reached their limit -- then the reason. A blocked record with no method and no URL is no request. It marks when the audit limit started to refuse requests or lookups, or to leave records out, and its reason says which.
                     type: string
                 cacheError:
                     description: Why the response cache could not be used
@@ -1427,6 +1427,9 @@ components:
                     type: object
                 requestHeadersTruncated:
                     description: "True when requestHeaders holds only some of the request's headers, the smallest values, because they were larger than the audit keeps. Only a request the proxy refused, which was never sent, is recorded so: one whose headers are too large to record whole is refused"
+                    type: boolean
+                requestLineTruncated:
+                    description: "True when method, url, or forwardedUrl holds only the start of the request's, because they were together longer than the audit keeps. Only a request the proxy refused, which was never sent, is recorded so"
                     type: boolean
                 responseBodyError:
                     description: Why the response body was not recorded in full
@@ -2799,11 +2802,11 @@ paths:
                 schema:
                     description: Only queries asked by this sandbox, which need not still exist
                     type: string
-            -   description: Only queries for this name
+            -   description: Only queries for this name, written as a record has it
                 in: query
                 name: name
                 schema:
-                    description: Only queries for this name
+                    description: Only queries for this name, written as a record has it
                     type: string
             -   description: Only the query with this record ID
                 in: query

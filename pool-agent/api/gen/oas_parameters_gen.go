@@ -1324,7 +1324,7 @@ type PoolListDNSAuditParams struct {
 	PoolId string
 	// Only queries asked by this sandbox, which need not still exist.
 	SandboxId OptString `json:",omitempty,omitzero"`
-	// Only queries for this name.
+	// Only queries for this name, written as a record has it.
 	Name OptString `json:",omitempty,omitzero"`
 	// Only the query with this record ID.
 	ID OptString `json:",omitempty,omitzero"`

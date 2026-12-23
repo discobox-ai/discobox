@@ -3154,7 +3154,9 @@ type DNSAuditQuery struct {
 	Error OptString `json:"error"`
 	// Audit record ID, written dns_<row>, unique within its pool and ordered by write.
 	ID string `json:"id"`
-	// The name asked, lowercased and without the trailing dot.
+	// The name asked, lowercased and without the trailing dot. Inside a label, a dot or a backslash is
+	// written after a backslash, and a space, or a byte outside printable ASCII, as a backslash and
+	// three digits.
 	Name string `json:"name"`
 	// Pool that answered the query.
 	PoolId string `json:"poolId"`
@@ -4826,7 +4828,10 @@ type HTTPAuditExchange struct {
 	// Why the request was refused. It starts with what refused it -- "host denied" for the destination
 	// policy, "route:" for a credential whose routes do not allow the request, "gate:" for the discobox
 	// API's gate, "credential unavailable:" for a credential the control plane could not resolve,
-	// "gateway:" for a gateway that could not set its headers -- then the reason.
+	// "gateway:" for a gateway that could not set its headers, "audit limit reached:" for a sandbox
+	// whose audit records reached their limit -- then the reason. A blocked record with no method and no
+	// URL is no request. It marks when the audit limit started to refuse requests or lookups, or to
+	// leave records out, and its reason says which.
 	BlockedReason OptString `json:"blockedReason"`
 	// True when the response came from the pool's response cache.
 	CacheHit OptBool `json:"cacheHit"`
@@ -5104,7 +5109,10 @@ type HTTPAuditExchangeDetail struct {
 	// Why the request was refused. It starts with what refused it -- "host denied" for the destination
 	// policy, "route:" for a credential whose routes do not allow the request, "gate:" for the discobox
 	// API's gate, "credential unavailable:" for a credential the control plane could not resolve,
-	// "gateway:" for a gateway that could not set its headers -- then the reason.
+	// "gateway:" for a gateway that could not set its headers, "audit limit reached:" for a sandbox
+	// whose audit records reached their limit -- then the reason. A blocked record with no method and no
+	// URL is no request. It marks when the audit limit started to refuse requests or lookups, or to
+	// leave records out, and its reason says which.
 	BlockedReason OptString `json:"blockedReason"`
 	// Why the response cache could not be used.
 	CacheError OptString `json:"cacheError"`
@@ -5146,6 +5154,10 @@ type HTTPAuditExchangeDetail struct {
 	// they were larger than the audit keeps. Only a request the proxy refused, which was never sent, is
 	// recorded so: one whose headers are too large to record whole is refused.
 	RequestHeadersTruncated OptBool `json:"requestHeadersTruncated"`
+	// True when method, url, or forwardedUrl holds only the start of the request's, because they were
+	// together longer than the audit keeps. Only a request the proxy refused, which was never sent, is
+	// recorded so.
+	RequestLineTruncated OptBool `json:"requestLineTruncated"`
 	// Why the response body was not recorded in full.
 	ResponseBodyError OptString `json:"responseBodyError"`
 	// How the response body was spooled.
@@ -5332,6 +5344,11 @@ func (s *HTTPAuditExchangeDetail) GetRequestHeaders() HTTPAuditExchangeDetailReq
 // GetRequestHeadersTruncated returns the value of RequestHeadersTruncated.
 func (s *HTTPAuditExchangeDetail) GetRequestHeadersTruncated() OptBool {
 	return s.RequestHeadersTruncated
+}
+
+// GetRequestLineTruncated returns the value of RequestLineTruncated.
+func (s *HTTPAuditExchangeDetail) GetRequestLineTruncated() OptBool {
+	return s.RequestLineTruncated
 }
 
 // GetResponseBodyError returns the value of ResponseBodyError.
@@ -5582,6 +5599,11 @@ func (s *HTTPAuditExchangeDetail) SetRequestHeaders(val HTTPAuditExchangeDetailR
 // SetRequestHeadersTruncated sets the value of RequestHeadersTruncated.
 func (s *HTTPAuditExchangeDetail) SetRequestHeadersTruncated(val OptBool) {
 	s.RequestHeadersTruncated = val
+}
+
+// SetRequestLineTruncated sets the value of RequestLineTruncated.
+func (s *HTTPAuditExchangeDetail) SetRequestLineTruncated(val OptBool) {
+	s.RequestLineTruncated = val
 }
 
 // SetResponseBodyError sets the value of ResponseBodyError.
@@ -16445,6 +16467,52 @@ func (o OptSandboxAgentSummaryProgram) Get() (v SandboxAgentSummaryProgram, ok b
 
 // Or returns value if set, or given parameter if does not.
 func (o OptSandboxAgentSummaryProgram) Or(d SandboxAgentSummaryProgram) SandboxAgentSummaryProgram {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxAuditRecords returns new OptSandboxAuditRecords with value set to v.
+func NewOptSandboxAuditRecords(v SandboxAuditRecords) OptSandboxAuditRecords {
+	return OptSandboxAuditRecords{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxAuditRecords is optional SandboxAuditRecords.
+type OptSandboxAuditRecords struct {
+	Value SandboxAuditRecords
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxAuditRecords was set.
+func (o OptSandboxAuditRecords) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxAuditRecords) Reset() {
+	var v SandboxAuditRecords
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxAuditRecords) SetTo(v SandboxAuditRecords) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxAuditRecords) Get() (v SandboxAuditRecords, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxAuditRecords) Or(d SandboxAuditRecords) SandboxAuditRecords {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -27880,8 +27948,9 @@ type SOCKSAuditEvent struct {
 	ConnectionId OptString `json:"connectionId"`
 	// When it happened.
 	CreatedAt time.Time `json:"createdAt"`
-	// The operation's own word: the host-key check's verdict, the user a key was offered as, the command
-	// run, or what a refused forward named. Written by the sandbox or the remote, so display data.
+	// The operation's own word: the host-key check's verdict, the user name signed in with or a key was
+	// offered as, the command run, or what a refused forward named. Written by the sandbox or the remote,
+	//  so display data.
 	Detail OptString `json:"detail"`
 	// Destination host the sandbox asked for.
 	Host string `json:"host"`
@@ -29696,6 +29765,132 @@ func (s *SandboxArchive) SetPurgeAt(val OptDateTime) {
 }
 
 func (*SandboxArchive) deleteSandboxRes() {}
+
+// What one sandbox's records hold of the pool proxy's audit database, and what
+// was refused because they reached their limit. Past the limit the sandbox's
+// requests and DNS lookups are refused until its older records expire.
+// Ref: #/components/schemas/SandboxAuditRecords
+type SandboxAuditRecords struct {
+	// The four kinds below, summed.
+	Bytes int64 `json:"bytes"`
+	// Records of requests, SOCKS connects, and SSH operations that were sent.
+	RequestBytes int64 `json:"requestBytes"`
+	// Records of requests, SOCKS connects, and SSH operations the proxy refused, for any reason.
+	RefusedRequestBytes int64 `json:"refusedRequestBytes"`
+	// Records of DNS lookups.
+	DnsBytes int64 `json:"dnsBytes"`
+	// Records of the model responses its WebSocket connections carried.
+	WebSocketResponseBytes int64 `json:"webSocketResponseBytes"`
+	// The most the records may hold together. Zero is no limit.
+	MaxBytes int64 `json:"maxBytes"`
+	// Requests, SOCKS connects, and SSH operations refused because of the limit since the pool proxy
+	// started.
+	RefusedRequests int64 `json:"refusedRequests"`
+	// DNS lookups refused because of the limit since the pool proxy started.
+	RefusedLookups  int64 `json:"refusedLookups"`
+	AdditionalProps SandboxAuditRecordsAdditional
+}
+
+// GetBytes returns the value of Bytes.
+func (s *SandboxAuditRecords) GetBytes() int64 {
+	return s.Bytes
+}
+
+// GetRequestBytes returns the value of RequestBytes.
+func (s *SandboxAuditRecords) GetRequestBytes() int64 {
+	return s.RequestBytes
+}
+
+// GetRefusedRequestBytes returns the value of RefusedRequestBytes.
+func (s *SandboxAuditRecords) GetRefusedRequestBytes() int64 {
+	return s.RefusedRequestBytes
+}
+
+// GetDnsBytes returns the value of DnsBytes.
+func (s *SandboxAuditRecords) GetDnsBytes() int64 {
+	return s.DnsBytes
+}
+
+// GetWebSocketResponseBytes returns the value of WebSocketResponseBytes.
+func (s *SandboxAuditRecords) GetWebSocketResponseBytes() int64 {
+	return s.WebSocketResponseBytes
+}
+
+// GetMaxBytes returns the value of MaxBytes.
+func (s *SandboxAuditRecords) GetMaxBytes() int64 {
+	return s.MaxBytes
+}
+
+// GetRefusedRequests returns the value of RefusedRequests.
+func (s *SandboxAuditRecords) GetRefusedRequests() int64 {
+	return s.RefusedRequests
+}
+
+// GetRefusedLookups returns the value of RefusedLookups.
+func (s *SandboxAuditRecords) GetRefusedLookups() int64 {
+	return s.RefusedLookups
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *SandboxAuditRecords) GetAdditionalProps() SandboxAuditRecordsAdditional {
+	return s.AdditionalProps
+}
+
+// SetBytes sets the value of Bytes.
+func (s *SandboxAuditRecords) SetBytes(val int64) {
+	s.Bytes = val
+}
+
+// SetRequestBytes sets the value of RequestBytes.
+func (s *SandboxAuditRecords) SetRequestBytes(val int64) {
+	s.RequestBytes = val
+}
+
+// SetRefusedRequestBytes sets the value of RefusedRequestBytes.
+func (s *SandboxAuditRecords) SetRefusedRequestBytes(val int64) {
+	s.RefusedRequestBytes = val
+}
+
+// SetDnsBytes sets the value of DnsBytes.
+func (s *SandboxAuditRecords) SetDnsBytes(val int64) {
+	s.DnsBytes = val
+}
+
+// SetWebSocketResponseBytes sets the value of WebSocketResponseBytes.
+func (s *SandboxAuditRecords) SetWebSocketResponseBytes(val int64) {
+	s.WebSocketResponseBytes = val
+}
+
+// SetMaxBytes sets the value of MaxBytes.
+func (s *SandboxAuditRecords) SetMaxBytes(val int64) {
+	s.MaxBytes = val
+}
+
+// SetRefusedRequests sets the value of RefusedRequests.
+func (s *SandboxAuditRecords) SetRefusedRequests(val int64) {
+	s.RefusedRequests = val
+}
+
+// SetRefusedLookups sets the value of RefusedLookups.
+func (s *SandboxAuditRecords) SetRefusedLookups(val int64) {
+	s.RefusedLookups = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *SandboxAuditRecords) SetAdditionalProps(val SandboxAuditRecordsAdditional) {
+	s.AdditionalProps = val
+}
+
+type SandboxAuditRecordsAdditional map[string]jx.Raw
+
+func (s *SandboxAuditRecordsAdditional) init() SandboxAuditRecordsAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
+}
 
 // The last repair recorded for this sandbox without anybody asking for one: an
 // action found it failed with no container on its pool, and it was rebuilt once.
@@ -36892,7 +37087,11 @@ type SandboxStorageUsage struct {
 	RecordingBytes OptInt64 `json:"recordingBytes"`
 	// Every figure above, summed. Counted as allocated blocks rather than apparent size, so it is
 	// comparable with the filesystem's own used figure.
-	TotalBytes      int64 `json:"totalBytes"`
+	TotalBytes int64 `json:"totalBytes"`
+	// Its records in the pool proxy's audit database. Not in totalBytes, because every sandbox shares
+	// the database and the pool's proxyAuditBytes counts it. Absent when the proxy did not answer the
+	// sweep, or from an agent that predates it.
+	AuditRecords    OptSandboxAuditRecords `json:"auditRecords"`
 	AdditionalProps SandboxStorageUsageAdditional
 }
 
@@ -36939,6 +37138,11 @@ func (s *SandboxStorageUsage) GetRecordingBytes() OptInt64 {
 // GetTotalBytes returns the value of TotalBytes.
 func (s *SandboxStorageUsage) GetTotalBytes() int64 {
 	return s.TotalBytes
+}
+
+// GetAuditRecords returns the value of AuditRecords.
+func (s *SandboxStorageUsage) GetAuditRecords() OptSandboxAuditRecords {
+	return s.AuditRecords
 }
 
 // GetAdditionalProps returns the value of AdditionalProps.
@@ -36989,6 +37193,11 @@ func (s *SandboxStorageUsage) SetRecordingBytes(val OptInt64) {
 // SetTotalBytes sets the value of TotalBytes.
 func (s *SandboxStorageUsage) SetTotalBytes(val int64) {
 	s.TotalBytes = val
+}
+
+// SetAuditRecords sets the value of AuditRecords.
+func (s *SandboxStorageUsage) SetAuditRecords(val OptSandboxAuditRecords) {
+	s.AuditRecords = val
 }
 
 // SetAdditionalProps sets the value of AdditionalProps.

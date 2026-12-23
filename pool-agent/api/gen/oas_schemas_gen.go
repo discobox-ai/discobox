@@ -5139,7 +5139,9 @@ type PoolDNSAuditQuery struct {
 	Error OptString `json:"error"`
 	// Audit record ID, written dns_<row>, unique within this pool and ordered by write.
 	ID string `json:"id"`
-	// The name asked, lowercased and without the trailing dot.
+	// The name asked, lowercased and without the trailing dot. Inside a label, a dot or a backslash is
+	// written after a backslash, and a space, or a byte outside printable ASCII, as a backslash and
+	// three digits.
 	Name string `json:"name"`
 	// The answer's response code as DNS tools print it (NOERROR, NXDOMAIN, SERVFAIL, ...); empty when
 	// there was no answer.
@@ -5298,7 +5300,10 @@ type PoolHTTPAuditExchange struct {
 	// Why the request was refused. It starts with what refused it -- "host denied" for the destination
 	// policy, "route:" for a credential whose routes do not allow the request, "gate:" for the discobox
 	// API's gate, "credential unavailable:" for a credential the control plane could not resolve,
-	// "gateway:" for a gateway that could not set its headers -- then the reason.
+	// "gateway:" for a gateway that could not set its headers, "audit limit reached:" for a sandbox
+	// whose audit records reached their limit -- then the reason. A blocked record with no method and no
+	// URL is no request. It marks when the audit limit started to refuse requests or lookups, or to
+	// leave records out, and its reason says which.
 	BlockedReason OptString `json:"blockedReason"`
 	// True when the response came from the pool's response cache.
 	CacheHit OptBool `json:"cacheHit"`
@@ -5565,7 +5570,10 @@ type PoolHTTPAuditExchangeDetail struct {
 	// Why the request was refused. It starts with what refused it -- "host denied" for the destination
 	// policy, "route:" for a credential whose routes do not allow the request, "gate:" for the discobox
 	// API's gate, "credential unavailable:" for a credential the control plane could not resolve,
-	// "gateway:" for a gateway that could not set its headers -- then the reason.
+	// "gateway:" for a gateway that could not set its headers, "audit limit reached:" for a sandbox
+	// whose audit records reached their limit -- then the reason. A blocked record with no method and no
+	// URL is no request. It marks when the audit limit started to refuse requests or lookups, or to
+	// leave records out, and its reason says which.
 	BlockedReason OptString `json:"blockedReason"`
 	// Why the response cache could not be used.
 	CacheError OptString `json:"cacheError"`
@@ -5605,6 +5613,10 @@ type PoolHTTPAuditExchangeDetail struct {
 	// they were larger than the audit keeps. Only a request the proxy refused, which was never sent, is
 	// recorded so: one whose headers are too large to record whole is refused.
 	RequestHeadersTruncated OptBool `json:"requestHeadersTruncated"`
+	// True when method, url, or forwardedUrl holds only the start of the request's, because they were
+	// together longer than the audit keeps. Only a request the proxy refused, which was never sent, is
+	// recorded so.
+	RequestLineTruncated OptBool `json:"requestLineTruncated"`
 	// Why the response body was not recorded in full.
 	ResponseBodyError OptString `json:"responseBodyError"`
 	// How the response body was spooled.
@@ -5786,6 +5798,11 @@ func (s *PoolHTTPAuditExchangeDetail) GetRequestHeaders() PoolHTTPAuditExchangeD
 // GetRequestHeadersTruncated returns the value of RequestHeadersTruncated.
 func (s *PoolHTTPAuditExchangeDetail) GetRequestHeadersTruncated() OptBool {
 	return s.RequestHeadersTruncated
+}
+
+// GetRequestLineTruncated returns the value of RequestLineTruncated.
+func (s *PoolHTTPAuditExchangeDetail) GetRequestLineTruncated() OptBool {
+	return s.RequestLineTruncated
 }
 
 // GetResponseBodyError returns the value of ResponseBodyError.
@@ -6031,6 +6048,11 @@ func (s *PoolHTTPAuditExchangeDetail) SetRequestHeaders(val PoolHTTPAuditExchang
 // SetRequestHeadersTruncated sets the value of RequestHeadersTruncated.
 func (s *PoolHTTPAuditExchangeDetail) SetRequestHeadersTruncated(val OptBool) {
 	s.RequestHeadersTruncated = val
+}
+
+// SetRequestLineTruncated sets the value of RequestLineTruncated.
+func (s *PoolHTTPAuditExchangeDetail) SetRequestLineTruncated(val OptBool) {
+	s.RequestLineTruncated = val
 }
 
 // SetResponseBodyError sets the value of ResponseBodyError.
@@ -6518,8 +6540,9 @@ type PoolSOCKSAuditEvent struct {
 	ConnectionId OptString `json:"connectionId"`
 	// When it happened.
 	CreatedAt time.Time `json:"createdAt"`
-	// The operation's own word: the host-key check's verdict, the user a key was offered as, the command
-	// run, or what a refused forward named. Written by the sandbox or the remote, so display data.
+	// The operation's own word: the host-key check's verdict, the user name signed in with or a key was
+	// offered as, the command run, or what a refused forward named. Written by the sandbox or the remote,
+	//  so display data.
 	Detail OptString `json:"detail"`
 	// Destination host the sandbox asked for.
 	Host string `json:"host"`

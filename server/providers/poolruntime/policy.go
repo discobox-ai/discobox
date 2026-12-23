@@ -26,17 +26,19 @@ type PoolPolicy struct {
 	// request/response body or upgraded-stream capture it names. Empty leaves
 	// the pool proxy on proxy.DefaultRetention.
 	//
-	// It and the spool budget below are all that reclaim those trees.
+	// It and the spool budget below are all that reclaim the recorded files.
 	// Deleting a sandbox deliberately does not: what its sandbox sent is the
 	// question the audit trail exists to answer, and it is most often asked
 	// after the sandbox is gone.
 	ProxyAuditRetention Duration `json:"proxyAuditRetention,omitempty"`
-	// AuditSpoolBudget bounds the pool proxy's recorded bodies and streams by
+	// AuditLimits bounds the pool proxy's recorded bodies and streams by
 	// bytes (ADR 26-10-08-698): the lesser of proxyAuditMaxSize and
 	// proxyAuditMaxPercent of the pool's disk, truncating files to
-	// proxyAuditBodyHead before deleting any. Unset fields leave the pool
-	// proxy on its defaults.
-	proxyagent.AuditSpoolBudget
+	// proxyAuditBodyHead before deleting any. proxyAuditMaxSandboxSize bounds
+	// each sandbox's audit records (ADR 26-12-21-741): past it the sandbox's
+	// requests are refused. Unset fields leave the pool proxy on its
+	// defaults.
+	proxyagent.AuditLimits
 	// SandboxIdleTimeout is how long a sandbox on this provider's pools runs
 	// with nothing happening in it — nothing on a terminal changing, no client
 	// connected, no keepalive lease — before it powers itself off (ADR 0108,
@@ -54,7 +56,7 @@ func (p PoolPolicy) Env() map[string]string {
 	if p.ProxyAuditRetention > 0 {
 		env[proxyagent.EnvAuditRetention] = p.ProxyAuditRetention.Value().String()
 	}
-	p.SetAuditSpoolEnv(env)
+	p.SetAuditLimitsEnv(env)
 	if p.SandboxIdleTimeout > 0 {
 		env[sandboxruntime.EnvSandboxIdleTimeout] = p.SandboxIdleTimeout.Value().String()
 	}
@@ -109,6 +111,14 @@ func PoolPolicyConfigFields() []sandbox.ProviderConfigField {
 			Type:        "string",
 			Description: "How much of a recorded body or stream is kept when the budget truncates it, such as 64KiB.",
 			Placeholder: "64KiB",
+			Advanced:    true,
+		},
+		{
+			Key:         "proxyAuditMaxSandboxSize",
+			Label:       "Proxy Audit Max Sandbox Size",
+			Type:        "string",
+			Description: "The most one sandbox's request audit records may use of the pool's disk, such as 2GiB. Past it the sandbox's requests are refused until its older records expire. Recorded bodies are not counted. 0 turns the limit off.",
+			Placeholder: "2GiB",
 			Advanced:    true,
 		},
 		{

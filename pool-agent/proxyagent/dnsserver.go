@@ -49,7 +49,7 @@ func serveDNS(ctx context.Context, logger *slog.Logger, bundle *proxy.Certificat
 		return fmt.Errorf("find the pool's resolver: %w", err)
 	}
 	logger.Info("pool sandbox dns serving", "addr", tcp.Addr(), "upstream", upstream)
-	dns := dnsforward.New(logger, upstream, server.RecordDNS)
+	dns := dnsforward.New(logger, upstream, server)
 	dns.ExemptSource(TunnelSource)
 	dns.Serve(ctx, tls.NewListener(tcp, sandboxTLSConfig(bundle)))
 	dns.Drain()

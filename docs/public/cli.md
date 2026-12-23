@@ -193,7 +193,7 @@ Examples:
 | --follow, -f | bool | false | Keep printing lookups as they are recorded Value when passed without an argument: true. |
 | --help, -h | bool | false | help for dns Value when passed without an argument: true. |
 | --limit | int | 1000 | Maximum number of lookups to return |
-| --name | string |  | Only lookups of this name |
+| --name | string |  | Only lookups of this name, in full, as "discobox admin audit get" shows it |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --pool | string |  | Only lookups answered by this pool |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
@@ -500,7 +500,8 @@ OPERATION says what an event records:
                  used there
   ssh-exec, ssh-subsystem
                  a command or subsystem the session ran
-  ssh-session    a session the pool could not take up
+  ssh-session    the pool starting to sign in to the remote, or a session it
+                 refused or could not take up
   ssh-agent-forwarding, ssh-port-forwarding, ssh-request
                  a request the pool refused
 
@@ -508,9 +509,9 @@ RESULT is "refused" for anything that did not succeed: what the pool blocked,
 and also a key the remote did not accept or a connection that failed. REASON
 says which, and --blocked lists all of them.
 
-DETAIL is the host-key check's verdict, the user a key was offered as, the
-command run, or what a refused forward named. -o json also has the connection
-ID, which the events of one connection share.
+DETAIL is the host-key check's verdict, the user name signed in with or a key
+was offered as, the command run, or what a refused forward named. -o json also
+has the connection ID, which the events of one connection share.
 
 The pool records these, so a discobox cannot alter them. An event lives on the
 pool that recorded it for the audit retention window, after the discobox is
@@ -3153,6 +3154,11 @@ store, the proxy's response cache and audit database, and the images every
 discobox runs from. "Not attributed" is what the filesystem holds beyond all of
 that; on a Docker host shared with other pools or other uses it is the
 filesystem's rather than the pool's, and the images are not subtracted from it.
+
+AUDIT is what a discobox's request records hold of the proxy's audit database,
+and how much of the limit on them that is. It is not part of DISK. A discobox
+at its limit has its requests and DNS lookups refused until its older records
+expire.
 
 Without POOL the project's default pool is used.
 ~~~~

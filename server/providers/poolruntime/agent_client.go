@@ -488,6 +488,7 @@ func httpAuditExchangeDetail(res *poolapimodel.PoolHTTPAuditExchangeDetail) (*sa
 		ResponseHeaders:          res.ResponseHeaders,
 		RequestHeadersTruncated:  res.RequestHeadersTruncated.Or(false),
 		ResponseHeadersTruncated: res.ResponseHeadersTruncated.Or(false),
+		RequestLineTruncated:     res.RequestLineTruncated.Or(false),
 		AppliedRuleID:            res.AppliedRuleId.Or(""),
 		AppliedPattern:           res.AppliedPattern.Or(""),
 		ForwardedURL:             res.ForwardedUrl.Or(""),

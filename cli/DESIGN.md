@@ -2416,7 +2416,7 @@ from the pool's own load: what is left is overhead, and naming it (the pool
 agent, BuildKit, the registry, the proxy) is what turns "the pool is busy and
 every discobox is idle" from a mystery into a build in flight.
 
-Three display rules follow from the contract rather than from taste:
+Four display rules follow from the contract rather than from taste:
 
 - **Absent is not zero.** A discobox with no rate prints `-`, never `0.00`.
   "Not measured yet" and "idle" are different claims, and the first report after
@@ -2426,6 +2426,10 @@ Three display rules follow from the contract rather than from taste:
   so neither is dropped.
 - **Cache appears once, at the pool.** It is one shared tree, so a per-discobox
   cache column would sum to N times the truth.
+- **AUDIT is not part of DISK.** It is what a discobox's records hold of the
+  proxy's audit database, with the share of their limit in percent. The pool
+  counts the database, so the column has no total. A line under the table names
+  each discobox whose limit has refused requests or lookups.
 
 Processes are ranked by rate, which is the pool agent's ranking, not a
 re-sort here. `--processes` folds the per-discobox process tables into the pool
@@ -2613,9 +2617,12 @@ of how the value was made; the ask and a dismissal are `control-plane`'s.
 `--discobox` matches the discobox that most recently needed the value.
 `http`'s `SECRETS` column names the secrets swapped into a request
 (ADR 26-10-01-240). Its `REFUSED BY` column says what refused a request the
-proxy never sent — the host policy, a credential's routes, the discobox API's
-gate, or a credential the control plane could not resolve (`httpAuditRefuser`, read from the start of `blockedReason`) — and `list`'s
-line for one says why. `hooks`,
+proxy never sent (`httpAuditRefuser`, read from the start of `blockedReason`):
+the host policy, a credential's routes, the discobox API's gate, a credential
+the control plane could not resolve, or the discobox's audit limit. `list`'s
+line for one says why. The proxy also writes a record with no method and no URL
+when it starts to refuse or drop for the audit limit. Its `blockedReason` says
+which, its `REFUSED BY` is `audit limit`, and `list` never folds it into a group. `hooks`,
 `execs` and `ls` take the discobox as `[DISCOBOX]`, picked when it is left out,
 and the filters on the project-wide trails as `--discobox`; a stopped discobox
 answers 409 rather than being started to read (ADR 0130 §5). `ls -q` prints

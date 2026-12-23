@@ -10214,7 +10214,7 @@ type ListDNSAuditParams struct {
 	SandboxId OptString `json:",omitempty,omitzero"`
 	// Only queries answered by this pool.
 	PoolId OptString `json:",omitempty,omitzero"`
-	// Only queries for this name.
+	// Only queries for this name, written as a record has it.
 	Name OptString `json:",omitempty,omitzero"`
 	// Only the query with this record ID, which is only unique within a pool.
 	ID OptString `json:",omitempty,omitzero"`

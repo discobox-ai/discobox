@@ -1721,6 +1721,9 @@ components:
                     description: Every figure above, summed. Counted as allocated blocks rather than apparent size, so it is comparable with the filesystem's own used figure.
                     format: int64
                     type: integer
+                auditRecords:
+                    $ref: '#/components/schemas/SandboxAuditRecords'
+                    description: Its records in the pool proxy's audit database. Not in totalBytes, because every sandbox shares the database and the pool's proxyAuditBytes counts it. Absent when the proxy did not answer the sweep, or from an agent that predates it.
             required:
                 - sandboxId
                 - dataBytes
@@ -1729,6 +1732,55 @@ components:
                 - secretsBytes
                 - originsBytes
                 - totalBytes
+            type: object
+        SandboxAuditRecords:
+            additionalProperties: true
+            description: |
+                What one sandbox's records hold of the pool proxy's audit database, and what
+                was refused because they reached their limit. Past the limit the sandbox's
+                requests and DNS lookups are refused until its older records expire.
+            properties:
+                bytes:
+                    description: The four kinds below, summed.
+                    format: int64
+                    type: integer
+                requestBytes:
+                    description: Records of requests, SOCKS connects, and SSH operations that were sent.
+                    format: int64
+                    type: integer
+                refusedRequestBytes:
+                    description: Records of requests, SOCKS connects, and SSH operations the proxy refused, for any reason.
+                    format: int64
+                    type: integer
+                dnsBytes:
+                    description: Records of DNS lookups.
+                    format: int64
+                    type: integer
+                webSocketResponseBytes:
+                    description: Records of the model responses its WebSocket connections carried.
+                    format: int64
+                    type: integer
+                maxBytes:
+                    description: The most the records may hold together. Zero is no limit.
+                    format: int64
+                    type: integer
+                refusedRequests:
+                    description: Requests, SOCKS connects, and SSH operations refused because of the limit since the pool proxy started.
+                    format: int64
+                    type: integer
+                refusedLookups:
+                    description: DNS lookups refused because of the limit since the pool proxy started.
+                    format: int64
+                    type: integer
+            required:
+                - bytes
+                - requestBytes
+                - refusedRequestBytes
+                - dnsBytes
+                - webSocketResponseBytes
+                - maxBytes
+                - refusedRequests
+                - refusedLookups
             type: object
         PoolStorageWalk:
             additionalProperties: true
@@ -5683,7 +5735,7 @@ components:
                     description: True when the proxy refused the request itself and never sent it -- by its destination policy, by a credential's routes, at the discobox API's gate, or because the control plane could not resolve a credential it carries. blockedReason says which, and why.
                     type: boolean
                 blockedReason:
-                    description: Why the request was refused. It starts with what refused it -- "host denied" for the destination policy, "route:" for a credential whose routes do not allow the request, "gate:" for the discobox API's gate, "credential unavailable:" for a credential the control plane could not resolve, "gateway:" for a gateway that could not set its headers -- then the reason.
+                    description: Why the request was refused. It starts with what refused it -- "host denied" for the destination policy, "route:" for a credential whose routes do not allow the request, "gate:" for the discobox API's gate, "credential unavailable:" for a credential the control plane could not resolve, "gateway:" for a gateway that could not set its headers, "audit limit reached:" for a sandbox whose audit records reached their limit -- then the reason. A blocked record with no method and no URL is no request. It marks when the audit limit started to refuse requests or lookups, or to leave records out, and its reason says which.
                     type: string
                 cacheHit:
                     description: True when the response came from the pool's response cache
@@ -5790,7 +5842,7 @@ components:
                     description: True when the proxy refused the request itself and never sent it -- by its destination policy, by a credential's routes, at the discobox API's gate, or because the control plane could not resolve a credential it carries. blockedReason says which, and why.
                     type: boolean
                 blockedReason:
-                    description: Why the request was refused. It starts with what refused it -- "host denied" for the destination policy, "route:" for a credential whose routes do not allow the request, "gate:" for the discobox API's gate, "credential unavailable:" for a credential the control plane could not resolve, "gateway:" for a gateway that could not set its headers -- then the reason.
+                    description: Why the request was refused. It starts with what refused it -- "host denied" for the destination policy, "route:" for a credential whose routes do not allow the request, "gate:" for the discobox API's gate, "credential unavailable:" for a credential the control plane could not resolve, "gateway:" for a gateway that could not set its headers, "audit limit reached:" for a sandbox whose audit records reached their limit -- then the reason. A blocked record with no method and no URL is no request. It marks when the audit limit started to refuse requests or lookups, or to leave records out, and its reason says which.
                     type: string
                 cacheError:
                     description: Why the response cache could not be used
@@ -5856,6 +5908,9 @@ components:
                     type: object
                 requestHeadersTruncated:
                     description: "True when requestHeaders holds only some of the request's headers, the smallest values, because they were larger than the audit keeps. Only a request the proxy refused, which was never sent, is recorded so: one whose headers are too large to record whole is refused"
+                    type: boolean
+                requestLineTruncated:
+                    description: "True when method, url, or forwardedUrl holds only the start of the request's, because they were together longer than the audit keeps. Only a request the proxy refused, which was never sent, is recorded so"
                     type: boolean
                 responseBodyError:
                     description: Why the response body was not recorded in full
@@ -6101,7 +6156,7 @@ components:
                     format: date-time
                     type: string
                 detail:
-                    description: 'The operation''s own word: the host-key check''s verdict, the user a key was offered as, the command run, or what a refused forward named. Written by the sandbox or the remote, so display data.'
+                    description: 'The operation''s own word: the host-key check''s verdict, the user name signed in with or a key was offered as, the command run, or what a refused forward named. Written by the sandbox or the remote, so display data.'
                     type: string
                 host:
                     description: 'Destination host the sandbox asked for'
@@ -6166,7 +6221,7 @@ components:
                     pattern: ^dns_[0-9]+$
                     type: string
                 name:
-                    description: The name asked, lowercased and without the trailing dot
+                    description: "The name asked, lowercased and without the trailing dot. Inside a label, a dot or a backslash is written after a backslash, and a space, or a byte outside printable ASCII, as a backslash and three digits"
                     type: string
                 poolId:
                     description: Pool that answered the query
@@ -15969,11 +16024,11 @@ paths:
                   schema:
                     description: Only queries answered by this pool
                     type: string
-                - description: Only queries for this name
+                - description: Only queries for this name, written as a record has it
                   in: query
                   name: name
                   schema:
-                    description: Only queries for this name
+                    description: Only queries for this name, written as a record has it
                     type: string
                 - description: Only the query with this record ID, which is only unique within a pool
                   in: query

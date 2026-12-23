@@ -14,6 +14,11 @@
 // upstream's business, exactly as it is for the pool itself. Each is also
 // decoded enough to audit — the question, the outcome, the answers — into the
 // proxy's trail beside the sandbox's HTTP (ADR 0148).
+//
+// A lookup whose record would not fit the sandbox's audit limit is answered
+// REFUSED here and never sent upstream (ADR 26-12-21-741 §3). So is a message
+// the trail can hold no question of: one that does not decode, or that does not
+// ask exactly one question.
 package dnsforward
 
 import (
@@ -64,11 +69,21 @@ const (
 	maxMessage = 65535
 )
 
+// Trail is the audit trail lookups are recorded in: the pool proxy's
+// (*proxy.Server). Neither method may block.
+type Trail interface {
+	// AdmitDNS reserves room for a lookup's record before the lookup is sent,
+	// and reports false when it must not be.
+	AdmitDNS(event proxy.DNSAuditEvent) (*proxy.AuditAdmission, bool)
+	// RecordDNS records a lookup and its outcome.
+	RecordDNS(event proxy.DNSAuditEvent)
+}
+
 // Server answers DNS-over-TLS connections from sandboxes.
 type Server struct {
 	logger   *slog.Logger
 	upstream string
-	audit    func(proxy.DNSAuditEvent)
+	trail    Trail
 	// uncapped is a source whose connections do not count toward
 	// maxConnsPerSource (ExemptSource); the zero Addr is none.
 	uncapped netip.Addr
@@ -85,13 +100,14 @@ type Server struct {
 	draining bool
 }
 
-// New returns a server that answers from upstream, a host:port, and hands
-// every query it answered, or failed to, to audit. audit must not block.
-func New(logger *slog.Logger, upstream string, audit func(proxy.DNSAuditEvent)) *Server {
+// New returns a server that answers from upstream, a host:port, and records
+// in trail every query it sent there, and every query it refused because it
+// could not read its question.
+func New(logger *slog.Logger, upstream string, trail Trail) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Server{logger: logger, upstream: upstream, audit: audit, sources: map[netip.Addr]int{}, clients: map[string]int{}, open: map[*tls.Conn]bool{}}
+	return &Server{logger: logger, upstream: upstream, trail: trail, sources: map[netip.Addr]int{}, clients: map[string]int{}, open: map[*tls.Conn]bool{}}
 }
 
 // ExemptSource stops counting connections from source toward
@@ -240,15 +256,11 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) {
 			return
 		}
 		s.busy(tlsConn, true)
-		start := time.Now()
-		answer, err := s.exchange(ctx, query)
-		event := auditEvent(query, answer, err)
-		event.Time = start.UTC()
-		event.Duration = time.Since(start)
+		event := questionEvent(query)
 		event.ClientID = client
 		event.ClientSubject = cert.Subject.String()
 		event.ClientSerial = cert.SerialNumber.String()
-		s.audit(event)
+		answer, err := s.answer(ctx, query, event)
 		if err != nil {
 			s.logger.Debug("sandbox dns exchange failed", "sandbox", client, "error", err)
 			return
@@ -258,6 +270,51 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) {
 			return
 		}
 	}
+}
+
+// answer relays the upstream's answer to query, and records the lookup as event
+// with its outcome. A lookup the trail has no room for is answered REFUSED and
+// not sent: DNS carries data out in the names it asks for, so one that went
+// unrecorded would be a way past the trail. REFUSED is an answer, so a resolver
+// does not wait for a timeout. A query whose question cannot be read is refused
+// the same way, and recorded with why (questionEvent).
+func (s *Server) answer(ctx context.Context, query []byte, event proxy.DNSAuditEvent) ([]byte, error) {
+	event.Time = time.Now().UTC()
+	if event.Error != "" {
+		s.trail.RecordDNS(event)
+		return refusal(query)
+	}
+	admission, ok := s.trail.AdmitDNS(event)
+	if !ok {
+		return refusal(query)
+	}
+	defer admission.Release()
+	event.Admission = admission
+	start := time.Now()
+	answer, err := s.exchange(ctx, query)
+	event.Duration = time.Since(start)
+	s.trail.RecordDNS(withOutcome(event, answer, err))
+	return answer, err
+}
+
+// refusal is the REFUSED answer to query. It repeats the question when the
+// query decodes, which some resolvers require of an answer. A message too short
+// to be a DNS header has no answer.
+func refusal(query []byte) ([]byte, error) {
+	var parser dnsmessage.Parser
+	header, err := parser.Start(query)
+	if err != nil {
+		return nil, fmt.Errorf("refuse a query that does not decode: %w", err)
+	}
+	message := dnsmessage.Message{Header: dnsmessage.Header{
+		ID: header.ID, Response: true, OpCode: header.OpCode,
+		RecursionDesired: header.RecursionDesired, RecursionAvailable: true,
+		RCode: dnsmessage.RCodeRefused,
+	}}
+	if question, err := parser.Question(); err == nil {
+		message.Questions = []dnsmessage.Question{question}
+	}
+	return message.Pack()
 }
 
 func (s *Server) admitSource(source netip.Addr) bool {
@@ -351,25 +408,86 @@ func (s *Server) exchangeTCP(ctx context.Context, query []byte) ([]byte, error) 
 	return readMessage(conn)
 }
 
-// auditEvent is what the trail keeps of one exchange: the question, and the
-// outcome — an rcode and the answers' data, or why there was no answer. A
-// message that does not decode is still recorded, as that, since what a
-// sandbox sent is the point of the trail.
-func auditEvent(query, answer []byte, exchangeErr error) proxy.DNSAuditEvent {
-	var event proxy.DNSAuditEvent
+// questionEvent is what the trail keeps of a query before it is answered: the
+// question. Error says why there is none to keep, and the query must then not be
+// sent: it does not decode, or it does not hold exactly one question, which is
+// what a row holds.
+func questionEvent(query []byte) proxy.DNSAuditEvent {
+	name, qtype, err := readQuestion(query)
+	if err != nil {
+		return proxy.DNSAuditEvent{Error: "query does not decode: " + err.Error()}
+	}
+	return proxy.DNSAuditEvent{Name: name, Type: strings.TrimPrefix(qtype.String(), "Type")}
+}
+
+// headerBytes is a DNS message's header (RFC 1035 §4.1.1).
+const headerBytes = 12
+
+// readQuestion is the name and type a query with one question asks for. The name
+// is as RFC 1035 §5.1 writes one, with its letters lowercased: a dot or a
+// backslash inside a label follows a backslash, and a space, or a byte outside
+// printable ASCII, is a backslash and three digits. So two different names never
+// read the same, but for the case of their letters. dnsmessage cannot read such a name, which DNS
+// allows: a DNS-SD service is often named "My.Printer" in one label. A compressed
+// name is refused, because a query's only name has nothing before it to point to.
+func readQuestion(query []byte) (string, dnsmessage.Type, error) {
 	var parser dnsmessage.Parser
 	if _, err := parser.Start(query); err != nil {
-		event.Error = "query does not decode: " + err.Error()
-		return event
+		return "", 0, err
 	}
-	if question, err := parser.Question(); err == nil {
-		event.Name = strings.ToLower(strings.TrimSuffix(question.Name.String(), "."))
-		event.Type = strings.TrimPrefix(question.Type.String(), "Type")
+	if questions := binary.BigEndian.Uint16(query[4:6]); questions != 1 {
+		return "", 0, fmt.Errorf("it has %d questions, want 1", questions)
 	}
+	var name strings.Builder
+	rest := query[headerBytes:]
+	for size := 0; ; {
+		if len(rest) == 0 {
+			return "", 0, errors.New("its name is cut short")
+		}
+		length := int(rest[0])
+		rest = rest[1:]
+		if length == 0 {
+			break
+		}
+		// A label is at most 63 bytes, and a name 255 with its length bytes.
+		if size += 1 + length; length > 63 || size > 254 {
+			return "", 0, errors.New("its name is too long or compressed")
+		}
+		if len(rest) < length {
+			return "", 0, errors.New("its name is cut short")
+		}
+		if name.Len() > 0 {
+			name.WriteByte('.')
+		}
+		for _, c := range rest[:length] {
+			switch {
+			case c == '.' || c == '\\':
+				name.WriteByte('\\')
+				name.WriteByte(c)
+			case c <= ' ' || c > '~':
+				fmt.Fprintf(&name, `\%03d`, c)
+			case 'A' <= c && c <= 'Z':
+				name.WriteByte(c + 'a' - 'A')
+			default:
+				name.WriteByte(c)
+			}
+		}
+		rest = rest[length:]
+	}
+	if len(rest) < 4 {
+		return "", 0, errors.New("its question is cut short")
+	}
+	return name.String(), dnsmessage.Type(binary.BigEndian.Uint16(rest)), nil
+}
+
+// withOutcome is a query's event with how it ended: an rcode and the answers'
+// data, or why there was no answer.
+func withOutcome(event proxy.DNSAuditEvent, answer []byte, exchangeErr error) proxy.DNSAuditEvent {
 	if exchangeErr != nil {
 		event.Error = exchangeErr.Error()
 		return event
 	}
+	var parser dnsmessage.Parser
 	header, err := parser.Start(answer)
 	if err != nil {
 		event.Error = "answer does not decode: " + err.Error()

@@ -68,6 +68,12 @@ func (r *recordingAuditReader) Usage(_ context.Context, sandboxID string, _ time
 	return proxy.AuditUsage{}, r.err
 }
 
+func (r *recordingAuditReader) Standing(_ context.Context, sandboxID string) (proxy.AuditStanding, error) {
+	r.calls++
+	r.sandboxID = sandboxID
+	return proxy.AuditStanding{}, r.err
+}
+
 func (r *recordingAuditReader) OpenHTTPArtifact(_ context.Context, sandboxID string, id auditid.ExchangeID, artifact string) (*proxy.AuditArtifact, error) {
 	r.calls++
 	r.sandboxID, r.artifactID, r.artifactName = sandboxID, id, artifact
@@ -397,6 +403,7 @@ func TestPoolGetHTTPAuditRelaysTheWholeRow(t *testing.T) {
 		RequestHeaders:           `{"Authorization":["[REDACTED]"],"Accept":["application/json"]}`,
 		ResponseHeaders:          `{"Content-Type":["application/json"]}`,
 		ResponseHeadersTruncated: true,
+		RequestLineTruncated:     true,
 		SwappedSecretIDs:         "sec_a",
 		AppliedHeaders:           "Authorization",
 		AppliedRuleID:            "rule-1",
@@ -422,6 +429,7 @@ func TestPoolGetHTTPAuditRelaysTheWholeRow(t *testing.T) {
 		ResponseHeaders      map[string][]string `json:"responseHeaders"`
 		RequestTruncated     bool                `json:"requestHeadersTruncated"`
 		ResponseTruncated    bool                `json:"responseHeadersTruncated"`
+		LineTruncated        bool                `json:"requestLineTruncated"`
 		AppliedHeaders       []string            `json:"appliedHeaders"`
 		AppliedRuleID        string              `json:"appliedRuleId"`
 		CacheKey             string              `json:"cacheKey"`
@@ -441,6 +449,9 @@ func TestPoolGetHTTPAuditRelaysTheWholeRow(t *testing.T) {
 	}
 	if detail.RequestTruncated || !detail.ResponseTruncated {
 		t.Fatalf("headers truncated: request %v response %v, want the response's alone, as the row has it", detail.RequestTruncated, detail.ResponseTruncated)
+	}
+	if !detail.LineTruncated {
+		t.Fatal("the row's cut request line is not said")
 	}
 	if len(detail.ResponseHeaders) != 1 || !reflect.DeepEqual(detail.AppliedHeaders, []string{"Authorization"}) ||
 		detail.AppliedRuleID != "rule-1" || detail.CacheKey != "key-1" ||
