@@ -44,7 +44,7 @@ type poolHost interface {
 	// resolveDriverKey is what replaces the sentinel the host holds for the
 	// provider's key where the driver sends it to host; a host that holds
 	// none refuses (sandbox.ErrDriverKeyRefused).
-	resolveDriverKey(pool *model.Pool, sentinel, host string) (string, error)
+	resolveDriverKey(ctx context.Context, pool *model.Pool, sentinel, host string) (string, error)
 }
 
 // newPoolHost places a pool's agent where the driver's machines are (ADR
@@ -231,7 +231,7 @@ func (r *Runtime) Close() error { return nil }
 // (checkDriver). It makes nothing. A service that does not answer is the
 // provider not reachable: there is no pool, so no pool agent, to name.
 func (r *Runtime) Check(ctx context.Context) error {
-	return checkDriver(ctx, r.engine, sandbox.ErrProviderNotReachable)
+	return checkDriver(ctx, r.engine.Driver, sandbox.ErrProviderNotReachable)
 }
 
 // EnsurePool brings up the pool's host, and makes it the pool's box.
@@ -307,11 +307,11 @@ func requirePool(pool *model.Pool) error {
 
 // ResolveDriverKey answers the pool's proxy for the sentinel its machine
 // holds for the provider's key (ADR 26-11-11-080 §9; poolKeys.resolve).
-func (r *Runtime) ResolveDriverKey(_ context.Context, _ *model.SandboxProviderInstance, pool *model.Pool, sentinel, host string) (string, error) {
+func (r *Runtime) ResolveDriverKey(ctx context.Context, _ *model.SandboxProviderInstance, pool *model.Pool, sentinel, host string) (string, error) {
 	if err := requirePool(pool); err != nil {
 		return "", err
 	}
-	return r.host.resolveDriverKey(pool, sentinel, host)
+	return r.host.resolveDriverKey(ctx, pool, sentinel, host)
 }
 
 // BuildGuestImage builds nothing, on any driver. A remote driver's pool machine

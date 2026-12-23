@@ -151,6 +151,12 @@ type poolRuntimeState struct {
 	Box poolruntime.BoxRecord `json:"box,omitzero"`
 	// Key is the provisioning key placed, without its secret.
 	Key *poolKeyRecord `json:"key,omitempty"`
+	// Way is how the machine is set up to authenticate, in-machine or
+	// sentinel, on a driver with an in-machine setting, recorded from the
+	// moment the machine is made, before anything is placed on it (ADR
+	// 26-12-23-322 §5). Empty on any other driver, and in a record from
+	// before it was kept.
+	Way string `json:"way,omitempty"`
 	// MaxMachines is the driver's machine limit, by guest OS, as its Check
 	// last read it with the provider's key (ADR 26-11-15-831 §2): what the
 	// pool's bootstrap carries when a pass's Check fails, or before one has
@@ -293,6 +299,19 @@ func (h *poolMachine) ensurePoolHost(ctx context.Context, pool *model.Pool, make
 	return h.converge(ctx, pool, maker, onceBegin(begin), false, steps)
 }
 
+// settleRecord is settle for a pass that is about to remove or stop the
+// machine. A machine an older server set up to call as itself, on a key that
+// does not let it, is recorded as the sentinel's here, so that a removal that
+// fails after the machine is gone is tried again rather than read as a key of
+// the other kind. The caller saves the record.
+func (h *poolMachine) settleRecord(ctx context.Context, pool *model.Pool, record *poolRuntimeState, found, removing bool) (keyWay, error) {
+	way, err := h.keys.settle(ctx, pool, *record, found, removing)
+	if err == nil && way == waySentinel && record.Key != nil && record.Key.InMachine {
+		record.Key, record.Way = nil, h.keys.recordedWay(way)
+	}
+	return way, err
+}
+
 // repairPoolHost restarts the pool's machine in place, on the same disk, and
 // provisions and enrolls it again whatever the record says, so a server that
 // lost the pool's key is mended by the provider (ADR 26-10-24-953 §4). A pool
@@ -319,15 +338,21 @@ func (h *poolMachine) repairPoolHost(ctx context.Context, pool *model.Pool, make
 	if _, err := h.state(ctx, pool, inst); err != nil {
 		return err
 	}
+	// Asked before anything is stopped or removed: a blocked pool is left as
+	// it is.
+	now := time.Now()
+	record := decodeRuntimeState(pool)
+	recreate := record.Repair != nil && !repairHeld(pool, record.Repair.At, now)
+	found := record.Instance == "" || record.Instance == inst.ID
+	if _, err := h.settleRecord(ctx, pool, &record, found, recreate); err != nil {
+		return err
+	}
 	if err := gate(ctx); err != nil {
 		return err
 	}
 	// Counted once the repair is sure to act, before it stops or removes
 	// anything, and saved at once, so a pass that dies part way still counts
 	// (§1): one that failed before here did nothing to the machine.
-	now := time.Now()
-	record := decodeRuntimeState(pool)
-	recreate := record.Repair != nil && !repairHeld(pool, record.Repair.At, now)
 	count := 1
 	if recreate {
 		count = record.Repair.Count + 1
@@ -356,6 +381,18 @@ func (h *poolMachine) repairPoolHost(ctx context.Context, pool *model.Pool, make
 			return fmt.Errorf("remove pool %s's machine to make it again: %w", pool.ID, notReachable(err))
 		}
 		steps.Step(ctx, "removed the pool's machine to make it again from its base: its last repair did not hold", "machine", inst.ID, "repairs", count)
+		if h.keys.inMachineField != "" {
+			// The server removed this machine itself, so its absence says
+			// nothing of the key's kind: nothing recorded of it stands.
+			h.endpoints.forget(inst.ID)
+			record.Instance, record.Key, record.Way, record.Box = "", nil, "", poolruntime.BoxRecord{}
+			if err := h.writeState(pool, record); err != nil {
+				return err
+			}
+			if err := maker.RecordHost(ctx, pool.RuntimeState, pool.HostCredential, pool.PoolMachineSize); err != nil {
+				return fmt.Errorf("save pool %s's repair record: %w", pool.ID, err)
+			}
+		}
 		return h.converge(ctx, pool, maker, gate, true, steps)
 	}
 	// Forced off is still off, and off is what a restart needs.
@@ -422,6 +459,10 @@ func (h *poolMachine) converge(ctx context.Context, pool *model.Pool, maker pool
 	if replaced && (stripped || !slices.Equal(inst.Networks, networks)) {
 		return fmt.Errorf("pool %s: the machine %s under its name is not the one it recorded, and is not on the networks its pool's machine is made on (%v): nothing is placed on it", pool.ID, inst.ID, networks)
 	}
+	way, serr := h.keys.settle(ctx, pool, record, err == nil && !replaced, false)
+	if serr != nil {
+		return serr
+	}
 	if err != nil || replaced {
 		if err := gate(ctx); err != nil {
 			return err
@@ -440,7 +481,7 @@ func (h *poolMachine) converge(ctx context.Context, pool *model.Pool, maker pool
 		record = poolRuntimeState{Repair: record.Repair}
 		if !replaced {
 			// No machine is made that no key could reach.
-			if err := h.keys.keyable(pool); err != nil {
+			if err := h.keys.keyable(pool, way); err != nil {
 				return err
 			}
 			startedAt = time.Now()
@@ -458,6 +499,7 @@ func (h *poolMachine) converge(ctx context.Context, pool *model.Pool, maker pool
 			steps.Step(ctx, "started the pool's machine", "machine", inst.ID)
 			// create ran the driver's Check, so its limit is read.
 			record.MaxMachines, record.LimitCheckedAt = machineLimit(h.engine.Driver.Capabilities()), time.Now()
+			record.Way = h.keys.recordedWay(way)
 			record.MachineSize = pool.AskedPoolMachineSize()
 			// Saved now, not when the pass settles: a fresh machine is
 			// seldom reachable yet, and a pass that waits on it saves
@@ -481,6 +523,11 @@ func (h *poolMachine) converge(ctx context.Context, pool *model.Pool, maker pool
 		record.MachineSize = reportedMachineSize(inst)
 	}
 	record.Instance, record.MachinePool = inst.ID, scope
+	// An adopted machine, or one whose record was lost: taken for one set up
+	// as this pass would set it up.
+	if record.Way == "" && record.Key == nil {
+		record.Way = h.keys.recordedWay(way)
+	}
 	if err := h.writeState(pool, record); err != nil {
 		return err
 	}
@@ -534,8 +581,11 @@ func (h *poolMachine) converge(ctx context.Context, pool *model.Pool, maker pool
 	// whose record is lost would be one nobody renews, and the agent this
 	// pass starts calls its driver at once, with a sentinel the pool's proxy
 	// is answered for by the row alone (resolveDriverKey).
-	key, err := h.keys.ensure(ctx, pool, guest, record.Key)
+	key, err := h.keys.ensure(ctx, pool, guest, record.Key, way)
 	record.Key = key
+	if err == nil {
+		record.Way = h.keys.recordedWay(way)
+	}
 	if werr := h.writeState(pool, record); werr != nil {
 		return errors.Join(err, werr)
 	}
@@ -554,7 +604,7 @@ func (h *poolMachine) converge(ctx context.Context, pool *model.Pool, maker pool
 		}
 	}
 	provisioned := record.Box.Agent != ""
-	placement, err := h.placement(ctx, pool, inst, guest, maker, scope, networks, record.MaxMachines)
+	placement, err := h.placement(ctx, pool, inst, guest, maker, scope, networks, record.MaxMachines, way)
 	if err != nil {
 		if provisioned && !force {
 			slog.WarnContext(ctx, "keeping the pool's machine as it is: what it is made of does not resolve", "pool", pool.ID, "error", err)
@@ -588,7 +638,7 @@ func (h *poolMachine) converge(ctx context.Context, pool *model.Pool, maker pool
 		pool.OutboundAppliedRevision = pool.Outbound.Revision()
 		// A pass that applied the in-machine placement and stopped before
 		// its old key was retired retires it now.
-		return h.retireKey(ctx, pool, guest, &record)
+		return h.retireKey(ctx, pool, guest, &record, way)
 	}
 	// A running box that hands over, while the old slot of its last handover
 	// still drains, is not moved until that slot has exited: its units step
@@ -673,14 +723,14 @@ func (h *poolMachine) converge(ctx context.Context, pool *model.Pool, maker pool
 	if err := h.writeState(pool, record); err != nil {
 		return err
 	}
-	return h.retireKey(ctx, pool, guest, &record)
+	return h.retireKey(ctx, pool, guest, &record, way)
 }
 
 // retireKey takes the key an older server placed off a pool's machine that
 // now authenticates in-machine, once the placement that turns that on has
 // applied (poolKeys.retire), and records it.
-func (h *poolMachine) retireKey(ctx context.Context, pool *model.Pool, guest machine.Guest, record *poolRuntimeState) error {
-	key, err := h.keys.retire(ctx, pool, guest, record.Key)
+func (h *poolMachine) retireKey(ctx context.Context, pool *model.Pool, guest machine.Guest, record *poolRuntimeState, way keyWay) error {
+	key, err := h.keys.retire(ctx, pool, guest, record.Key, way)
 	if key == record.Key {
 		return err
 	}
@@ -708,10 +758,11 @@ func (h *poolMachine) checkMachineLimit(ctx context.Context, pool *model.Pool, r
 	record.LimitCheckedAt = now
 	checkCtx, cancel := context.WithTimeout(ctx, machineLimitCheckTimeout)
 	defer cancel()
-	if err := checkDriver(checkCtx, h.engine, sandbox.ErrPoolNotReachable); err != nil {
+	if err := checkDriver(checkCtx, h.engine.Driver, sandbox.ErrPoolNotReachable); err != nil {
 		slog.WarnContext(ctx, "keeping the pool's recorded machine limit: its driver's check failed", "pool", pool.ID, "error", err)
 		return true
 	}
+	h.keys.check.passed.Store(true)
 	record.MaxMachines = machineLimit(h.engine.Driver.Capabilities())
 	return true
 }
@@ -757,9 +808,10 @@ func (h *poolMachine) create(ctx context.Context, pool *model.Pool, scope string
 	// Check: that the key is accepted, and the region enabled), so an
 	// account it refuses fails here, saying why, rather than at the machine.
 	// A service that does not answer is waited on, as any other call is.
-	if err := checkDriver(ctx, h.engine, sandbox.ErrPoolNotReachable); err != nil {
+	if err := checkDriver(ctx, h.engine.Driver, sandbox.ErrPoolNotReachable); err != nil {
 		return engine.Instance{}, fmt.Errorf("pool %s: %w", pool.ID, err)
 	}
+	h.keys.check.passed.Store(true)
 	// The boot's deadline is bootCtx's, which the engine's own timeout,
 	// the same and begun later, never comes before: a create it ends is
 	// told by bootCtx's error.
@@ -807,7 +859,7 @@ func poolNetworks(fencing sandboxruntime.Fencing, scope string) []string {
 // agent and bundles for the machine's platform. Its URLs are the server's
 // own view of them (serviceEndpoints), so a pass on a driver whose URLs mint
 // a credential mints none while those held are in their first half-life.
-func (h *poolMachine) placement(ctx context.Context, pool *model.Pool, inst engine.Instance, guest machine.Guest, maker poolruntime.PoolMaker, scope string, networks []string, maxMachines map[machine.OS]int) (poolruntime.BoxPlacement, error) {
+func (h *poolMachine) placement(ctx context.Context, pool *model.Pool, inst engine.Instance, guest machine.Guest, maker poolruntime.PoolMaker, scope string, networks []string, maxMachines map[machine.OS]int, way keyWay) (poolruntime.BoxPlacement, error) {
 	bootstrap, err := maker.Bootstrap(ctx)
 	if err != nil {
 		return poolruntime.BoxPlacement{}, err
@@ -829,7 +881,7 @@ func (h *poolMachine) placement(ctx context.Context, pool *model.Pool, inst engi
 	// (ADR 26-11-11-080 §6). It is in the placement's fingerprint: a pool
 	// whose provider has none keeps the fingerprint it had.
 	bootstrap.DriverConfig = h.driverConfig
-	if h.keys.inMachine() {
+	if way == wayInMachine {
 		// The pool's engine authenticates as its machine (ADR 26-11-11-080
 		// §9): the driver's in-machine field on, and no key file to read.
 		config, err := withInMachine(h.driverConfig, h.keys.inMachineField)
@@ -840,7 +892,7 @@ func (h *poolMachine) placement(ctx context.Context, pool *model.Pool, inst engi
 	}
 	// The key file holds a sentinel for the driver's key, which the pool's
 	// engine has its proxy swap (ADR 26-11-11-080 §9).
-	bootstrap.KeySentinel = h.keys.sentinel()
+	bootstrap.KeySentinel = way == waySentinel
 	// The network its sandboxes' machines are made on, and none at an edge.
 	if len(networks) > 0 {
 		bootstrap.MachineNetwork = networks[0]
@@ -982,11 +1034,24 @@ func (h *poolMachine) acquireChannelClient(ctx context.Context, pool *model.Pool
 // more in the scope while it is emptied; the provider's own key empties it.
 func (h *poolMachine) removePoolHost(ctx context.Context, pool *model.Pool) error {
 	inst, err := h.instance(ctx, pool)
-	switch {
-	case errors.Is(err, errNoPoolMachine):
-	case err != nil:
+	if err != nil && !errors.Is(err, errNoPoolMachine) {
 		return err
-	default:
+	}
+	// A record that says nothing was made or placed has nothing a key of
+	// another kind could fail to see.
+	if record := decodeRuntimeState(pool); record.Instance != "" || record.Key != nil {
+		found := err == nil && (record.Instance == "" || record.Instance == inst.ID)
+		before := record.Key
+		if _, err := h.settleRecord(ctx, pool, &record, found, true); err != nil {
+			return err
+		}
+		if record.Key != before {
+			if err := h.writeState(pool, record); err != nil {
+				return err
+			}
+		}
+	}
+	if err == nil {
 		if err := h.engine.Remove(ctx, inst, true); err != nil {
 			return err
 		}
@@ -1115,27 +1180,18 @@ func (h *poolMachine) state(ctx context.Context, pool *model.Pool, inst engine.I
 // pool waits it out, and so does a check of the provider (ADR 26-11-15-089
 // §3), marking sandbox.ErrProviderNotReachable: a provider check has no pool,
 // so its message never names a pool agent. Both say the same thing otherwise.
-//
-// It also refuses a key whose machines cannot run the driver on their own
-// token (Capabilities.InMachine, which the driver knows once Check has
-// answered), when the driver's pools authenticate that way (inMachineField):
-// boxd's org key. The driver itself accepts one, and makes the pool's machine
-// shared with the whole org, where the pool could not fence a box.
-func checkDriver(ctx context.Context, e *engine.Engine, unanswered error) error {
-	err := e.Driver.Check(ctx)
+func checkDriver(ctx context.Context, driver machine.Driver, unanswered error) error {
+	err := driver.Check(ctx)
 	if err == nil {
-		if _, ok := inMachineField(e.Driver.Name()); ok && !e.Driver.Capabilities().InMachine {
-			return fmt.Errorf("the %s driver's key cannot carry a pool: a machine made with it cannot run the pool's boxes on the machine's own token; use a key that acts as one person (on boxd, a member key, not an org key)", e.Driver.Name())
-		}
 		return nil
 	}
 	if unreachable(err) {
-		return fmt.Errorf("the %s driver's account cannot be checked yet: %w: %w", e.Driver.Name(), err, unanswered)
+		return fmt.Errorf("the %s driver's account cannot be checked yet: %w: %w", driver.Name(), err, unanswered)
 	}
-	if isLocal(e.Driver) {
-		return fmt.Errorf("the %s driver cannot run a machine on this host: %w", e.Driver.Name(), err)
+	if isLocal(driver) {
+		return fmt.Errorf("the %s driver cannot run a machine on this host: %w", driver.Name(), err)
 	}
-	return fmt.Errorf("the %s driver refuses its account: %w", e.Driver.Name(), err)
+	return fmt.Errorf("the %s driver refuses its account: %w", driver.Name(), err)
 }
 
 // notReachable is err marked sandbox.ErrPoolNotReachable when it is a remote
@@ -1239,8 +1295,8 @@ func (h *poolMachine) terminalArgv(opts sandbox.ConsoleOptions) []string {
 // resolveDriverKey is what the pool's proxy puts in place of the sentinel
 // the pool's machine holds, by the record of what was placed there
 // (poolKeys.resolve).
-func (h *poolMachine) resolveDriverKey(pool *model.Pool, sentinel, host string) (string, error) {
-	return h.keys.resolve(decodeRuntimeState(pool).Key, sentinel, host)
+func (h *poolMachine) resolveDriverKey(ctx context.Context, pool *model.Pool, sentinel, host string) (string, error) {
+	return h.keys.resolve(ctx, decodeRuntimeState(pool).Key, sentinel, host)
 }
 
 func (h *poolMachine) openLogs(ctx context.Context, pool *model.Pool, opts sandbox.PoolLogOptions) (*sandbox.PoolLogStream, error) {

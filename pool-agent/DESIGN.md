@@ -1442,7 +1442,8 @@ machine can set the mark, or mint the credential anyway; the ADR states that
 cost.
 
 Where the bootstrap says `KeySentinel` (a driver that neither authenticates
-in-machine nor issues keys: archil), the key file holds a sentinel for the
+in-machine with the provider's key nor issues keys: archil, and boxd with an
+org key, ADR 26-12-23-322), the key file holds a sentinel for the
 driver's key, and the engine reaches its driver's service through the
 pool's proxy (`proxyagent.EngineSentinel`, ADR 26-11-11-080 §9):
 
@@ -1451,11 +1452,13 @@ pool's proxy (`proxyagent.EngineSentinel`, ADR 26-11-11-080 §9):
   `sbx_…`, can be; a directory name on every OS;
   root's, in the pool's certificate directory, reissued by its dial), over
   mTLS to the proxy on `127.0.0.1:17080`, and `CONNECT`s the host.
-- **Only where the key goes.** A connection to a host the driver sends its
-  key to (`proxyagent.DriverKeySends`, the server's own reading of disco-vm's
-  declaration, under the bootstrap's `DriverConfig`) goes through the proxy;
-  any other is direct (Archil's process WebSocket, whose URL carries a token
-  the audit must not keep). The engine trusts, beside the system's roots,
+- **Only where the key goes.** A connection to a host the driver sends a key
+  of the sentinel's form to (`proxyagent.DriverKeySends`, the server's own
+  reading of disco-vm's declaration, under the bootstrap's `DriverConfig`)
+  goes through the proxy; any other is direct (Archil's process WebSocket,
+  whose URL carries a token the audit must not keep, and boxd's API, which
+  takes the token the exchange answered). The agent reads the key file before
+  it makes the sentinel's client, to match those places. The engine trusts, beside the system's roots,
   the proxy's MITM CA restated with name constraints for those hosts alone
   (`proxy.CertificateBundle.ConstrainedMITMCA`). A machine whose system store
   already trusts the MITM CA itself, which would undo that, is refused
@@ -1469,7 +1472,9 @@ pool's proxy (`proxyagent.EngineSentinel`, ADR 26-11-11-080 §9):
   file as it starts, so the engine's first call finds it) and whenever the
   file holds another, with one grant of a route per place the driver sends its
   key (host, method, path; a JSON field's body place), so the proxy swaps it
-  there and refuses it anywhere else.
+  there alone. It refuses the sentinel in a header anywhere else. It reads a
+  body only at a route's body places, so a sentinel in any other body is
+  sent as it is, which gives away nothing.
 - **Resolved as the pool.** The proxy's resolver asks the control plane's
   `resolve-driver-key` for that client, never `resolve-sandbox-secret`, and
   reports nothing of it. The answer to every request it swaps into is never

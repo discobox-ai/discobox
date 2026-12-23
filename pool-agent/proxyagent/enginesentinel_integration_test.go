@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/discobox-ai/vm/pkg/machine"
 	_ "github.com/discobox-ai/vm/pkg/machine/archil"
 
+	"github.com/discobox-ai/discobox/pkg/layout"
 	"github.com/discobox-ai/discobox/proxy"
 )
 
@@ -80,32 +82,7 @@ func TestEngineSentinelCallsTheDriversServiceThroughThePoolsProxy(t *testing.T) 
 	}))
 	defer controlPlane.Close()
 
-	root := withTestRoot(t)
-	if err := WriteResolveContext(root, testProjectID, testPoolID, controlPlane.URL, "tok"); err != nil {
-		t.Fatal(err)
-	}
-	bundle, err := PrepareBundle(root, testProjectID, testPoolID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := proxy.DefaultConfig()
-	cfg.AllowLoopbackDestinations = true
-	cfg.ListenAddress = "127.0.0.1:0"
-	cfg.CertDir = bundle.Dir
-	cfg.DatabaseDSN = filepath.Join(root.Dir(), "audit.db")
-	cfg.Recording.Enabled = false
-	resolver := newSecretResolver(root, testProjectID, testPoolID)
-	server, err := proxy.NewServer(ctx, cfg, bundle, resolver)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = server.Close() })
-	go func() { _ = server.ListenAndServe() }()
-	proxyAddr := waitForProxyAddr(t, server)
-	policy := newPolicyPublisher(server, cfg, func(err error) { t.Errorf("apply proxy config: %v", err) })
-	// The fake Archil's certificate is no public CA's: the engine's client
-	// trusts it by a pin, as a person's approval would a sandbox's.
-	policy.setTrusts([]proxy.HostTrust{{ClientID: EngineClientID, Host: archilHost, Pin: proxy.TrustPin{Kind: proxy.TrustPinLeafSPKI, SHA256: proxy.SPKISHA256(archil.Certificate())}}})
+	root, proxyAddr, load := startEngineProxy(ctx, t, controlPlane.URL, archil)
 
 	keyFile := filepath.Join(t.TempDir(), "key.json")
 	writeKey := func(secret string) {
@@ -128,7 +105,7 @@ func TestEngineSentinelCallsTheDriversServiceThroughThePoolsProxy(t *testing.T) 
 	}
 	writeKey(first)
 	driverConfig := []byte(`{"region":"aws-us-east-1","baseUrl":"https://` + archilHost + `"}`)
-	sentinel, err := newEngineSentinel(root, testProjectID, testPoolID, "archil", driverConfig, "https://"+proxyAddr)
+	sentinel, err := newEngineSentinel(root, testProjectID, testPoolID, "archil", driverConfig, first, "https://"+proxyAddr)
 	if err != nil {
 		t.Fatalf("newEngineSentinel() = %v", err)
 	}
@@ -137,13 +114,6 @@ func TestEngineSentinelCallsTheDriversServiceThroughThePoolsProxy(t *testing.T) 
 		t.Fatal(err)
 	}
 	keys := sentinel.Keys(source)
-	// What the proxy unit's watcher does when the file changes.
-	load := func() {
-		t.Helper()
-		if err := policy.loadFile(root.ProxySecretsFile(testProjectID, testPoolID), resolver); err != nil {
-			t.Fatal(err)
-		}
-	}
 	load()
 	driver, err := machine.New("archil", machine.Config{Pool: "pool-x", Keys: keys, Dial: sentinel.Dial, RootCAs: sentinel.RootCAs, DriverConfig: driverConfig})
 	if err != nil {
@@ -219,5 +189,110 @@ func TestEngineSentinelCallsTheDriversServiceThroughThePoolsProxy(t *testing.T) 
 	defer mu.Unlock()
 	if last := resolves[len(resolves)-1]; last.Sentinel != second {
 		t.Fatalf("the control plane was last asked for %q, want the new sentinel", last.Sentinel)
+	}
+}
+
+// startEngineProxy is a pool's proxy with this package's resolver, answering
+// from the control plane at controlPlaneURL, and trusting upstream, a fake
+// driver service whose certificate no public CA signed, by a pin, as a
+// person's approval would a sandbox's. load does what the proxy unit's watcher
+// does when SecretsFile changes.
+func startEngineProxy(ctx context.Context, t *testing.T, controlPlaneURL string, upstream *httptest.Server) (root layout.Root, proxyAddr string, load func()) {
+	t.Helper()
+	root = withTestRoot(t)
+	if err := WriteResolveContext(root, testProjectID, testPoolID, controlPlaneURL, "tok"); err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := PrepareBundle(root, testProjectID, testPoolID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := proxy.DefaultConfig()
+	cfg.AllowLoopbackDestinations = true
+	cfg.ListenAddress = "127.0.0.1:0"
+	cfg.CertDir = bundle.Dir
+	cfg.DatabaseDSN = filepath.Join(root.Dir(), "audit.db")
+	cfg.Recording.Enabled = false
+	resolver := newSecretResolver(root, testProjectID, testPoolID)
+	server, err := proxy.NewServer(ctx, cfg, bundle, resolver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	go func() { _ = server.ListenAndServe() }()
+	proxyAddr = waitForProxyAddr(t, server)
+	policy := newPolicyPublisher(server, cfg, func(err error) { t.Errorf("apply proxy config: %v", err) })
+	policy.setTrusts([]proxy.HostTrust{{ClientID: EngineClientID, Host: upstream.Listener.Addr().String(), Pin: proxy.TrustPin{Kind: proxy.TrustPinLeafSPKI, SHA256: proxy.SPKISHA256(upstream.Certificate())}}})
+	return root, proxyAddr, func() {
+		t.Helper()
+		if err := policy.loadFile(root.ProxySecretsFile(testProjectID, testPoolID), resolver); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// boxd sends an API key in the JSON body of its token exchange, so its pool's
+// sentinel is swapped there and nowhere else (ADR 26-12-23-322 §§3, 4). The
+// request is the one disco-vm's boxd driver makes, through the transport the
+// engine gives it.
+func TestEngineSentinelSwapsBoxdsKeyIntoItsTokenExchange(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	const realKey = "bxd_realrealrealrealrealrealrealreal"
+	const stand = "bxd_sentinelsentinelsentinelsentine"
+
+	var mu sync.Mutex
+	var seen []string
+	boxd := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		seen = append(seen, r.Method+" "+r.URL.Path+" "+string(body))
+		mu.Unlock()
+		_, _ = io.WriteString(w, `{"token":"jwt","expires_at":0}`)
+	}))
+	defer boxd.Close()
+	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		expires := time.Now().Add(time.Hour)
+		_ = json.NewEncoder(w).Encode(resolveDriverKeyResponse{Value: realKey, ExpiresAt: &expires})
+	}))
+	defer controlPlane.Close()
+
+	root, proxyAddr, load := startEngineProxy(ctx, t, controlPlane.URL, boxd)
+	tokenURL := boxd.URL + "/api/v1/auth/token"
+	driverConfig := []byte(`{"region":"fra","tokenUrl":"` + tokenURL + `"}`)
+	sentinel, err := newEngineSentinel(root, testProjectID, testPoolID, "boxd", driverConfig, stand, "https://"+proxyAddr)
+	if err != nil {
+		t.Fatalf("newEngineSentinel() = %v", err)
+	}
+	if err := sentinel.Register(ctx, machine.StaticKey(machine.Key{Driver: "boxd", Name: EngineSentinelKeyName, Secret: stand})); err != nil {
+		t.Fatal(err)
+	}
+	load()
+
+	client := &http.Client{Timeout: 10 * time.Second, Transport: machine.Config{Dial: sentinel.Dial, RootCAs: sentinel.RootCAs}.HTTPTransport()}
+	post := func(url string) int {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(`{"api_key":"`+stand+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	if status := post(tokenURL); status != http.StatusOK {
+		t.Fatalf("the token exchange = %d", status)
+	}
+	// The proxy reads a body only at the places the grant's routes name, so a
+	// body sent elsewhere goes as it is: the sentinel, never the key.
+	post(boxd.URL + "/elsewhere")
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{`POST /api/v1/auth/token {"api_key":"` + realKey + `"}`, `POST /elsewhere {"api_key":"` + stand + `"}`}; !slices.Equal(seen, want) {
+		t.Fatalf("boxd saw %q, want %q: the provider's key at the token exchange alone", seen, want)
 	}
 }
