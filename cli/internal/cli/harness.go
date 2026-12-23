@@ -227,7 +227,7 @@ func (a *App) newHarnessResetCommand() *cobra.Command {
 		Short: "Sign a harness out of every provider",
 		Long: "Sign the harness out of every provider 'discobox admin harness login' signed it\n" +
 			"in to, removing those logins and their bindings. Secrets you bound to the\n" +
-			"harness with 'discobox admin secret bind' are kept. So are the files you added\n" +
+			"harness with 'discobox secret bind' are kept. So are the files you added\n" +
 			"or overrode and the environment variables you set, unless --include-overrides\n" +
 			"is given: then they go too, and the harness is left with only its bundle's.",
 		Args:              cobra.ExactArgs(1),

@@ -47,7 +47,7 @@ reaches are shown for you to confirm. A provider that only takes an API key
 asks for one; --key asks for one from a provider that also has a login, and
 --key-stdin reads it from standard input. A provider with no fixed destination
 is not signed in to here: bind a secret of yours to it with
-'discobox admin secret bind SECRET --harness HARNESS --as VARIABLE'.
+'discobox secret bind SECRET --harness HARNESS --as VARIABLE'.
 
 Signing in replaces the harness config's binding at that variable and signs
 out any other sign-in it is an alternative to. 'discobox admin harness logout'
@@ -170,7 +170,7 @@ func signOutHarnessProvider(ctx context.Context, client *apiclientgen.Client, pr
 }
 
 func manualRoutesError(cfg *apimodel.HarnessConfig, provider apimodel.HarnessProvider) error {
-	return fmt.Errorf("%s has no fixed destination, so it is not signed in to from here: bind a secret of yours to it with 'discobox admin secret bind SECRET --harness %s --as %s'",
+	return fmt.Errorf("%s has no fixed destination, so it is not signed in to from here: bind a secret of yours to it with 'discobox secret bind SECRET --harness %s --as %s'",
 		provider.ID, cmp.Or(cfg.Slug, cfg.ID), provider.EnvName)
 }
 

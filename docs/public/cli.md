@@ -1090,10 +1090,9 @@ Destroy discoboxes and their data.
 
 This is not recoverable: the workspace, config, and secrets are removed from
 the pool host along with the container, and so is the egress audit its pool
-recorded for it, so "discobox audit" no longer shows its traffic. Unlike the
-other lifecycle commands it
-waits for the pool agent to confirm the removal, so when it returns the data is
-actually gone.
+recorded for it, so "discobox admin audit" no longer shows its traffic. Unlike
+the other lifecycle commands it waits for the pool agent to confirm the
+removal, so when it returns the data is actually gone.
 
 To keep the data, use "discobox rm", which archives instead.
 
@@ -1884,7 +1883,7 @@ reaches are shown for you to confirm. A provider that only takes an API key
 asks for one; --key asks for one from a provider that also has a login, and
 --key-stdin reads it from standard input. A provider with no fixed destination
 is not signed in to here: bind a secret of yours to it with
-'discobox admin secret bind SECRET --harness HARNESS --as VARIABLE'.
+'discobox secret bind SECRET --harness HARNESS --as VARIABLE'.
 
 Signing in replaces the harness config's binding at that variable and signs
 out any other sign-in it is an alternative to. 'discobox admin harness logout'
@@ -1995,7 +1994,7 @@ Aliases: refresh-image.
 ~~~~text
 Sign the harness out of every provider 'discobox admin harness login' signed it
 in to, removing those logins and their bindings. Secrets you bound to the
-harness with 'discobox admin secret bind' are kept. So are the files you added
+harness with 'discobox secret bind' are kept. So are the files you added
 or overrode and the environment variables you set, unless --include-overrides
 is given: then they go too, and the harness is left with only its bundle's.
 ~~~~
@@ -5445,7 +5444,7 @@ not copied.
 Every harness can run without any setup here. A login made inside a discobox
 stays in that discobox. To give one to every discobox on a harness, sign in
 here (l) or with "discobox admin harness login", or bind a secret with
-"discobox admin secret bind".
+"discobox secret bind".
 
 It is the console's F3 screen: Esc leaves it for the prompt every
 discobox starts from, and Ctrl-C quits.

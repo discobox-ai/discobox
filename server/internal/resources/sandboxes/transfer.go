@@ -510,7 +510,7 @@ func (s *Service) importHarnessConfig(ctx context.Context, projectID string, har
 // a person's choice on this server, never an archive's (ADR 26-10-27-840).
 //
 // An unbindable one is a warning rather than a refusal. The credential is a
-// command away — `discobox admin secret create` — and throwing away a
+// command away — `discobox secret create` — and throwing away a
 // transferred workspace to save the user that command is the wrong trade.
 func (s *Service) importSecretBindings(ctx context.Context, projectID string, sb *model.Sandbox, bindings []sandboxexport.SecretBinding) ([]*model.SecretBinding, []string, error) {
 	// A person below project_admin gives a discobox no secret, an archive's
