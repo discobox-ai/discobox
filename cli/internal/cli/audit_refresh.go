@@ -187,7 +187,7 @@ func refreshEventDetail(e apimodel.SecretRefreshEvent) string {
 		switch answer.Via {
 		case apiclientgen.SecretRefreshAnswerViaCommand:
 			command, _ := answer.Command.Get()
-			parts = append(parts, "ran "+terminalSafe(refreshcmd.Join(command)))
+			parts = append(parts, "ran "+refreshcmd.Display(command))
 		case apiclientgen.SecretRefreshAnswerViaEntered:
 			parts = append(parts, "entered")
 		case apiclientgen.SecretRefreshAnswerViaUpdate:
@@ -262,7 +262,7 @@ func writeSecretRefreshBlocks(out io.Writer, events []apimodel.SecretRefreshEven
 			auditField{"answered by", terminalSafe(answer.AnsweredBy.Or(""))},
 			auditField{"client host", terminalSafe(answer.ClientHost.Or(""))},
 			auditField{"via (client says)", string(answer.Via)},
-			auditField{"command (client says)", terminalSafe(refreshcmd.Join(command))},
+			auditField{"command (client says)", refreshcmd.Display(command)},
 			auditField{"command digest", terminalSafe(answer.CommandDigest.Or(""))},
 			auditField{"session", refreshSessionField(answer.Session.Or(false))},
 		)

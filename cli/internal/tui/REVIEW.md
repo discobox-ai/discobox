@@ -226,9 +226,8 @@
 - **Text the window builds from a pane's output is box-written.** A link
   in a pane, and everything parsed out of one, was printed by the program
   in the box, and the status line is drawn outside every pane's emulator.
-  This package has no escaping helper of its own (`terminalSafe` is
-  `internal/cli`'s, cli/REVIEW.md), so such a value goes into a message with
-  `%q`, never `%s` or `+` (`say` in `boxlinks.go`). Parsing makes it worse,
+  Such a value goes into a message with `%q`, or through `termsafe.Escape`
+  (cli/REVIEW.md), never raw with `%s` or `+` (`say` in `boxlinks.go`). Parsing makes it worse,
   not better: `ParseSandboxAddress` percent-decodes the path, so a link that
   is plain printable text turns into an ID carrying a real ESC.
 
@@ -257,6 +256,21 @@
   status line; `tuiTools` escapes them as it maps the catalog, the way
   `tuiService` does a service's. They went unescaped until a picked-up tool
   pane started taking its label from the catalog (#1782).
+
+- **A secret's refresh command and format are escaped where they are drawn.**
+  They cannot be escaped in the mapping as its OAuth fields are
+  (`SecretOAuth.Stored`): the console runs the stored command, and the edit
+  card compares with it. Draw a command with `refreshcmd.Display` and a format
+  with `termsafe.EscapeHidden`. An edit row can show no escape, so it opens
+  without hidden characters (`withoutHidden`), and the card says above the form
+  what command and format are stored. Why: a person approves the command by
+  reading it, and the renderer dropped the text an erase-line sequence
+  covered (#2663).
+- **An edit card compares a text row with the text it opened with.** A
+  row leaves out hidden characters, so comparing with the stored value sees a
+  change nobody made and sends the altered text (`editSecretForm`, #2663).
+  Where the two differ, the card asks whether to save the row as it reads
+  (`cleanRow`), since retyping that text is no difference either.
 
 ## The workspace tree
 

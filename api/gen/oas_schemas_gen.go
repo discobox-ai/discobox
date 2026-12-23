@@ -2930,15 +2930,16 @@ type CreateSecretBody struct {
 	AllowRaw OptBool `json:"allowRaw"`
 	// Template the sentinels for this secret are minted from: literal text with {charset:length} tokens,
 	// such as sk-ant-oat01-{base64url:95}. Charsets are digits, hex, HEX, lower, upper, alnum, base62,
-	// base32, base64url, and base64. Omitted or empty reads the shape from the value. A format set here
-	// is kept when the value is replaced.
+	// base32, base64url, and base64. A control or invisible character is refused. Omitted or empty reads
+	// the shape from the value. A format set here is kept when the value is replaced.
 	Format OptString `json:"format"`
 	// Longest a binding of this secret may last, in seconds, and the lifetime one takes when nobody
 	// names one; 0 lets bindings never lapse.
 	MaxBindingTTLSeconds OptInt64 `json:"maxBindingTTLSeconds"`
 	// A command a person's client may run to produce a new value, as an argument vector run without a
 	// shell (ADR 26-09-25-122). The server stores and shows it and never runs it. Token secrets only;
-	// setting one without ttlSeconds gives the token 300s. An empty array removes it.
+	// setting one without ttlSeconds gives the token 300s. An argument holding a control or invisible
+	// character, such as a line break, is refused. An empty array removes it.
 	RefreshCommand OptNilStringArray `json:"refreshCommand"`
 	// How long a value is good for after it is written, in seconds; 0 never goes stale. Token secrets
 	// only.
@@ -43341,16 +43342,17 @@ type UpdateSecretBody struct {
 	AllowRaw OptBool `json:"allowRaw"`
 	// Template the sentinels for this secret are minted from: literal text with {charset:length} tokens,
 	// such as sk-ant-oat01-{base64url:95}. Charsets are digits, hex, HEX, lower, upper, alnum, base62,
-	// base32, base64url, and base64. A format set here is kept when the value is replaced; an empty
-	// string clears it and reads the shape from the value again. A running sandbox keeps the sentinel
-	// already in its environment.
+	// base32, base64url, and base64. A control or invisible character is refused. A format set here is
+	// kept when the value is replaced; an empty string clears it and reads the shape from the value
+	// again. A running sandbox keeps the sentinel already in its environment.
 	Format OptString `json:"format"`
 	// Longest a binding of this secret may last, in seconds, and the lifetime one takes when nobody
 	// names one; 0 lets bindings never lapse.
 	MaxBindingTTLSeconds OptInt64 `json:"maxBindingTTLSeconds"`
 	// A command a person's client may run to produce a new value, as an argument vector run without a
 	// shell (ADR 26-09-25-122). The server stores and shows it and never runs it. Token secrets only;
-	// setting one without ttlSeconds gives the token 300s. An empty array removes it.
+	// setting one without ttlSeconds gives the token 300s. An argument holding a control or invisible
+	// character, such as a line break, is refused. An empty array removes it.
 	RefreshCommand OptNilStringArray `json:"refreshCommand"`
 	// How long a value is good for after it is written, in seconds; 0 never goes stale. Token secrets
 	// only.

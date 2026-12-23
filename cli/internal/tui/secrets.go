@@ -6,12 +6,15 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/discobox-ai/discobox/cli/internal/lifetime"
 	"github.com/discobox-ai/discobox/cli/internal/refreshcmd"
 	"github.com/discobox-ai/discobox/cli/internal/secretenv"
+	"github.com/discobox-ai/discobox/cli/internal/termsafe"
 	"github.com/discobox-ai/discobox/pkg/secretformat"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
+	"github.com/discobox-ai/discobox/pkg/visibletext"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -756,7 +759,7 @@ func describeSecret(secret Secret, now time.Time) []section {
 	// How the value is renewed, for a token that has a lifetime
 	// (ADR 26-09-25-122).
 	if len(secret.RefreshCommand) > 0 {
-		credential.fields = append(credential.fields, field{label: "renewed by", value: refreshcmd.Join(secret.RefreshCommand), tone: toneAccent})
+		credential.fields = append(credential.fields, field{label: "renewed by", value: refreshcmd.Display(secret.RefreshCommand), tone: toneAccent})
 	}
 	if secret.ValueTTL > 0 {
 		credential.fields = append(credential.fields, field{label: "a value lasts", value: lifetime.Label(secret.ValueTTL)})
@@ -764,9 +767,9 @@ func describeSecret(secret Secret, now time.Time) []section {
 	// What stands in for it inside a discobox. A chosen shape is said as one,
 	// since it is the one that outlives a new value.
 	if secret.Format != "" {
-		f := field{label: "sentinels look like", value: secret.Format + " · read from the value", tone: toneDim}
+		f := field{label: "sentinels look like", value: termsafe.EscapeHidden(secret.Format) + " · read from the value", tone: toneDim}
 		if secret.FormatSet {
-			f = field{label: "sentinels look like", value: secret.Format + " · set", tone: toneAccent}
+			f = field{label: "sentinels look like", value: termsafe.EscapeHidden(secret.Format) + " · set", tone: toneAccent}
 		}
 		credential.fields = append(credential.fields, f)
 	}
@@ -1223,10 +1226,10 @@ func secretForm(existing *Secret, routes []secretroute.Route) *form {
 		// shown as what empty gives, so saving the card untouched does not
 		// turn it into a choice nobody made.
 		if existing.FormatSet {
-			format.input = valued(format.input, existing.Format)
+			format.input = valued(format.input, withoutHidden(existing.Format))
 			format.hint = "empty reads it from the value · " + formatSlots
 		} else if existing.Format != "" {
-			format.input.Placeholder = "read from the value: " + existing.Format
+			format.input.Placeholder = "read from the value: " + termsafe.EscapeHidden(existing.Format)
 		}
 		if existing.OAuth != nil {
 			tokenURL.input = valued(tokenURL.input, existing.OAuth.TokenURL)
@@ -1243,7 +1246,7 @@ func secretForm(existing *Secret, routes []secretroute.Route) *form {
 		// is edited in place, and emptied to remove it.
 		command.when = token
 		command.required = ""
-		command.input = valued(command.input, refreshcmd.Join(existing.RefreshCommand))
+		command.input = valued(command.input, withoutHidden(refreshcmd.Join(existing.RefreshCommand)))
 		command.hint = "offered to whoever renews it when it goes stale · empty removes it"
 		// An existing token's lifetime is its own, command or not: one typed in
 		// can go stale too.
@@ -1270,8 +1273,14 @@ func secretForm(existing *Secret, routes []secretroute.Route) *form {
 	rows := append(append([]formRow{name, kind}, routeRows...), limit...)
 	if editing {
 		rows = append(rows, plain, command)
+		if visibletext.FirstHidden(refreshcmd.Join(existing.RefreshCommand)) >= 0 {
+			rows = append(rows, cleanRow(cleanCommand, command))
+		}
 		rows = append(rows, lasts...)
 		rows = append(rows, access, refresh, tokenURL, client, scopes, format)
+		if existing.FormatSet && visibletext.FirstHidden(existing.Format) >= 0 {
+			rows = append(rows, cleanRow(cleanFormat, format))
+		}
 		return newForm(rows...)
 	}
 	rows = append(rows, source, command)
@@ -1279,6 +1288,24 @@ func secretForm(existing *Secret, routes []secretroute.Route) *form {
 	rows = append(rows, plain)
 	rows = append(rows, access, refresh, tokenURL, client, scopes, format)
 	return newForm(rows...)
+}
+
+// cleanCommand and cleanFormat are the keys of the edit card's cleanRow rows.
+const (
+	cleanCommand = "cleanCommand"
+	cleanFormat  = "cleanFormat"
+)
+
+// cleanRow asks what saving does with the hidden characters that row's stored
+// text holds and the row leaves out. The row untouched looks the same whether
+// the person means to keep the stored text or to replace it with the row's, so
+// the card asks, and keeps it unless told otherwise.
+func cleanRow(key string, row formRow) formRow {
+	clean := pickRow(key, "hidden characters",
+		choice{key: "keep", label: "keep what is stored", hint: "unless you edit the row above"},
+		choice{key: "remove", label: "save the row without them", hint: "stores the row above as it reads"})
+	clean.section, clean.when = row.section, row.when
+	return clean
 }
 
 // secretRouteRows are the rows a secret's routes are typed in: one per route
@@ -1353,6 +1380,18 @@ func valued(ti textinput.Model, value string) textinput.Model {
 	return ti
 }
 
+// withoutHidden is stored text as an edit row opens on it. A row draws its text
+// as it is and cannot show an escape, which would be saved as typed. A line
+// break or a tab stays, since the text input makes each a space.
+func withoutHidden(value string) string {
+	return strings.Map(func(r rune) rune {
+		if visibletext.Hidden(r) && !unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, value)
+}
+
 // newSecretForm stores a credential the project does not have yet.
 func (m *Model) newSecretForm() tea.Cmd {
 	d := formDialog("New secret", secretForm(nil, nil), func(f *form) tea.Cmd {
@@ -1402,8 +1441,12 @@ func secretFromForm(f *form) (NewSecret, bool) {
 	}
 	if secret.Type == "token" && f.chosen("source") == "command" {
 		command, err := refreshcmd.Split(f.value("command"))
-		if err != nil || len(command) == 0 {
-			f.err = "the command is words, with quotes around one that holds a space"
+		if err != nil {
+			f.err = err.Error()
+			return NewSecret{}, false
+		}
+		if len(command) == 0 {
+			f.err = "a token got from a command needs the command"
 			return NewSecret{}, false
 		}
 		secret.RefreshCommand, secret.Value = command, SecretValue{}
@@ -1482,7 +1525,12 @@ func (m *Model) storeSecret(secret NewSecret) tea.Cmd {
 // ADR 0131 §2).
 func (m *Model) editSecretForm(server string, secret Secret) tea.Cmd {
 	was, id := secret, secret.ID
-	d := formDialog("Edit "+secret.Name, secretForm(&secret, secret.Routes), func(f *form) tea.Cmd {
+	card := secretForm(&secret, secret.Routes)
+	// Stored text that holds a hidden character opens as other text
+	// (withoutHidden). An edit is a difference from the text the card opened
+	// with, never from what is stored.
+	openedCommand, openedFormat := card.value("command"), card.value("format")
+	d := formDialog("Edit "+secret.Name, card, func(f *form) tea.Cmd {
 		seconds, ok := ttlSeconds(f, "ttl")
 		if !ok {
 			f.err = "a limit is 1h, 90m, 3d, 2w, 1mo, or no limit"
@@ -1513,7 +1561,7 @@ func (m *Model) editSecretForm(server string, secret Secret) tea.Cmd {
 		if was.FormatSet {
 			wasFormat = was.Format
 		}
-		if format := strings.TrimSpace(f.value("format")); format != wasFormat {
+		if format := f.value("format"); (format != openedFormat || f.chosen(cleanFormat) == "remove") && format != wasFormat {
 			if _, why := formFormat(f); why != "" {
 				f.err = why
 				return nil
@@ -1527,13 +1575,15 @@ func (m *Model) editSecretForm(server string, secret Secret) tea.Cmd {
 		}
 		update.Value = value
 		if was.Type == "token" {
-			command, err := refreshcmd.Split(f.value("command"))
-			if err != nil {
-				f.err = "the command is words, with quotes around one that holds a space"
-				return nil
-			}
-			if refreshcmd.Join(command) != refreshcmd.Join(was.RefreshCommand) {
-				update.RefreshCommand = &command
+			if typed := f.value("command"); typed != openedCommand || f.chosen(cleanCommand) == "remove" {
+				command, err := refreshcmd.Split(typed)
+				if err != nil {
+					f.err = err.Error()
+					return nil
+				}
+				if refreshcmd.Join(command) != refreshcmd.Join(was.RefreshCommand) {
+					update.RefreshCommand = &command
+				}
 			}
 			lasts, ok := ttlSeconds(f, "lasts")
 			if !ok {
@@ -1548,6 +1598,13 @@ func (m *Model) editSecretForm(server string, secret Secret) tea.Cmd {
 	})
 	lines := []line{
 		{text: "the kind is the one thing it cannot be told: a token and an oauth credential renew differently, so that is a new credential rather than an edit", tone: toneDim},
+	}
+	// The rows cannot show a hidden character, so the card says what is stored.
+	if visibletext.FirstHidden(refreshcmd.Join(was.RefreshCommand)) >= 0 {
+		lines = append(lines, line{text: "the stored command holds characters its row leaves out: " + refreshcmd.Display(was.RefreshCommand), tone: toneAlert})
+	}
+	if was.FormatSet && visibletext.FirstHidden(was.Format) >= 0 {
+		lines = append(lines, line{text: "the stored sentinel format holds characters its row leaves out: " + termsafe.EscapeHidden(was.Format), tone: toneAlert})
 	}
 	if rejection, refused := m.secrets.refused[id]; refused {
 		// Why the card was opened, for the card opened from the band: the
@@ -1649,7 +1706,7 @@ func (m *Model) saveSecret(server, id string, was Secret, update SecretUpdate) t
 		case "":
 			did = append(did, was.Name+"'s sentinels are read from its value again")
 		default:
-			did = append(did, was.Name+"'s sentinels now look like "+*update.Format)
+			did = append(did, was.Name+"'s sentinels now look like "+termsafe.EscapeHidden(*update.Format))
 		}
 	}
 	if update.ValueTTLSeconds != nil {
@@ -1665,7 +1722,7 @@ func (m *Model) saveSecret(server, id string, was Secret, update SecretUpdate) t
 		case 0:
 			did = append(did, "removed "+was.Name+"'s refresh command")
 		default:
-			did = append(did, was.Name+" now renews with "+refreshcmd.Join(*update.RefreshCommand))
+			did = append(did, was.Name+" now renews with "+refreshcmd.Display(*update.RefreshCommand))
 		}
 	}
 	if len(did) == 0 {

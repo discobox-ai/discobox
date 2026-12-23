@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/discobox-ai/discobox/cli/internal/termsafe"
 	"github.com/discobox-ai/discobox/pkg/auditid"
 	"github.com/discobox-ai/discobox/pkg/wsrecord"
 
@@ -147,7 +148,7 @@ func (w *terminalSafeWriter) Write(p []byte) (int, error) {
 			break
 		}
 	}
-	if _, err := io.WriteString(w.dst, escapeNonPrinting(string(buf[:end]), w.keep)); err != nil {
+	if _, err := io.WriteString(w.dst, termsafe.Escape(string(buf[:end]), w.keep)); err != nil {
 		return 0, err
 	}
 	w.carry = append([]byte(nil), buf[end:]...)
@@ -159,7 +160,7 @@ func (w *terminalSafeWriter) Flush() error {
 	if len(w.carry) == 0 {
 		return nil
 	}
-	_, err := io.WriteString(w.dst, escapeNonPrinting(string(w.carry), w.keep))
+	_, err := io.WriteString(w.dst, termsafe.Escape(string(w.carry), w.keep))
 	w.carry = nil
 	return err
 }

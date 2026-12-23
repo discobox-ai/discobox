@@ -199,6 +199,7 @@ COPY pkg/teardown ./pkg/teardown
 COPY pkg/migratedatabase ./pkg/migratedatabase
 COPY pkg/tools ./pkg/tools
 COPY pkg/version ./pkg/version
+COPY pkg/visibletext ./pkg/visibletext
 COPY pkg/wskeepalive ./pkg/wskeepalive
 COPY pkg/wsrecord ./pkg/wsrecord
 COPY termpane ./termpane

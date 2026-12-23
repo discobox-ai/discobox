@@ -64,6 +64,18 @@
   lines in its stderr, and a box may have chosen that remote, so `discobox
   push`'s report escapes every line it writes (`printPushSource`) and its
   JSON (#1730).
+- **Every text field of a secret is escaped too.** Another project member wrote
+  them, and a person reads the refresh command before running it here. Print a
+  command with `refreshcmd.Display`, never `refreshcmd.Join`, a sentinel format
+  through `termsafe.EscapeHidden`, the name and the OAuth fields through
+  `terminalSafe`, and a secret's JSON through `writeTerminalSafeJSON` (#2663).
+- **A new secret's command, format, and type are checked before its command
+  runs.** A create runs the refresh command for the first value, so a refusal
+  after it loses the value printed. `refreshcmd.Split` refuses hidden
+  characters, `secretformat.ParseChosen` a bad format, and `secret create` a
+  command on an OAuth secret. `refreshcmd.Run` does not check, since a command
+  stored earlier must still run. The server's other refusals, such as a taken
+  name or a command over its size limit, still come after the run (#2663).
 
 - **A refusal `ImportSandbox` makes that the CLI can foresee is also made in
   `transferSandbox`, before the stop.** Why: the transfer stops the source

@@ -19,6 +19,7 @@ import (
 	"github.com/discobox-ai/discobox/cli/internal/lifetime"
 	"github.com/discobox-ai/discobox/cli/internal/refreshcmd"
 	"github.com/discobox-ai/discobox/pkg/bindingplan"
+	"github.com/discobox-ai/discobox/pkg/secretformat"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 )
 
@@ -163,7 +164,15 @@ reading it from the value gets it wrong, and is kept when the value changes.
 			return err
 		}
 		if f := strings.TrimSpace(format); f != "" {
+			// Checked before the command below runs: a format the server
+			// refuses would lose the value the command printed.
+			if _, err := secretformat.ParseChosen(f); err != nil {
+				return fmt.Errorf("--format: %w", err)
+			}
 			body.SetFormat(apiclientgen.NewOptString(f))
+		}
+		if body.Type != apiclientgen.CreateSecretBodyTypeToken && strings.TrimSpace(renewal.refreshCommand) != "" {
+			return fmt.Errorf("--refresh-command is for a token secret, not %s", body.Type)
 		}
 		if err := renewal.apply(cmd.Flags(), func(command []string) {
 			body.SetRefreshCommand(apiclientgen.NewOptNilStringArray(command))
@@ -176,7 +185,7 @@ reading it from the value gets it wrong, and is kept when the value changes.
 		// here, now, for the first one — the same run the window does when a
 		// person picks "get it from a command".
 		if command, ok := body.RefreshCommand.Get(); ok && len(command) > 0 && !body.Value.Token.IsSet() && !cmd.Flags().Changed("value-json") {
-			fmt.Fprintf(cmd.ErrOrStderr(), "running %s for the first value\n", refreshcmd.Join(command))
+			fmt.Fprintf(cmd.ErrOrStderr(), "running %s for the first value\n", refreshcmd.Display(command))
 			token, err := refreshcmd.Run(cmd.Context(), command)
 			if err != nil {
 				return err

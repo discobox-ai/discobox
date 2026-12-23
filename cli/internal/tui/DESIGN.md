@@ -430,7 +430,7 @@ credential means its access token too`. The renewal fields are prefilled from
 the stored credential, because those *are* readable, so rotating tokens does not
 mean retyping the endpoint.
 
-**The sentinel format is the card's last row** (`formFormat`), under its own
+**The sentinel format is the card's last text row** (`formFormat`), under its own
 heading, because it is an override almost nobody makes: the shape is read from
 the value, and the row sits off the path a person tabs down to store a
 credential. Only a *chosen* format opens filled in; one read from the value is
@@ -439,6 +439,11 @@ turn a derived shape into a choice nobody made. Emptying a chosen one clears it.
 A template is parsed on the card with the server's parser (`secretformat`), so a
 mistyped one is refused with the card still up. Reading the credential says the
 format and whether it was set or read.
+
+**A stored command or format that holds a hidden character has a row after it**
+(`cleanRow`), on the edit card alone. The text row leaves the character out, and
+this one says what saving does: keep what is stored, the default, or store the
+row as it reads.
 
 **One form, one call** (`DataSource.UpdateSecret`, `SecretUpdate`). The routes,
 the limit, the name and the value are one endpoint, and a card whose rows were
@@ -692,14 +697,16 @@ flowchart LR
   (`secretformat.Describe`), and Enter on it opens a card listing the syntax
   and every charset (`secretformat.Charsets`) with a live sample. A typed
   format is held to the rules every writer of a format is (`secretformat.ParseChosen`:
-  braces that pair and do not nest, a known charset and a positive length in
+  no hidden character, braces that pair and do not nest, a known charset and a positive length in
   each token, at least 64 random bits, the length bound) and to the value
   (`secretformat.CheckValue`: nothing but its own prefix copied from it; a
   value that does not fit is a warning), checked again when the step goes
   on. F4's form holds a format to the same two. A format equal to the one read
   from the value is not a choice and is not sent. A command runs here only if
   its format is asked to be seen, and its output is then the first value;
-  otherwise the data source runs it once when the credential is stored. A new
+  otherwise the data source runs it once when the credential is stored. A typed
+  command that holds a hidden character is refused before either run
+  (`refreshcmd.Split`), here and on the New secret and Edit cards. A new
   credential starts with bare routes for the exact hosts named by open
   request routes (`newCredentialHosts`, ADR 26-11-11-857). A later review can
   add eligible placement routes with consent. The grant keeps its own scope
