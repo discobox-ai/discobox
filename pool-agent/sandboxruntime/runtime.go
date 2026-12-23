@@ -982,14 +982,6 @@ func (r *DockerSandboxRuntime) buildSandboxContainer(ctx context.Context, sandbo
 	if err := r.writeSandboxHarnessConfig(ctx, sandboxID, imageName, bootstrapVersion, req, proxyEnv, project.Project); err != nil {
 		return nil, false, err
 	}
-	secretEnv, _ := req.SecretEnv.Get()
-	secretMetadata, _ := req.SecretMetadata.Get()
-	if err := r.recordSecretMetadata(sandboxID, secretMetadata); err != nil {
-		return nil, false, err
-	}
-	if err := r.publishCredentialEnvironment(sandboxID, cloneStringMap(secretEnv)); err != nil {
-		return nil, false, err
-	}
 	baseEnv := mergeEnv(map[string]string(optSandboxConfigEnv(config.Env)), proxyEnv)
 	name := sandboxContainerName(r.poolID, sandboxID)
 	cfg := &container.Config{
@@ -1093,30 +1085,50 @@ func (r *sandboxCore) stageSandbox(ctx context.Context, sandboxID string, req *w
 	sentinelRoutes, _ := req.SentinelRoutes.Get()
 	sentinelGenerations, _ := req.SentinelGenerations.Get()
 	sshIdentities, _ := req.SshIdentities.Get()
-	if err := proxyagent.UpsertSandboxSentinels(r.root, r.projectID, r.poolID, sandboxID, sentinels, proxyRawSentinels(rawSecrets), proxySentinelGrants(sentinelGrants, sentinelRoutes), sentinelGenerations, sandboxSSHIdentities(sshIdentities)); err != nil {
+	// The credential environment is decided from the pool's records of which
+	// harness secrets are read from a file and of the secrets' metadata, so
+	// both are recorded first.
+	if err := r.recordFileSecrets(sandboxID, requestHarnessSecrets(req)); err != nil {
 		return nil, err
 	}
-	// Recorded beside the sentinels, before the box exists, so the proxy
-	// has it before the sandbox's first request (ADR 26-10-01-032 §5). Absent is
-	// unrestricted. A create that finds its container already built returns
-	// before this; a change reaches that sandbox through UpdateSandbox, which the
-	// control plane sends after every create attempt.
-	if err := proxyagent.SetSandboxEgress(r.root, r.projectID, r.poolID, sandboxID, egressPolicy(req.Egress)); err != nil {
+	secretEnv, _ := req.SecretEnv.Get()
+	secretMetadata, _ := req.SecretMetadata.Get()
+	if err := r.recordSecretMetadata(sandboxID, secretMetadata); err != nil {
 		return nil, err
 	}
-	if err := proxyagent.SetSandboxDestinations(ctx, r.root, r.projectID, r.poolID, sandboxID, destinationRule(req.Destinations)); err != nil {
+	credentialEnv, err := r.credentialEnvironment(sandboxID, secretEnv)
+	if err != nil {
 		return nil, err
 	}
-	// Its project's gateways go beside it, for the same reason (ADR
-	// 26-10-16-470 §5).
 	gateways, _ := req.Gateways.Get()
-	if err := proxyagent.SetSandboxGateways(r.root, r.projectID, r.poolID, sandboxID, gatewayRoutes(gateways)); err != nil {
-		return nil, err
-	}
-	// So do its harness's usage routes, so its first model response is
-	// counted (ADR 26-12-01-953 §3).
 	usage, _ := req.UsageRoutes.Get()
-	if err := proxyagent.SetSandboxUsage(r.root, r.projectID, r.poolID, sandboxID, usageRoutes(usage)); err != nil {
+	// One write holds all of it. The sentinels and the egress policy are
+	// recorded before the box exists, so the proxy has them before the
+	// sandbox's first request (ADR 26-10-01-032 §5); an absent policy is
+	// unrestricted. A create that finds its container already built returns
+	// before this; a change reaches that sandbox through UpdateSandbox, which
+	// the control plane sends after every create attempt. Its project's
+	// gateways go with them for the same reason (ADR 26-10-16-470 §5), and its
+	// harness's usage routes, so its first model response is counted (ADR
+	// 26-12-01-953 §3).
+	egressRule := egressPolicy(req.Egress)
+	destinations := destinationRule(req.Destinations)
+	gatewaySet := gatewayRoutes(gateways)
+	usageSet := usageRoutes(usage)
+	if err := proxyagent.UpdateSandboxPolicy(ctx, r.root, r.projectID, r.poolID, sandboxID, proxyagent.SandboxPolicy{
+		Sentinels: &proxyagent.SandboxSentinels{
+			Sentinels:   sentinels,
+			Raw:         proxyRawSentinels(rawSecrets),
+			Grants:      proxySentinelGrants(sentinelGrants, sentinelRoutes),
+			Generations: sentinelGenerations,
+			SSH:         sandboxSSHIdentities(sshIdentities),
+		},
+		Egress:       &egressRule,
+		Destinations: &destinations,
+		Gateways:     &gatewaySet,
+		Usage:        &usageSet,
+		Environment:  &credentialEnv,
+	}); err != nil {
 		return nil, err
 	}
 	// Everything else the sandbox is told is its runtime-config document,
@@ -1124,11 +1136,6 @@ func (r *sandboxCore) stageSandbox(ctx context.Context, sandboxID string, req *w
 	// plane sends a create are the sandbox's whole set. Each source is named
 	// with where its origin is, which the sandbox clones it from; it stays
 	// undelivered until settling has read its project layer.
-	secretEnv, _ := req.SecretEnv.Get()
-	secretMetadata, _ := req.SecretMetadata.Get()
-	if err := r.recordSecretMetadata(sandboxID, secretMetadata); err != nil {
-		return nil, err
-	}
 	if err := r.recordSecretEnv(sandboxID, secretEnv); err != nil {
 		return nil, err
 	}
@@ -1477,11 +1484,6 @@ func (r *DockerSandboxRuntime) writeSandboxHarnessConfig(ctx context.Context, sa
 		return err
 	}
 	doc.Runtime.AgentRuntime.TLS = r.agentTLS
-	// Recorded beside the tree from what the control plane sent, so nothing
-	// later has to read sandbox.json back to know it.
-	if err := r.recordFileSecrets(sandboxID, doc.Image.Secrets); err != nil {
-		return err
-	}
 	data, err := marshalSandboxDocument(doc, version.APIVersion)
 	if err != nil {
 		return err
@@ -1560,6 +1562,20 @@ func writeRootFile(root *os.Root, name string, data []byte, mode os.FileMode) er
 	}
 	// Synced, so a hard stop of the pool's host leaves the file whole.
 	return f.Commit()
+}
+
+// requestHarnessSecrets are the harness's declared credentials a create sends,
+// as the sandbox document carries them.
+func requestHarnessSecrets(req *workerapimodel.PoolSandboxCreateRequest) []harness.Secret {
+	resolved, ok := req.ResolvedHarnessConfig.Get()
+	if !ok {
+		return nil
+	}
+	secrets, ok := resolved.Secrets.Get()
+	if !ok {
+		return nil
+	}
+	return documentHarnessSecrets(secrets)
 }
 
 // documentHarnessSecrets carries the harness's declared credentials onto the
@@ -1765,9 +1781,7 @@ func buildSandboxDocument(paths sandboxpath.Paths, projectID, sandboxID, poolID,
 			// (sandboxconfig.mergeFiles), so a person's files follow the
 			// saved ones and win over them (ADR 26-11-04-028 §2).
 			doc.Runtime.Files = append(documentFiles(resolved.ConfiguredFiles.Or(nil)), documentFiles(resolved.FileOverrides.Or(nil))...)
-			if secrets, ok := resolved.Secrets.Get(); ok {
-				doc.Image.Secrets = documentHarnessSecrets(secrets)
-			}
+			doc.Image.Secrets = requestHarnessSecrets(req)
 			if env, ok := resolved.Env.Get(); ok {
 				doc.Image.Env = harness.ExpandEnvHomeTokens(map[string]string(env), user.HomeDirectory)
 			}
@@ -1925,7 +1939,7 @@ func proxyRouteLists(lists [][]workerapimodel.SentinelRoute) [][]secretroute.Rou
 }
 
 // sentinelRoute is one route the control plane sent, field for field. The
-// proxy normalizes it where it is written (proxyagent.UpsertSandboxSentinels).
+// proxy normalizes it where it is written (proxyagent.UpdateSandboxPolicy).
 func sentinelRoute(in workerapimodel.SentinelRoute) secretroute.Route {
 	route := secretroute.Route{
 		Hosts:   in.Hosts,
@@ -1989,76 +2003,13 @@ func (r *sandboxCore) UpdateSandbox(ctx context.Context, sandboxID string, req *
 		return r.reserveHarnessChange(ctx, sandboxID, req.ReserveHarnessChange.Value)
 	}
 	if req != nil {
-		if req.Egress.IsSet() {
-			policy := egressPolicy(req.Egress)
-			if err := r.updateSandboxProxyPolicy(ctx, sandboxID, func() error {
-				return proxyagent.SetSandboxEgress(r.root, r.projectID, r.poolID, sandboxID, policy)
-			}); err != nil {
-				return nil, err
-			}
+		if err := r.pushSandboxProxyPolicy(ctx, sandboxID, req); err != nil {
+			return nil, err
 		}
-		if req.Destinations.IsSet() {
-			rule := destinationRule(req.Destinations)
-			if err := r.updateSandboxProxyPolicy(ctx, sandboxID, func() error {
-				return proxyagent.SetSandboxDestinations(ctx, r.root, r.projectID, r.poolID, sandboxID, rule)
-			}); err != nil {
-				return nil, err
-			}
-		}
-		if gateways, ok := req.Gateways.Get(); ok {
-			if err := r.updateSandboxProxyPolicy(ctx, sandboxID, func() error {
-				return proxyagent.SetSandboxGateways(r.root, r.projectID, r.poolID, sandboxID, gatewayRoutes(gateways))
-			}); err != nil {
-				return nil, err
-			}
-		}
-		if usage, ok := req.UsageRoutes.Get(); ok {
-			if err := r.updateSandboxProxyPolicy(ctx, sandboxID, func() error {
-				return proxyagent.SetSandboxUsage(r.root, r.projectID, r.poolID, sandboxID, usageRoutes(usage))
-			}); err != nil {
-				return nil, err
-			}
-		}
-		// Whether the push changed what the sandbox's runtime-config document
-		// reads (its raw sentinels, its secret environment), which is then
-		// delivered once, below.
-		redeliver := false
-		if sentinels, ok := req.Sentinels.Get(); ok {
-			// Re-register the sandbox's sentinel set with the proxy so newly bound
-			// secrets resolve without a restart. Its sentinels' routes travel
-			// with it, and are replaced with it. Like the policy above, it is
-			// written only for a sandbox whose container exists: a push that
-			// raced a delete would otherwise leave entries no material record
-			// names, which the reaper never finds.
-			rawSecrets, _ := req.RawSecrets.Get()
-			sentinelGrants, _ := req.SentinelGrants.Get()
-			sentinelRoutes, _ := req.SentinelRoutes.Get()
-			sentinelGenerations, _ := req.SentinelGenerations.Get()
-			sshIdentities, _ := req.SshIdentities.Get()
-			if err := r.updateSandboxProxyPolicy(ctx, sandboxID, func() error {
-				return proxyagent.UpsertSandboxSentinels(r.root, r.projectID, r.poolID, sandboxID, sentinels, proxyRawSentinels(rawSecrets), proxySentinelGrants(sentinelGrants, sentinelRoutes), sentinelGenerations, sandboxSSHIdentities(sshIdentities))
-			}); err != nil {
-				return nil, err
-			}
-			// The document names the raw secrets the set now holds (ADR
-			// 26-10-27-840).
-			redeliver = true
-		}
-		if secretEnv, ok := req.SecretEnv.Get(); ok {
-			// Newly bound secrets, or a rotated sentinel, reach the sandbox in
-			// its runtime-config document: delivered now to a sandbox that is
-			// up, and at its next start to one that is not.
-			// Left out, it is kept: a control plane from before it sends none.
-			secretMetadata, sent := req.SecretMetadata.Get()
-			if !sent {
-				secretMetadata = nil
-			}
-			if err := r.updateSandboxSecretEnv(ctx, sandboxID, cloneStringMap(secretEnv), secretMetadata, sent); err != nil {
-				return nil, err
-			}
-			redeliver = true
-		}
-		if redeliver {
+		// The document names the raw secrets the sentinel set now holds (ADR
+		// 26-10-27-840), and carries the secret environment: delivered now to a
+		// sandbox that is up, and at its next start to one that is not.
+		if req.Sentinels.IsSet() || req.SecretEnv.IsSet() {
 			if err := r.redeliverRuntimeConfig(ctx, sandboxID); err != nil {
 				return nil, err
 			}
@@ -2067,30 +2018,85 @@ func (r *sandboxCore) UpdateSandbox(ctx context.Context, sandboxID string, req *
 	return r.boxes.GetSandbox(ctx, sandboxID)
 }
 
-// updateSandboxSecretEnv records the sandbox's secret environment, and the
-// secret metadata the document carries for an agent that takes it, where its
-// runtime-config document is decided from (secret-env.json,
-// secret-metadata.json), and publishes its credential environment to the
-// proxy. The caller then delivers the document (redeliverRuntimeConfig).
+// pushSandboxProxyPolicy records the parts of an update the pool's proxy
+// record holds, under the sandbox's proxy-record lock (ADR 26-12-10-861) and in
+// one write of SecretsFile: the egress
+// policy, destination rule, gateways and usage routes, the sentinel set and the
+// credential environment. It also records the secret environment and metadata
+// the sandbox's runtime-config document is decided from (secret-env.json,
+// secret-metadata.json). The caller then delivers the document
+// (redeliverRuntimeConfig).
 //
-// It holds the sandbox's proxy-record lock, never its power lock (ADR
-// 26-12-10-861), so it is ordered against a delete or an archive rather than
-// racing it, without waiting for a start. A sandbox with no container —
-// archived, or between containers — is left alone: the create that gives it
-// one sends its whole secret set.
-func (r *sandboxCore) updateSandboxSecretEnv(ctx context.Context, sandboxID string, secretEnv map[string]string, secretMetadata map[string]workerapimodel.SecretMetadata, metadataSent bool) error {
+// A sandbox with no container — archived, or between containers — is answered
+// ErrNotFound for a policy or a sentinel set. A push of the secret environment
+// alone is left alone instead: the create that gives it a container sends its
+// whole secret set.
+func (r *sandboxCore) pushSandboxProxyPolicy(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxUpdateRequest) error {
+	var policy proxyagent.SandboxPolicy
+	if req.Egress.IsSet() {
+		rule := egressPolicy(req.Egress)
+		policy.Egress = &rule
+	}
+	if req.Destinations.IsSet() {
+		rule := destinationRule(req.Destinations)
+		policy.Destinations = &rule
+	}
+	if gateways, ok := req.Gateways.Get(); ok {
+		routes := gatewayRoutes(gateways)
+		policy.Gateways = &routes
+	}
+	if usage, ok := req.UsageRoutes.Get(); ok {
+		routes := usageRoutes(usage)
+		policy.Usage = &routes
+	}
+	// The sandbox's sentinel set is registered again so newly bound secrets
+	// resolve without a restart. Its sentinels' routes travel with it, and are
+	// replaced with it.
+	if sentinels, ok := req.Sentinels.Get(); ok {
+		rawSecrets, _ := req.RawSecrets.Get()
+		sentinelGrants, _ := req.SentinelGrants.Get()
+		sentinelRoutes, _ := req.SentinelRoutes.Get()
+		sentinelGenerations, _ := req.SentinelGenerations.Get()
+		sshIdentities, _ := req.SshIdentities.Get()
+		policy.Sentinels = &proxyagent.SandboxSentinels{
+			Sentinels:   sentinels,
+			Raw:         proxyRawSentinels(rawSecrets),
+			Grants:      proxySentinelGrants(sentinelGrants, sentinelRoutes),
+			Generations: sentinelGenerations,
+			SSH:         sandboxSSHIdentities(sshIdentities),
+		}
+	}
+	pushed := policy != (proxyagent.SandboxPolicy{})
+	secretEnv, hasSecretEnv := req.SecretEnv.Get()
+	if !pushed && !hasSecretEnv {
+		return nil
+	}
 	err := r.updateSandboxProxyPolicy(ctx, sandboxID, func() error {
-		if metadataSent {
-			if err := r.recordSecretMetadata(sandboxID, secretMetadata); err != nil {
-				return err
+		// An environment that cannot be decided leaves the published one and
+		// fails the push, after the rest of it is written: a failure here must
+		// not hold back a narrower egress policy or a withdrawn sentinel.
+		var envErr error
+		if hasSecretEnv {
+			var published map[string]string
+			// Left out, the metadata is kept: a control plane from before it
+			// sends none.
+			if metadata, sent := req.SecretMetadata.Get(); sent {
+				envErr = r.recordSecretMetadata(sandboxID, metadata)
+			}
+			if envErr == nil {
+				published, envErr = r.credentialEnvironment(sandboxID, secretEnv)
+			}
+			if envErr == nil {
+				policy.Environment = &published
 			}
 		}
-		if err := r.publishCredentialEnvironment(sandboxID, secretEnv); err != nil {
+		err := proxyagent.UpdateSandboxPolicy(ctx, r.root, r.projectID, r.poolID, sandboxID, policy)
+		if err := errors.Join(envErr, err); err != nil || !hasSecretEnv {
 			return err
 		}
-		return r.recordSecretEnv(sandboxID, secretEnv)
+		return r.recordSecretEnv(sandboxID, cloneStringMap(secretEnv))
 	})
-	if errors.Is(err, ErrNotFound) {
+	if !pushed && errors.Is(err, ErrNotFound) {
 		return nil
 	}
 	return err
@@ -2127,9 +2133,9 @@ func (r *sandboxCore) redeliverRuntimeConfig(ctx context.Context, sandboxID stri
 	return logRuntimeConfigFailure(ctx, sandboxID, r.deliverRuntimeConfig(ctx, sandboxID, nil))
 }
 
-// publishCredentialEnvironment tells the pool's credentials broker which
+// credentialEnvironment is what the pool's credentials broker is told of which
 // variables this sandbox's credentials are delivered in, and the sentinel in
-// each (proxyagent.SetSandboxEnvironment): its secret environment less the
+// each (proxyagent.SandboxPolicy.Environment): its secret environment less the
 // harness secrets the pool's own record says are read from a file
 // (fileSecretsRecord), whose sentinel is kept out of the harness's environment
 // (harness.SecretDeliveryFile) and so must not be put back into it by a process
@@ -2138,14 +2144,14 @@ func (r *sandboxCore) redeliverRuntimeConfig(ctx context.Context, sandboxID stri
 // it created — is published none until a create writes one: which of its
 // secrets are file-delivered is not known, and sandbox.json, which says, is the
 // sandbox's to write and never read back.
-func (r *sandboxCore) publishCredentialEnvironment(sandboxID string, secretEnv map[string]string) error {
+func (r *sandboxCore) credentialEnvironment(sandboxID string, secretEnv map[string]string) (map[string]string, error) {
 	record, ok, err := r.readFileSecretsRecord(sandboxID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	metadata, err := r.readSecretMetadata(sandboxID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var env map[string]string
 	if ok {
@@ -2157,7 +2163,7 @@ func (r *sandboxCore) publishCredentialEnvironment(sandboxID string, secretEnv m
 			delete(env, name)
 		}
 	}
-	return proxyagent.SetSandboxEnvironment(r.root, r.projectID, r.poolID, sandboxID, env)
+	return env, nil
 }
 
 // fileSecretsRecordName is the pool's record of which of a sandbox's harness

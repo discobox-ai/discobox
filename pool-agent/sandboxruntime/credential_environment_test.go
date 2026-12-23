@@ -1,6 +1,7 @@
 package sandboxruntime
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	workerclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
+	"github.com/discobox-ai/discobox/pool-agent/proxyagent"
 )
 
 // The credential environment the pool's broker answers with is the sandbox's
@@ -33,7 +35,7 @@ func TestPublishCredentialEnvironmentLeavesOutFileDeliveredSecrets(t *testing.T)
 
 	//nolint:gosec // G101: sentinels, which stand for a credential and are not one.
 	secretEnv := map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-SENTINEL", "GH_TOKEN": "ghp_SENTINEL", "NPM_TOKEN": "npm_SENTINEL"}
-	if err := r.publishCredentialEnvironment(sandboxID, secretEnv); err != nil {
+	if err := publishCredentialEnvironment(r, sandboxID, secretEnv); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
 	got := readCredentialEnvironment(t, r, sandboxID)
@@ -51,7 +53,7 @@ func TestPublishCredentialEnvironmentLeavesOutFileDeliveredSecrets(t *testing.T)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.publishCredentialEnvironment(sandboxID, secretEnv); err != nil {
+	if err := publishCredentialEnvironment(r, sandboxID, secretEnv); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
 	if got, want := readCredentialEnvironment(t, r, sandboxID), map[string]string{"GH_TOKEN": "ghp_SENTINEL"}; !reflect.DeepEqual(got, want) {
@@ -59,7 +61,7 @@ func TestPublishCredentialEnvironmentLeavesOutFileDeliveredSecrets(t *testing.T)
 	}
 
 	// None left removes the entry.
-	if err := r.publishCredentialEnvironment(sandboxID, nil); err != nil {
+	if err := publishCredentialEnvironment(r, sandboxID, nil); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
 	if got := readCredentialEnvironment(t, r, sandboxID); len(got) != 0 {
@@ -73,7 +75,7 @@ func TestPublishCredentialEnvironmentWithoutARecordPublishesNothing(t *testing.T
 	r := &DockerSandboxRuntime{root: withTestRoot(t), projectID: "proj_1", poolID: "pool_1"}
 	const sandboxID = "sb-1"
 	plantSandboxDocument(t, r, sandboxID, nil)
-	if err := r.publishCredentialEnvironment(sandboxID, map[string]string{"GH_TOKEN": "ghp_SENTINEL"}); err != nil {
+	if err := publishCredentialEnvironment(r, sandboxID, map[string]string{"GH_TOKEN": "ghp_SENTINEL"}); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
 	if got := readCredentialEnvironment(t, r, sandboxID); len(got) != 0 {
@@ -109,4 +111,14 @@ func readCredentialEnvironment(t *testing.T, r *DockerSandboxRuntime, sandboxID 
 		t.Fatal(err)
 	}
 	return doc.Environment[sandboxID]
+}
+
+// publishCredentialEnvironment writes what the pool would publish for a
+// sandbox, as a create and a push do.
+func publishCredentialEnvironment(r *DockerSandboxRuntime, sandboxID string, secretEnv map[string]string) error {
+	env, err := r.credentialEnvironment(sandboxID, secretEnv)
+	if err != nil {
+		return err
+	}
+	return proxyagent.UpdateSandboxPolicy(context.Background(), r.root, r.projectID, r.poolID, sandboxID, proxyagent.SandboxPolicy{Environment: &env})
 }

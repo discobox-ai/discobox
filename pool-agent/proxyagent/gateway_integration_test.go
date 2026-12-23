@@ -73,7 +73,7 @@ func TestSandboxGatewaysRouteOnlyThatSandbox(t *testing.T) {
 		Target:         gw.URL + "/gw",
 		RequestHeaders: gateway.HeaderModifier{Set: []gateway.Header{{Name: "X-Team", Value: "platform"}}},
 	})
-	if err := SetSandboxGateways(root, testProjectID, testPoolID, "sb-1", []gateway.Route{route}); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Gateways: new([]gateway.Route{route})}); err != nil {
 		t.Fatal(err)
 	}
 	publish()

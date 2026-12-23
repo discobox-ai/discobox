@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -130,92 +131,94 @@ func UpgradeStoredPolicies(root layout.Root, projectID, poolID string) error {
 	})
 }
 
-// UpsertSandboxSentinels registers a sandbox's sentinel set with the proxy by
-// updating SecretsFile, with its raw bindings' sentinels (raw, ADR
-// 26-10-27-840) and the grants each sentinel of either is held to (ADR
-// 26-11-03-329 §3). Passing empty sets removes the sandbox entry. A sentinel
-// grants names none for is sent nowhere. Each route is written normalized
-// (secretroute.Normalize), and one that does not normalize is held as heldList
-// says: never as anything wider than it was. generations is the current value
-// generation of each sentinel (secretsDoc.Generations); nil from a control
-// plane that sends none.
-func UpsertSandboxSentinels(root layout.Root, projectID, poolID string, sandboxID string, sentinels []string, raw map[string]RawSentinel, grants map[string][]secretroute.Grant, generations map[string]string, ssh map[string]sandboxconfig.SSHIdentity) error {
-	return updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) bool {
-		current := map[string]string{}
-		for _, sentinel := range sentinels {
-			if generation := generations[sentinel]; generation != "" {
-				current[sentinel] = generation
+// SandboxPolicy is what one change sets of a sandbox's record in SecretsFile.
+// A nil field leaves that part of the record as it is.
+type SandboxPolicy struct {
+	// Sentinels replaces the sandbox's sentinel sets and what they are held to.
+	Sentinels *SandboxSentinels
+	// Egress is the effective egress policy. An unrestricted policy removes
+	// the sandbox's allow entry, and an empty passthrough its passthrough
+	// entry.
+	Egress *egress.Policy
+	// Destinations is the limit on destinations the sandbox's policy carried.
+	// What leaves the pool past its proxy is then held to the pool's rules
+	// (FenceDestinations). One that restricts nothing removes the entry.
+	Destinations *egress.Destinations
+	// Gateways are the sandbox's gateways; none removes the entry.
+	Gateways *[]gateway.Route
+	// Usage are the sandbox's usage routes; none removes the entry.
+	Usage *[]modelusage.Route
+	// Environment are the variables the sandbox's credentials are delivered
+	// in, each with its sentinel; none removes the entry.
+	Environment *map[string]string
+}
+
+// SandboxSentinels is a sandbox's sentinel set, with its raw bindings'
+// sentinels (Raw, ADR 26-10-27-840), its SSH identities and the grants each
+// sentinel of any of them is held to (ADR 26-11-03-329 §3). Empty sets remove
+// the sandbox's entries. A sentinel Grants names none for is sent nowhere.
+// Generations is the current value generation of each sentinel
+// (secretsDoc.Generations); nil from a control plane that sends none.
+type SandboxSentinels struct {
+	Sentinels   []string
+	Raw         map[string]RawSentinel
+	Grants      map[string][]secretroute.Grant
+	Generations map[string]string
+	SSH         map[string]sandboxconfig.SSHIdentity
+}
+
+// UpdateSandboxPolicy records policy for a sandbox in SecretsFile, for the
+// proxy, in one read and one replace of the file however many parts it sets.
+func UpdateSandboxPolicy(ctx context.Context, root layout.Root, projectID, poolID, sandboxID string, policy SandboxPolicy) error {
+	if err := updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) bool {
+		changed := false
+		if policy.Sentinels != nil {
+			setSentinels(doc, sandboxID, *policy.Sentinels)
+			changed = true
+		}
+		if policy.Egress != nil {
+			setEgress(doc, sandboxID, *policy.Egress)
+			changed = true
+		}
+		if rule := policy.Destinations; rule != nil {
+			// Unchanged is not written: a create records the rule ahead of its
+			// Git fetches, restricted or not, and again with the rest.
+			if held, ok := doc.Destinations[sandboxID]; !rule.PublicOnly {
+				changed = deleteEntry(doc.Destinations, sandboxID) || changed
+			} else if !ok || !reflect.DeepEqual(held, *rule) {
+				doc.Destinations[sandboxID] = *rule
+				changed = true
 			}
 		}
-		for handle := range ssh {
-			if generation := generations[handle]; generation != "" {
-				current[handle] = generation
+		if routes := policy.Gateways; routes != nil {
+			if len(*routes) > 0 {
+				doc.Gateways[sandboxID] = slices.Clone(*routes)
+			} else {
+				delete(doc.Gateways, sandboxID)
+			}
+			changed = true
+		}
+		if routes := policy.Usage; routes != nil {
+			if len(*routes) > 0 {
+				doc.Usage[sandboxID] = slices.Clone(*routes)
+				changed = true
+			} else {
+				changed = deleteEntry(doc.Usage, sandboxID) || changed
 			}
 		}
-		if len(ssh) == 0 {
-			delete(doc.SSH, sandboxID)
-		} else {
-			if doc.SSH == nil {
-				doc.SSH = make(map[string]map[string]sandboxconfig.SSHIdentity)
+		if env := policy.Environment; env != nil {
+			if len(*env) > 0 {
+				doc.Environment[sandboxID] = maps.Clone(*env)
+			} else {
+				delete(doc.Environment, sandboxID)
 			}
-			doc.SSH[sandboxID] = maps.Clone(ssh)
+			changed = true
 		}
-		if len(current) == 0 {
-			delete(doc.Generations, sandboxID)
-		} else {
-			if doc.Generations == nil {
-				doc.Generations = map[string]map[string]string{}
-			}
-			doc.Generations[sandboxID] = current
-		}
-		if len(sentinels) == 0 {
-			delete(doc.Clients, sandboxID)
-		} else {
-			doc.Clients[sandboxID] = sentinels
-		}
-		if len(raw) == 0 {
-			delete(doc.Raw, sandboxID)
-		} else {
-			doc.Raw[sandboxID] = maps.Clone(raw)
-		}
-		held := map[string][]secretroute.Grant{}
-		hold := func(sentinel string) {
-			if _, done := held[sentinel]; done || len(grants[sentinel]) == 0 {
-				return
-			}
-			out := make([]secretroute.Grant, 0, len(grants[sentinel]))
-			for _, grant := range grants[sentinel] {
-				lists := make([][]secretroute.Route, 0, len(grant.Lists))
-				for _, list := range grant.Lists {
-					routes, err := heldList(list)
-					if err != nil {
-						slog.Warn(refusedListNote, "sandbox", sandboxID, "binding", grant.Binding, "error", err)
-					}
-					lists = append(lists, routes)
-				}
-				out = append(out, secretroute.Grant{Lists: lists, ExpiresAt: grant.ExpiresAt, Binding: grant.Binding, Revision: grant.Revision})
-			}
-			held[sentinel] = out
-		}
-		for _, sentinel := range sentinels {
-			hold(sentinel)
-		}
-		for sentinel := range raw {
-			hold(sentinel)
-		}
-		for handle := range ssh {
-			hold(handle)
-		}
-		if len(held) == 0 {
-			delete(doc.Routes, sandboxID)
-		} else {
-			if doc.Routes == nil {
-				doc.Routes = map[string]map[string][]secretroute.Grant{}
-			}
-			doc.Routes[sandboxID] = held
-		}
-		return true
-	})
+		return changed
+	}); err != nil || policy.Destinations == nil {
+		return err
+	}
+	return FenceDestinations(ctx, root, projectID, poolID)
 }
 
 // SandboxSSHIdentities reads the public identities and the SSH routes the
@@ -242,6 +245,9 @@ func SandboxSSHIdentities(root layout.Root, projectID, poolID, sandboxID string)
 			// that does not has no key the box may be told.
 			continue
 		}
+		// identity is a copy, its Grants are not: the append must not reach
+		// the document every reader shares.
+		identity.Grants = slices.Clip(identity.Grants)
 		for _, grant := range doc.Routes[sandboxID][handle] {
 			hint := secretroute.Grant{ExpiresAt: grant.ExpiresAt}
 			for _, list := range grant.Lists {
@@ -278,42 +284,6 @@ func SandboxRawSentinels(root layout.Root, projectID, poolID, sandboxID string) 
 	return maps.Clone(doc.Raw[sandboxID]), nil
 }
 
-// SetSandboxEgress records a sandbox's effective egress policy for the proxy by
-// updating SecretsFile. An unrestricted policy removes the sandbox's allow
-// entry, and an empty passthrough its passthrough entry.
-func SetSandboxEgress(root layout.Root, projectID, poolID string, sandboxID string, policy egress.Policy) error {
-	return updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) bool {
-		if passthrough := egress.Normalize(policy.Passthrough); len(passthrough) > 0 {
-			doc.Passthrough[sandboxID] = passthrough
-		} else {
-			delete(doc.Passthrough, sandboxID)
-		}
-		if !policy.DenyByDefault {
-			delete(doc.Egress, sandboxID)
-			return true
-		}
-		doc.Egress[sandboxID] = append([]string{}, egress.Normalize(policy.Allow)...)
-		return true
-	})
-}
-
-// SetSandboxDestinations records the limit on destinations a sandbox's policy
-// carried, and holds what leaves the pool past its proxy to the pool's rules
-// (FenceDestinations). One that restricts nothing removes the sandbox's entry.
-func SetSandboxDestinations(ctx context.Context, root layout.Root, projectID, poolID string, sandboxID string, rule egress.Destinations) error {
-	if err := updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) bool {
-		if !rule.PublicOnly {
-			delete(doc.Destinations, sandboxID)
-			return true
-		}
-		doc.Destinations[sandboxID] = rule
-		return true
-	}); err != nil {
-		return err
-	}
-	return FenceDestinations(ctx, root, projectID, poolID)
-}
-
 // FenceDestinations loads the rules that hold the pool's builder and Git
 // fetches to the destination rule of its sandboxes (destfence).
 func FenceDestinations(ctx context.Context, root layout.Root, projectID, poolID string) error {
@@ -336,45 +306,6 @@ func fence(ctx context.Context, root layout.Root, projectID, poolID string, inBu
 		}
 		return egress.MergeDestinations(slices.Collect(maps.Values(doc.Destinations))...), nil
 	}, inBuilder)
-}
-
-// SetSandboxGateways records a sandbox's gateways for the proxy by updating
-// SecretsFile. None removes the sandbox's entry.
-func SetSandboxGateways(root layout.Root, projectID, poolID string, sandboxID string, routes []gateway.Route) error {
-	return updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) bool {
-		if len(routes) == 0 {
-			delete(doc.Gateways, sandboxID)
-			return true
-		}
-		doc.Gateways[sandboxID] = slices.Clone(routes)
-		return true
-	})
-}
-
-// SetSandboxUsage records a sandbox's usage routes for the proxy by updating
-// SecretsFile. None removes the sandbox's entry.
-func SetSandboxUsage(root layout.Root, projectID, poolID string, sandboxID string, routes []modelusage.Route) error {
-	return updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) bool {
-		if len(routes) == 0 {
-			return deleteEntry(doc.Usage, sandboxID)
-		}
-		doc.Usage[sandboxID] = slices.Clone(routes)
-		return true
-	})
-}
-
-// SetSandboxEnvironment records the variables a sandbox's credentials are
-// delivered in, each with its sentinel, by updating SecretsFile. None removes
-// the sandbox's entry.
-func SetSandboxEnvironment(root layout.Root, projectID, poolID string, sandboxID string, env map[string]string) error {
-	return updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) bool {
-		if len(env) == 0 {
-			delete(doc.Environment, sandboxID)
-			return true
-		}
-		doc.Environment[sandboxID] = maps.Clone(env)
-		return true
-	})
 }
 
 // RemoveSandboxPolicy drops a sandbox's sentinel set, its raw sentinels, its
@@ -407,6 +338,99 @@ func RemoveSandboxPolicy(ctx context.Context, root layout.Root, projectID, poolI
 	return FenceDestinations(ctx, root, projectID, poolID)
 }
 
+// setSentinels replaces a sandbox's sentinel sets in doc. Each route is written
+// normalized (secretroute.Normalize), and one that does not normalize is held as
+// heldList says: never as anything wider than it was.
+func setSentinels(doc *secretsDoc, sandboxID string, set SandboxSentinels) {
+	current := map[string]string{}
+	for _, sentinel := range set.Sentinels {
+		if generation := set.Generations[sentinel]; generation != "" {
+			current[sentinel] = generation
+		}
+	}
+	for handle := range set.SSH {
+		if generation := set.Generations[handle]; generation != "" {
+			current[handle] = generation
+		}
+	}
+	if len(set.SSH) == 0 {
+		delete(doc.SSH, sandboxID)
+	} else {
+		if doc.SSH == nil {
+			doc.SSH = make(map[string]map[string]sandboxconfig.SSHIdentity)
+		}
+		doc.SSH[sandboxID] = maps.Clone(set.SSH)
+	}
+	if len(current) == 0 {
+		delete(doc.Generations, sandboxID)
+	} else {
+		if doc.Generations == nil {
+			doc.Generations = map[string]map[string]string{}
+		}
+		doc.Generations[sandboxID] = current
+	}
+	if len(set.Sentinels) == 0 {
+		delete(doc.Clients, sandboxID)
+	} else {
+		doc.Clients[sandboxID] = set.Sentinels
+	}
+	if len(set.Raw) == 0 {
+		delete(doc.Raw, sandboxID)
+	} else {
+		doc.Raw[sandboxID] = maps.Clone(set.Raw)
+	}
+	held := map[string][]secretroute.Grant{}
+	hold := func(sentinel string) {
+		if _, done := held[sentinel]; done || len(set.Grants[sentinel]) == 0 {
+			return
+		}
+		out := make([]secretroute.Grant, 0, len(set.Grants[sentinel]))
+		for _, grant := range set.Grants[sentinel] {
+			lists := make([][]secretroute.Route, 0, len(grant.Lists))
+			for _, list := range grant.Lists {
+				routes, err := heldList(list)
+				if err != nil {
+					slog.Warn(refusedListNote, "sandbox", sandboxID, "binding", grant.Binding, "error", err)
+				}
+				lists = append(lists, routes)
+			}
+			out = append(out, secretroute.Grant{Lists: lists, ExpiresAt: grant.ExpiresAt, Binding: grant.Binding, Revision: grant.Revision})
+		}
+		held[sentinel] = out
+	}
+	for _, sentinel := range set.Sentinels {
+		hold(sentinel)
+	}
+	for sentinel := range set.Raw {
+		hold(sentinel)
+	}
+	for handle := range set.SSH {
+		hold(handle)
+	}
+	if len(held) == 0 {
+		delete(doc.Routes, sandboxID)
+	} else {
+		if doc.Routes == nil {
+			doc.Routes = map[string]map[string][]secretroute.Grant{}
+		}
+		doc.Routes[sandboxID] = held
+	}
+}
+
+// setEgress sets a sandbox's allow list and passthrough hosts in doc.
+func setEgress(doc *secretsDoc, sandboxID string, policy egress.Policy) {
+	if passthrough := egress.Normalize(policy.Passthrough); len(passthrough) > 0 {
+		doc.Passthrough[sandboxID] = passthrough
+	} else {
+		delete(doc.Passthrough, sandboxID)
+	}
+	if !policy.DenyByDefault {
+		delete(doc.Egress, sandboxID)
+		return
+	}
+	doc.Egress[sandboxID] = append([]string{}, egress.Normalize(policy.Allow)...)
+}
+
 // deleteEntry deletes key from m and reports whether it was there.
 func deleteEntry[V any](m map[string]V, key string) bool {
 	_, ok := m[key]
@@ -427,6 +451,7 @@ func updateSecretsDoc(root layout.Root, projectID, poolID string, update func(*s
 	// The write below stores each list noted as it is now held, so the
 	// pool agent logs a note once.
 	logSecretsDocNotes(path, notes)
+	doc = doc.clone()
 	if doc.Clients == nil {
 		doc.Clients = map[string][]string{}
 	}
@@ -767,14 +792,9 @@ func logSecretsDocNotes(path string, notes []secretsDocNote) {
 	}
 }
 
-func readSecretsDoc(path string) (secretsDoc, []secretsDocNote, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return secretsDoc{Clients: map[string][]string{}}, nil, nil
-		}
-		return secretsDoc{}, nil, err
-	}
+// parseSecretsDoc reads data, SecretsFile's content at path, as this pool agent
+// holds it. Every reader takes it through readSecretsDoc.
+func parseSecretsDoc(path string, data []byte) (secretsDoc, []secretsDocNote, error) {
 	var onDisk secretsDocOnDisk
 	if err := json.Unmarshal(data, &onDisk); err != nil {
 		return secretsDoc{}, nil, fmt.Errorf("parse %s: %w", path, err)
@@ -1512,20 +1532,12 @@ func (p *policyPublisher) appliedDoc() secretsDoc {
 // event is missed.
 func watchSecretsFile(ctx context.Context, publisher *policyPublisher, resolver *secretResolver, path string) {
 	onError := publisher.onError
-	var lastMod time.Time
+	var last *secretsSnapshot
 	apply := func() {
-		info, err := os.Stat(path)
+		snapshot, err := readSecretsSnapshot(path)
 		if err != nil {
-			if !os.IsNotExist(err) && onError != nil {
-				onError(err)
-			}
-			return
-		}
-		if !info.ModTime().After(lastMod) {
-			return
-		}
-		doc, notes, err := readSecretsDoc(path)
-		if err != nil {
+			// The held version applies again once it reads again.
+			last = nil
 			// Keep egress enforcement and stop resolving cached sentinels until
 			// a valid snapshot is published.
 			resolver.setSentinelRoutes(nil)
@@ -1534,6 +1546,11 @@ func watchSecretsFile(ctx context.Context, publisher *policyPublisher, resolver 
 			}
 			return
 		}
+		// A missing file leaves the policy last applied.
+		if snapshot == nil || snapshot == last {
+			return
+		}
+		doc, notes := snapshot.doc, snapshot.notes
 		// A sentinel's routes bound where it may be swapped, so it is never
 		// swappable without the ones it was written with (ADR 26-10-02-924):
 		// the new routes go in before the sentinel set moves — keeping the old
@@ -1544,7 +1561,7 @@ func watchSecretsFile(ctx context.Context, publisher *policyPublisher, resolver 
 		resolver.stageSentinelRoutes(doc.Routes)
 		publisher.setFile(doc)
 		resolver.setSentinelRoutes(doc.Routes)
-		lastMod = info.ModTime()
+		last = snapshot
 	}
 	apply()
 

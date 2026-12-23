@@ -1039,20 +1039,6 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 	}
 	doc.Runtime.AgentRuntime.ListenAddress = listen
 	doc.Runtime.AgentRuntime.TLS = r.agentTLS
-	// Recorded beside the tree, as a container's are, so the credentials
-	// broker is told the sandbox's variables without reading sandbox.json
-	// back (publishCredentialEnvironment).
-	if err := r.recordFileSecrets(sandboxID, doc.Image.Secrets); err != nil {
-		return nil, false, err
-	}
-	secretEnv, _ := req.SecretEnv.Get()
-	secretMetadata, _ := req.SecretMetadata.Get()
-	if err := r.recordSecretMetadata(sandboxID, secretMetadata); err != nil {
-		return nil, false, err
-	}
-	if err := r.publishCredentialEnvironment(sandboxID, cloneStringMap(secretEnv)); err != nil {
-		return nil, false, err
-	}
 	user := resolveSandboxUser(r.paths, req)
 	record.SpecFingerprint = strings.TrimSpace(optString(req.Config.SpecFingerprint))
 	record.Env = envWithSandboxUser(nil, user)

@@ -26,10 +26,10 @@ import (
 func TestUpsertAndRemoveSentinels(t *testing.T) {
 	root := withTestRoot(t)
 
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A", "SENT-B"}, nil, nil, nil, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{"SENT-A", "SENT-B"}}}); err != nil {
 		t.Fatalf("upsert sb-1: %v", err)
 	}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-2", []string{"SENT-C"}, nil, nil, nil, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-2", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{"SENT-C"}}}); err != nil {
 		t.Fatalf("upsert sb-2: %v", err)
 	}
 
@@ -302,7 +302,7 @@ func TestARoutePersistedWithAUseReadsBlocked(t *testing.T) {
 		t.Fatal("a route a judge used to read was allowed after the upgrade")
 	}
 	// Written back by this pool, as lists, it keeps saying so.
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-2", []string{"OTHER"}, nil, nil, nil, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-2", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{"OTHER"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if doc, _, err = readSecretsDoc(path); err != nil || !reflect.DeepEqual(doc.Routes["sb-1"]["SENT"], oneGrant(want)) {
@@ -335,7 +335,7 @@ func TestAnUnroutedSentinelReadsAsItsDocumentMeantIt(t *testing.T) {
 		t.Fatalf("a routed sentinel of an old document = %+v, want its one list", got)
 	}
 
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-2", []string{"SENT-NEW"}, nil, nil, nil, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-2", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{"SENT-NEW"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if doc, _, err = readSecretsDoc(path); err != nil {
@@ -409,13 +409,13 @@ func TestAuthorizeHoldsARequestToItsSentinelsRouteLists(t *testing.T) {
 
 // Route lists are written only for sentinels the sandbox holds, and replaced
 // with its sentinel set.
-func TestUpsertSandboxSentinelsKeepsRoutesOfHeldSentinels(t *testing.T) {
+func TestSandboxSentinelsKeepsRoutesOfHeldSentinels(t *testing.T) {
 	root := withTestRoot(t)
 	routes := map[string][][]secretroute.Route{
 		"SENT-A":    {parsedRoutes(t, "github.com"), parsedRoutes(t, "api.github.com")},
 		"SENT-GONE": {parsedRoutes(t, "example.com")},
 	}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A", "SENT-B"}, nil, grantsOf(routes), nil, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{"SENT-A", "SENT-B"}, Grants: grantsOf(routes)}}); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 	doc, _, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
@@ -428,7 +428,7 @@ func TestUpsertSandboxSentinelsKeepsRoutesOfHeldSentinels(t *testing.T) {
 	if doc.Version != secretsDocVersion {
 		t.Fatalf("version = %d, want %d", doc.Version, secretsDocVersion)
 	}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A"}, nil, nil, nil, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{"SENT-A"}}}); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 	doc, _, _ = readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
@@ -537,7 +537,7 @@ func TestAVersion2DocumentReadsThroughFromLegacy(t *testing.T) {
 	}
 
 	// Rewritten by this pool, the document is version 3 and reads the same.
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-2", []string{"OTHER"}, nil, nil, nil, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-2", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{"OTHER"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if doc, _, err = readSecretsDoc(path); err != nil || doc.Version != secretsDocVersion || !reflect.DeepEqual(doc.Routes["sb-1"]["SENT"], oneGrant(want)) {
@@ -548,7 +548,7 @@ func TestAVersion2DocumentReadsThroughFromLegacy(t *testing.T) {
 // A route is written normalized, and one that does not normalize fails
 // closed: an open one is left out, and a blocked one refuses its whole list,
 // since no narrower block can be known to cover what it did.
-func TestUpsertSandboxSentinelsHoldsAnUnreadableRouteClosed(t *testing.T) {
+func TestSandboxSentinelsHoldsAnUnreadableRouteClosed(t *testing.T) {
 	root := withTestRoot(t)
 	routes := map[string][][]secretroute.Route{"SENT": {
 		{
@@ -560,7 +560,7 @@ func TestUpsertSandboxSentinelsHoldsAnUnreadableRouteClosed(t *testing.T) {
 			{Hosts: []string{"uploads.github.com"}, Paths: []string{"no-slash"}},
 		},
 	}}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT"}, nil, grantsOf(routes), nil, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{"SENT"}, Grants: grantsOf(routes)}}); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 	doc, _, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
@@ -665,7 +665,7 @@ func TestAStoredRouteTheRulesNowRefuseIsHeldAsRefusingAndLogged(t *testing.T) {
 	grants := map[string][]secretroute.Grant{"SENT-A": {{Lists: [][]secretroute.Route{stored}, Binding: "sbd-1"}}}
 	// A sentinel both placed and delivered raw is held, and logged, once.
 	raw := map[string]RawSentinel{"SENT-A": {EnvName: "TOKEN", Delivery: "env"}}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A"}, raw, grants, nil, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{"SENT-A"}, Raw: raw, Grants: grants}}); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 	if n := strings.Count(logged.String(), "refuses every request"); n != 1 {
@@ -683,7 +683,7 @@ func TestAStoredRouteTheRulesNowRefuseIsHeldAsRefusingAndLogged(t *testing.T) {
 	// A file a pool agent wrote before the rules changed holds the route
 	// itself: one stored as /api/v4/projects/g%2Fp/** is read back held as
 	// refusing, and logged.
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A"}, nil, map[string][]secretroute.Grant{"SENT-A": {{Lists: [][]secretroute.Route{stored[:1], {{Hosts: []string{"gitlab.com"}, Paths: []string{"/api/v4/projects/gXp/**"}}}}, Binding: "sbd-1"}}}, nil, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{"SENT-A"}, Grants: map[string][]secretroute.Grant{"SENT-A": {{Lists: [][]secretroute.Route{stored[:1], {{Hosts: []string{"gitlab.com"}, Paths: []string{"/api/v4/projects/gXp/**"}}}}, Binding: "sbd-1"}}}}}); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 	path := root.ProxySecretsFile(testProjectID, testPoolID)
@@ -766,7 +766,7 @@ func TestAuthorizeHoldsASentinelToItsGrantsAndTheirExpiry(t *testing.T) {
 		{Lists: [][]secretroute.Route{secret, parsedRoutes(t, "GET api.github.com/repos/acme/web/issues/**")}},
 		{Lists: [][]secretroute.Route{secret, parsedRoutes(t, "POST api.github.com/repos/acme/web/pulls")}, ExpiresAt: &soon},
 	}}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT"}, nil, grants, nil, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{"SENT"}, Grants: grants}}); err != nil {
 		t.Fatal(err)
 	}
 	doc, _, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
@@ -832,10 +832,10 @@ func TestAVersion3DocumentReadsAsOneGrant(t *testing.T) {
 // sandbox's set and removed with it, and reaches the proxy with its client
 // (#1022). A sentinel delivered with none, as a control plane that predates
 // generations delivers every one, is written with none.
-func TestUpsertSandboxSentinelsKeepsTheirValueGenerations(t *testing.T) {
+func TestSandboxSentinelsKeepsTheirValueGenerations(t *testing.T) {
 	root := withTestRoot(t)
 	path := root.ProxySecretsFile(testProjectID, testPoolID)
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A", "SENT-B"}, nil, nil, map[string]string{"SENT-A": "g1", "GONE": "g9"}, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{"SENT-A", "SENT-B"}, Generations: map[string]string{"SENT-A": "g1", "GONE": "g9"}}}); err != nil {
 		t.Fatal(err)
 	}
 	doc, _, err := readSecretsDoc(path)
@@ -850,14 +850,14 @@ func TestUpsertSandboxSentinelsKeepsTheirValueGenerations(t *testing.T) {
 		t.Fatalf("secretClients = %#v, want SENT-A's generation carried to the proxy", clients)
 	}
 
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A"}, nil, nil, nil, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{"SENT-A"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if doc, _, _ = readSecretsDoc(path); doc.Generations["sb-1"] != nil {
 		t.Fatalf("generations = %v, want none after a delivery naming none", doc.Generations["sb-1"])
 	}
 
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A"}, nil, nil, map[string]string{"SENT-A": "g2"}, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{"SENT-A"}, Generations: map[string]string{"SENT-A": "g2"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := RemoveSandboxPolicy(t.Context(), root, testProjectID, testPoolID, "sb-1"); err != nil {
@@ -919,7 +919,7 @@ func TestAuthorizeHoldsEveryUseOfASentinelToOneGrant(t *testing.T) {
 		{Lists: [][]secretroute.Route{parsedRoutes(t, "POST app.boxd.sh/api/v1/auth/token body=/api_key")}},
 		{Lists: [][]secretroute.Route{parsedRoutes(t, "app.boxd.sh")}},
 	}}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT"}, nil, grants, nil, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{"SENT"}, Grants: grants}}); err != nil {
 		t.Fatal(err)
 	}
 	doc, _, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
@@ -972,7 +972,7 @@ func TestSecretsFileKeepsBodyRoutesFromAnOlderReader(t *testing.T) {
 		{Lists: [][]secretroute.Route{parsedRoutes(t, "api.x.test", "POST app.boxd.sh/api/v1/auth/token body=/api_key")}},
 		{Lists: [][]secretroute.Route{parsedRoutes(t, "POST app.boxd.sh/api/v1/auth/token body=/api_key")}},
 	}}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT"}, nil, grants, nil, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{"SENT"}, Grants: grants}}); err != nil {
 		t.Fatal(err)
 	}
 	path := root.ProxySecretsFile(testProjectID, testPoolID)
@@ -1015,7 +1015,7 @@ func TestSecretsFileKeepsWebSocketRoutesFromAnOlderReader(t *testing.T) {
 	grants := map[string][]secretroute.Grant{"SENT": {
 		{Lists: [][]secretroute.Route{parsedRoutes(t, "api.x.test", `GET gateway.discord.gg ws=[{"at":"/d/token","when":{"op":2}}]`)}},
 	}}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT"}, nil, grants, nil, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{"SENT"}, Grants: grants}}); err != nil {
 		t.Fatal(err)
 	}
 	path := root.ProxySecretsFile(testProjectID, testPoolID)
@@ -1065,7 +1065,7 @@ func TestSecretsFileKeepsSSHRoutesFromAnOlderReader(t *testing.T) {
 		{Lists: [][]secretroute.Route{parsedRoutes(t, "git.example ssh=auth")}},
 	}}
 	ssh := map[string]sandboxconfig.SSHIdentity{"HANDLE": {PublicKey: "ssh-ed25519 AAAA", BindingID: "sbd_ssh"}}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", nil, nil, grants, nil, ssh); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Sentinels: &SandboxSentinels{Grants: grants, SSH: ssh}}); err != nil {
 		t.Fatal(err)
 	}
 	path := root.ProxySecretsFile(testProjectID, testPoolID)
@@ -1126,7 +1126,7 @@ func TestSecretsFileKeepsSSHRoutesFromAnOlderReader(t *testing.T) {
 // must not fail on rewriting a file it would leave unchanged.
 func TestRemoveSandboxPolicyAlreadyGoneWritesNothing(t *testing.T) {
 	root := withTestRoot(t)
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-2", []string{"SENT-C"}, nil, nil, nil, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-2", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{"SENT-C"}}}); err != nil {
 		t.Fatalf("upsert sb-2: %v", err)
 	}
 	dir := root.ProxyPool(testProjectID, testPoolID)
@@ -1265,10 +1265,10 @@ func TestSandboxSSHIdentitiesGiveARawKeysRoutesOnPassthroughHostsAlone(t *testin
 		"HELD": {PublicKey: "ssh-ed25519 HELD", BindingID: "sbd_held"},
 		"RAW":  {PublicKey: "ssh-ed25519 RAW", BindingID: "sbd_raw", RawFile: "DEPLOY_KEY"},
 	}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", nil, nil, grants, nil, ssh); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Sentinels: &SandboxSentinels{Grants: grants, SSH: ssh}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetSandboxEgress(root, testProjectID, testPoolID, "sb-1", egress.Policy{Passthrough: []string{"pass.example"}}); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Egress: new(egress.Policy{Passthrough: []string{"pass.example"}})}); err != nil {
 		t.Fatal(err)
 	}
 	identities, err := SandboxSSHIdentities(root, testProjectID, testPoolID, "sb-1")
