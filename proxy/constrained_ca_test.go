@@ -30,7 +30,7 @@ func TestConstrainedMITMCAVouchesForItsHostsAlone(t *testing.T) {
 		roots := x509.NewCertPool()
 		roots.AddCert(ca)
 		verify := func(host string) error {
-			leaf, err := bundle.SignHost(host)
+			leaf, err := bundle.SignHost("sandbox-1", host)
 			if err != nil {
 				t.Fatal(err)
 			}

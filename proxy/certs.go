@@ -11,12 +11,12 @@ import (
 	"fmt"
 	"math/big"
 	"net"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	lru "github.com/hashicorp/golang-lru/v2"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -49,6 +49,8 @@ type CertificateBundle struct {
 	SOCKSCredentialKey []byte
 	ServerCert         tls.Certificate
 	ClientCAPool       *x509.CertPool
+	// leaves are the MITM certificates SignHost has minted, for reuse.
+	leaves *lru.Cache[leafKey, tls.Certificate]
 }
 
 // PrepareOptions controls certificate preparation.
@@ -300,7 +302,13 @@ func ensureBundle(dir string, serverHosts []string, validity, renewBefore time.D
 		return nil, fmt.Errorf("parse mtls CA pool")
 	}
 
+	leaves, err := lru.New[leafKey, tls.Certificate](leafCacheSize)
+	if err != nil {
+		return nil, fmt.Errorf("create leaf certificate cache: %w", err)
+	}
+
 	return &CertificateBundle{
+		leaves:             leaves,
 		Dir:                dir,
 		MITMCAPath:         mitmCert,
 		MITMKeyPath:        mitmKey,
@@ -466,43 +474,6 @@ func certCoversHosts(leaf *x509.Certificate, hosts []string) bool {
 		}
 	}
 	return true
-}
-
-// SignHost signs a short-lived MITM certificate for host using bundle's MITM CA.
-func (b *CertificateBundle) SignHost(host string) (tls.Certificate, error) {
-	caCert, err := parseLeaf(b.MITMCA)
-	if err != nil {
-		return tls.Certificate{}, err
-	}
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		return tls.Certificate{}, err
-	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
-	if err != nil {
-		return tls.Certificate{}, err
-	}
-	tmpl := x509.Certificate{
-		SerialNumber:          serial,
-		Subject:               pkix.Name{Organization: []string{"Discobox"}, CommonName: host},
-		NotBefore:             time.Now().UTC().Add(-time.Hour),
-		NotAfter:              time.Now().UTC().Add(24 * time.Hour),
-		KeyUsage:              x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		BasicConstraintsValid: true,
-	}
-	// An IP SAN carries no zone: fe80::1%eth0 is fe80::1 to the client's
-	// verifier, which compares addresses.
-	if addr, err := netip.ParseAddr(host); err == nil {
-		tmpl.IPAddresses = []net.IP{addr.WithZone("").AsSlice()}
-	} else {
-		tmpl.DNSNames = []string{host}
-	}
-	der, err := x509.CreateCertificate(rand.Reader, &tmpl, caCert, &key.PublicKey, b.MITMCA.PrivateKey)
-	if err != nil {
-		return tls.Certificate{}, err
-	}
-	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
 }
 
 // ConstrainedMITMCA is the MITM CA restated to vouch for hosts alone: the same

@@ -342,6 +342,13 @@
 - Redact credential-like headers and every header name a gateway touches.
   Never persist a gateway's header values in audit rows.
 - Keep certificate preparation callable without starting the proxy listener.
+- The MITM leaf cache is keyed by client and host (`leafKey`), never by host
+  alone. Why: a sandbox sees the leaf's `NotBefore`, so a leaf shared by host
+  would show it which hosts other sandboxes connect to.
+- What is kept under a key a sandbox chooses is bounded in bytes as well as
+  entries, and the key is copied (`strings.Clone`). Why: a `CONNECT` host is a
+  slice of the request line, which can be as long as a request head, so a
+  length check alone does not stop a short key keeping about 1 MB.
 - A gateway rewrites only the copy `roundTrip` sends. Nothing before it — the
   filter, the swap, the authorizer, the cache key, the audit row, a credential
   report — may see the gateway's URL or headers: they judge and record the

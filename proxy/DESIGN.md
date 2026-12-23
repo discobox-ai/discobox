@@ -54,7 +54,9 @@ MITM CA, naming the host as `hostscope.Host` spells it (lowercase, without a
 trailing dot: a client's `host.:443` gets a leaf for `host`; policy compares
 `hostscope.Normalize`, which also rewrites IP literals, but the leaf keeps the
 IP as the client wrote it), except one to a host the client's passthrough names, which is spliced
-to the origin unread ([Passthrough](#passthrough)).
+to the origin unread ([Passthrough](#passthrough)). The certificate is reused
+for the client's later connections to the host
+([Leaf certificates](#leaf-certificates)).
 
 An authority whose port is not written as its number (`h:0443`, `h:`) is
 answered `400` and audited as blocked, in a `CONNECT` and in a request's URL
@@ -225,6 +227,24 @@ Certificate preparation is independent of running the proxy:
 per-client `ClientMaterial` (filesystem paths and proxy/CA environment values). Callers may
 run it before the proxy process starts so certificates can be distributed during
 sandbox setup.
+
+### Leaf certificates
+
+`SignHost` signs the certificate of an intercepted connection: an ECDSA P-256
+key, valid for 24 hours, signed by the MITM CA. ECDSA because the proxy signs
+one while the client waits, and generating an RSA-2048 key took half of a
+pool host's proxy CPU (#2892).
+
+The bundle keeps what it signed in memory and serves it again until an hour
+before it expires. A new MITM CA is loaded as a new bundle, which starts with
+none.
+
+- **A certificate is kept per client and host.** One client is never served
+  another's, so it can't tell from the certificate's `NotBefore`, or from how
+  fast the handshake is, that another sandbox connected to the host.
+- **At most 2048 are kept**, the least recently used dropped first.
+- **None is kept for a host longer than 253 bytes**, the longest DNS name. A
+  sandbox chooses the host string, up to the size of a request head.
 
 ### Renewal while a sandbox runs
 

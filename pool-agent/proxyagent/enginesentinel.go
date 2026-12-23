@@ -224,7 +224,7 @@ func (k *EngineSentinel) Dial(ctx context.Context, network, address string) (net
 // pool's puts the CA there, but the machine's base is the provider's.
 func engineRoots(system *x509.CertPool, bundle *proxy.CertificateBundle, hosts []string) (*x509.CertPool, error) {
 	const probe = "engine-trust-probe.discobox.invalid"
-	leaf, err := bundle.SignHost(probe)
+	leaf, err := bundle.SignHost("", probe)
 	if err != nil {
 		return nil, err
 	}
