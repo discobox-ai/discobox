@@ -251,8 +251,9 @@ flowchart LR
   `SystemdRunner` starts each service unit with `AddRef=true`, which stops
   systemd unloading a failed unit before the agent has read it.
   The agent calls `UnitManager.Release` once the shim has answered or the
-  status is recorded. `Supervisor` learns nothing from its lock about how a shim
-  ended, so its `Release` does nothing.
+  status is recorded. `SystemdRunner.Stop` releases too, so an exec stopped or
+  deleted before its start keeps no reference. `Supervisor` learns nothing from
+  its lock about how a shim ended, so its `Release` does nothing.
 - A shim can take longer to listen than one dial waits. `Manager.Start` keeps
   dialing for 30 seconds while the shim's unit is active. It then stops the
   unit before it records the failure, so a late shim cannot write `starting`
