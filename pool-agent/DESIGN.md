@@ -1517,7 +1517,9 @@ flowchart LR
   fail a dial with a plain EOF, as it does through archil's edge. The status
   poll reports that error as why the agent is unreachable, so the sandbox
   reads `degraded` with the `discobox admin box repair` command to run. The
-  sandbox-agent API proxy answers it as a 409 in the API's error shape.
+  sandbox-agent API proxy answers it as a 409 in the API's error shape,
+  whether the refused step was a start the request asked for or the dial. The
+  worktree git route answers in plain text, which git prints.
   A caller gone during the wait records nothing. A start logs what it finds
   (status, frozen) before it acts, and a start that fails logs
   why.

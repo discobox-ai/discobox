@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -19,6 +20,11 @@ import (
 // is not.
 func registerSandboxGitRoutes(router chi.Router, service *sandboxService) {
 	router.Handle("/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/git-repositories/*", service.onUse(needsSandbox, service.sandboxWorktreeHandler()))
+}
+
+// isWorktreeRoute reports a request on the worktree route.
+func isWorktreeRoute(r *http.Request) bool {
+	return strings.Contains(chi.RouteContext(r.Context()).RoutePattern(), "/git-repositories/")
 }
 
 // registerSandboxOriginRoutes serves each source's origin as its sandbox

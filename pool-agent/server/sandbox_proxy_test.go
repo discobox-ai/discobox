@@ -681,35 +681,73 @@ func TestSandboxPortProxyAnswersAnUnreachablePortInPlainText(t *testing.T) {
 // A sandbox whose guest is recorded lost is answered with the repair it needs,
 // in the API's error shape on the sandbox-agent routes (#2610).
 func TestSandboxAgentProxyAnswersTheRepairALostGuestNeeds(t *testing.T) {
-	publicKey, sign := testPoolTokenSigner(t)
-	router, err := NewRouter(Config{
-		Identity:              Identity{ProjectID: "project-1", PoolID: "pool-1"},
-		Runtime:               &lostGuestRuntime{newProxyTestRuntime(t, &url.URL{Scheme: "http", Host: "127.0.0.1:1"})},
-		ControlPlanePublicKey: publicKey,
-	})
-	if err != nil {
-		t.Fatalf("new router: %v", err)
-	}
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/project/project-1/pool/pool-1/sandboxes/sandbox-1/execs", nil)
-	req.Header.Set("Authorization", "Bearer "+sign("project-1", "pool-1", "sandbox-1", ScopeExecRead))
-	req.Header.Set(sandboxAgentAuthorizationHeader, "Bearer agent-token")
-	resp := httptest.NewRecorder()
-	router.ServeHTTP(resp, req)
+	// An action or a read starts the sandbox first, and the start is what is
+	// refused; anything else reaches the dial.
+	for _, use := range []string{"", UseAction, UseRead} {
+		t.Run("use "+use, func(t *testing.T) {
+			publicKey, sign := testPoolTokenSignerFor(t, use)
+			router, err := NewRouter(Config{
+				Identity:              Identity{ProjectID: "project-1", PoolID: "pool-1"},
+				Runtime:               &lostGuestRuntime{newProxyTestRuntime(t, &url.URL{Scheme: "http", Host: "127.0.0.1:1"})},
+				ControlPlanePublicKey: publicKey,
+			})
+			if err != nil {
+				t.Fatalf("new router: %v", err)
+			}
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/project/project-1/pool/pool-1/sandboxes/sandbox-1/execs", nil)
+			req.Header.Set("Authorization", "Bearer "+sign("project-1", "pool-1", "sandbox-1", ScopeExecRead))
+			req.Header.Set(sandboxAgentAuthorizationHeader, "Bearer agent-token")
+			resp := httptest.NewRecorder()
+			router.ServeHTTP(resp, req)
 
-	var body struct {
-		Error string `json:"error"`
-	}
-	if resp.Code != http.StatusConflict || json.Unmarshal(resp.Body.Bytes(), &body) != nil || !strings.Contains(body.Error, "admin box repair sandbox-1") {
-		t.Fatalf("status = %d, body = %q, want a 409 naming the repair in the API's error shape", resp.Code, resp.Body.String())
+			var body struct {
+				Error string `json:"error"`
+			}
+			if resp.Code != http.StatusConflict || json.Unmarshal(resp.Body.Bytes(), &body) != nil || !strings.Contains(body.Error, "admin box repair sandbox-1") {
+				t.Fatalf("status = %d, body = %q, want a 409 naming the repair in the API's error shape", resp.Code, resp.Body.String())
+			}
+		})
 	}
 }
 
-// lostGuestRuntime refuses every dial as a sandbox whose guest is recorded
-// lost is refused.
+// git prints a refused request's body only where it is plain text, and the
+// worktree route carries the sandbox-agent authorization header like the
+// sandbox-agent API does.
+func TestWorktreeGitAnswersTheRepairALostGuestNeedsInPlainText(t *testing.T) {
+	for _, use := range []string{"", UseAction} {
+		t.Run("use "+use, func(t *testing.T) {
+			publicKey, sign := testPoolTokenSignerFor(t, use)
+			router, err := NewRouter(Config{
+				Identity:              Identity{ProjectID: "project-1", PoolID: "pool-1"},
+				Runtime:               &lostGuestRuntime{newProxyTestRuntime(t, &url.URL{Scheme: "http", Host: "127.0.0.1:1"})},
+				ControlPlanePublicKey: publicKey,
+			})
+			if err != nil {
+				t.Fatalf("new router: %v", err)
+			}
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/project/project-1/pool/pool-1/sandboxes/sandbox-1/git-repositories/primary/info/refs?service=git-upload-pack", nil)
+			req.Header.Set("Authorization", "Bearer "+sign("project-1", "pool-1", "sandbox-1", ScopeSandboxRead))
+			req.Header.Set(sandboxAgentAuthorizationHeader, "Bearer agent-token")
+			resp := httptest.NewRecorder()
+			router.ServeHTTP(resp, req)
+
+			if resp.Code < http.StatusBadRequest || !strings.HasPrefix(resp.Header().Get("Content-Type"), "text/plain") || !strings.Contains(resp.Body.String(), "admin box repair sandbox-1") {
+				t.Fatalf("status = %d, content type = %q, body = %q, want a plain-text refusal naming the repair", resp.Code, resp.Header().Get("Content-Type"), resp.Body.String())
+			}
+		})
+	}
+}
+
+// lostGuestRuntime refuses every start and dial as a sandbox whose guest is
+// recorded lost is refused.
 type lostGuestRuntime struct{ sandboxruntime.Runtime }
 
 func (r *lostGuestRuntime) SandboxDialer(_ context.Context, sandboxID string, _ int) (*sandboxruntime.Dialer, error) {
 	return nil, &sandboxruntime.GuestRepairError{SandboxID: sandboxID}
+}
+
+func (r *lostGuestRuntime) EnsureSandboxRunning(_ context.Context, sandboxID string) error {
+	return &sandboxruntime.GuestRepairError{SandboxID: sandboxID}
 }
 
 // assertUnreachableAnswer checks a 502 is the API's error shape, says the

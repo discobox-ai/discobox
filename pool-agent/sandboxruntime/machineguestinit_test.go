@@ -57,7 +57,7 @@ func TestAGuestInitThatStaysGoneNeedsARepair(t *testing.T) {
 	}
 	f.driver.initGone.Store(true)
 	err := r.StartSandbox(ctx, "sbx_41", nil)
-	if err == nil || !strings.Contains(err.Error(), "admin box repair sbx_41") {
+	if repair := (*GuestRepairError)(nil); !errors.As(err, &repair) || !strings.Contains(err.Error(), "admin box repair sbx_41") {
 		t.Fatalf("start of a guest whose init stays gone = %v, want the repair it needs", err)
 	}
 	requireGuestRepair(t, r, "sbx_41", true)
@@ -71,7 +71,8 @@ func TestAGuestInitThatStaysGoneNeedsARepair(t *testing.T) {
 
 	f.driver.initGone.Store(false)
 	before := len(logged.String())
-	if err := r.StartSandbox(ctx, "sbx_41", nil); err == nil || !strings.Contains(err.Error(), "admin box repair sbx_41") {
+	err = r.StartSandbox(ctx, "sbx_41", nil)
+	if repair := (*GuestRepairError)(nil); !errors.As(err, &repair) || !strings.Contains(err.Error(), "admin box repair sbx_41") {
 		t.Fatalf("a later start = %v, want it refused until a repair", err)
 	}
 	if line := logged.String()[before:]; !strings.Contains(line, "start failed") || !strings.Contains(line, "admin box repair sbx_41") {
