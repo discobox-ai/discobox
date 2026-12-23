@@ -41,6 +41,7 @@ import (
 	"github.com/discobox-ai/discobox/sandbox-agent/provision"
 	"github.com/discobox-ai/discobox/sandbox-agent/proxyenv"
 	"github.com/discobox-ai/discobox/sandbox-agent/rexexec"
+	"github.com/discobox-ai/discobox/sandbox-agent/secretswatch"
 	"github.com/discobox-ai/discobox/sandbox-agent/server"
 	"github.com/discobox-ai/discobox/sandbox-agent/sourceconverge"
 	"github.com/discobox-ai/discobox/sandbox-agent/sourcesready"
@@ -267,6 +268,12 @@ func run(name string, args []string) int {
 	if uid, gid := cfg.ExecDefaults.UID, cfg.ExecDefaults.GID; uid != nil && gid != nil {
 		sshUser = &intake.FileOwner{UID: int(*uid), GID: int(*gid)}
 	}
+	// The delivered secrets are served from memory, and the intake has them
+	// re-read before it publishes readiness, so that nothing waiting on the
+	// gate starts without them.
+	secrets := secretswatch.Watch(ctx, layout.SecretsPath, layout.SecretMetadataPath, func(err error) {
+		slog.Warn("sandbox agent secrets watch", "error", err)
+	})
 	runtimeConfig, err := intake.Open(ctx, intake.Config{
 		Layout: layout,
 		Owner: intake.Owner{
@@ -274,10 +281,11 @@ func run(name string, args []string) int {
 			SandboxID: cfg.Identity.SandboxID,
 			PoolID:    cfg.Identity.PoolID,
 		},
-		Pool:     cfg.Pool,
-		Activate: intake.UnitActivator(layout.ProxyDir, slog.Default()),
-		Sources:  cfg.Sources,
-		User:     sshUser,
+		Pool:          cfg.Pool,
+		Activate:      intake.UnitActivator(layout.ProxyDir, slog.Default()),
+		ReloadSecrets: secrets.Reload,
+		Sources:       cfg.Sources,
+		User:          sshUser,
 	})
 	if err != nil {
 		slog.Warn("restore runtime config", "error", err)
@@ -310,6 +318,8 @@ func run(name string, args []string) int {
 	}
 	serverConfig := server.ConfigFromHarnessConfig(cfg)
 	serverConfig.RuntimeConfig = runtimeConfig
+	serverConfig.SecretEnv = secrets.Env
+	serverConfig.SecretMetadata = secrets.Metadata
 	serverConfig.Provision = tracker
 	// Provisioning commands run the box's code, so each is put in a scope of
 	// its own in the workload (ADR 26-12-12-200 §2), by a unit manager of
