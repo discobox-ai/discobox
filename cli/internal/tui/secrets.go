@@ -1298,7 +1298,7 @@ func secretRouteRows(section string, routes []secretroute.Route) []formRow {
 		}
 		row := textRow(secretRouteKey+strconv.Itoa(i), label, "e.g. GET api.github.com/repos/*/*/pulls/**", value)
 		row.section = section
-		row.hint = secretroute.Syntax + " · a host is exact, *.h is beneath h, * for any host · with none it is sent nowhere"
+		row.hint = secretroute.Syntax + " · * for any host, *.h is beneath h, a host is exact · with none it is sent nowhere"
 		row.note = routeNote
 		if i == len(routes) && i > 0 {
 			row.input.Placeholder = "another route (optional)"

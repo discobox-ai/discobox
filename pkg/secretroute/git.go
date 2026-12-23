@@ -36,8 +36,8 @@ func normalizeGit(r Route, paths []string) (*Git, error) {
 	if len(r.Methods) > 0 {
 		return nil, fmt.Errorf("a route with a Git block names no methods: git=fetch and git=push say which requests it matches")
 	}
-	if r.GraphQL != nil || r.MCP != nil || r.Body != nil || r.WebSocket != nil {
-		return nil, fmt.Errorf("a route with a Git block has no GraphQL, MCP, body or WebSocket block")
+	if r.GraphQL != nil || r.MCP != nil || r.Body != nil || r.WebSocket != nil || r.SSH != nil {
+		return nil, fmt.Errorf("a route with a Git block has no other block")
 	}
 	if len(r.Git.Operations) == 0 {
 		return nil, fmt.Errorf("a route's Git block must name fetch, push, or both")

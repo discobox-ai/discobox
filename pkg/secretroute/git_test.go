@@ -46,9 +46,10 @@ func TestGitRouteRefusals(t *testing.T) {
 		"github.com/acme/web git=clone":                  "not fetch or push",
 		"github.com/acme/web git=":                       "without empty items",
 		"github.com/acme/web git=fetch git=push":         "one git=",
-		"github.com/acme/web git=fetch body=/token":      "no GraphQL, MCP, body or WebSocket block",
-		"github.com/acme/web git=fetch graphql=query":    "no GraphQL, MCP, body or WebSocket block",
-		`github.com/acme/web git=fetch ws=[{"at":"/t"}]`: "no GraphQL, MCP, body or WebSocket block",
+		"github.com/acme/web git=fetch body=/token":      "has no other block",
+		"github.com/acme/web git=fetch graphql=query":    "has no other block",
+		`github.com/acme/web git=fetch ws=[{"at":"/t"}]`: "has no other block",
+		"github.com git=fetch ssh=auth":                  "an SSH route accepts hosts only",
 	} {
 		_, err := Parse(text)
 		if err == nil || !strings.Contains(err.Error(), want) {
