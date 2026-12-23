@@ -233,7 +233,7 @@ type Source struct {
 	// into, derived from the branch it was cloned at. Once the sandbox has
 	// fetched, the diff stat's base moves forward to the merge base with this
 	// ref, so commits the sandbox pulled rather than wrote stop counting as
-	// its changes — the same rule `discobox diff` resolves with. It is the
+	// its changes. That is the diff base rule of ADR 0018. UpstreamRef is the
 	// pool's copy of the branch, which a client's push moves: under the
 	// PoolRemote when there is one, and under origin otherwise. The ref is
 	// verified in the repository rather than assumed, so naming one that does

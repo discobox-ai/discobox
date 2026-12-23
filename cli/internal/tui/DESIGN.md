@@ -1331,9 +1331,9 @@ the page's command is `poolpage`, titled "pools".
 - **One reader.** `DataSource.PoolSnapshots` and `StartedFrom` return the text,
   written by the CLI with `poolSnapshotsSummary` and `poolSnapshotRows`, the
   rows `admin pool get` prints its table from, and the started-from line in
-  `discobox get`'s STARTED FROM words. The card lays the rows out as blocks
-  rather than the table because a card wraps at the window's width. Everything
-  is escaped where it is written, the build guest's words in an error included.
+  `discobox admin box get`'s STARTED FROM words. The card lays the rows out as
+  blocks rather than the table because a card wraps at the window's width.
+  Everything is escaped where it is written, the build guest's words in an error included.
 - **Read behind a wait card.** Each card goes up as a status card while it is
   read and replaces only that card, as `askSettings` does. A pool that cannot
   be read is named as unread on the started-from card, never taken for one

@@ -866,8 +866,9 @@ func transientFetchError(err error) bool {
 // reserved shell slug is known. The sandbox knows its harness by the config's
 // generated id, so it cannot tell a login shell from an image that declared
 // nothing — and those two must not resolve alike. Snapshotting the resolved
-// commands also keeps them visible in `discobox harness show` and overridable
-// through the config, which is what makes the manifest's copy an override.
+// commands also keeps them visible in `discobox admin harness get -o json` and
+// overridable through the config, which is what makes the manifest's copy an
+// override.
 //
 // `shell` gets neither command. It is the one harness whose terminal *is* the
 // shell being launched, so a command typed into it would be a second shell
