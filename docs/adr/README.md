@@ -18,8 +18,10 @@ need one.
 - **Immutable.** Never edit an accepted ADR's decision. Superseded by a new one
   that links back; mark the old one `Superseded by <id>`, or name the part
   superseded in its `Status` line. An ADR's ID is as immutable as its text —
-  never renumber one. The one exception so far: four numbers that two accepted
-  ADRs each shared, where one ADR of each pair moved to a dated ID.
+  never renumber one. There are two exceptions so far. Four numbers were each
+  shared by two accepted ADRs, and one ADR of each pair moved to a dated ID.
+  Two merged ADRs also shared `26-12-21-349`, and the one about pool console
+  stdin moved to `26-12-21-918`.
 - **Mechanical corrections are not edits.** A wrong identifier in an accepted
   ADR may be fixed in place, without a superseding ADR, when the fix changes
   what the text points at and not what it decides:
