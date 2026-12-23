@@ -4618,10 +4618,9 @@ func sourceWorkspace(source workerapimodel.GitSource) *sandboxconfig.SourceWorks
 
 // sourceUpstreamRef is the remote-tracking ref a sandbox's reported changes
 // are measured against once it has fetched: the pool's copy of the branch the
-// source was cloned at — the same derivation `discobox diff` uses — which a
-// client's push moves. Only a clone at a branch names one; anything else falls
-// back to the pool remote's default branch, which the sandbox-agent verifies
-// in the repository before using.
+// source was cloned at, which a client's push moves. Only a clone at a branch
+// names one; anything else falls back to the pool remote's default branch,
+// which the sandbox-agent verifies in the repository before using.
 //
 // For a cache-delivered source the pool is the discobox remote, not origin:
 // origin is the source's real remote there, and a sandbox follows its client

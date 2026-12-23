@@ -558,8 +558,8 @@ The file is `<XDG config home>/discobox/server.yaml`, or whatever
 the environment and cannot come from the file, because `configDir` is itself a
 setting. A missing file at the default path is not an error — the environment
 alone configures a server completely — but a file `DISCOBOX_CONFIG_FILE` names
-that does not exist is. `discobox server --config-file` sets that variable for
-the server it runs; the server itself takes no flags.
+that does not exist is. `discobox admin server --config-file` sets that
+variable for the server it runs; the server itself takes no flags.
 
 Startup logs which file was read. When there is none at the path looked in, the
 server rewrites `server.example.yaml` beside it (unchanged content is left

@@ -12,8 +12,9 @@ import (
 // The console's pool cards (ADR 26-11-17-316 §7), as text: a pool's
 // snapshots, builds and failed plans from the rows `discobox admin pool get`
 // prints its table from, and what one box started from, worded as `discobox
-// get`'s STARTED FROM column is. Everything a pool or a build guest wrote is
-// escaped on the way, as there. The data source's reads are in tui_pools.go.
+// admin box get`'s STARTED FROM column is. Everything a pool or a build guest
+// wrote is escaped on the way, as there. The data source's reads are in
+// tui_pools.go.
 
 // writeStartedFrom is a box's start on the card, in the STARTED FROM
 // column's words, with "not reported" for the column's "-": an agent that did
