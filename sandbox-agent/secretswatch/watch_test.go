@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -70,5 +71,56 @@ func TestVanishedEntryIsNotAWatchError(t *testing.T) {
 	}
 	if vanished(fs.ErrPermission) {
 		t.Fatal("a permission error was swallowed")
+	}
+}
+
+// The secrets directory is not there when the agent starts on a machine whose
+// /run is empty at boot. The watcher makes it and watches it rather than
+// falling back to polling, and reports nothing.
+func TestWatchMakesADirectoryThatIsNotThere(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "discobox", "secrets")
+	secrets := filepath.Join(dir, "secrets.json")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	w := Watch(ctx, secrets, filepath.Join(dir, "metadata.json"), func(err error) { t.Error(err) })
+	// Let the watch arm, so the write is an event.
+	time.Sleep(200 * time.Millisecond)
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
+		t.Fatalf("mode = %v", info.Mode().Perm())
+	}
+	writeSecrets(t, secrets, `{"TOKEN":"sentinel"}`)
+	// Well inside the poll interval: only an event is this quick.
+	deadline := time.Now().Add(pollInterval / 2)
+	for w.Env()["TOKEN"] != "sentinel" {
+		if time.Now().After(deadline) {
+			t.Fatalf("env = %v", w.Env())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Reload has what the files say by the time it returns, with no event.
+func TestReloadReadsTheFilesNow(t *testing.T) {
+	secrets := filepath.Join(t.TempDir(), "secrets.json")
+	w := &Watcher{path: secrets, metadataPath: secrets + ".metadata"}
+	writeSecrets(t, secrets, `{"TOKEN":"sentinel"}`)
+	w.Reload()
+	if got := w.Env()["TOKEN"]; got != "sentinel" {
+		t.Fatalf("env = %v", w.Env())
+	}
+}
+
+// writeSecrets replaces path as the intake does, by a rename.
+func writeSecrets(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path+".tmp", []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := sharedfile.Retry(func() error { return os.Rename(path+".tmp", path) }, 0); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -1539,6 +1539,10 @@ user waits on every single start.
 
 ## File watches
 
+- **Whatever serves a file the intake delivers from memory is re-read by the
+  intake before readiness is published** (`Config.ReloadSecrets`). The first
+  harness launch starts the moment the marker appears, before a watch or a
+  poll of the delivered file has run (#2885).
 - **An fsnotify watcher's `Errors` is read wherever its `Events` is.**
   fsnotify creates `Errors` unbuffered and sends events and errors from one
   reader, so one error left unread (an inotify overflow) holds back every
