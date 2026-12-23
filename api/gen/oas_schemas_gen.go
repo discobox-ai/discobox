@@ -42641,7 +42641,9 @@ func (s *UpdateSandboxBody) SetDiscoboxApi(val OptBool) {
 type UpdateSandboxMetaBody struct {
 	// Replaces the name, with the space around it trimmed and any other kind of space in it made a plain
 	// one. An empty string clears it, and the sandbox is listed by its harness's title again; omit it to
-	// leave the name alone. A name is one line of printable characters, at most 128 bytes.
+	// leave the name alone. A name is one line of printable characters, at most 128 bytes, and is not a
+	// discobox ID (sbx_ or sbx- followed by its 16 random characters), which a request naming a discobox
+	// takes as the discobox it identifies.
 	Name OptString `json:"name"`
 	// Replaces the description. An empty string clears it; omit it to leave the description alone.
 	Description OptString `json:"description"`

@@ -9577,7 +9577,9 @@ type UpdateSandboxMetaBody struct {
 	Description OptString `json:"description"`
 	// Replaces the name, with the space around it trimmed and any other kind of space in it made a plain
 	// one. An empty string clears it, and the sandbox is listed by its harness's title again; omit it to
-	// leave the name alone. A name is one line of printable characters, at most 128 bytes.
+	// leave the name alone. A name is one line of printable characters, at most 128 bytes, and is not a
+	// discobox ID (sbx_ or sbx- followed by its 16 random characters), which a request naming a discobox
+	// takes as the discobox it identifies.
 	Name OptString `json:"name"`
 	// Tag keys to delete. Naming a key the sandbox does not have is not an error. A key may not be both
 	// set and removed.

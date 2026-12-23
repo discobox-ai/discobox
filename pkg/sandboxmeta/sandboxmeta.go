@@ -30,6 +30,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/discobox-ai/discobox/pkg/programstatus"
+	idpkg "github.com/discobox-ai/x/id"
 )
 
 // RelativePath is where a sandbox's meta lives, relative to the sandbox user's
@@ -147,11 +148,18 @@ func NormalizeName(name string) string {
 // doing (the msg), so it changes only on a rename or a retitle: it is what a
 // sandbox event names the box by (ADR 26-12-01-572 §1), and what Title follows
 // with the msg. The title is made displayable (programstatus.Displayable),
-// since it is a program's free text, posted from inside the sandbox.
+// since it is a program's free text, posted from inside the sandbox. A
+// terminal title spelled as a discobox ID (IsDiscoboxID) is passed over, as a
+// name cannot be one.
 func Name(name, title, fallback string) string {
 	resolved := strings.TrimSpace(name)
 	if resolved == "" {
 		resolved = strings.TrimSpace(programstatus.Displayable(title, programstatus.MaxMsg))
+		if IsDiscoboxID(resolved) {
+			// A program's title is not checked where it is set, as a name is
+			// (ValidateName), so one spelled as a discobox ID is dropped here.
+			resolved = ""
+		}
 	}
 	if resolved == "" {
 		resolved = strings.TrimSpace(fallback)
@@ -227,6 +235,8 @@ func AgentStatus(status programstatus.Status, tags map[string]string, taggedAt t
 // That also refuses a zero-width joiner, and so the emoji built with one.
 // Spaces other than the plain one are refused here too, which is why a name
 // is normalized first (NormalizeName).
+// Nor is a name a discobox ID (IsDiscoboxID), which would list this box by
+// what reaches another.
 func ValidateName(name string) error {
 	switch {
 	case !utf8.ValidString(name):
@@ -239,7 +249,24 @@ func ValidateName(name string) error {
 			return errors.New("the name is one line of printable characters: it cannot contain control or invisible format characters")
 		}
 	}
+	if IsDiscoboxID(name) {
+		return fmt.Errorf("the name %q is a discobox ID: a command given it acts on the discobox with that ID, so it cannot name another", name)
+	}
 	return nil
+}
+
+// IsDiscoboxID reports whether text is spelled as a full discobox ID, with an
+// underscore or as a hostname spells it ("sbx-…"). A command reading a
+// reference takes one spelled so as the ID it spells before it looks at any
+// name, and so reaches the discobox with that ID whatever box is listed by it:
+// neither a name nor a title a listing shows can be one. A text that only
+// mentions an ID, or is a short one, is not one: a short ID is matched against
+// names first, and one that is also another box's short ID is refused as
+// ambiguous where it is used.
+func IsDiscoboxID(text string) bool {
+	full := idpkg.Canonical(idpkg.PrefixSandbox, text)
+	random, ok := strings.CutPrefix(full, idpkg.PrefixSandbox+"_")
+	return ok && !strings.Contains(random, "_") && idpkg.IsGenerated(full)
 }
 
 // ValidateDescription checks a description. Line breaks and tabs are allowed;

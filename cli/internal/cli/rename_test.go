@@ -60,6 +60,10 @@ func TestRenameRefusesANameThatIsNotOne(t *testing.T) {
 		{"two lines", "a\nb", "one line"},
 		{"too long", strings.Repeat("n", 129), "longer than"},
 		{"only spaces", "   ", "leave NAME out"},
+		// A command given a full ID acts on the discobox with that ID, never
+		// on the one listed by it.
+		{"a discobox ID", "sbx_01hqzhp60emtc2nx", "is a discobox ID"},
+		{"a hostname-spelled ID", "sbx-01hqzhp60emtc2nx", "is a discobox ID"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls []string
