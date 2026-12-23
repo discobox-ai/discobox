@@ -1223,6 +1223,10 @@ user waits on every single start.
   saw it. Prove such a check on Linux with a root reached through a link
   (`adopt_linkedroot_test.go`). It has happened three times: the adoption
   check, the boot test's bootstrap, and the drop's no-link walk.
+- **A test puts a unix socket in `shorttmp.Dir(t)`, never `t.TempDir()`.**
+  macOS rejects a socket path of 104 bytes or more, and `t.TempDir()` there is
+  long enough with a descriptive test name to pass that limit. Linux CI does
+  not catch it, because the Linux path is shorter.
 - **A test that names a uid, a home or another account is Linux's.** Off
   Linux, `runuser` resolves the sandbox's one account by name and refuses a
   manifest naming a uid, a group or a home (`resolveOneAccount`): skip such a

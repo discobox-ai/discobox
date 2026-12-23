@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/discobox-ai/x/shorttmp"
 )
 
 func TestAPCFilter(t *testing.T) {
@@ -68,7 +69,7 @@ func TestDialData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	socket := filepath.Join(t.TempDir(), "s.sock")
+	socket := filepath.Join(shorttmp.Dir(t), "s.sock")
 	var config net.ListenConfig
 	listener, err := config.Listen(t.Context(), "unix", socket)
 	if err != nil {

@@ -8,13 +8,15 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/sandbox-agent/rexexec"
+	"github.com/discobox-ai/x/shorttmp"
 )
 
 // A shell being taken back has its block before its keeper listens. Reading
 // the record then must not take the run up: a watch that finds nothing
 // listening records an exit, and keeps it.
 func TestReadingAStartingRunDoesNotEndIt(t *testing.T) {
-	dir := t.TempDir()
+	// A unix socket path under t.TempDir is too long for macOS.
+	dir := shorttmp.Dir(t)
 	rex := rexexec.New(rexexec.Config{InstancePath: filepath.Join(dir, "instance")})
 	m := &Manager{rex: rex, rexAttached: map[string]int{}}
 	exec := Exec{
