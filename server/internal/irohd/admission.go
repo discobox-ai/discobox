@@ -5,22 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"sync"
-	"time"
 
 	"github.com/discobox-ai/discobox/pkg/endpoint"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 )
-
-// storeWait is how long an admission check waits for the store before giving
-// up on it. It bounds the cost of the wait: until the store arrives the gate
-// cannot tell an unenrolled peer from one that might be enrolled, so every
-// non-file peer parks, and the endpoint ID is not a secret (ADR 0095 §4, enrolled iroh IDs).
-//
-// It is generous relative to what it covers — opening the database, migrating
-// it, building the services — because expiring early turns a slow start into a
-// wrong answer, which is the failure this wait exists to prevent.
-const storeWait = 60 * time.Second
 
 // errNotAuthorized marks a refusal that is an answer — the peer is in neither
 // layer — as opposed to one the gate gave because it could not tell. Only an
@@ -41,44 +29,24 @@ type PeerStore interface {
 
 // Admission decides which peers may connect to this server's iroh listener.
 //
-// It exists as a value with a settable store because of the order the server
-// starts in: it binds before it initializes and answers while initializing, so
-// the listener — and this gate — are built before there is a database to ask
-// (ADR 0095 §4, enrolled iroh IDs). The file layer answers immediately; the managed layer waits
-// for SetStore.
+// It is built with its store, before the services are: the iroh endpoint
+// binds once the database is open and migrated, and the store it reads is
+// the one the server's identity is read through, so an enrolled peer is
+// admitted from the moment the endpoint binds (ADR 26-12-23-131).
 type Admission struct {
 	dataDir string
-
-	mu    sync.Mutex
-	store PeerStore
-	ready chan struct{}
+	store   PeerStore
 
 	// holds is every request an admitted peer holds open (Hold).
 	holds *auth.Holds
 }
 
-// NewAdmission builds the gate for a server whose data directory is dataDir.
-// It is usable at once, admitting whatever is in authorized_ids.
-func NewAdmission(dataDir string) *Admission {
-	a := &Admission{
-		dataDir: dataDir,
-		ready:   make(chan struct{}),
-	}
+// NewAdmission builds the gate for a server whose data directory is dataDir,
+// reading enrollments from store.
+func NewAdmission(dataDir string, store PeerStore) *Admission {
+	a := &Admission{dataDir: dataDir, store: store}
 	a.holds = auth.NewHolds(a)
 	return a
-}
-
-// SetStore installs the managed layer, releasing any admission check waiting
-// for it. Calling it twice is a programming error rather than a race to
-// tolerate: there is one store per server.
-func (a *Admission) SetStore(store PeerStore) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.store != nil {
-		return
-	}
-	a.store = store
-	close(a.ready)
 }
 
 // Authorize is the accept-time policy, matching endpoint.IrohConfig.Authorize.
@@ -89,15 +57,11 @@ func (a *Admission) SetStore(store PeerStore) {
 // recovery layer is the one that answers when both would. Today both grant the
 // same principal, so the order arbitrates nothing — it is kept so that it
 // already means the right thing if the grants ever diverge.
+//
+// A refusal that is an answer, rather than one given because the gate could
+// not tell, wraps errNotAuthorized: Refused ends what a peer holds open only
+// on that.
 func (a *Admission) Authorize(ctx context.Context, id endpoint.IrohID) error {
-	return a.check(ctx, id, a.awaitStore)
-}
-
-// check is Authorize with the way it reaches the managed layer passed in:
-// a connection or request waits for it (awaitStore), a re-check of what is
-// already open does not (installedStore). A refusal that is an answer wraps
-// errNotAuthorized.
-func (a *Admission) check(ctx context.Context, id endpoint.IrohID, storeFor func(context.Context) (PeerStore, error)) error {
 	authorized, err := LoadAuthorizedIDs(a.dataDir)
 	if err != nil {
 		// Fail closed. An unreadable allowlist is not a reason to admit
@@ -109,11 +73,7 @@ func (a *Admission) check(ctx context.Context, id endpoint.IrohID, storeFor func
 		return nil
 	}
 
-	store, err := storeFor(ctx)
-	if err != nil {
-		return err
-	}
-	enrolled, err := store.PeerExists(ctx, id)
+	enrolled, err := a.store.PeerExists(ctx, id)
 	if err != nil {
 		log.Printf("iroh: look up enrolled peer %s: %v", id.Short(), err)
 		return errors.New("this server cannot read its enrollments")
@@ -144,8 +104,8 @@ func (a *Admission) Hold(ctx context.Context, peer endpoint.IrohID) (_ context.C
 func (a *Admission) Recheck() { a.holds.Recheck() }
 
 // Refused is auth.HoldSource: each peer is checked once. A check that cannot
-// answer — an unreadable allowlist, a database that does not reply, a store
-// not yet installed — ends nothing.
+// answer — an unreadable allowlist, a database that does not reply — ends
+// nothing.
 func (a *Admission) Refused(ctx context.Context, subjects []any) []error {
 	checked := map[endpoint.IrohID]error{}
 	out := make([]error, len(subjects))
@@ -156,7 +116,7 @@ func (a *Admission) Refused(ctx context.Context, subjects []any) []error {
 		}
 		err, done := checked[peer]
 		if !done {
-			err = a.check(ctx, peer, a.installedStore)
+			err = a.Authorize(ctx, peer)
 			if err != nil && !errors.Is(err, errNotAuthorized) {
 				err = nil
 			}
@@ -168,46 +128,4 @@ func (a *Admission) Refused(ctx context.Context, subjects []any) []error {
 		out[i] = err
 	}
 	return out
-}
-
-// installedStore returns the managed layer without waiting for it: a check
-// of what is already open has nothing to wait for, and cannot tell before the
-// store arrives.
-func (a *Admission) installedStore(context.Context) (PeerStore, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.store == nil {
-		return nil, errors.New("this server has not finished starting")
-	}
-	return a.store, nil
-}
-
-// awaitStore returns the managed layer, waiting for startup to install it.
-//
-// Waiting rather than refusing is the decision in ADR 0095 §4 (enrolled iroh IDs): refusing would
-// tell a correctly enrolled peer it is not enrolled because the server was
-// still opening its database, and send its operator looking in the wrong file.
-// The wait ends three ways, and each says something different to the peer.
-func (a *Admission) awaitStore(ctx context.Context) (PeerStore, error) {
-	a.mu.Lock()
-	store := a.store
-	a.mu.Unlock()
-	if store != nil {
-		return store, nil
-	}
-
-	timeout := time.NewTimer(storeWait)
-	defer timeout.Stop()
-	select {
-	case <-a.ready:
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		return a.store, nil
-	case <-ctx.Done():
-		// The listener is going away: startup failed, or the server is
-		// shutting down. Answering beats dying unanswered.
-		return nil, errors.New("this server is shutting down")
-	case <-timeout.C:
-		return nil, errors.New("this server has not finished starting")
-	}
 }

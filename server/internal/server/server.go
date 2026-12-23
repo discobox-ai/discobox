@@ -239,13 +239,15 @@ func Run(ctx context.Context) error {
 	// reads decide its writes (a missing row is created, a lost create read
 	// back), so they are made where a replica cannot lag behind them.
 	//
-	// The iroh gate reads enrollments through it too, once NewApp returns:
-	// whether a peer is enrolled decides whether it is admitted and whether
-	// what it holds open ends, and the re-check a revocation asks for runs
-	// the moment the delete commits (ADR 26-12-10-585 §2).
+	// The iroh gate reads enrollments through it too, from the moment the
+	// endpoint binds (ADR 26-12-23-131): whether a peer is enrolled decides
+	// whether it is admitted and whether what it holds open ends, and the
+	// re-check a revocation asks for runs the moment the delete commits (ADR
+	// 26-12-10-585 §2). Not appStore, whose reads go to the read pool: a
+	// replica there may lag behind a revocation (store/REVIEW.md).
 	startup.setPhase("reading the server's identity")
 	currentStore := store.New(db.Write, db.CurrentRead())
-	irohAdmission, irohPeerID, irohWatch, err := configureIroh(ctx, currentStore, keyring, cfg.DataDir, irohEndpoints, cfg.Iroh)
+	irohAdmission, irohPeerID, irohWatch, err := configureIroh(ctx, currentStore, currentStore, keyring, cfg.DataDir, irohEndpoints, cfg.Iroh)
 	if err != nil {
 		return err
 	}
@@ -363,18 +365,6 @@ func Run(ctx context.Context) error {
 	}()
 	startupLocked = false
 	unlockStartup()
-	// The iroh gate has been answering from authorized_ids alone since the
-	// listener bound; this is the managed layer arriving (ADR 0095 §4, enrolled iroh IDs). Any
-	// peer parked waiting for it is released here. If startup had failed
-	// before this line, cleanupListeners would have closed the endpoint and
-	// refused them instead.
-	//
-	// The identity's store, not appStore, whose reads go to the read pool: a
-	// replica there may lag behind a revocation (store/REVIEW.md).
-	if irohAdmission != nil {
-		irohAdmission.SetStore(currentStore)
-	}
-
 	// A server that seeded no harness has nothing it can run: sandbox create
 	// resolves a harness or refuses (ADR 0048), so every route it would serve
 	// ends in the same error. Seeding tolerates an image it cannot inspect

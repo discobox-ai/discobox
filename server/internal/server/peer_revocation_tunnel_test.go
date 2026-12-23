@@ -50,8 +50,7 @@ func TestRevokingAPeerEndsItsOpenTunnel(t *testing.T) {
 		t.Fatalf("IrohIDFromPublicKey() error = %v", err)
 	}
 	enrollment := &revocableEnrollment{peer: peer}
-	admission := irohd.NewAdmission(t.TempDir())
-	admission.SetStore(enrollment)
+	admission := irohd.NewAdmission(t.TempDir(), enrollment)
 
 	// The pool agent's end: it upgrades and echoes until the connection ends.
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

@@ -45,8 +45,7 @@ func ended(ctx context.Context, within time.Duration) bool {
 func TestAdmissionEndsWhatARevokedPeerHoldsOpen(t *testing.T) {
 	revoked, kept := testEndpointID(t, 0x11), testEndpointID(t, 0x22)
 	store := &enrollments{enrolled: map[endpoint.IrohID]bool{revoked: true, kept: true}}
-	admission := NewAdmission(t.TempDir())
-	admission.SetStore(store)
+	admission := NewAdmission(t.TempDir(), store)
 
 	first, releaseFirst := admission.Hold(context.Background(), revoked)
 	defer releaseFirst()
@@ -76,24 +75,15 @@ func TestAdmissionEndsWhatARevokedPeerHoldsOpen(t *testing.T) {
 	}
 }
 
-// A re-check that cannot tell — the database is not answering, or startup has
-// not installed it — ends nothing: the peer's next request is refused all the
-// same, and a blip is not a revocation.
+// A re-check that cannot tell — the database is not answering — ends nothing:
+// the peer's next request is refused all the same, and a blip is not a
+// revocation.
 func TestAdmissionKeepsWhatAPeerHoldsWhenItCannotTell(t *testing.T) {
 	peer := testEndpointID(t, 0x33)
 
-	notStarted := NewAdmission(t.TempDir())
-	ctx, release := notStarted.Hold(context.Background(), peer)
-	defer release()
-	notStarted.holds.CheckNow()
-	if ctx.Err() != nil {
-		t.Fatalf("a request ended before the store arrived: %v", context.Cause(ctx))
-	}
-
 	store := &enrollments{enrolled: map[endpoint.IrohID]bool{}, err: errors.New("database is down")}
-	admission := NewAdmission(t.TempDir())
-	admission.SetStore(store)
-	ctx, release = admission.Hold(context.Background(), peer)
+	admission := NewAdmission(t.TempDir(), store)
+	ctx, release := admission.Hold(context.Background(), peer)
 	defer release()
 	admission.holds.CheckNow()
 	if ctx.Err() != nil {
@@ -107,8 +97,7 @@ func TestAdmissionEndsWhatAPeerHoldsOnceItLeavesAuthorizedIDs(t *testing.T) {
 	dataDir := t.TempDir()
 	peer := testEndpointID(t, 0x44)
 	writeAuthorizedIDs(t, dataDir, peer.String()+" laptop\n")
-	admission := NewAdmission(dataDir)
-	admission.SetStore(&enrollments{enrolled: map[endpoint.IrohID]bool{}})
+	admission := NewAdmission(dataDir, &enrollments{enrolled: map[endpoint.IrohID]bool{}})
 
 	ctx, release := admission.Hold(context.Background(), peer)
 	defer release()
@@ -128,8 +117,7 @@ func TestAdmissionEndsWhatAPeerHoldsOnceItLeavesAuthorizedIDs(t *testing.T) {
 // request is released it stops, and the next Hold starts it again.
 func TestAdmissionStopsRecheckingOnceNothingIsHeld(t *testing.T) {
 	peer := testEndpointID(t, 0x55)
-	admission := NewAdmission(t.TempDir())
-	admission.SetStore(&enrollments{enrolled: map[endpoint.IrohID]bool{peer: true}})
+	admission := NewAdmission(t.TempDir(), &enrollments{enrolled: map[endpoint.IrohID]bool{peer: true}})
 
 	_, release := admission.Hold(context.Background(), peer)
 	release()
