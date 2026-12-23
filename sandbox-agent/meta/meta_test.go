@@ -228,6 +228,26 @@ func TestSeedWritesTagsWithTheDescription(t *testing.T) {
 	}
 }
 
+// A seed is meta the server recorded when it created the sandbox. One whose
+// name is spelled as an ID, recorded before such names were refused, is still
+// written whole, so the sandbox keeps the description and tags it was created
+// with; the name is never shown (sandboxmeta.Name), and a rename replaces it.
+func TestSeedWritesARecordedIDShapedName(t *testing.T) {
+	file := New(t.TempDir(), Owner{})
+	seed := sandboxmeta.Meta{Name: "sbx_01hqzhp60emtc2nx", Description: "fix the reaper", Tags: map[string]string{"job": "deliver"}}
+	if err := file.Seed(seed); err != nil {
+		t.Fatalf("Seed() = %v, want the recorded meta written", err)
+	}
+	got, _, err := file.Read()
+	if err != nil || got.Name != seed.Name || got.Description != seed.Description || got.Tags["job"] != "deliver" {
+		t.Fatalf("Read() after Seed() = %+v, %v; want the seed whole", got, err)
+	}
+	renamed := "Fix the reaper"
+	if _, _, err := file.Update(sandboxmeta.Change{Name: &renamed}); err != nil {
+		t.Fatalf("rename after seeding an ID-shaped name = %v", err)
+	}
+}
+
 // The name the sandbox was created with seeds the file with its description
 // and tags, and on the same terms: a rename, or a name cleared, inside the
 // sandbox stays through every later seed (ADR 26-11-16-207 §4).

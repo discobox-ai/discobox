@@ -178,6 +178,14 @@ Global review expectations:
   `cli/DESIGN.md`, and the status
   line of every ADR the rule supersedes. The rule has changed four times, and
   each change left some of these describing the rule before it.
+- A new rule for a sandbox's meta (`sandboxmeta.ValidateName` and the rest)
+  holds for meta being given, never for meta already recorded: a file that
+  breaks it is refused whole by `Parse`, and the box's meta can then take no
+  change at all while the server keeps showing the copy it last recorded
+  (`reportedMeta`). Tighten what `Validate` and `Apply` refuse for a value
+  being set, keep `ValidateRecorded` reading what was written before, and
+  make what is shown pass over the recorded value the rule now refuses (as
+  `Name` does an ID-spelled name).
 - A box's name (`Sandbox.name`) never holds what its program is doing, which
   is its activity (ADR 26-11-19-075): never join the two into a value that is
   read back as a name, matched against an argument, or prefilled into the

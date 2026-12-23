@@ -27930,7 +27930,9 @@ type Sandbox struct {
 	// What the sandbox is called, computed by the server so every client shows
 	// the same one, and never empty: the name in the sandbox's meta when one is
 	// set (meta.name), else the window title the primary terminal last set, else
-	// the sandbox's configured name (config.name), else its ID. A set name is what
+	// the sandbox's configured name (config.name), else its ID. A meta name or
+	// window title spelled as a discobox ID is passed over, since a request naming
+	// that ID reaches the discobox it identifies. A set name is what
 	// a person or the agent chose to call the sandbox and replaces the harness's
 	// title. It never holds what the sandbox's program is doing, which is
 	// activity, so it changes only on a rename or a new window title. Names need
@@ -33468,6 +33470,8 @@ func (s *SandboxMemoryConsumptionAdditional) init() SandboxMemoryConsumptionAddi
 type SandboxMeta struct {
 	// What a person or the agent calls the sandbox, on one line. When set it is the sandbox's name, in
 	// place of the window title its harness set. It identifies nothing, and two sandboxes may share one.
+	// One spelled as a discobox ID, held from before such names were refused, is kept but never shown as
+	// the sandbox's name.
 	Name OptString `json:"name"`
 	// What the sandbox is for, in the words of whoever wrote it. May run to several lines; a listing
 	// shows the first.
@@ -43038,7 +43042,10 @@ func (s *UpdateSandboxBody) SetDiscoboxApi(val OptBool) {
 type UpdateSandboxMetaBody struct {
 	// Replaces the name, with the space around it trimmed and any other kind of space in it made a plain
 	// one. An empty string clears it, and the sandbox is listed by its harness's title again; omit it to
-	// leave the name alone. A name is one line of printable characters, at most 128 bytes.
+	// leave the name alone. A name is one line of printable characters, at most 128 bytes, and is not
+	// spelled as a generated ID, meaning text ending in an underscore and 16 ID characters, such as sbx_
+	// followed by a discobox ID's random part (or sbx- followed by it), which a command naming a
+	// discobox takes as that ID.
 	Name OptString `json:"name"`
 	// Replaces the description. An empty string clears it; omit it to leave the description alone.
 	Description OptString `json:"description"`

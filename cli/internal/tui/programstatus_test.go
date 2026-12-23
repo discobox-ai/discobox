@@ -234,6 +234,12 @@ func TestTheRecordsTitleIsNotTheMsgAgain(t *testing.T) {
 	if got := recordTitle(box); got != "Reaper" {
 		t.Fatalf("title = %q, want the given name", got)
 	}
+	// A given name spelled as another box's ID is never what this box is
+	// called (sandboxmeta.Name).
+	box.GivenName = "sbx_01hqzhp60emtc2nx"
+	if got := recordTitle(box); got != "brave-otter" {
+		t.Fatalf("title = %q, want an ID-spelled given name passed over", got)
+	}
 	box.GivenName, box.ConfigName = "", ""
 	if got := recordTitle(box); got != "sbx_quiet" {
 		t.Fatalf("title = %q, want the ID", got)

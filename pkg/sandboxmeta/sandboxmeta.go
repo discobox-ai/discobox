@@ -30,6 +30,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/discobox-ai/discobox/pkg/programstatus"
+	idpkg "github.com/discobox-ai/x/id"
 )
 
 // RelativePath is where a sandbox's meta lives, relative to the sandbox user's
@@ -56,7 +57,8 @@ type Meta struct {
 	// display text that is the sandbox's name (Name), in place of the title
 	// its program set, and never holds what that program is doing.
 	// It identifies nothing — two sandboxes may share one — and an empty one
-	// means none has been set (ADR 26-10-12-026).
+	// means none has been set (ADR 26-10-12-026). One spelled as an ID is
+	// refused when given (ValidateName) and never shown (Name).
 	Name string `json:"name,omitempty"`
 	// Description says what the sandbox is for, in the words of whoever
 	// wrote it. It may run to several lines; a listing shows the first.
@@ -70,9 +72,9 @@ type Meta struct {
 // whitespace, is no meta — the same answer as no file at all. Anything else
 // must be a JSON object with no fields but name, description and tags — each
 // of them optional — and all of it
-// must be valid: a file with one bad tag is refused whole rather than read in
-// part, because a partial read would report as removed a tag the file still
-// says is there.
+// must be valid as recorded meta (ValidateRecorded): a file with one bad tag
+// is refused whole rather than read in part, because a partial read would
+// report as removed a tag the file still says is there.
 func Parse(data []byte) (Meta, error) {
 	if len(data) > MaxFileSize {
 		return Meta{}, fmt.Errorf("meta file is larger than %d bytes", MaxFileSize)
@@ -96,7 +98,7 @@ func Parse(data []byte) (Meta, error) {
 	// padded by whoever wrote the file is the same name, and is held to the
 	// same length.
 	meta.Name = NormalizeName(meta.Name)
-	if err := meta.Validate(); err != nil {
+	if err := meta.ValidateRecorded(); err != nil {
 		return Meta{}, err
 	}
 	return meta, nil
@@ -112,10 +114,32 @@ func Encode(meta Meta) ([]byte, error) {
 	return append(data, '\n'), nil
 }
 
-// Validate checks all of the meta.
+// Validate checks all of meta that is being given, as a create gives it: its
+// name as ValidateName checks one.
 func (m Meta) Validate() error {
-	if err := ValidateName(m.Name); err != nil {
+	return m.validate(true)
+}
+
+// ValidateRecorded checks meta already recorded — the file as the sandbox
+// holds it, what the sandbox reports of it, and the seed the server recorded
+// when it created the sandbox. It is Validate, except that a
+// name spelled as an ID (IsIDReference) is let through: one given before
+// names were refused for it, or written into the file by the sandbox itself,
+// is no reason to refuse the file and with it every later change to the
+// sandbox's meta. Such a name is never shown (Name passes over it), and a
+// change that sets the name is held to ValidateName (Apply).
+func (m Meta) ValidateRecorded() error {
+	return m.validate(false)
+}
+
+func (m Meta) validate(given bool) error {
+	if err := validateNameText(m.Name); err != nil {
 		return err
+	}
+	if given {
+		if err := refuseIDName(m.Name); err != nil {
+			return err
+		}
 	}
 	if err := ValidateDescription(m.Description); err != nil {
 		return err
@@ -142,21 +166,29 @@ func NormalizeName(name string) string {
 // Name is what a sandbox is called: the first of the name it was given (its
 // meta's), the window title its primary terminal last set (Claude Code titles
 // the window with the session's title), and fallback, the caller's name for a
-// box with neither (its handle, else its ID). A given name replaces the
+// box with neither (its handle, else its ID). A name or title spelled as an ID
+// (IsIDReference) is passed over: a command given that text acts on the
+// sandbox the ID names, never on this one, so it cannot be what this one is
+// called. A given name replaces the
 // terminal title rather than heading it. It never holds what the program is
 // doing (the msg), so it changes only on a rename or a retitle: it is what a
 // sandbox event names the box by (ADR 26-12-01-572 §1), and what Title follows
 // with the msg. The title is made displayable (programstatus.Displayable),
 // since it is a program's free text, posted from inside the sandbox.
 func Name(name, title, fallback string) string {
-	resolved := strings.TrimSpace(name)
-	if resolved == "" {
-		resolved = strings.TrimSpace(programstatus.Displayable(title, programstatus.MaxMsg))
+	for _, candidate := range []string{
+		strings.TrimSpace(name),
+		// Neither a program's title nor a name the sandbox wrote itself, or
+		// one recorded before names were refused for it (ValidateRecorded), is
+		// held to ValidateName where it is set, so an ID-shaped one is
+		// dropped here.
+		strings.TrimSpace(programstatus.Displayable(title, programstatus.MaxMsg)),
+	} {
+		if candidate != "" && !IsIDReference(candidate) {
+			return candidate
+		}
 	}
-	if resolved == "" {
-		resolved = strings.TrimSpace(fallback)
-	}
-	return resolved
+	return strings.TrimSpace(fallback)
 }
 
 // Activity is the msg a sandbox's program last reported over OSC 7501, made
@@ -226,8 +258,21 @@ func AgentStatus(status programstatus.Status, tags map[string]string, taggedAt t
 // bidirectional override in a name would reorder the row it is drawn on.
 // That also refuses a zero-width joiner, and so the emoji built with one.
 // Spaces other than the plain one are refused here too, which is why a name
-// is normalized first (NormalizeName).
+// is normalized first (NormalizeName). Nor is a name spelled as an ID
+// (IsIDReference), which would list this sandbox by what reaches another.
+//
+// It is the rule for a name being given. Meta already recorded is checked by
+// ValidateRecorded, which lets an ID-shaped name through.
 func ValidateName(name string) error {
+	if err := validateNameText(name); err != nil {
+		return err
+	}
+	return refuseIDName(name)
+}
+
+// validateNameText is ValidateName without the ID rule: what any name, given
+// or recorded, must be to be drawn on a row.
+func validateNameText(name string) error {
 	switch {
 	case !utf8.ValidString(name):
 		return errors.New("the name is not valid UTF-8")
@@ -240,6 +285,27 @@ func ValidateName(name string) error {
 		}
 	}
 	return nil
+}
+
+// refuseIDName refuses a name spelled as an ID (IsIDReference).
+func refuseIDName(name string) error {
+	if IsIDReference(name) {
+		return fmt.Errorf("the name %q is spelled as a discobox ID: a command given it takes it as that ID, so it cannot name a discobox", name)
+	}
+	return nil
+}
+
+// IsIDReference reports whether a command reading text as a reference to a
+// sandbox takes it as a full ID, as it stands, before it looks at any name: a
+// generated ID's shape (id.IsGenerated), with a hostname's "sbx-" read as
+// "sbx_" (id.Canonical). It is the one rule for that, used by the CLI's
+// resolvers and by the names a listing shows, so the two cannot disagree: a
+// name or title spelled so would list a sandbox by text that reaches another
+// one, or reaches none. A short ID is not one: it is matched against names
+// first, and a name that is also another sandbox's short ID is refused as
+// ambiguous where it is used.
+func IsIDReference(text string) bool {
+	return idpkg.IsGenerated(idpkg.Canonical(idpkg.PrefixSandbox, text))
 }
 
 // ValidateDescription checks a description. Line breaks and tabs are allowed;
@@ -366,7 +432,9 @@ func Apply(meta Meta, change Change) (Meta, error) {
 		delete(out.Tags, key)
 	}
 	maps.Copy(out.Tags, change.SetTags)
-	if err := out.Validate(); err != nil {
+	// A name the change sets is being given; one it leaves is recorded, and
+	// an ID-shaped one already there does not block a change to the rest.
+	if err := out.validate(change.Name != nil); err != nil {
 		return Meta{}, err
 	}
 	return out, nil

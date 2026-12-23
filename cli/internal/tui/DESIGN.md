@@ -2922,7 +2922,8 @@ its agent is doing; a tab or a report is something you are doing inside the
 window and already looking at. What the box is called (`primaryTitle`) comes
 first in both: `name: msg` (`sandboxmeta.Title`), where the name is the name it
 was given (`Sandbox.GivenName`), else the primary's window title, else its
-configured name, else its ID, and the msg is what its program reports over OSC
+configured name, else its ID — a name or title spelled as an ID passed over
+(`sandboxmeta.IsIDReference`) — and the msg is what its program reports over OSC
 7501 while it reports one. The primary's
 border and the title bar are that; ADR 26-10-12-026 has a set name show in the
 console and the window title. The msg says what the agent is doing while it works or waits;

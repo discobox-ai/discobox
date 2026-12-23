@@ -132,6 +132,37 @@ func TestUpdateSandboxMetaRenamesTheSandbox(t *testing.T) {
 	}
 }
 
+// A tag change on a sandbox whose meta file already holds a name spelled as an
+// ID — recorded before such names were refused, or written by the sandbox — is
+// answered with that name beside the new tags. The answer is recorded meta, not
+// a name being given, so it is recorded (ValidateRecorded) rather than refused
+// as a bad gateway, and the sandbox is still never listed by the ID.
+func TestUpdateSandboxMetaRecordsAnIDShapedNameTheSandboxHolds(t *testing.T) {
+	const idName = "sbx_01hqzhp60emtc2nx"
+	service := metaFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"meta":       map[string]any{"name": idName, "tags": map[string]string{"ticket": "ENG-12"}},
+			"observedAt": time.Now(),
+		})
+	})
+	sb, err := service.UpdateSandboxMeta(metaCaller(), "project-1", "sb-1", apimodel.UpdateSandboxMetaBody{
+		SetTags: serverapi.NewOptUpdateSandboxMetaBodySetTags(serverapi.UpdateSandboxMetaBodySetTags{"ticket": "ENG-12"}),
+	})
+	if err != nil {
+		t.Fatalf("UpdateSandboxMeta() error = %v, want the sandbox's answer recorded", err)
+	}
+	if want := map[string]string{"ticket": "ENG-12"}; !reflect.DeepEqual(sb.Tags, want) {
+		t.Fatalf("recorded tags = %v, want %v", sb.Tags, want)
+	}
+	if sb.MetaName == nil || *sb.MetaName != idName {
+		t.Fatalf("recorded name = %v, want the one the sandbox holds", sb.MetaName)
+	}
+	if got := sb.ListedName(); got == idName || got != sb.Name {
+		t.Fatalf("listed name = %q, want the handle %q, never the ID-shaped name", got, sb.Name)
+	}
+}
+
 // A name that is not one line is refused before anything is asked of the
 // sandbox, which a stopped one would be started to hear.
 func TestUpdateSandboxMetaRefusesAnInvalidName(t *testing.T) {

@@ -137,7 +137,12 @@ func (f *File) Seed(seed sandboxmeta.Meta) error {
 		// seed's to replace.
 		return nil
 	}
-	seeded, err := sandboxmeta.Apply(sandboxmeta.Meta{}, sandboxmeta.Change{Name: &seed.Name, Description: &seed.Description, SetTags: seed.Tags})
+	// The seed is meta already recorded, by the server when it created the
+	// sandbox, not a name being given here: its name is read as the file's
+	// would be (sandboxmeta.ValidateRecorded), so one recorded before a rule
+	// refused it, such as a name spelled as an ID, does not cost the sandbox
+	// the description and tags it was created with.
+	seeded, err := sandboxmeta.Apply(sandboxmeta.Meta{Name: sandboxmeta.NormalizeName(seed.Name)}, sandboxmeta.Change{Description: &seed.Description, SetTags: seed.Tags})
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidChange, err)
 	}

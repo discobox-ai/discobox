@@ -9,6 +9,7 @@ import (
 
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
+	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	idpkg "github.com/discobox-ai/x/id"
 )
 
@@ -199,7 +200,7 @@ const (
 // matchSandboxArg reports whether arg names one of sandboxes, the same
 // candidates `discobox ls` shows: a full
 // generated ID, an exact sandbox name in the sense match asks for, or a short
-// ID. A full generated ID (id.IsGenerated) is trusted outright: its shape — a
+// ID. A full generated ID (sandboxmeta.IsIDReference) is trusted outright: its shape — a
 // resource prefix plus 16 random characters — is unique enough that nothing
 // else could collide with it by accident. A short ID is matched against these
 // candidates; matching none of them is not an error here, and what that means
@@ -209,8 +210,8 @@ const (
 // spells it ("sbx-…"). A full one is trusted outright like any full ID; a
 // short one is read that way only after no name matched as typed.
 func matchSandboxArg(arg string, sandboxes []apimodel.Sandbox, match nameMatch) (id string, ok bool, err error) {
-	if full := idpkg.Canonical(idpkg.PrefixSandbox, arg); idpkg.IsGenerated(full) {
-		return full, true, nil
+	if sandboxmeta.IsIDReference(arg) {
+		return idpkg.Canonical(idpkg.PrefixSandbox, arg), true, nil
 	}
 	if id, ok, err := matchSandboxName(arg, sandboxes, match); ok || err != nil {
 		return id, ok, err

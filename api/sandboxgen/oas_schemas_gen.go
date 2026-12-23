@@ -7930,6 +7930,8 @@ type SandboxMeta struct {
 	Description OptString `json:"description"`
 	// What a person or the agent calls the sandbox, on one line. When set it is the sandbox's name, in
 	// place of the window title its harness set. It identifies nothing, and two sandboxes may share one.
+	// One spelled as a discobox ID, held from before such names were refused, is kept but never shown as
+	// the sandbox's name.
 	Name OptString `json:"name"`
 	// Tags labeling the sandbox, key to value. A tag with an empty value is a plain label.
 	Tags OptSandboxMetaTags `json:"tags"`
@@ -9750,7 +9752,10 @@ type UpdateSandboxMetaBody struct {
 	Description OptString `json:"description"`
 	// Replaces the name, with the space around it trimmed and any other kind of space in it made a plain
 	// one. An empty string clears it, and the sandbox is listed by its harness's title again; omit it to
-	// leave the name alone. A name is one line of printable characters, at most 128 bytes.
+	// leave the name alone. A name is one line of printable characters, at most 128 bytes, and is not
+	// spelled as a generated ID, meaning text ending in an underscore and 16 ID characters, such as sbx_
+	// followed by a discobox ID's random part (or sbx- followed by it), which a command naming a
+	// discobox takes as that ID.
 	Name OptString `json:"name"`
 	// Tag keys to delete. Naming a key the sandbox does not have is not an error. A key may not be both
 	// set and removed.

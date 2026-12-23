@@ -86,7 +86,8 @@ func (s *Service) UpdateSandboxMeta(ctx context.Context, projectID, sandboxID st
 		Description: written.Meta.Description.Or(""),
 		Tags:        map[string]string(written.Meta.Tags.Or(nil)),
 	}
-	if err := meta.Validate(); err != nil {
+	// Recorded meta: a change to its tags leaves a name the file already held.
+	if err := meta.ValidateRecorded(); err != nil {
 		return nil, apperrors.NewStatusError(http.StatusBadGateway, fmt.Sprintf("the sandbox reported invalid meta: %v", err))
 	}
 	if err := s.store.UpdateSandboxMeta(ctx, sandboxModel.ProjectID, sandboxModel.ID, meta, written.ObservedAt); err != nil {

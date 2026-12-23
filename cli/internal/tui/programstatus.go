@@ -142,10 +142,9 @@ func (m *Model) focusedProgramStatus() (programstatus.Record, bool) {
 // program's words beside it already, and a card that decides what the box
 // receives must not be worded by the box (boxLabel).
 func recordTitle(box Sandbox) string {
-	if box.GivenName != "" {
-		return box.GivenName
-	}
-	return unnamedName(box)
+	// sandboxmeta.Name with no title: a given name, unless it is spelled as
+	// an ID, else what an unnamed box is called.
+	return sandboxmeta.Name(box.GivenName, "", unnamedName(box))
 }
 
 // unnamedName is what a person calls a box nobody has named: its configured
