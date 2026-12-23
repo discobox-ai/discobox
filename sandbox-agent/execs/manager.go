@@ -434,6 +434,9 @@ type Manager struct {
 	rexRuns     map[string]*rexRun
 	rexSizes    map[string][2]uint16
 	rexStarting map[string]chan struct{}
+	// launched holds the units of the runs this agent wrote as starting or was
+	// asked to start or end (LeftStarting).
+	launched map[string]bool
 	// restorer is the terminal layer's side of a restore, and rexInstance the
 	// rex instance new runs are in, restoring or not. Guarded by recordsMu.
 	restorer    Restorer
@@ -555,6 +558,7 @@ func NewManagerWithConfig(cfg ManagerConfig) (*Manager, error) {
 		rexRuns:        map[string]*rexRun{},
 		rexSizes:       map[string][2]uint16{},
 		rexStarting:    map[string]chan struct{}{},
+		launched:       map[string]bool{},
 	}, nil
 }
 
@@ -800,6 +804,7 @@ func (m *Manager) Create(ctx context.Context, caller execcaller.Caller, req Crea
 	}
 	// The first write of a new exec is the one write a deletion does not
 	// refuse: the id may be one a deleted exec had, and this is a new exec.
+	m.claimLaunch(exec)
 	record := m.lockRecord(id)
 	record.deleted = false
 	err = writeRuntime(runtimePath, exec)
@@ -1253,6 +1258,9 @@ func (m *Manager) Start(ctx context.Context, caller execcaller.Caller, id string
 		_ = m.units.Release(context.WithoutCancel(ctx), unitName(exec))
 		return cloneExec(exec), nil
 	}
+	// From here the run is this agent's, whoever wrote its record: it must not
+	// be ended as one left behind while it is being started.
+	m.claimLaunch(exec)
 	if exec.onRex() {
 		if m.rex == nil {
 			return m.rexStartFailed(ctx, exec, errors.New("rex-server is not available to this agent"))
@@ -1453,6 +1461,7 @@ func (m *Manager) Relaunch(ctx context.Context, caller execcaller.Caller, req Re
 	current := m.nextRun(exec, env, user, runtime)
 	current.StartupCommand = append([]string{}, req.StartupCommand...)
 	current.HarnessRunner = req.HarnessRunner
+	m.claimLaunch(current)
 	if err := m.writeRecord(ctx, current); err != nil {
 		return Exec{}, err
 	}
@@ -2086,10 +2095,14 @@ func (m *Manager) refreshExecWithUnit(ctx context.Context, exec Exec, runtimePre
 	// command is still running before Start) legitimately has no live unit yet, so
 	// keep it starting rather than declaring it lost while it waits to launch.
 	notYetLaunched := runtimePresent && exec.Status == StatusStarting && exec.StartedAt == nil
+	// One an earlier agent left has nobody launching it: without its unit
+	// nothing can run it. A rex run has no unit before its start, so it can
+	// still be started.
+	left := runtimePresent && !exec.onRex() && m.LeftStarting(exec)
 	var (
-		status    UnitStatus
-		statusErr error
-		shimDied  bool
+		status       UnitStatus
+		statusErr    error
+		launchFailed bool
 	)
 	if unit != nil {
 		status = *unit
@@ -2115,10 +2128,15 @@ func (m *Manager) refreshExecWithUnit(ctx context.Context, exec Exec, runtimePre
 		// died before it could say so. Only the unit knows how, and nothing
 		// may ask it to start: an attach that cannot reach the shim never
 		// does.
-		shimDied = notYetLaunched && !exec.onRex() && unit.Loaded && !unit.Active && unit.Status == StatusFailed
-		if shimDied {
+		shimDied := notYetLaunched && !exec.onRex() && unit.Loaded && !unit.Active && unit.Status == StatusFailed
+		launchFailed = shimDied || (left && !unit.Loaded)
+		if launchFailed {
 			exec.Status = StatusFailed
-			exec.Error = shimEnded(unit)
+			if shimDied {
+				exec.Error = shimEnded(unit)
+			} else {
+				exec.Error = leftError
+			}
 			exitedAt := time.Now().UTC()
 			exec.ExitedAt = &exitedAt
 		} else if !unit.Loaded && !notYetLaunched {
@@ -2200,8 +2218,8 @@ func (m *Manager) refreshExecWithUnit(ctx context.Context, exec Exec, runtimePre
 	_ = writeRuntimeIfChanged(exec.RuntimePath, exec)
 	_ = m.observe(ctx, exec)
 	record.Unlock()
-	if shimDied {
-		slog.ErrorContext(ctx, "exec shim ended before it answered", "exec", exec.ID, "unit", exec.Unit, "error", exec.Error)
+	if launchFailed {
+		slog.ErrorContext(ctx, "exec failed to start", "exec", exec.ID, "unit", exec.Unit, "error", exec.Error)
 		_ = m.recordEvent(ctx, exec, noCaller, "exec.start.failed", "start failed ("+exec.Error+")", map[string]any{"error": exec.Error})
 		_ = m.units.Release(context.WithoutCancel(ctx), unitName(exec))
 	}

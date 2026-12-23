@@ -254,6 +254,19 @@ flowchart LR
   status is recorded. `SystemdRunner.Stop` releases too, so an exec stopped or
   deleted before its start keeps no reference. `Supervisor` learns nothing from
   its lock about how a shim ended, so its `Release` does nothing.
+- The agent can be replaced after it writes a `starting` record and before the
+  command runs. Each agent remembers the runs it wrote or was asked to start,
+  and treats any other `starting` record as one an earlier agent left
+  (`execs.Manager.LeftStarting`). A restored shell that is being taken back is
+  not one of them. The reconcile records a left run as `failed` when its unit
+  is not loaded, so nothing can run it. A rex run has no unit before it starts,
+  so the reconcile leaves it. A left run whose shim still waits stays
+  `starting`, so that a client that created an exec can still start it. The
+  primary terminal is ended and relaunched instead, as described under
+  [Runtime Rules](#runtime-rules). A service, a monitor, or a revived terminal
+  that the earlier agent was about to start gets no such relaunch: it stays
+  `starting` while its shim waits, or on rex, until something starts or stops
+  it.
 - A shim can take longer to listen than one dial waits. `Manager.Start` keeps
   dialing for 30 seconds while the shim's unit is active. It then stops the
   unit before it records the failure, so a late shim cannot write `starting`
@@ -1632,6 +1645,13 @@ flowchart LR
   durable identity (ADR 0038). A primary launch that decides to revive uses the
   record's id, so an attach addressing that terminal directly contends on the
   same key rather than reviving it a second time.
+- A primary launch does not take a primary that an earlier agent left
+  `starting` for one being launched. The earlier agent was the one that would
+  have asked for the command to start, so the launch ends the left run
+  (`execs.Manager.EndLeftLaunch`): it stops the leftover unit, records the run
+  as `failed` without having run, and relaunches it under the same exec id. The
+  relaunch installs the harness files again and carries the wakes the earlier
+  agent took.
 - Joining a launch is also the readiness wait: it completes only after install
   and start, so `ResolvePrimary` never hands back a terminal whose shim is not
   listening yet. The whole decision runs under the latch, not just the launch —
