@@ -1,0 +1,266 @@
+can you look at station76. we just merged the save back login getting dropped and I updated the login for the claude code harness but existing boxes do not seem to be getting a new ~/.claude/.credentials.json file. before that was populated on an interval
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+clear those files, watch them to make sure they get the right creds after 30 seconds, and if needs be kick them to keep moving
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+<task-notification>
+<task-id>bnx5t29e8</task-id>
+<summary>Monitor event: "archil2 pool repair: state, health and phase changes"</summary>
+<event>06:02:20 registering offline starting_vm</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bnx5t29e8</task-id>
+<tool-use-id>toolu_01VSNtPyifTY81ZFRchBFn8o</tool-use-id>
+<output-file>/tmp/claude-1000/-home-darren-src-disco2/f179cf8c-51a4-435a-8fdd-48d32a39c738/tasks/bnx5t29e8.output</output-file>
+<status>completed</status>
+<summary>Monitor "archil2 pool repair: state, health and phase changes" stream ended</summary>
+<event>06:05:36 active ready waiting_for_pool_agent</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
+
+---
+
+Check the health of the local running `task dev` instance: inspect the server logs (screen session and log files the server writes), `discobox admin jobs`, and any discoboxes that look failed. If anything is wrong, file GitHub issues to fix or investigate the problem (check for existing issues first to avoid duplicates).
