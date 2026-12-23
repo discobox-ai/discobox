@@ -1,0 +1,9 @@
+why can't I attach to "discobox attach sbx_nqzjs8288w7yj8e3" it just seems to hang
+
+---
+
+is this an old box?  dl.google.com has been moved to go.dev URL, is there an issue for that? Can we get that fixed in the provisioning scripts?
+
+---
+
+can you put in a issue for this fix, you can link  your existing code as a PR, but you need to mention that it's incomplete because of the Dockerfiles
