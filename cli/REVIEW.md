@@ -127,8 +127,9 @@
   to a setup step outside a box, because that setup step was removed.
   Signing in from here (`admin harness login`, the console's `l`) is a login,
   not a setup (ADR 26-12-15-359 §2).
-- **Nothing offers to save what a box changed.** A login made in a box stays
-  in that box (ADR 26-12-18-506). Help or console text must not say that a
+- **Nothing offers to save what a box changed.** A login made in a box is
+  never saved (ADR 26-12-18-506), and a delivered login is put back over it
+  (ADR 26-12-23-117). Help or console text must not say that a
   box's settings or login can be saved, shared or reviewed for other boxes,
   because that feature is gone. To share a login with other boxes, a person
   signs in from here or binds a secret. Text may say that a login typed in a

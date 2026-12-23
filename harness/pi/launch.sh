@@ -105,9 +105,8 @@ fi
 # provider, and once it is signed out, what was written for it is taken out.
 # A failure is reported and the launch goes on.
 mkdir -p "$HOME/.config/discobox"
-flock -x "$HOME/.config/discobox/harness-capture.lock" \
-	node /usr/local/libexec/discobox/harness-capture/signin.cjs pi \
-	/usr/local/libexec/discobox/pi-image.json /usr/local/libexec/discobox/pi-signin.cjs || :
+node /usr/local/libexec/discobox/harness-capture/signin.cjs pi \
+	/usr/local/libexec/discobox/pi-image.json /usr/local/libexec/discobox/pi-signin.cjs restore || :
 
 # --approve trusts the project's own pi settings and resources for this
 # process. Without it pi asks, in a dialog that stalls the launch, whenever the

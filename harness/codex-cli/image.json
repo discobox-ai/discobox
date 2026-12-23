@@ -98,6 +98,7 @@
         }
       }
     ],
+    "credentialRestoreCommand": ["node", "/usr/local/libexec/discobox/harness-capture/signin.cjs", "codex", "/usr/local/libexec/discobox/codex-image.json", "/usr/local/libexec/discobox/codex-signin.cjs", "restore"],
     "credentialFiles": [
       ".codex/auth.json"
     ],
@@ -105,6 +106,7 @@
       {
         "path": ".codex/auth.json",
         "format": "json",
+        "competing": ["auth_mode", "tokens", "OPENAI_API_KEY"],
         "fields": {
           "OPENAI_API_KEY": "secret-or-null",
           "tokens.access_token": "secret",

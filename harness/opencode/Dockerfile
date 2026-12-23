@@ -14,8 +14,7 @@ LABEL io.discobox.image.v1="${HARNESS_METADATA:?HARNESS_METADATA build argument 
 COPY harness/opencode/agent.conf harness/opencode/check-cli.sh harness/opencode/check-launcher.sh harness/opencode/credentials.sh harness/opencode/install-cli.sh harness/opencode/launch.sh harness/opencode/managed-config.json harness/opencode/provision.yaml harness/opencode/check-restart.sh harness/opencode/harness-restart.json /features/opencode/
 COPY harness/opencode/hook-plugin /features/opencode/hook-plugin
 COPY harness/opencode/launch-plugin /features/opencode/launch-plugin
-COPY harness/opencode/capture.sh harness/opencode/image.json /features/opencode/
-# The sync's guard is owned by this harness; the generic platform has no JS runtime.
-COPY harness/capture/runtime.cjs harness/capture/signin.cjs /features/opencode/harness-capture/
+COPY harness/opencode/image.json /features/opencode/
+COPY harness/capture/signin.cjs /features/opencode/harness-capture/
 COPY harness/opencode/opencode-signin.cjs /features/opencode/
 # The sign-in engine every launcher that writes a sign-in shares.

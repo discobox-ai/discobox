@@ -21,6 +21,16 @@ components:
                     type: string
                 path:
                     type: string
+                competing:
+                    description: The top-level fields of the document its CLI would use instead of a delivered login. A restore removes one the delivered document does not set, unless it holds a secret and every secret in it is a current sentinel.
+                    type: array
+                    items:
+                        type: string
+                derived:
+                    description: The leaves, as patterns like those of fields, that the CLI derives from a delivered login and stores itself, which are never a difference.
+                    type: array
+                    items:
+                        type: string
             required:
                 - path
                 - format
@@ -515,6 +525,12 @@ components:
             properties:
                 credentialFiles:
                     description: The files, of those the sandbox is given, that are the harness's credential documents. Only these resolve {"$secret":NAME} references, to the sandbox's sentinels; every other file is literal.
+                    items:
+                        type: string
+                    nullable: true
+                    type: array
+                credentialRestoreCommand:
+                    description: The command that puts back the sign-ins and database logins the harness's CLI keeps in stores of its own.
                     items:
                         type: string
                     nullable: true
@@ -1857,7 +1873,7 @@ paths:
             operationId: pool-discover-create-protocol
             description: >-
                 Opens the discobox-create.v1 WebSocket. Its first text message is
-                a stable JSON envelope with integer createRevision (currently 4).
+                a stable JSON envelope with integer createRevision (currently 5).
                 Subsequent binary messages carry HTTP/1.1 create requests and
                 responses on this agent instance only. Reconnect requires fresh
                 discovery. Unknown envelope members must be ignored.

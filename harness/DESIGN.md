@@ -10,7 +10,9 @@ A box on a harness config with no login starts the harness's CLI signed out.
 The person can then sign in in one of two ways. A sign-in from a client
 outside any box ([A sign-in in the launcher](#a-sign-in-in-the-launcher))
 reaches every box on the harness config. A sign-in with the CLI's own command
-inside one box stays in that box. Nothing reads a harness's files out of a
+inside one box reaches no other box, and a login the box is delivered is put
+back over it ([Putting delivered logins back](#putting-delivered-logins-back)).
+Nothing reads a harness's files out of a
 box ([ADR 26-12-18-506](../docs/adr/26-12-18-506-save-back-is-removed-and-what-it-saved-stays-with-its-config.md)).
 
 ## Presentation
@@ -106,9 +108,9 @@ reads a credential out of the box. Each writer takes the credential lock and
 reads the agent's context file, `~/.config/discobox/harness-sentinels.json`.
 That file holds the current `sentinels`, every sentinel the box was ever
 delivered (`knownSentinels`), and the variables' `metadata`.
-`capture/runtime.cjs` holds the writers that several harnesses share, and each
-harness runs them through its `<id>-capture` wrapper. The file names still
-say "capture" because the writers began as part of save-back.
+`capture/runtime.cjs` holds Claude Code's `init`, run through its
+`claude-code-capture` wrapper. The file names still say "capture" because the
+writers began as part of save-back.
 
 - **Claude Code's `init`** writes the `primaryApiKey` sentinel into
   `.claude.json`. For a bound `CLAUDE_CODE_OAUTH_TOKEN`, it also writes the
@@ -116,26 +118,43 @@ say "capture" because the writers began as part of save-back.
   recorded scopes and plan (`claude-code-normalize.cjs`, `credentialsFile`).
   It replaces a value only when the value is absent, is an earlier sentinel,
   or is the file `init` wrote itself.
-- **omp's and opencode's `guard`** checks whether the CLI's native store holds
-  only what Discobox delivered. It reads the store through the CLI's own
-  `auth export`. The store passes when each login in it carries either a
-  sentinel this box was delivered for one of that provider's variables, or the
-  delivered document's own value for that provider. A provider's variables are
-  its `envName` in `harness.providers`, plus the numbered accounts when it has
-  `multipleAccounts`. Only when the store passes does the launcher import the
-  delivered document over it, so a login made in the box is kept. A store the
-  CLI has not created yet holds nothing to lose. The guard
-  fails closed when the context file cannot be read, or when it names one
-  sentinel under two variables.
 - **The sign-in writers** ([A sign-in in the launcher](#a-sign-in-in-the-launcher)).
+- **omp's and opencode's restore commands**, which import the delivered
+  logins into their databases.
 
-A harness whose credentials live in a database (opencode, omp) reads and
-writes them through the CLI's native auth export and import commands, never
-SQL. omp's sign-in writer is the one exception. `omp auth import` keeps the
-provider's other accounts, but a sign-in must replace them, so the writer
-calls the store API that omp itself loads (see [omp](omp/DESIGN.md#a-sign-in-from-a-client)).
-The credential lock orders Discobox's own writers. It cannot order them
-against a vendor CLI's own OAuth refresh.
+A harness whose credentials live in a database (opencode, omp) reads them
+through the CLI's `auth export`, never SQL. opencode writes them through its
+`auth` commands. `omp auth import` adds an OAuth login as a second account, so
+omp's restore writes through the store API that omp itself loads (see
+[omp](omp/DESIGN.md#credential-delivery)). The credential lock orders
+Discobox's own writers. It cannot order them against a vendor CLI's own OAuth
+refresh.
+
+## Putting delivered logins back
+
+A login delivered into a file or a database is put back wherever the box holds
+something else, every 30 seconds
+([ADR 26-12-23-117](../docs/adr/26-12-23-117-discobox-puts-its-delivered-logins-back-over-a-login-made-in-a-box.md)).
+The sandbox agent restores credential documents itself, from what the bundle
+declares:
+
+- `credentialSettings[].competing` names the top-level fields the CLI would use
+  instead of a delivered login, such as Codex's `auth_mode`.
+- `credentialSettings[].derived` names the leaves the CLI derives and stores
+  itself, such as the Copilot token pi exchanges.
+
+The agent knows no CLI's store. `credentialRestoreCommand` is the bundle's
+command that puts sign-ins and database logins back. The agent runs it every
+pass, and the launcher runs it before the CLI starts. The command:
+
+- reads without the credential lock, takes it only when something differs, and
+  reads again under it;
+- leaves a database the CLI has not created for the launch;
+- passes what `auth export` prints only through memory and pipes, never a
+  command line, the environment, a file, or its output.
+
+A login delivered as an environment variable, which is how Copilot gets its
+login, cannot be put back.
 
 `capture/settings.cjs` bundles the pinned `smol-toml` and `yaml` parsers.
 Codex's trust writer (`codex-cli/trust.cjs`) uses it to read Codex's TOML.
@@ -656,7 +675,7 @@ harness config from the CLI or the console, outside any box, and every box on
 it starts with the CLI signed in (see
 [A sign-in in the launcher](#a-sign-in-in-the-launcher)). A box on a config
 with no login starts its CLI signed out. The person can sign in inside that box
-with the CLI's own sign-in, and that login stays in the box. A harness
+with the CLI's own sign-in, and that login reaches no other box. A harness
 config's own files (`FileOverrides`, its file overrides) and the secrets bound
 to it reach every box on the config. Credentials arrive as sentinels in the
 credential document the CLI reads. Settings arrive as literal files. Each
@@ -664,8 +683,8 @@ harness's `DESIGN.md` says what its CLI reads and how Discobox delivers it.
 
 **A credential never reaches another sandbox.** Delivery is a sentinel the
 proxy swaps for the real value on an outbound request, only while a binding
-covers it. A login made inside a box with the CLI's own sign-in stays in that
-box.
+covers it. A login made inside a box with the CLI's own sign-in reaches no
+other box.
 
 **A secret may declare routes** (`Secret.Routes`,
 [ADR 26-10-02-924](../docs/adr/26-10-02-924-a-secret-may-carry-routes-and-every-request-it-is-sent-in-must-fall-on-one.md)):
@@ -699,17 +718,17 @@ Literal settings and explicit credential references follow [ADR 26-10-30-457](..
 
 A sign-in made from a client reaches a box as a sentinel at its variable, like
 any bound secret, and the secret metadata names it: provider, type, claims
-and the variables it displaces (ADR 26-12-15-359 §3). Each launcher writes it
-into the CLI's own credential store before the CLI starts. The CLI then
-prefers the sign-in over a login in the config's file overrides and over a
-login made in the box.
+and the variables it displaces (ADR 26-12-15-359 §3). The bundle's restore
+command writes it into the CLI's own credential store, before the CLI starts
+and every 30 seconds after. The CLI then prefers the sign-in over a login in
+the config's file overrides and over a login made in the box.
 
 ```mermaid
 flowchart LR
     agent["sandbox agent"] -->|"harness-sentinels.json: sentinels, metadata"| engine["signin.cjs"]
     image["<id>-image.json: harness.providers"] --> engine
     engine -->|"one entry per signed-in provider"| writer["<id>-signin.cjs"]
-    writer -->|"edits or a store"| store["the CLI's credentials"]
+    writer -->|"edits"| store["the CLI's credential files"]
     engine --> record["~/.config/discobox/<id>-signin.json"]
 ```
 
@@ -721,12 +740,16 @@ flowchart LR
   same way. The engine takes a sign-in only for a provider the bundle
   declares, whose variable matches, and whose sentinel the box holds.
   A writer, `<id>-signin.cjs`, says what the entry is in that CLI's format.
-  It returns either JSON edits (`edits`: keys to set and keys to remove, per
-  file) or, for a CLI whose store is not a file the engine can edit, a
-  `store` call of its own. Nothing in the engine knows a provider.
-- **The launcher runs it under the credential lock.** Each `launch.sh` runs the
-  engine with `flock` on `~/.config/discobox/harness-capture.lock` before it
-  starts the CLI, and goes on if it fails. A failure prints which file it
+  It returns JSON edits (`edits`: keys to set, keys to remove, and keys the
+  CLI derives, per file). omp keeps its credentials in a database, so its
+  restore command takes the sign-ins from the engine and writes them itself.
+  Nothing in the engine knows a provider.
+- **It is the file harnesses' restore command.** Each bundle declares
+  `signin.cjs ... restore` as its `credentialRestoreCommand`, and `launch.sh`
+  runs the same before it starts the CLI, going on if it fails. With
+  `restore`, the engine first reads without the credential lock and, only when
+  a file differs, runs itself again under `flock` on
+  `~/.config/discobox/harness-capture.lock`. A failure prints which file it
   could not write and never an error's detail. The sandbox agent writes the
   context file for every harness while the box has a sentinel or a sign-in.
   After a sign-out, the agent keeps writing the context file for as long as
@@ -738,19 +761,17 @@ flowchart LR
   still holds the sentinel or the recorded value, and the keys written with
   it. A key the CLI rewrote since is left alone. A file that this leaves
   holding nothing is removed, since a CLI can read an empty file as a login
-  (Codex reads `{}` as ChatGPT and will not start). A store writer's record
-  goes once it records nothing, so a launch after sign-out runs no store
-  call. It writes through no symlink, atomically, and keeps the file's mode.
+  (Codex reads `{}` as ChatGPT and will not start). It writes through no
+  symlink, atomically, and keeps the file's mode.
 - **It removes a credential the CLI would prefer.** A CLI that prefers one
   credential over another, such as Claude Code's `primaryApiKey` over its
   OAuth tokens, has the other removed when the sign-in is written.
 - **A person's files are not edited.** The agent's install leaves out an
   entry of a credential document for a variable the sign-in displaces or has
-  no sentinel, and merges what is left into the file there
-  (`harnesscred.InstallableCredential`, `MergeCredential`). It merges
-  whenever a sign-in applies, so it never replaces the launcher's entry for a
-  provider the document lacks. The restore loop follows the same rule when it
-  writes those entries back.
+  no sentinel (`harnesscred.InstallableCredential`). It writes what is left
+  into the file there entry by entry (`harnesscred.Declaration.Restore`), so
+  it never replaces the launcher's entry for a provider the document lacks.
+  The restore loop follows the same rule.
 
 Each harness's `DESIGN.md` says what its writer writes. Copilot has none: it
 reads its variable.

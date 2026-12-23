@@ -1388,24 +1388,26 @@ user waits on every single start.
 
 ## Harness credential documents
 
-- **The restore loop never overwrites a login made in the box.** The loop
-  leaves a file alone whole when any of the file's secret leaves holds a
-  value that is neither empty nor a sentinel the box was delivered for that
-  leaf's variable (`FileInstaller.restore`, ADR 26-12-18-506 §5). A CLI that
-  logs in may change other entries of its file too. So a change can undo
-  part of a login if it judges or repairs each entry alone. A change can also
-  undo part of a login if it counts anything as delivered other than the
-  current sentinels and the `SentinelHistory`.
+- **A delivered login wins over the box's, and nothing else is touched**
+  (ADR 26-12-23-117). Only a sentinel the box has now makes a login
+  delivered. A change that reads a file in the home to decide what is
+  delivered puts an unbound login back. A change that removes anything but a
+  delivered entry, a declared competing field, or an entry holding only
+  earlier sentinels destroys a login the person made for a provider Discobox
+  delivers nothing for.
+- **Nothing a restore reads may be logged or put on a command line.** A
+  credential file, or a CLI's export, can hold a real token.
 - **The sentinel history belongs to the agent, never to the run user.** The
   history lives beside the agent's database (`config.SentinelHistoryPath`),
   never under the home. If the user could add a value to the history, the
-  restore loop would overwrite the login that holds that value. The
+  restore loop would remove the login that holds that value. The
   `harness-sentinels.json` that the agent publishes in the home is the
   launchers' copy, and nothing in the agent reads it back.
 - **`harness-capture.lock` keeps its path.** Every bundle's launcher takes
   the lock at that path, an older bundle's launcher too. The agent takes the
-  lock around both the install and the restore. A new writer of a credential
-  file in the home must take the lock too.
+  lock around both the install and the restore, and holds none while the
+  bundle's restore command runs, which takes it itself. A new writer of a
+  credential file in the home must take the lock too.
 
 ## fsnotify watchers
 

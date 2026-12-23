@@ -56,15 +56,17 @@ These apply to every harness; a harness's own pitfalls are in its
   it needs.
 - A credential file a launcher writes itself (Claude Code's `init` for a
   bound `CLAUDE_CODE_OAUTH_TOKEN`, ADR 26-12-03-730) is not a delivered
-  document. The agent's restore loop never repairs it, and the installer
-  skips a path where a file already exists. So a launcher-written file with
-  the current sentinel hides a document the installer skipped (a login made
-  in the box) or one bound later under the same sentinel. Such a writer
-  rewrites only a file it can prove is its own (absent, a known old alias, or
-  the digest it recorded), and a change to it must keep that rule.
-  Claude Code also needs `scopes` beside a file-read token, or it answers
-  "Not logged in".
+  document, but the agent's install and restore loop now write into the same
+  paths. They rewrite delivered logins and remove competing fields, keeping
+  one that holds only current sentinels. Such a writer still rewrites only a
+  file it can prove is its own (absent, a known old alias, or the digest it
+  recorded). A change to it must keep that rule, and must write only current
+  sentinels, or the loop takes its login out. Claude Code also needs `scopes`
+  beside a file-read token, or it answers "Not logged in".
 
+- A restore command treats a failed or empty store export as a failure, never
+  as an empty store. An empty export once read as "nothing differs", so a
+  login made in the box stayed.
 - A manifest field that a server snapshots and that holds routes
   (`harness.Route`, as `secrets` and `providers` do) needs its column listed
   in `routeTables` (`server/internal/database/upgrade_routes.go`). The entry
@@ -83,13 +85,13 @@ These apply to every harness; a harness's own pitfalls are in its
   (`harness/capture/signin.cjs`), the same for every harness. A writer that
   writes a file itself skips the engine's symlink refusal and its record, and
   then sign-out cannot remove what it wrote.
-- omp's sign-in writer (`omp-signin-store.ts`) calls omp's own store API, not
+- omp's store writer (`omp-signin-store.ts`) calls omp's own store API, not
   a command, and omp installs at its latest release. No test runs it against
-  a real omp. Run a sign-in against the omp the bundle installs when that
+  a real omp. Run a restore against the omp the bundle installs when that
   file changes, and when a launcher reports `~/.omp/agent/agent.db`. Why:
   omp 19.7.1 has `listAuthCredentials` synchronous and
   `replaceAuthCredentials` asynchronous, and a release that renames or
-  reshapes either fails every omp sign-in at launch (#2408 review).
+  reshapes either fails every omp restore (#2408 review).
 - After sign-out the engine removes only an entry that still holds the
   sentinel or the value it recorded. Removing by key alone deletes a login the
   person made in the box since. A launcher's sign-in failure prints the file
@@ -99,19 +101,17 @@ These apply to every harness; a harness's own pitfalls are in its
   engine removes a file its removal leaves empty. Why: the first engine left
   `{}`, its tests passed, and Codex failed to launch after every sign-out
   (#2408 verify).
-- A check that decides whether a launcher writes a CLI's credentials (omp's
-  and opencode's `guard`, `capture/runtime.cjs`) must know a sign-in's
-  entries as the image's own, both while signed in, after sign-out, and after
-  a sync that failed. Test it with a
-  sign-in and nothing else bound. Why: opencode's guard read only the delivered document, which a
-  sign-in is not in, so once opencode had run, no sign-in or sign-out reached
-  it (#2408 review).
-- `guard` judges the CLI's native store by its contents alone. The store
-  passes only when every login in it holds either a sentinel the box was
-  delivered for one of that login's provider's variables, or the delivered
-  document's own value. `guard` reads the variables from `harness.providers`
-  in `<id>-image.json`. It reads the sentinels from `harness-sentinels.json`,
-  whose `knownSentinels` lists every sentinel the agent has ever delivered to
-  the box. A guard that trusts anything else imports over a login made in the
-  box. One example is a value the store holds under another provider's
-  variable.
+- A restore command must compare every field Discobox writes, and the fields
+  the CLI would use instead. A box keeps its sentinel when its config signs in
+  to another account, so comparing the token alone leaves the old account ID.
+  Run it twice against the real CLI: the second run must write nothing. A
+  field the CLI drops or rewrites on import would make every 30-second pass
+  rewrite the store.
+- A restore command never puts what `auth export` printed on a command line,
+  in the environment, in a file, or in its output. Other users in the box can
+  read command lines, and resource reports carry them out of the box. In
+  shell, pipe it from the builtin `printf`. `jq --argjson` puts it on a command
+  line.
+- A delivered login is what the box has a sentinel for now. A restore command
+  that trusts a file in the home instead, such as the delivered document after
+  an unbind, imports a login that no longer works.

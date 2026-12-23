@@ -5,8 +5,6 @@
 apiVersion: discobox.ai/provision/v1
 requires: [bun, core, node]
 steps:
-  - name: capture-runtime
-    file: {path: /usr/local/libexec/discobox/harness-capture/runtime.cjs, source: harness-capture/runtime.cjs}
   - name: cli
     check: check-cli.sh
     run: install-cli.sh
@@ -42,18 +40,14 @@ steps:
   - name: restart
     check: check-restart.sh
     file: {path: /usr/local/libexec/discobox/harness-restart.json, source: harness-restart.json}
-  # The launcher's guard: whether omp's store holds only what Discobox
-  # delivered, so the delivered credentials may be imported over it. Its
-  # names keep the capture they began as.
-  - name: capture
-    file: {path: /usr/local/libexec/discobox/omp-capture, source: capture.sh, mode: "0755"}
   - name: capture-metadata
     file: {path: /usr/local/libexec/discobox/omp-image.json, source: image.json}
-  # A client sign-in's writer (ADR 26-12-15-359 §3): the launcher runs it
-  # before every launch. The engine is shared, the writer this CLI's.
+  # The credential restore command, which the launcher runs before every launch
+  # and the sandbox agent every pass (ADR 26-12-23-117 §2): the delivered
+  # credentials and client sign-ins into omp's store.
   - name: signin-runtime
     file: {path: /usr/local/libexec/discobox/harness-capture/signin.cjs, source: harness-capture/signin.cjs}
-  - name: signin-writer
-    file: {path: /usr/local/libexec/discobox/omp-signin.cjs, source: omp-signin.cjs}
+  - name: credentials
+    file: {path: /usr/local/libexec/discobox/omp-credentials.cjs, source: omp-credentials.cjs}
   - name: signin-store
     file: {path: /usr/local/libexec/discobox/omp-signin-store.ts, source: omp-signin-store.ts}

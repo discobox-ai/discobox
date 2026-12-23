@@ -4,7 +4,7 @@ const { test } = require("node:test"),
   fs = require("fs"),
   os = require("os"),
   path = require("path");
-const { guard, initialize } = require("./runtime.cjs");
+const { initialize } = require("./runtime.cjs");
 function fixture(id) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-test-"));
   process.env.HOME = home;
@@ -26,166 +26,14 @@ function fixture(id) {
     },
   };
 }
-// nativeStub puts a CLI on PATH whose `auth export` prints store.json, as
-// omp's and opencode's do their database's credentials.
-function nativeStub(f, id, doc) {
-  const bin = path.join(f.home, "bin");
-  fs.mkdirSync(bin);
-  const old = process.env.PATH;
-  process.env.PATH = bin + path.delimiter + old;
-  f.write("store.json", doc);
-  f.write(
-    id === "omp" ? ".omp/agent/agent.db" : ".local/share/opencode/opencode.db",
-    "database-marker",
-  );
-  fs.writeFileSync(
-    path.join(bin, id),
-    `#!/usr/bin/env node
-const fs=require('fs'),p=require('path');const args=process.argv.slice(2).filter(x=>x!=='--standalone');
-if(args[1]!=='export')process.exit(3);
-process.stdout.write(fs.readFileSync(p.join(process.env.HOME,'store.json')));
-`,
-    { mode: 0o755 },
-  );
-  return () => {
-    process.env.PATH = old;
-  };
-}
-const posix = {
-  skip: process.platform === "win32" && "The native store stub is a POSIX executable",
-};
-
-test("launch guard lets the delivered document replace only what Discobox delivered", posix, () => {
-  for (const id of ["omp", "opencode"]) {
-    const f = fixture(id),
-      provider = id === "omp" ? "anthropic" : "openai",
-      name = f.harness.providers.find((p) => p.id === provider).envName;
-    const store = (key) =>
-      id === "omp"
-        ? { version: 1, credentials: [{ provider, credential: { type: "api_key", key } }] }
-        : [{ id: "cred_discobox_" + provider, integrationID: provider, active: true, value: { type: "api", key } }];
-    const restore = nativeStub(f, id, store("local-key"));
-    try {
-      // Nothing delivered: nothing to import.
-      assert.equal(guard(id, f.harness), false);
-      f.write(id === "omp" ? ".config/discobox/omp-credentials.json" : ".config/discobox/opencode-credentials.json", store("delivered-sentinel"));
-      f.write(".config/discobox/harness-sentinels.json", { sentinels: { [name]: "delivered-sentinel" } });
-      // A login made in the box is kept.
-      assert.equal(guard(id, f.harness), false);
-      // The store holding the delivered login, or an earlier sentinel, is
-      // Discobox's own.
-      f.write("store.json", store("delivered-sentinel"));
-      assert.equal(guard(id, f.harness), true);
-      f.write(".config/discobox/harness-sentinels.json", { sentinels: { [name]: "next-sentinel" }, knownSentinels: { [name]: ["delivered-sentinel"] } });
-      assert.equal(guard(id, f.harness), true);
-      // A sentinel of another provider's variable is not this login's.
-      f.write(".config/discobox/harness-sentinels.json", { sentinels: { OTHER_CREDENTIAL: "delivered-sentinel" } });
-      f.write(id === "omp" ? ".config/discobox/omp-credentials.json" : ".config/discobox/opencode-credentials.json", store("next-sentinel"));
-      assert.equal(guard(id, f.harness), false);
-      // Without a database there is nothing to lose.
-      fs.rmSync(path.join(f.home, id === "omp" ? ".omp" : ".local/share/opencode"), { recursive: true });
-      assert.equal(guard(id, f.harness), true);
-    } finally {
-      restore();
-      f.close();
-    }
-  }
-});
-
-test("launch guard keeps a numbered account only for a provider that takes several", posix, () => {
-  const f = fixture("omp");
-  const spec = f.harness.providers.find((p) => p.multipleAccounts);
-  assert(spec, "omp declares a provider with several accounts");
-  const doc = (key) => ({ version: 1, credentials: [{ provider: spec.id, credential: { type: "api_key", key } }] });
-  const restore = nativeStub(f, "omp", doc("second-sentinel"));
-  try {
-    f.write(".config/discobox/omp-credentials.json", doc("first-sentinel"));
-    f.write(".config/discobox/harness-sentinels.json", { sentinels: { [spec.envName]: "first-sentinel", [spec.envName + "_2"]: "second-sentinel" } });
-    assert.equal(guard("omp", f.harness), true);
-    f.write(".config/discobox/harness-sentinels.json", { sentinels: { [spec.envName]: "first-sentinel", [spec.envName + "_1"]: "second-sentinel" } });
-    assert.equal(guard("omp", f.harness), false);
-  } finally {
-    restore();
-    f.close();
-  }
-});
-
-// A client sign-in lives outside the delivered document, so with no
-// credential bound through the config there is none. The record sync keeps,
-// after a failed sync too, still says which store entries are the image's
-// own: a launch after a sign-in or a sign-out runs sync, and a newer login
-// still stops it.
-test("launch guard reads the record sync keeps, so a sign-in alone is still synced", posix, () => {
-  const f = fixture("opencode");
-  const row = (key) => ({
-    id: "cred_discobox_openai",
-    integrationID: "openai",
-    active: true,
-    value: { type: "key", key },
-  });
-  const restore = nativeStub(f, "opencode", [row("signin-sentinel")]);
-  try {
-    assert.equal(guard("opencode", f.harness), false);
-    f.write(".local/state/discobox/opencode-credentials.held", [
-      row("signin-sentinel"),
-    ]);
-    assert.equal(guard("opencode", f.harness), true);
-    f.write("store.json", [row("new-real-login")]);
-    assert.equal(guard("opencode", f.harness), false);
-    f.write("store.json", [
-      row("signin-sentinel"),
-      { id: "local-account", integrationID: "anthropic", active: true, value: { type: "key", key: "local-key" } },
-    ]);
-    assert.equal(guard("opencode", f.harness), false);
-  } finally {
-    restore();
-    f.close();
-  }
-});
-
-test("launch guard takes an earlier sentinel from the published history, and fails closed on a context it cannot read", posix, () => {
-  const f = fixture("opencode"),
-    name = "OPENCODE_OPENAI_CREDENTIAL";
-  const row = (key) => ({
-    id: "cred_discobox_openai",
-    integrationID: "openai",
-    active: true,
-    value: { type: "key", key },
-  });
-  const restore = nativeStub(f, "opencode", [row("old-db-sentinel")]);
-  try {
-    f.write(".config/discobox/opencode-credentials.json", [
-      row("current-sentinel"),
-    ]);
-    assert.equal(guard("opencode", f.harness), false);
-    f.write(".config/discobox/harness-sentinels.json", {
-      sentinels: { [name]: "current-sentinel" },
-      knownSentinels: { [name]: ["old-db-sentinel"] },
-    });
-    assert.equal(guard("opencode", f.harness), true);
-    f.write("store.json", [row("new-real-login")]);
-    assert.equal(guard("opencode", f.harness), false);
-    f.write("store.json", [row("old-db-sentinel")]);
-    for (const broken of [
-      '{"sentinels":',
-      { sentinels: { [name]: "current-sentinel", OTHER: "old-db-sentinel" }, knownSentinels: { [name]: ["old-db-sentinel"] } },
-    ]) {
-      f.write(".config/discobox/harness-sentinels.json", broken);
-      assert.equal(guard("opencode", f.harness), false);
-    }
-  } finally {
-    restore();
-    f.close();
-  }
-});
-
 test("launcher CLI failures report a fixed reason without input contents", () => {
   const cp = require("child_process");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-test-"));
   try {
-    const image = path.join(dir, "omp-image.json");
-    fs.writeFileSync(image, '{"private-token":"do-not-log", broken}');
-    const result = cp.spawnSync(process.execPath, [path.join(__dirname, "runtime.cjs"), "omp", image, "guard"], { encoding: "utf8" });
+    fs.writeFileSync(path.join(dir, ".claude.json"), '{"private-token":"do-not-log", broken}');
+    fs.copyFileSync(path.join(__dirname, "../claude-code/claude-code-normalize.cjs"), path.join(dir, "claude-code-normalize.cjs"));
+    fs.copyFileSync(path.join(__dirname, "../claude-code/image.json"), path.join(dir, "claude-code-image.json"));
+    const result = cp.spawnSync(process.execPath, [path.join(__dirname, "runtime.cjs"), "claude-code", path.join(dir, "claude-code-image.json"), "init"], { encoding: "utf8", env: { ...process.env, HOME: dir } });
     assert.equal(result.status, 1);
     assert.equal(result.stderr, "discobox-capture: invalid-json\n");
     assert.equal(result.stdout, "");

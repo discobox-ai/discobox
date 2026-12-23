@@ -28,6 +28,12 @@ type Declaration struct {
 	// CredentialSettings give a credential file the leaves it may hold, and
 	// which of them may hold a reference.
 	CredentialSettings []Setting `json:"credentialSettings,omitempty"`
+	// CredentialRestoreCommand is what puts the logins the harness's CLI
+	// keeps in its own stores back: its sign-ins and database logins, which
+	// only the bundle knows how to write (ADR 26-12-23-117 §2). The sandbox
+	// agent runs it as the box's user every restore pass, and the launcher
+	// before the CLI starts. Empty when the credential files are all there is.
+	CredentialRestoreCommand []string `json:"credentialRestoreCommand,omitempty"`
 }
 
 // Setting is a credential document's schema: Fields maps each leaf, a dotted
@@ -40,6 +46,16 @@ type Setting struct {
 	// mean nothing to a credential document.
 	Exclude    []string `json:"exclude,omitempty"`
 	CreateOnly bool     `json:"createOnly,omitempty"`
+	// Competing are the top-level fields of the file the CLI would use
+	// instead of a delivered login. A restore writes back one the delivered
+	// document sets. It removes one the document does not set, unless it holds
+	// a secret and every secret in it is a current sentinel (ADR 26-12-23-117
+	// §1).
+	Competing []string `json:"competing,omitempty"`
+	// Derived are the leaves, as patterns like those of Fields, that the CLI
+	// derives from a delivered login and stores itself. They are never a
+	// difference.
+	Derived []string `json:"derived,omitempty"`
 }
 
 // File is one file a box is given.
@@ -81,6 +97,9 @@ func (d Declaration) Validate() error {
 		}
 		seen[p] = true
 	}
+	if len(d.CredentialRestoreCommand) > 0 && d.CredentialRestoreCommand[0] == "" {
+		return errors.New("the credential restore command names no program")
+	}
 	schemas := map[string]bool{}
 	for _, s := range d.CredentialSettings {
 		if !seen[s.Path] || schemas[s.Path] {
@@ -90,8 +109,18 @@ func (d Declaration) Validate() error {
 		if s.Format != "json" {
 			return fmt.Errorf("credential file %q: a credential document is JSON", s.Path)
 		}
+		for _, field := range s.Competing {
+			if field == "" || strings.Contains(field, ".") {
+				return fmt.Errorf("credential file %q: competing field %q is not a top-level field", s.Path, field)
+			}
+		}
+		for _, field := range s.Derived {
+			if !fieldPattern(field) {
+				return fmt.Errorf("credential file %q: invalid derived field %q", s.Path, field)
+			}
+		}
 		for field, kind := range s.Fields {
-			if field == "" || strings.Contains(field, "..") || strings.HasPrefix(field, ".") || strings.HasSuffix(field, ".") {
+			if !fieldPattern(field) {
 				return fmt.Errorf("credential file %q: invalid field %q", s.Path, field)
 			}
 			if !slices.Contains(fieldTypes, kind) {
@@ -102,20 +131,28 @@ func (d Declaration) Validate() error {
 	return nil
 }
 
+// fieldPattern reports whether field is a well-formed dotted path pattern.
+func fieldPattern(field string) bool {
+	return field != "" && !strings.Contains(field, "..") && !strings.HasPrefix(field, ".") && !strings.HasSuffix(field, ".")
+}
+
+// setting is the schema of the credential document at p.
+func (d Declaration) setting(p string) Setting {
+	for _, s := range d.CredentialSettings {
+		if s.Path == p {
+			return s
+		}
+	}
+	return Setting{}
+}
+
 // Typed reports whether the schema names any field of the credential
 // document at p. A document it doesn't type can hold no reference, so
 // nothing in it tells a delivered sentinel from a login made in the box.
 func (d Declaration) Typed(p string) bool { return len(d.fields(p)) > 0 }
 
 // fields is the schema of the credential document at p.
-func (d Declaration) fields(p string) map[string]string {
-	for _, s := range d.CredentialSettings {
-		if s.Path == p {
-			return s.Fields
-		}
-	}
-	return nil
-}
+func (d Declaration) fields(p string) map[string]string { return d.setting(p).Fields }
 
 // secretLeaf reports whether a reference may sit at the leaf at keys of the
 // document whose schema is fields: only a leaf the schema types as a secret

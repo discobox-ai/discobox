@@ -3,7 +3,13 @@
 // credential store, in place of whatever the CLI holds for that provider, and
 // once a sign-in is gone, take out what this wrote for it.
 //
-//   node signin.cjs <harness> <image.json> <writer.cjs>
+//   node signin.cjs <harness> <image.json> <writer.cjs> [restore]
+//
+// Without `restore` the caller holds the credential lock and this writes.
+// With it, which is the bundle's credential restore command that the sandbox
+// agent runs every pass and the launcher before the CLI starts (ADR
+// 26-12-23-117 §2), this first reads without the lock and, only when
+// something differs, runs itself again under it.
 //
 // What applies comes from the context the sandbox agent publishes,
 // ~/.config/discobox/harness-sentinels.json: a variable whose metadata names a
@@ -12,15 +18,14 @@
 // it into the CLI's format is the writer's, one per harness: no login is made
 // here, and nothing reaches a network.
 //
-// A writer exports either
+// A writer exports
 //
-//   edits(signIn, lib) -> [{path, set: [[key, value]], remove: [key]}]
-//     what to write into JSON files under HOME, a key being an array of
-//     field names; or
-//   store(signIns, recorded, lib) -> {recorded, failed}
-//     for a CLI whose store is not a file: apply the sign-ins, take out what
-//     recorded says was written for one no longer there, and say what is
-//     written now.
+//   edits(signIn, lib) -> [{path, set: [[key, value]], remove: [key],
+//                           derived: [key]}]
+//
+// what to write into JSON files under HOME, a key being an array of field
+// names. A derived key is one the CLI derives from the sign-in and stores
+// itself, which is never a difference.
 //
 // lib holds what every writer writes the same: REFRESH, the refresh token a
 // CLI is given (the control plane renews), and FAR_FUTURE, the expiry.
@@ -31,18 +36,20 @@
 // It is written before a file is changed and again after, so a launch that
 // stops halfway still knows every entry it may have written.
 //
-// The caller holds ~/.config/discobox/harness-capture.lock. A failure is
+// The lock is ~/.config/discobox/harness-capture.lock. A failure is
 // printed, with no detail of a file's contents, and the launch goes on.
 "use strict";
 const fs = require("fs"),
   path = require("path"),
-  crypto = require("crypto");
+  crypto = require("crypto"),
+  cp = require("child_process");
 
 const REFRESH = "discobox-refresh-happens-in-the-control-plane";
 // What a sign-in's file says of its expiry: the control plane renews the
 // token behind the sentinel, so the CLI never has to.
 const FAR_FUTURE = 4102444800000;
 const CONTEXT = ".config/discobox/harness-sentinels.json";
+const LOCK = ".config/discobox/harness-capture.lock";
 const lib = { REFRESH, FAR_FUTURE };
 
 const json = (value) => JSON.stringify(value, null, 2) + "\n";
@@ -157,6 +164,21 @@ function removeAt(doc, key) {
   return false;
 }
 
+// covers reports whether have holds everything want does, at key. What have
+// holds besides is the CLI's, and a null that is gone says the same thing.
+function covers(have, want, key, derived) {
+  if (derived.some((d) => JSON.stringify(d) === JSON.stringify(key))) return true;
+  if (object(want))
+    return (
+      object(have) &&
+      Object.entries(want).every(([name, value]) =>
+        covers(have[name], value, [...key, name], derived),
+      )
+    );
+  if (want === null) return have === null || have === undefined;
+  return JSON.stringify(have) === JSON.stringify(want);
+}
+
 // holds reports whether value still carries sentinel anywhere in it.
 const holds = (value, sentinel) =>
   !!sentinel && value !== undefined && JSON.stringify(value).includes(sentinel);
@@ -193,16 +215,19 @@ function signIns(context, providers) {
 // that leaves a file holding nothing, it removes the file, since a CLI can
 // read an empty file as a login: Codex reads {} as ChatGPT with no plan and
 // will not start. It
-// returns what is written now, and the paths it could not change.
-function applyEdits(writer, current, recorded, record) {
+// returns what is written now, the paths it could not change, and whether any
+// file differs. A dry run writes nothing.
+function applyEdits(writer, current, recorded, record, dry) {
   const wanted = [];
-  const removals = [];
+  const removals = [],
+    derived = [];
   for (const signIn of current)
     for (const edit of writer.edits(signIn, lib)) {
       for (const [key, value] of edit.set || [])
         wanted.push({ path: edit.path, key, value, sentinel: signIn.sentinel });
       for (const key of edit.remove || [])
         removals.push({ path: edit.path, key });
+      for (const key of edit.derived || []) derived.push({ path: edit.path, key });
     }
   const same = (a, b) =>
     a.path === b.path && JSON.stringify(a.key) === JSON.stringify(b.key);
@@ -211,7 +236,8 @@ function applyEdits(writer, current, recorded, record) {
   );
   // Recorded first: whatever happens below, the record names every entry
   // this may leave written.
-  record({ written: [...wanted, ...stale] });
+  if (!dry) record({ written: [...wanted, ...stale] });
+  let differs = false;
   const failed = [];
   const kept = [];
   const paths = [
@@ -239,11 +265,14 @@ function applyEdits(writer, current, recorded, record) {
       }
       for (const r of removals.filter((r) => r.path === p))
         changed = removeAt(next, r.key) || changed;
+      const skip = derived.filter((d) => d.path === p).map((d) => d.key);
       for (const w of sets)
-        if (JSON.stringify(at(next, w.key)) !== JSON.stringify(w.value)) {
+        if (!covers(at(next, w.key), w.value, w.key, skip)) {
           setAt(next, w.key, w.value);
           changed = true;
         }
+      differs = differs || changed;
+      if (dry) continue;
       if (changed && !Object.keys(next).length)
         fs.rmSync(safePath(p), { force: true });
       else if (changed) writeAtomic(p, json(next));
@@ -252,10 +281,13 @@ function applyEdits(writer, current, recorded, record) {
       kept.push(...stale.filter((w) => w.path === p));
     }
   }
-  return { written: [...wanted, ...kept], failed };
+  return { written: [...wanted, ...kept], failed, differs };
 }
 
-function run(harness, image, writer) {
+// run applies the writer's sign-ins and returns the paths it could not
+// change. A dry run writes nothing, and returns whether a run would have
+// anything to write or report.
+function run(harness, image, writer, dry = false) {
   const recordPath = `.config/discobox/${harness}-signin.json`;
   let context = {};
   try {
@@ -273,30 +305,45 @@ function run(harness, image, writer) {
   } catch {
     recorded = {};
   }
-  if (!current.length && !Object.keys(recorded).length) return [];
-  const record = (value) => writeAtomic(recordPath, json(value));
-  if (writer.store) {
-    const next = writer.store(current, recorded.store || {}, lib);
-    if (object(next.recorded) && Object.keys(next.recorded).length)
-      record({ store: next.recorded });
+  if (!current.length && !Object.keys(recorded).length)
+    return dry ? false : [];
+  // Written only when it says something else, since a restore runs every pass.
+  const record = (value) => {
+    if (JSON.stringify(value) !== JSON.stringify(recorded))
+      writeAtomic(recordPath, json(value));
+    recorded = value;
+  };
+  const result = applyEdits(writer, current, recorded, record, dry);
+  if (!dry) {
+    if (result.written.length) record({ written: result.written });
     else fs.rmSync(safePath(recordPath), { force: true });
-    return next.failed || [];
   }
-  const result = applyEdits(writer, current, recorded, record);
-  if (result.written.length) record({ written: result.written });
-  else fs.rmSync(safePath(recordPath), { force: true });
-  return result.failed;
+  return dry ? result.differs || result.failed.length > 0 : result.failed;
 }
 
 function main() {
-  const [harness, imagePath, writerPath] = process.argv.slice(2);
+  const [harness, imagePath, writerPath, mode] = process.argv.slice(2);
   const image = JSON.parse(fs.readFileSync(imagePath, "utf8"));
-  const failed = run(harness, image, require(path.resolve(writerPath)));
+  const writer = require(path.resolve(writerPath));
+  if (mode === "restore") {
+    if (run(harness, image, writer, true))
+      underLock([process.execPath, __filename, harness, imagePath, writerPath]);
+    return;
+  }
+  const failed = run(harness, image, writer);
   for (const p of failed)
     process.stderr.write(
       `discobox: could not write the harness config's sign-in into ~/${p}\n`,
     );
   if (failed.length) process.exitCode = 1;
+}
+
+// underLock runs argv holding the credential lock, and takes its exit status.
+function underLock(argv) {
+  const lock = safePath(LOCK);
+  fs.mkdirSync(path.dirname(lock), { recursive: true, mode: 0o700 });
+  const result = cp.spawnSync("flock", ["-x", lock, ...argv], { stdio: "inherit" });
+  if (result.status !== 0) process.exitCode = result.status || 1;
 }
 
 if (require.main === module)
@@ -310,4 +357,4 @@ if (require.main === module)
     process.exitCode = 1;
   }
 
-module.exports = { run, signIns, withheld, safePath, atomic, REFRESH, FAR_FUTURE };
+module.exports = { run, signIns, covers, underLock, withheld, safePath, atomic, REFRESH, FAR_FUTURE };

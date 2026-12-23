@@ -136,31 +136,12 @@ if [ -r /etc/profile.d/omp-proxy.sh ]; then
 	. /etc/profile.d/omp-proxy.sh
 fi
 
-# Import the delivered credentials into omp's store, under the lock the agent
-# holds to install and restore them. The guard keeps a login made in the box:
-# the import runs only while the store holds nothing but what Discobox
-# delivered.
-CREDENTIALS="$HOME/.config/discobox/omp-credentials.json"
-if [ -s "$CREDENTIALS" ]; then
-	mkdir -p "$HOME/.config/discobox"
-	(
-		flock -x 9
-		if /usr/local/libexec/discobox/omp-capture guard; then
-			if ! omp auth import "$CREDENTIALS" >/dev/null 2>&1; then
-				printf '%s\n' "discobox: omp could not import the harness's credentials." >&2
-			fi
-		fi
-	) 9>"$HOME/.config/discobox/harness-capture.lock"
-fi
-
-# A client sign-in (ADR 26-12-15-359 §3) is written into omp's credential
-# store before every launch, after the delivered credentials are imported, as
-# its provider's only credential; once it is signed out, what was written for
-# it is taken out. A failure is reported and the launch goes on.
-mkdir -p "$HOME/.config/discobox"
-flock -x "$HOME/.config/discobox/harness-capture.lock" \
-	node /usr/local/libexec/discobox/harness-capture/signin.cjs omp \
-	/usr/local/libexec/discobox/omp-image.json /usr/local/libexec/discobox/omp-signin.cjs || :
+# Put the delivered credentials and client sign-ins (ADR 26-12-15-359 §3) into
+# omp's store before every launch, as their providers' only credentials. This
+# is the harness's credential restore command, which the sandbox agent also
+# runs every pass (ADR 26-12-23-117 §2). A failure is reported and the launch
+# goes on.
+node /usr/local/libexec/discobox/omp-credentials.cjs launch || :
 
 # --auto-approve approves every tool. The sandbox is the isolation boundary, so
 # omp's own prompts would only guard a machine that exists to be written to —

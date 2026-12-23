@@ -937,6 +937,13 @@ type HarnessCredentialSetting struct {
 	Fields OptHarnessCredentialSettingFields `json:"fields"`
 	Format string                            `json:"format"`
 	Path   string                            `json:"path"`
+	// The top-level fields of the document its CLI would use instead of a delivered login. A restore
+	// removes one the delivered document does not set, unless it holds a secret and every secret in it
+	// is a current sentinel.
+	Competing []string `json:"competing"`
+	// The leaves, as patterns like those of fields, that the CLI derives from a delivered login and
+	// stores itself, which are never a difference.
+	Derived []string `json:"derived"`
 }
 
 // GetCreateOnly returns the value of CreateOnly.
@@ -964,6 +971,16 @@ func (s *HarnessCredentialSetting) GetPath() string {
 	return s.Path
 }
 
+// GetCompeting returns the value of Competing.
+func (s *HarnessCredentialSetting) GetCompeting() []string {
+	return s.Competing
+}
+
+// GetDerived returns the value of Derived.
+func (s *HarnessCredentialSetting) GetDerived() []string {
+	return s.Derived
+}
+
 // SetCreateOnly sets the value of CreateOnly.
 func (s *HarnessCredentialSetting) SetCreateOnly(val OptBool) {
 	s.CreateOnly = val
@@ -987,6 +1004,16 @@ func (s *HarnessCredentialSetting) SetFormat(val string) {
 // SetPath sets the value of Path.
 func (s *HarnessCredentialSetting) SetPath(val string) {
 	s.Path = val
+}
+
+// SetCompeting sets the value of Competing.
+func (s *HarnessCredentialSetting) SetCompeting(val []string) {
+	s.Competing = val
+}
+
+// SetDerived sets the value of Derived.
+func (s *HarnessCredentialSetting) SetDerived(val []string) {
+	s.Derived = val
 }
 
 // Each leaf the document may hold, a dotted path in which * is any one segment, and its type. Only a
@@ -7912,6 +7939,9 @@ type ResolvedHarnessConfig struct {
 	// The files, of those the sandbox is given, that are the harness's credential documents. Only these
 	// resolve {"$secret":NAME} references, to the sandbox's sentinels; every other file is literal.
 	CredentialFiles OptNilStringArray `json:"credentialFiles"`
+	// The command that puts back the sign-ins and database logins the harness's CLI keeps in stores of
+	// its own.
+	CredentialRestoreCommand OptNilStringArray `json:"credentialRestoreCommand"`
 	// The schema of each credential document.
 	CredentialSettings OptNilHarnessCredentialSettingArray `json:"credentialSettings"`
 	Files              OptNilHarnessConfigFileArray        `json:"files"`
@@ -7934,6 +7964,11 @@ type ResolvedHarnessConfig struct {
 // GetCredentialFiles returns the value of CredentialFiles.
 func (s *ResolvedHarnessConfig) GetCredentialFiles() OptNilStringArray {
 	return s.CredentialFiles
+}
+
+// GetCredentialRestoreCommand returns the value of CredentialRestoreCommand.
+func (s *ResolvedHarnessConfig) GetCredentialRestoreCommand() OptNilStringArray {
+	return s.CredentialRestoreCommand
 }
 
 // GetCredentialSettings returns the value of CredentialSettings.
@@ -8004,6 +8039,11 @@ func (s *ResolvedHarnessConfig) GetAdditionalGroups() OptNilStringArray {
 // SetCredentialFiles sets the value of CredentialFiles.
 func (s *ResolvedHarnessConfig) SetCredentialFiles(val OptNilStringArray) {
 	s.CredentialFiles = val
+}
+
+// SetCredentialRestoreCommand sets the value of CredentialRestoreCommand.
+func (s *ResolvedHarnessConfig) SetCredentialRestoreCommand(val OptNilStringArray) {
+	s.CredentialRestoreCommand = val
 }
 
 // SetCredentialSettings sets the value of CredentialSettings.

@@ -1,8 +1,10 @@
 package terminal
 
 import (
+	"context"
+	"errors"
 	"os"
-	"sync"
+	"time"
 
 	"github.com/discobox-ai/discobox/internal/filelock"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
@@ -16,22 +18,47 @@ import (
 // takes it there.
 const credentialLockPath = ".config/discobox/harness-capture.lock" //nolint:gosec // a lock file's path, not a credential
 
-// credentialMu serializes the agent's own holders: flock excludes another
+// credentialHeld serializes the agent's own holders: flock excludes another
 // open of the lock file, so a second holder in this process would fail its
 // try rather than wait.
-var credentialMu sync.Mutex
+var credentialHeld = make(chan struct{}, 1)
 
-// lockCredentials takes the credential lock for the run user's home, and
-// returns its release. It does not wait on a launcher that holds it: a
-// restore tries again at its next tick, and an install fails to say so.
-func lockCredentials(home string, user *execs.User) (func(), error) {
-	credentialMu.Lock()
-	release, err := acquireCredentialLock(home, user)
-	if err != nil {
-		credentialMu.Unlock()
-		return nil, err
+const (
+	// installLockWait is how long an install at terminal create or revive
+	// waits for another writer to finish (ADR 26-12-23-117 §3): a restore
+	// command holds the lock while a CLI rewrites its store, and is stopped
+	// at restoreCommandLimit.
+	installLockWait = restoreCommandLimit
+	lockRetry       = 200 * time.Millisecond
+)
+
+// lockCredentials takes the credential lock for the run user's home, waiting
+// up to wait for whoever holds it, and returns its release. A restore waits
+// for none: it tries again at its next tick.
+func lockCredentials(ctx context.Context, home string, user *execs.User, wait time.Duration) (func(), error) {
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	select {
+	case credentialHeld <- struct{}{}:
+	default:
+		select {
+		case credentialHeld <- struct{}{}:
+		case <-ctx.Done():
+			return nil, errors.New("another writer holds the credential lock")
+		}
 	}
-	return func() { release(); credentialMu.Unlock() }, nil
+	for {
+		release, err := acquireCredentialLock(home, user)
+		if err == nil {
+			return func() { release(); <-credentialHeld }, nil
+		}
+		select {
+		case <-ctx.Done():
+			<-credentialHeld
+			return nil, err
+		case <-time.After(lockRetry):
+		}
+	}
 }
 
 func acquireCredentialLock(home string, user *execs.User) (func(), error) {

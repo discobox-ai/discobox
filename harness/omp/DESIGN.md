@@ -81,18 +81,33 @@ login uses).
   `.config/discobox/omp-credentials.json`, with sentinels in place of keys and
   access tokens, `refresh` a placeholder (or the sentinel, for GitHub Copilot,
   which stores its token in both), and `expires` far future where the control
-  plane renews. On every launch, `launch.sh` imports the document before
-  starting omp, but only when `omp-capture guard` finds that omp's store
-  holds nothing but what Discobox delivered. The store passes when it has no
-  provider outside `harness.providers`. Each credential's key or access token
-  must also be either a known sentinel of its own provider's variable or the
-  delivered document's value. A login made with `/login` in the box fails
-  that test. The launcher then skips the import, and the login stays in that
-  box. The guard reads the store with `omp auth export`. It reads the
-  sentinel context from `~/.config/discobox/harness-sentinels.json`.
-  An imported sentinel goes out as the request's credential and is never
-  refreshed. omp reads ChatGPT's `chatgpt-account-id` from the access token's
-  claims, which a sentinel does not carry.
+  plane renews. An imported sentinel goes out as the request's credential and
+  is never refreshed. omp reads ChatGPT's `chatgpt-account-id` from the access
+  token's claims, which a sentinel does not carry.
+
+## Credential delivery
+
+`omp-credentials.cjs` puts the delivered logins in omp's store. The launcher
+runs it as `launch` before omp starts, and the sandbox agent runs it as
+`restore`, the bundle's `credentialRestoreCommand`, every 30 seconds.
+
+- Delivered is each entry of the document that holds a sentinel the box has
+  now, with a client sign-in in place of its provider's entries.
+- A delivered provider holds exactly the delivered accounts. When
+  `omp auth export` shows anything else, the script replaces them all.
+- A provider that is no longer delivered loses the accounts that hold an
+  earlier sentinel. Every other provider is left alone.
+- It writes through `omp-signin-store.ts` under Bun, never `omp auth import`,
+  which adds an OAuth login as a second account while a running session stays
+  on the first. The store script loads `@oh-my-pi/pi-ai/auth-broker` from
+  omp's own install and calls `replaceAuthCredentials`. The API it calls
+  (`openLocalAuthCredentialStore`, a synchronous `listAuthCredentials`, an
+  asynchronous `replaceAuthCredentials`) is omp 19.7.1's.
+- It reads without the credential lock and takes it only to write. `restore`
+  leaves a database omp has not created yet for the launch.
+- A replaced row stays in `agent.db`, marked disabled, so a replaced real
+  token's bytes stay in the file.
+
 - `models.yml` holds literal keys and `!` commands, as pi's `models.json`
   does, so custom providers are configured in each sandbox.
 - **The policy baseline** is `PI_CONFIG_FILES=/etc/omp/discobox.yml` in the
@@ -119,17 +134,8 @@ login uses).
 
 ## A sign-in from a client
 
-omp keeps credentials in SQLite, so `omp-signin.cjs` is a `store` writer (see
-[A sign-in in the launcher](../DESIGN.md#a-sign-in-in-the-launcher)). It runs
-`omp-signin-store.ts` under Bun, which loads `@oh-my-pi/pi-ai/auth-broker`
-from omp's own install and calls `replaceAuthCredentials(provider,
-[credential])`. That drops every other account of the provider, which `omp
-auth import` would keep. The store API it calls
-(`openLocalAuthCredentialStore`, a synchronous `listAuthCredentials`, an
-asynchronous `replaceAuthCredentials`) is omp 19.7.1's; a later omp that
-changes it fails the store call, which the launcher reports and the record
-survives, so the next start tries again. After sign-out it removes each of the provider's
-credentials that holds the sentinel. When the store fails, the record is kept
-and the launcher reports `~/.omp/agent/agent.db`. omp reads the ChatGPT
-account ID from the access token, and a sentinel is not a JWT, so a sign-in
-to `openai-codex` sends no account header.
+`omp-credentials.cjs` takes the sign-ins from the shared engine (see
+[A sign-in in the launcher](../DESIGN.md#a-sign-in-in-the-launcher)) and
+writes each as its provider's only account. A sign-in to `openai-codex` sends
+no account header, since omp reads the ChatGPT account ID from the access
+token and a sentinel is not a JWT.

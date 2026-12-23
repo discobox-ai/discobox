@@ -1227,6 +1227,9 @@ func poolCreateRequestFromOptions(sandboxID string, opts sandbox.CreateOptions, 
 		if files := rhc.Credentials.CredentialFiles; len(files) > 0 {
 			resolved.CredentialFiles = poolclient.NewOptNilStringArray(files)
 		}
+		if command := rhc.Credentials.CredentialRestoreCommand; len(command) > 0 {
+			resolved.CredentialRestoreCommand = poolclient.NewOptNilStringArray(command)
+		}
 		if settings := poolCredentialSettings(rhc.Credentials.CredentialSettings); len(settings) > 0 {
 			resolved.CredentialSettings = poolclient.NewOptNilHarnessCredentialSettingArray(settings)
 		}
@@ -1911,7 +1914,8 @@ func (p *poolAgentClient) RefreshSource(ctx context.Context, ref sandbox.Sandbox
 func poolCredentialSettings(settings []harnesscred.Setting) []poolclient.HarnessCredentialSetting {
 	out := make([]poolclient.HarnessCredentialSetting, 0, len(settings))
 	for _, setting := range settings {
-		converted := poolclient.HarnessCredentialSetting{Path: setting.Path, Format: setting.Format, Exclude: setting.Exclude}
+		converted := poolclient.HarnessCredentialSetting{Path: setting.Path, Format: setting.Format, Exclude: setting.Exclude,
+			Competing: setting.Competing, Derived: setting.Derived}
 		if setting.Fields != nil {
 			converted.Fields = poolclient.NewOptHarnessCredentialSettingFields(poolclient.HarnessCredentialSettingFields(setting.Fields))
 		}

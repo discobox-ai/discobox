@@ -26,9 +26,8 @@ pool is never sent `harness.providers`.
 `InstallableCredential` returns the credential document a box installs. It
 leaves out each entry for a variable that has no sentinel, and each entry for
 a variable that a sign-in holds or displaces. It returns nothing when no entry
-is left. `MergeCredential` writes the remaining entries over the file already
-in the box, one top-level key at a time, so the entry that a sign-in's
-launcher wrote stays.
+is left. `Restore` writes the remaining entries into the file already in the
+box, so the entry that a sign-in's launcher wrote stays.
 
 A credential entry is one login in a credential document. Each document has a
 schema, its `credentialSettings` entry, whose field patterns name the
@@ -44,8 +43,11 @@ entries:
 - `WithoutCredentialEntries` removes every whole entry that references a
   given variable and keeps every other field.
 - `CredentialEntries` lists a document's entries, each with its reference
-  leaves and the variable each leaf names. The sandbox agent's restore loop
-  uses this list to repair an entry.
-- `SecretValues` lists the values at a file's `secret` leaves, wherever the
-  schema's field patterns put them. The restore loop reads these values to
-  tell a delivered sentinel from a login made in the box.
+  leaves and the variable each leaf names. `Restore` repairs an entry by
+  this list.
+- `Restore` returns what a credential document should hold in place of what a
+  box holds, given what it is delivered: keep, write, or remove. The sandbox
+  agent's install and restore loop both use it (ADR 26-12-23-117 §1). An entry
+  that is an element of a list is written with its whole list.
+- A `Declaration` also names the bundle's `credentialRestoreCommand`, and each
+  setting's `competing` and `derived` fields.

@@ -76,7 +76,8 @@ that sends Alt as Meta (an Escape before the key): on a Mac, set Terminal's
 F3 opens the harnesses — the same screen "discobox configure" opens — where a
 harness is made the project default, has its files edited, is signed in to a
 provider for every discobox on it, or is reset. A login made inside a discobox
-stays in that discobox.
+is not saved or shared. If you sign in here, that login replaces one made
+inside a discobox, except in Copilot.
 
 In a terminal that resumes programs (OSC 7577), the console tells it the
 command that opens it again, with the server, project and leader chosen for

@@ -9,23 +9,31 @@
 # and this script imports it through `opencode auth import`, opencode's
 # supported write path.
 #
+#   opencode-credentials restore
+#       Make the store hold the delivered credentials, the sign-ins included.
+#       The harness's credential restore command, which the sandbox agent runs
+#       every pass (ADR 26-12-23-117 §2). It leaves a store opencode has not
+#       created yet for a launch.
 #   opencode-credentials sync
-#       Make the store hold the delivered credentials. Run by the launcher
-#       before every launch, because the harness file is rewritten whenever a
-#       terminal launches the harness and import never updates a credential it
-#       already has.
+#       The same, before a launch. It runs no opencode command when what is
+#       delivered is what was last synced, since each can take 10 to 40
+#       seconds in a busy sandbox and the pass catches what differs.
 #
-# The credentials the image delivers carry fixed ids, cred_discobox_<provider>,
-# so they are told apart from a credential the user connected by hand inside a
-# sandbox. This never logs out or changes one of those, but when it brings the
-# store to a changed configuration it makes the delivered credential its
-# provider's active one. This script is the one place that id is made.
+# The credentials the image delivers carry fixed ids, cred_discobox_<provider>.
+# A provider that is delivered one holds no other: an account connected inside
+# the sandbox for it is logged out. A provider delivered nothing is left alone.
+# This script is the one place that id is made.
+#
+# What `opencode auth export` prints can hold real tokens. It is kept in
+# variables and pipes: never on a command line, in an environment or in a file.
 set -eu
 
 # Home-relative, as harness files are.
 CREDENTIALS_PATH=.config/discobox/opencode-credentials.json
 LEGACY_AUTH_PATH=.local/share/opencode/auth.json
 SIGNINS_PATH=.config/discobox/opencode-signins.json
+CONTEXT_PATH=.config/discobox/harness-sentinels.json
+LIBEXEC=/usr/local/libexec/discobox
 
 # own stamps each entry as the image's: a fixed id per provider, active, so a
 # credential it delivers takes over from whatever its provider used before.
@@ -86,116 +94,131 @@ configured() {
 	fi
 }
 
+# current prints the sentinels the box is delivered now.
+current() {
+	if [ -f "$HOME/$CONTEXT_PATH" ]; then
+		jq -c '[(.sentinels // {})[]]' "$HOME/$CONTEXT_PATH"
+	else
+		echo '[]'
+	fi
+}
+
 # delivered prints the import entries to hold: the configured ones, with a
 # client sign-in's entry in place of its provider's (ADR 26-12-15-359 §3). The
 # launcher's sign-in writer (opencode-signin.cjs) keeps the sign-ins, by
-# provider, in their own file.
+# provider, in their own file. An entry whose sentinel the box no longer has
+# delivers nothing.
 delivered() {
 	signins='{}'
 	if [ -f "$HOME/$SIGNINS_PATH" ]; then
 		signins=$(jq -c 'if type == "object" then . else {} end' "$HOME/$SIGNINS_PATH")
 	fi
-	own_signins=$(printf '%s' "$signins" | jq -c '[.[]]' | own | jq -c .)
-	configured | jq -c --argjson signins "$signins" --argjson own "$own_signins" '
-		[.[] | select(.integrationID as $i | $signins | has($i) | not)] + $own
+	{
+		printf '%s\n' "$signins"
+		printf '%s\n' "$signins" | jq -c '[.[]]' | own
+		configured
+		current
+	} | jq -sc '
+		.[0] as $signins | .[1] as $own | .[3] as $current
+		| [.[2][] | select(.integrationID as $i | $signins | has($i) | not)] + $own
+		| [.[] | select([.value | .. | strings] | any(IN($current[])))]
 	'
 }
 
-# sync makes opencode's store hold exactly the delivered credentials among the
-# ones the image owns. Every opencode command here starts a standalone server
-# of its own, which took 10 to 40 seconds each in a busy sandbox, so it runs
-# only the ones that change something:
-#
-#   - Which of the store's credentials are the image's own is kept beside it
-#     too, after every sync, one that failed included: the launcher's guard
-#     checks the store against it, since a client sign-in's entry is not in
-#     the delivered document (ADR 26-12-15-359 §3).
-#   - What it last synced is kept beside the store. While that is still what
-#     is delivered and the database is still there, a launch runs nothing. A
-#     credential removed by hand in the sandbox therefore stays removed until
-#     the configuration changes.
-#   - A database not created yet holds nothing, so a first launch only
-#     imports.
-#   - A credential that differs is logged out and imported again, since import
-#     skips an id it already has.
-#   - Import makes a credential active only for a provider that has no active
-#     one, and logging out a provider's active credential promotes another. So
-#     a delivered credential beside any other of its provider's — opencode's
-#     own import of the same auth.json in a sandbox that ran opencode 1, or one
-#     connected by hand — is switched to, and one that is the provider's only
-#     credential is not.
-sync_locked() {
-	data="${XDG_DATA_HOME:-$HOME/.local/share}/opencode"
-	synced="${XDG_STATE_HOME:-$HOME/.local/state}/discobox/opencode-credentials.synced"
-	held="${XDG_STATE_HOME:-$HOME/.local/state}/discobox/opencode-credentials.held"
+# export_store prints what opencode's store holds, a list, and fails on
+# anything else: no output would read as a store with nothing in it to remove.
+export_store() {
+	out=$(opencode auth export --standalone </dev/null 2>/dev/null) || return 1
+	printf '%s' "$out" | jq -e 'type == "array"' >/dev/null 2>&1 || return 1
+	printf '%s' "$out"
+}
+
+# plan reads the wanted entries and the store's on standard input, and prints
+# what differs: the image's credentials to log out, being of a provider no
+# longer delivered or holding another value; the entries to import; the
+# delivered credentials to make active; and the other accounts of delivered
+# providers.
+plan() {
+	jq -s '
+		.[0] as $want | .[1] as $have
+		| [$have[] | select(.id | startswith("cred_discobox_")) | . as $h
+			| select(any($want[]; .id == $h.id and .value == $h.value) | not)] as $stale
+		| [$have[] | select(.id as $id | any($stale[]; .id == $id) | not)] as $kept
+		| {
+			stale: [$stale[] | [.integrationID, .id]],
+			missing: [$want[] | . as $w | select(any($kept[]; .id == $w.id) | not)],
+			switch: [$want[] | . as $w
+				| select(any($kept[]; .id == $w.id and (.active | not)))
+				| [.integrationID, .id]],
+			others: [$kept[] | . as $h
+				| select(any($want[]; .integrationID == $h.integrationID and .id != $h.id))
+				| select(any($want[]; .id == $h.id) | not)
+				| [.integrationID, .id]]
+		}
+	'
+}
+
+# differs reports whether the store holding $have is not as $want.
+differs() {
+	printf '%s\n%s\n' "$want" "$have" | plan | jq -e '[.[] | length] | add > 0' >/dev/null
+}
+
+# pairs prints one provider and credential id per line of the plan's $1.
+pairs() {
+	printf '%s' "$changes" | jq -r --arg k "$1" '.[$k][] | @tsv'
+}
+
+# each runs `opencode auth $1` for every pair of the plan's $2, counting a
+# failure rather than stopping at it. It reads a here-document, not a pipe, so
+# it runs in this shell and can count.
+each() {
+	list=$(pairs "$2")
+	[ -n "$list" ] || return 0
+	tab=$(printf '\t')
+	while IFS="$tab" read -r integration id; do
+		opencode auth "$1" --standalone "$integration" "$id" </dev/null >/dev/null 2>&1 || failed=1
+	done <<-EOF
+		$list
+	EOF
+}
+
+# apply makes the store hold what is delivered, under the lock. A credential
+# that differs is logged out and imported again, since import skips an id it
+# already has. Import makes a credential active only for a provider that has
+# no active one, and logging out a provider's active credential promotes
+# another, so the store is read again before switching, and a provider's other
+# accounts are logged out only once the delivered one is active.
+apply() {
 	want=$(delivered)
-	if [ -f "$data/opencode.db" ] && [ -f "$synced" ] && [ "$(cat "$synced")" = "$want" ]; then
+	fresh=
+	if [ -f "$database" ]; then
+		have=$(export_store)
+	elif [ "$mode" = sync ]; then
+		fresh=1
+		have='[]'
+	else
 		return 0
 	fi
-	if [ -f "$data/opencode.db" ]; then
-		have=$(opencode auth export --standalone </dev/null 2>/dev/null)
-	else
-		have='[]'
-	fi
-	stale=$(jq -nr --argjson have "$have" --argjson want "$want" '
-		$have[]
-		| select(.id | startswith("cred_discobox_"))
-		| . as $h
-		| select(([$want[] | select(.id == $h.id and .value == $h.value)] | length) == 0)
-		| "\(.integrationID)\t\(.id)"
-	')
-	# Every step's failure is counted rather than fatal, so one credential that
-	# could not be changed does not stop the rest; any failure leaves what was
-	# synced unrecorded, so the next launch tries again. The loops read
-	# here-documents, not pipes, so they run in this shell and can count.
-	tab=$(printf '\t')
 	failed=0
-	if [ -n "$stale" ]; then
-		while IFS="$tab" read -r integration id; do
-			opencode auth logout --standalone "$integration" "$id" </dev/null >/dev/null 2>&1 || failed=1
-		done <<-EOF
-			$stale
-		EOF
-	fi
-	gone=$(printf '%s\n' "$stale" | jq -Rnc '[inputs | split("\t")[1] | select(. != null)]')
-	missing=$(jq -nc --argjson have "$have" --argjson want "$want" --argjson gone "$gone" '
-		[$want[] | . as $w
-			| select(([$have[] | select(.id == $w.id and (.id | IN($gone[]) | not))] | length) == 0)]
-	')
+	changes=$(printf '%s\n%s\n' "$want" "$have" | plan)
+	each logout stale
+	missing=$(printf '%s' "$changes" | jq -c '.missing')
 	if [ "$missing" != "[]" ]; then
 		printf '%s\n' "$missing" | opencode auth import --standalone >/dev/null 2>&1 || failed=1
 	fi
-	# Every delivered credential not already active whose provider has
-	# another credential: just imported beside one, or left inactive by a
-	# switch that failed at an earlier launch. Whether that other one is
-	# active is not asked: logging out a provider's active credential makes
-	# opencode promote another (measured on 2.0.29), so one re-imported in
-	# its place arrives inactive.
-	switch=$(jq -nr --argjson have "$have" --argjson want "$want" --argjson gone "$gone" '
-		[$have[] | select(.id | IN($gone[]) | not)] as $kept
-		| $want[] | . as $w
-		| select(any($kept[]; .id == $w.id and .active) | not)
-		| select(any($kept[]; .integrationID == $w.integrationID and .id != $w.id))
-		| "\(.integrationID)\t\(.id)"
-	')
-	if [ -n "$switch" ]; then
-		while IFS="$tab" read -r integration id; do
-			opencode auth switch --standalone "$integration" "$id" </dev/null >/dev/null 2>&1 || failed=1
-		done <<-EOF
-			$switch
-		EOF
+	# A store this import made holds no account but the imported ones.
+	if [ -z "$fresh" ] && differs; then
+		have=$(export_store)
+		changes=$(printf '%s\n%s\n' "$want" "$have" | plan)
+		each switch switch
+		if [ "$failed" -eq 0 ]; then
+			each logout others
+		fi
 	fi
 	if [ "$failed" -ne 0 ]; then
 		rm -f "$synced"
-		# What failed left the store part way, so read what it holds now. If
-		# that fails too, the last record stands.
-		if now=$(opencode auth export --standalone </dev/null 2>/dev/null); then
-			now=$(printf '%s' "$now" | jq -c '[.[] | select(.id | startswith("cred_discobox_"))]' 2>/dev/null) &&
-				record "$held" "$now"
-		fi
 		return 1
 	fi
-	record "$held" "$want"
 	record "$synced" "$want"
 }
 
@@ -205,22 +228,41 @@ record() {
 	printf '%s' "$2" >"$1.tmp" && mv "$1.tmp" "$1"
 }
 
-# The agent takes this same advisory lock to install and restore the delivered
-# document. The guard keeps a login made in the box: the sync runs only while
-# the store holds nothing but what Discobox delivered.
-sync() {
+# run reads without the lock, and takes it, which the agent and every
+# launcher's credential writer share, only when something differs.
+run() {
+	node "$LIBEXEC/harness-capture/signin.cjs" opencode \
+		"$LIBEXEC/opencode-image.json" "$LIBEXEC/opencode-signin.cjs" restore || :
+	want=$(delivered)
+	if [ -f "$database" ]; then
+		if [ "$mode" = sync ] && [ -f "$synced" ] && [ "$(cat "$synced")" = "$want" ]; then
+			return 0
+		fi
+		have=$(export_store)
+		if ! differs; then
+			[ "$mode" = restore ] || record "$synced" "$want"
+			return 0
+		fi
+	elif [ "$mode" = restore ] || [ "$want" = "[]" ]; then
+		return 0
+	fi
 	mkdir -p "$HOME/.config/discobox"
 	(
 		flock -x 9
-		/usr/local/libexec/discobox/opencode-capture guard || exit 0
-		sync_locked
+		apply
 	) 9>"$HOME/.config/discobox/harness-capture.lock"
 }
 
+database="${XDG_DATA_HOME:-$HOME/.local/share}/opencode/opencode.db"
+synced="${XDG_STATE_HOME:-$HOME/.local/state}/discobox/opencode-credentials.synced"
+
 case ${1-} in
-sync) sync ;;
+restore | sync)
+	mode=$1
+	run
+	;;
 *)
-	printf '%s\n' "usage: opencode-credentials sync" >&2
+	printf '%s\n' "usage: opencode-credentials restore|sync" >&2
 	exit 2
 	;;
 esac

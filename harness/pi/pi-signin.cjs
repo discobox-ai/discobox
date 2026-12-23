@@ -28,5 +28,12 @@ exports.edits = function (signIn, { REFRESH, FAR_FUTURE }) {
       expires: FAR_FUTURE,
     };
   if (signIn.claims.accountId) entry.accountId = signIn.claims.accountId;
-  return [{ path: AUTH, set: [[[signIn.provider], entry]] }];
+  const edit = { path: AUTH, set: [[[signIn.provider], entry]] };
+  // The Copilot token pi exchanges its GitHub token for, and its expiry.
+  if (signIn.provider === "github-copilot")
+    edit.derived = [
+      [signIn.provider, "access"],
+      [signIn.provider, "expires"],
+    ];
+  return [edit];
 };

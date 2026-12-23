@@ -31,10 +31,11 @@ A variant follows its parent's bundle updates with its own account. The create
 form asks for its name and slug; sign-ins, bindings and personal files are
 not copied.
 
-Every harness can run without any setup here. A login made inside a discobox
-stays in that discobox. To give one to every discobox on a harness, sign in
-here (l) or with "discobox admin harness login", or bind a secret with
-"discobox secret bind".
+Every harness can run without any setup here. To give a login to every
+discobox on a harness, sign in here (l) or with "discobox admin harness
+login", or bind a secret with "discobox secret bind". A login made inside a
+discobox is not saved or shared. If you sign in here, that login replaces one
+made inside a discobox, except in Copilot.
 
 It is the console's ` + tui.HarnessesKeyName + ` screen: Esc leaves it for the prompt every
 discobox starts from, and Ctrl-C quits.`,

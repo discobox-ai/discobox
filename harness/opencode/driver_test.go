@@ -344,7 +344,7 @@ if [ "${1-}" = auth ]; then
 	[ -f "$store" ] || echo '[]' >"$store"
 	touch "$(dirname "$store")/opencode.db"
 	case "$2" in
-	export) cat "$store" ;;
+	export) [ -n "${STUB_EMPTY_EXPORT-}" ] || cat "$store" ;;
 	import)
 		[ "$#" -eq 3 ] || { echo "stub: import reads stdin, got $*" >&2; exit 2; }
 		incoming=$(cat)
@@ -378,8 +378,8 @@ func storeEntry(id, integration string, value map[string]any) map[string]any {
 // TestCredentialsSyncKeepsTheStoreToTheConfiguration covers the launcher's
 // sync: the delivered credentials are imported, a changed one replaces what
 // the store held, one no longer delivered is logged out, one the user
-// connected by hand is never touched, and an unchanged configuration costs
-// one export and nothing else.
+// connected by hand for a provider nothing is delivered for is left, and an
+// unchanged configuration costs a launch no command.
 func TestCredentialsSyncKeepsTheStoreToTheConfiguration(t *testing.T) {
 	sync := newSyncEnv(t)
 	sync.store(t,
@@ -426,42 +426,48 @@ func TestCredentialsSyncRetriesWhatFailed(t *testing.T) {
 	}
 }
 
-// The launcher's guard checks the store against the record sync keeps of
-// the image's own credentials, since a client sign-in is not in the delivered
-// document. So the record is kept after a sync that failed too, from what the
-// store holds then, and after one that succeeded it is what was synced. A
-// sign-in alone, with nothing delivered, is recorded like any other.
-func TestCredentialsSyncRecordsTheImagesCredentialsAfterAFailure(t *testing.T) {
+// The sandbox agent's pass compares the store with what is delivered: it
+// leaves a store not created yet, writes nothing while the two agree, puts
+// back a login made in the box, and logs out what is no longer delivered.
+func TestCredentialsRestorePutsTheDeliveredLoginBack(t *testing.T) {
 	sync := newSyncEnv(t)
-	sync.store(t,
-		map[string]any{"id": "cred_hand", "integrationID": "groq", "label": "mine", "active": true, "value": map[string]any{"type": "key", "key": "HAND"}},
-		storeEntry("cred_discobox_openai", "openai", map[string]any{"type": "key", "key": "SIGNED-OUT"}),
-	)
-	writeJSON(t, filepath.Join(sync.home, ".config", "discobox", "opencode-signins.json"), map[string]any{
-		"anthropic": map[string]any{"integrationID": "anthropic", "value": map[string]any{"type": "key", "key": "SIGNED-IN"}},
-	})
-	held := filepath.Join(sync.home, ".local", "state", "discobox", "opencode-credentials.held")
-	if out, err := sync.attempt(t, "STUB_FAIL_LOGOUT=1"); err == nil {
-		t.Fatalf("a sync whose logout failed succeeded:\n%s", out)
-	}
-	ids := func() []string {
-		var entries []map[string]any
-		if err := json.Unmarshal([]byte(readFile(t, held)), &entries); err != nil {
-			t.Fatal(err)
-		}
-		var out []string
-		for _, entry := range entries {
-			out = append(out, fmt.Sprintf("%s=%v", entry["id"], entry["value"].(map[string]any)["key"]))
-		}
-		slices.Sort(out)
-		return out
-	}
-	if got, want := ids(), []string{"cred_discobox_anthropic=SIGNED-IN", "cred_discobox_openai=SIGNED-OUT"}; !slices.Equal(got, want) {
-		t.Fatalf("held after a failed sync = %v, want the store's own credentials %v", got, want)
-	}
+	sync.mode = "restore"
+	delivered := storeEntry("cred_discobox_zai", "zai", map[string]any{"type": "key", "key": "S-ZAI"})
+	sync.deliver(t, delivered)
 	sync.run(t)
-	if got, want := ids(), []string{"cred_discobox_anthropic=SIGNED-IN"}; !slices.Equal(got, want) {
-		t.Fatalf("held after a sync = %v, want %v", got, want)
+	if got := sync.log(t); len(got) != 0 {
+		t.Fatalf("a restore with no database ran %q, want nothing", got)
+	}
+	sync.store(t, delivered)
+	sync.run(t)
+	if got := sync.log(t); !slices.Equal(got, []string{"auth export --standalone"}) {
+		t.Fatalf("a restore of an unchanged store ran %q, want one export", got)
+	}
+	sync.store(t, delivered, map[string]any{"id": "cred_hand", "integrationID": "zai", "label": "mine", "active": true,
+		"value": map[string]any{"type": "key", "key": "HAND"}})
+	sync.run(t)
+	if got, want := sync.keys(t), map[string]string{"cred_discobox_zai": "S-ZAI"}; !maps.Equal(got, want) {
+		t.Fatalf("store = %v, want %v", got, want)
+	}
+	// An unbound login: the document still holds its sentinel, the box does
+	// not, and the store's copy goes.
+	sync.publish(t)
+	sync.run(t)
+	if got := sync.keys(t); len(got) != 0 {
+		t.Fatalf("store = %v, want the unbound login logged out", got)
+	}
+}
+
+// An export that prints nothing is a failed read, not a store with nothing in
+// it to remove.
+func TestCredentialsRestoreFailsOnAnEmptyExport(t *testing.T) {
+	sync := newSyncEnv(t)
+	sync.mode = "restore"
+	delivered := storeEntry("cred_discobox_zai", "zai", map[string]any{"type": "key", "key": "S-ZAI"})
+	sync.deliver(t, delivered)
+	sync.store(t, delivered)
+	if out, err := sync.attempt(t, "STUB_EMPTY_EXPORT=1"); err == nil {
+		t.Fatalf("a restore that could not read the store succeeded: %s", out)
 	}
 }
 
@@ -539,6 +545,11 @@ func TestCredentialsSyncReadsAnOpencode1Configuration(t *testing.T) {
 	// the same auth.json, active, under an id of its own.
 	sync.store(t, map[string]any{"id": "cred_migrated", "integrationID": "zai", "label": "API key", "active": true,
 		"value": map[string]any{"type": "key", "key": "S-ZAI"}})
+	var secrets []map[string]any
+	for _, secret := range []string{"S-OPENAI", "S-GH", "S-XAI", "S-GL", "S-ZAI", "S-WK"} {
+		secrets = append(secrets, map[string]any{"value": map[string]any{"key": secret}})
+	}
+	sync.publish(t, secrets...)
 	sync.run(t)
 	for _, entry := range sync.entries(t) {
 		if entry["integrationID"] == "zai" && entry["active"] != (entry["id"] == "cred_discobox_zai") {
@@ -572,7 +583,7 @@ func TestCredentialsSyncReadsAnOpencode1Configuration(t *testing.T) {
 	// The export, once there is one, is what is read.
 	sync.deliver(t, storeEntry("cred_discobox_zai", "zai", map[string]any{"type": "key", "key": "S-ZAI"}))
 	sync.run(t)
-	if got := sync.keys(t); !maps.Equal(got, map[string]string{"cred_discobox_zai": "S-ZAI", "cred_migrated": "S-ZAI"}) {
+	if got := sync.keys(t); !maps.Equal(got, map[string]string{"cred_discobox_zai": "S-ZAI"}) {
 		t.Fatalf("store = %v, want only what the export delivers", got)
 	}
 }
@@ -581,6 +592,7 @@ func TestCredentialsSyncReadsAnOpencode1Configuration(t *testing.T) {
 type syncEnv struct {
 	home string
 	bin  string
+	mode string
 }
 
 func newSyncEnv(t *testing.T) *syncEnv {
@@ -594,7 +606,7 @@ func newSyncEnv(t *testing.T) *syncEnv {
 		}
 	}
 	dir := t.TempDir()
-	env := &syncEnv{home: filepath.Join(dir, "home"), bin: filepath.Join(dir, "bin")}
+	env := &syncEnv{home: filepath.Join(dir, "home"), bin: filepath.Join(dir, "bin"), mode: "sync"}
 	if err := os.MkdirAll(env.bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -612,9 +624,57 @@ func (e *syncEnv) store(t *testing.T, entries ...map[string]any) {
 	writeJSON(t, filepath.Join(filepath.Dir(e.storePath()), "opencode.db"), nil)
 }
 
+// deliver writes the configured entries and publishes their secrets, and
+// those of the sign-ins written by then, as the box's sentinels.
 func (e *syncEnv) deliver(t *testing.T, entries ...map[string]any) {
 	t.Helper()
 	writeJSON(t, filepath.Join(e.home, ".config", "discobox", "opencode-credentials.json"), entries)
+	e.publish(t, entries...)
+}
+
+// publish makes the secrets of entries the sentinels the box is delivered.
+func (e *syncEnv) publish(t *testing.T, entries ...map[string]any) {
+	t.Helper()
+	writeJSON(t, filepath.Join(e.home, ".config", "discobox", "harness-sentinels.json"), sentinelsOf(entries...))
+}
+
+// sentinelsOf is the agent's context naming every string of the entries'
+// values as a sentinel.
+func sentinelsOf(entries ...map[string]any) map[string]any {
+	sentinels := map[string]any{}
+	for _, entry := range entries {
+		value, _ := entry["value"].(map[string]any)
+		for name, secret := range value {
+			if text, ok := secret.(string); ok && name != "type" && name != "methodID" {
+				sentinels[fmt.Sprintf("V%d", len(sentinels))] = text
+			}
+		}
+	}
+	return map[string]any{"sentinels": sentinels}
+}
+
+// libexec is the capture scripts as the image lays them out.
+func libexec(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "harness-capture"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for source, target := range map[string]string{
+		"../capture/signin.cjs": "harness-capture/signin.cjs",
+		"image.json":            "opencode-image.json",
+		"opencode-signin.cjs":   "opencode-signin.cjs",
+	} {
+		writeExecutable(t, filepath.Join(dir, target), readFile(t, source))
+	}
+	return dir
+}
+
+// credentialsScript is credentials.sh finding the capture scripts in this
+// checkout.
+func credentialsScript(t *testing.T) string {
+	t.Helper()
+	return strings.Replace(readFile(t, "credentials.sh"), "LIBEXEC=/usr/local/libexec/discobox", "LIBEXEC="+libexec(t), 1)
 }
 
 func (e *syncEnv) run(t *testing.T) {
@@ -630,8 +690,8 @@ func (e *syncEnv) attempt(t *testing.T, extra ...string) (string, error) {
 	logPath := filepath.Join(e.home, "..", "calls")
 	_ = os.Remove(logPath)
 	helper := filepath.Join(t.TempDir(), "credentials.sh")
-	writeExecutable(t, helper, strings.ReplaceAll(readFile(t, "credentials.sh"), "/usr/local/libexec/discobox/opencode-capture", "true"))
-	cmd := exec.CommandContext(t.Context(), "sh", helper, "sync")
+	writeExecutable(t, helper, credentialsScript(t))
+	cmd := exec.CommandContext(t.Context(), "sh", helper, e.mode) //nolint:gosec // The script under test.
 	cmd.Env = append(os.Environ(), "HOME="+e.home, "PATH="+e.bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"STUB_LOG="+logPath, "XDG_DATA_HOME=", "XDG_CONFIG_HOME=", "XDG_STATE_HOME=")
 	cmd.Env = append(cmd.Env, extra...)
@@ -736,7 +796,11 @@ func TestLaunchLoadsTheConfiguredCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := runWrapperIn(t, "launch.sh", map[string]string{credentialsPath: string(delivered)}, stub, nil, "")
+	published, err := json.Marshal(sentinelsOf(storeEntry("cred_discobox_zai", "zai", map[string]any{"type": "key", "key": "S-ZAI"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := runWrapperIn(t, "launch.sh", map[string]string{credentialsPath: string(delivered), ".config/discobox/harness-sentinels.json": string(published)}, stub, nil, "")
 	if got != `started holding ["cred_discobox_zai"]` {
 		t.Fatalf("launch: %s", got)
 	}
@@ -831,22 +895,9 @@ func runWrapperIn(t *testing.T, script string, files map[string]string, stub str
 // image installs it.
 func withHelpers(t *testing.T, script string) string {
 	t.Helper()
-	dir := t.TempDir()
-	for path, source := range map[string]string{credentialsHelper: "credentials.sh"} {
-		abs, err := filepath.Abs(source)
-		if err != nil {
-			t.Fatal(err)
-		}
-		wrapper := filepath.Join(dir, filepath.Base(path))
-		raw, err := os.ReadFile(abs)
-		if err != nil {
-			t.Fatal(err)
-		}
-		writeExecutable(t, wrapper, strings.ReplaceAll(string(raw), "/usr/local/libexec/discobox/opencode-capture", "true"))
-		script = strings.ReplaceAll(script, path, wrapper)
-	}
-	script = strings.ReplaceAll(script, "/usr/local/libexec/discobox/opencode-capture", "true")
-	return script
+	wrapper := filepath.Join(t.TempDir(), filepath.Base(credentialsHelper))
+	writeExecutable(t, wrapper, credentialsScript(t))
+	return strings.ReplaceAll(script, credentialsHelper, wrapper)
 }
 
 func writeExecutable(t *testing.T, path, content string) {
@@ -1301,9 +1352,13 @@ func TestCredentialsSyncHoldsASignInOverItsProvidersEntry(t *testing.T) {
 		storeEntry("cred_discobox_zai", "zai", map[string]any{"type": "key", "key": "ZAI"}),
 	)
 	signIns := filepath.Join(sync.home, ".config", "discobox", "opencode-signins.json")
-	writeJSON(t, signIns, map[string]any{"openai": map[string]any{"integrationID": "openai", "value": map[string]any{"type": "oauth", "methodID": "chatgpt-browser", "access": "SIGNED-IN", "refresh": "r", "expires": 1}}})
+	signedIn := map[string]any{"integrationID": "openai", "value": map[string]any{"type": "oauth", "methodID": "chatgpt-browser", "access": "SIGNED-IN", "refresh": "r", "expires": 1}}
+	writeJSON(t, signIns, map[string]any{"openai": signedIn})
+	sync.publish(t, signedIn,
+		storeEntry("cred_discobox_openai", "openai", map[string]any{"type": "key", "key": "CONFIGURED"}),
+		storeEntry("cred_discobox_zai", "zai", map[string]any{"type": "key", "key": "ZAI"}))
 	sync.run(t)
-	if got, want := sync.keys(t), map[string]string{"cred_hand": "HAND", "cred_discobox_openai": "SIGNED-IN", "cred_discobox_zai": "ZAI"}; !maps.Equal(got, want) {
+	if got, want := sync.keys(t), map[string]string{"cred_discobox_openai": "SIGNED-IN", "cred_discobox_zai": "ZAI"}; !maps.Equal(got, want) {
 		t.Fatalf("store = %v, want %v", got, want)
 	}
 	for _, entry := range sync.entries(t) {
