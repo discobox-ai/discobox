@@ -12,7 +12,9 @@ Documentation=https://github.com/discobox-ai/discobox
 # `dbus-launch --autolaunch`, which connects to DISPLAY=:0, which is
 # x11-display.socket, which starts X and with it the whole desktop. Socket
 # activation is what lets the address be handed out unconditionally: it always
-# answers, and nothing runs until a client connects.
+# answers, and nothing runs until a client connects. Connecting starts only the
+# daemon, though a service activated on the bus may itself connect to :0, as
+# gnome-keyring's prompter does.
 #
 # SocketUser= comes from a drop-in the boot flow writes, resolving the sandbox
 # user. 0600 because the bus is that user's alone; dbus-daemon would refuse any
