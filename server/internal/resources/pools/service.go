@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"reflect"
@@ -1165,5 +1166,12 @@ func (s *Service) ResolveDriverKey(ctx context.Context, poolID, sentinel, host s
 	if errors.Is(err, sandbox.ErrDriverKeyRefused) {
 		return "", apperrors.NewStatusError(http.StatusForbidden, err.Error())
 	}
-	return value, err
+	if err != nil {
+		// Anything else is not settled: the proxy asks again, where a
+		// refusal would have it send the sentinel on. Why is logged and not
+		// answered, since it may quote the provider's account.
+		slog.WarnContext(ctx, "the pool's driver key cannot be resolved yet", "pool", poolID, "error", err)
+		return "", apperrors.NewStatusError(http.StatusServiceUnavailable, fmt.Sprintf("pool %s's provider key cannot be resolved yet", poolID))
+	}
+	return value, nil
 }

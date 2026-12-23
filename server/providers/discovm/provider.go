@@ -136,8 +136,9 @@ func decode(name string, data []byte) (settings, error) {
 // it authenticate as the machine it runs on, with no key, if the driver can:
 // disco-vm declares it (Definition.InMachine; boxd's inMachine, vm#140), so
 // discobox knows it without knowing the driver. A driver that declares it
-// authenticates its pools in-machine (ADR 26-11-11-080 §9), and only
-// discobox sets it, on the pool's machine.
+// authenticates its pools in-machine where its Capabilities say the key
+// allows it (ADR 26-11-11-080 §9, ADR 26-12-23-322 §1), and only discobox
+// sets it, on the pool's machine.
 func inMachineField(name string) (string, bool) {
 	def, err := machine.DefinitionOf(name)
 	if err != nil || def.InMachine == nil {

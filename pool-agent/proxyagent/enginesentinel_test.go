@@ -13,16 +13,22 @@ import (
 	_ "github.com/discobox-ai/vm/pkg/machine/boxd"
 )
 
-// A driver whose key is sent nowhere, or to hosts named only at run time, has
-// no place a proxy route could hold a sentinel to.
+// A driver that sends a key of this form nowhere, or to hosts named only at
+// run time, has no place a proxy route could hold a sentinel to. boxd sends
+// an API key to the token exchange alone, and a token to hosts it lists (ADR
+// 26-12-23-322 §3).
 func TestDriverKeySendsNeedAPlaceARouteCanName(t *testing.T) {
-	if sends, err := DriverKeySends("fake", nil); err == nil || len(sends) != 0 {
+	if sends, err := DriverKeySends("fake", nil, "key"); err == nil || len(sends) != 0 {
 		t.Errorf("fake's sends = %v, %v; want none: it sends its key nowhere", sends, err)
 	}
-	if _, err := DriverKeySends("boxd", json.RawMessage(`{"region":"fra"}`)); err == nil {
-		t.Error("boxd's sends were taken, though it sends its key to hosts its service lists")
+	if sends, err := DriverKeySends("boxd", json.RawMessage(`{"region":"fra"}`), "eyJ.a.token"); err == nil || len(sends) != 0 {
+		t.Errorf("a boxd token's sends = %v, %v; want none: it is sent to hosts boxd lists", sends, err)
 	}
-	sends, err := DriverKeySends("archil", json.RawMessage(`{"region":"aws-us-east-1"}`))
+	boxd, err := DriverKeySends("boxd", json.RawMessage(`{"region":"fra"}`), "bxd_anapikey")
+	if err != nil || len(boxd) != 1 || !slices.Equal(boxd[0].Hosts, []string{"app.boxd.sh:443"}) || boxd[0].JSONField != "api_key" {
+		t.Errorf("a boxd API key's sends = %+v, %v; want the token exchange alone", boxd, err)
+	}
+	sends, err := DriverKeySends("archil", json.RawMessage(`{"region":"aws-us-east-1"}`), "key-x")
 	// With no baseUrl, archil sends its key to any region's control plane.
 	if err != nil || len(sends) != 1 || !slices.Contains(sends[0].Hosts, "control.green.us-east-1.aws.prod.archil.com:443") || sends[0].Path != "/api/" || sends[0].Header != "Authorization" {
 		t.Fatalf("archil's sends = %+v, %v; want the control planes' Authorization under /api/", sends, err)
@@ -33,7 +39,7 @@ func TestDriverKeySendsNeedAPlaceARouteCanName(t *testing.T) {
 // sentinel in: a real key there is neither written to SecretsFile nor sent.
 func TestEngineSentinelRefusesAKeyFileThatHoldsNoSentinel(t *testing.T) {
 	root := withTestRoot(t)
-	sentinel, err := newEngineSentinel(root, testProjectID, testPoolID, "archil", []byte(`{"region":"aws-us-east-1"}`), "https://127.0.0.1:1")
+	sentinel, err := newEngineSentinel(root, testProjectID, testPoolID, "archil", []byte(`{"region":"aws-us-east-1"}`), "key-x", "https://127.0.0.1:1")
 	if err != nil {
 		t.Fatal(err)
 	}

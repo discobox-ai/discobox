@@ -154,11 +154,12 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 	// SecretsFile, so the engine's first call finds it (ADR 26-11-11-080 §9).
 	var sentinel *proxyagent.EngineSentinel
 	if runtimeKind == RuntimeMachine && bootstrap.KeySentinel {
-		if sentinel, err = proxyagent.NewEngineSentinel(root, bootstrap.ProjectID, bootstrap.PoolID, bootstrap.Driver, bootstrap.DriverConfig); err != nil {
+		keys := provisioningKeys(poolbundle.ProvisioningKeyFile, bootstrap.Driver)
+		if sentinel, err = proxyagent.NewEngineSentinel(ctx, root, bootstrap.ProjectID, bootstrap.PoolID, bootstrap.Driver, bootstrap.DriverConfig, keys); err != nil {
 			return err
 		}
-		if err := sentinel.Register(ctx, provisioningKeys(poolbundle.ProvisioningKeyFile, bootstrap.Driver)); err != nil {
-			// Its first use registers it, once the file is there.
+		if err := sentinel.Register(ctx, keys); err != nil {
+			// Its first use registers it.
 			logger.Warn("the provisioning key's sentinel is not registered with the pool's proxy yet", "error", err)
 		}
 	}

@@ -5,7 +5,8 @@ lets a Discobox server run its pools and boxes there, from any host. The
 server needs no public URL, because it opens a channel to each pool's machine.
 
 This page sets one up. It also says what the provider's API key can reach
-and who holds it.
+and who holds it. A provider takes a member key or an org key, and the two
+differ in who can reach the machines.
 For providers and pools in general, see
 [Concepts](concepts.md#providers-and-pools).
 
@@ -24,20 +25,34 @@ For providers and pools in general, see
 ## Prepare a boxd account
 
 Give each Discobox project that has a boxd provider a boxd org of its own,
-used for nothing else. The key and a pool machine's token reach every machine
-the key's owner has in the org (see
-[What the key can reach](#what-the-key-can-reach)), so anything else there is
-in reach of every pool too. That includes another project's pools: their
-proxies hold the real values of their boxes' secrets. Two projects sharing
-one org and owner share one trust boundary.
+used for nothing else. The key and the pool machines can reach other machines
+in the org (see [What the key can reach](#what-the-key-can-reach)), so
+anything else there is in reach of every pool too. That includes another
+project's pools: their proxies hold the real values of their boxes' secrets.
+Two projects sharing one org share one trust boundary.
+
+Choose the kind of key before you create a pool, because a pool keeps the kind
+it was made with:
+
+- A **member key** acts as one member of the org. Its machines are private to
+  that member.
+- An **org key** (`--kind org`) acts for no person. Every machine it makes is
+  shared with the org, so **every member of the boxd org can open a shell on
+  every box and on every pool machine**. On a pool machine a member can read
+  the org key from the proxy's memory, and the real values of the boxes'
+  secrets. Use an org key only if you trust every member of the org with that.
+  A committed VM (a snapshot) is visible to the org too, and keeps what was on
+  the machine's disk.
 
 The account carries pools only if:
 
-- **neither the org nor the key's owner holds a host-bound secret.** boxd
-  lets every machine in their scope reach the hosts such a secret is bound
-  to, whatever the machine's egress fence says, so a box could reach them
-  too. Keep those secrets out of the org Discobox uses, and out of the key
-  owner's personal scope.
+- **the org holds no host-bound secret that reaches the machines.** boxd lets
+  a machine reach the hosts such a secret is bound to, whatever the machine's
+  egress fence says, so a box could reach them too. With a member key, that is
+  a secret of scope `all` or `private`, or one in the key owner's personal
+  scope, and the server's check finds them. With an org key, that is a secret
+  of scope `all` or `shared`. boxd does not let an org key list secrets, so
+  **the server cannot check this for an org key. Check it yourself.**
 - **the org's machine limit has room.** Each pool runs one machine for itself,
   one per box, and one while it builds a snapshot. boxd counts stopped
   machines too. A new org without a payment method may have a limit of 2.
@@ -45,11 +60,11 @@ The account carries pools only if:
   box provisions from scratch. Add a payment method, or ask boxd for a quota
   of at least 4.
 
-Create an API key, which starts with `bxd_`, with `boxd auth keys create`, as
-the org member Discobox acts as. It must be a `member` key, which acts as one
-person. Discobox refuses an `org` key, because boxd shares every machine an
-`org` key makes with the whole org, and pools do not work on shared machines.
-Save the key to a file only you can read. The CLI
+Create an API key, which starts with `bxd_`, with `boxd auth keys create`. For
+a member key, run it as the org member Discobox acts as. For an org key, add
+`--kind org`. Discobox needs an API key: a pool on an org key given as a
+token, rather than an API key, is blocked. Save it to a file only you can
+read. The CLI
 reads a secret only from a file or from stdin, never from the command line.
 
 ## Create the provider
@@ -149,9 +164,9 @@ its memory and every process. When the box next starts, it carries on where it
 was. boxd may bill a suspended machine's memory until it is resumed or stopped.
 
 Before it makes a pool's machine, the server checks the account through boxd's
-API. It checks that boxd accepts the key, that the org has the provider's
-region enabled, and that no host-bound secret is in the org or the key owner's
-personal scope. The pool fails with the reason if boxd refuses, and waits if
+API. It checks that boxd accepts the key and that the org has the provider's
+region enabled. With a member key it also checks that no host-bound secret is
+in the org or the key owner's personal scope. The pool fails with the reason if boxd refuses, and waits if
 boxd does not answer. A running pool's account is checked again every ten
 minutes, which reads the org's machine limit: the pool's `runtime` condition
 shows it as `maxMachines`, counting every machine billed to the org, stopped
@@ -160,36 +175,38 @@ pool keeps running.
 
 ## What the key can reach
 
-The key is the provider's, and it never leaves the server. This table shows
-who holds what, and what each can reach with it.
+The server keeps the key in its database, as it stores secrets (encrypted when
+the server has encryption configured). The API, the CLI and the console never
+return it. What the pool's machine holds depends on the kind of key.
 
 | Where | Holds | Which reaches |
 | --- | --- | --- |
-| The server | the API key, in its database as it stores secrets (encrypted when the server has encryption configured); never returned by the API, the CLI or the console | everything the key's owner can do in the org, including managing its API keys |
-| A pool's machine | no key and no sentinel. It authenticates as itself, with the token boxd mints for the machine's owner (the key's owner) | every machine the owner has in the org, other pools' included: list, create, snapshot, run commands in, delete. The org's environment variable values (not secret values). Not API keys, and not its own machine's egress allowlist |
+| The server | the API key | with a member key, everything the key's owner can do in the org. With an org key, every machine shared with the org |
+| A pool's machine, member key | no key and no stand-in. It authenticates as itself, with the token boxd mints for the machine's owner (the key's owner) | every machine the owner has in the org, other pools' included: list, create, snapshot, run commands in, delete. The org's environment variable values (not secret values). Not API keys, and not its own machine's egress allowlist |
+| A pool's machine, org key | a stand-in for the key. The pool's proxy puts the key in its place when the pool agent exchanges it for a token, and does not record the token | with the token, every machine shared with the org, other pools' included. The key is never on the machine's disk |
 | A box's machine | no key, and no way to get a token: boxd gives an isolated machine none. Its secrets are sentinels | only what its egress policy allows, through the pool's proxy |
 
 What bounds it:
 
-- **The key** is used by the server alone. A pool, a box and a build never
-  receive it.
-- **A pool machine's token** lives fifteen minutes, and only the pool agent
-  reaches the endpoint that mints it. A rule set on the pool machine keeps
-  the proxy, the builder and every box's traffic from that endpoint, and a
-  pool machine that cannot load the rule runs no pool. Deleting the pool
-  machine ends its credential: its last token dies within fifteen minutes.
+- **The key** never reaches a box or a build. With a member key it never
+  leaves the server. With an org key the pool's proxy also holds it in memory.
+- **A member key's pool machine token** lives fifteen minutes, and only the
+  pool agent reaches the endpoint that mints it. Deleting the pool machine
+  ends its credential: its last token dies within fifteen minutes.
+- **The endpoint that mints a machine's token** is blocked for the proxy, the
+  builder and every box's traffic, by a rule set on the pool machine. A pool
+  machine that cannot load the rule runs no pool.
 - **A box** runs code you have not reviewed, on a machine of its own. It
   holds sentinels, never the values, and leaves only through the pool's
   proxy.
 
 What it does not bound:
 
-- **Root on a pool's machine**, such as a build that escapes onto it, can
-  mint a token whenever it likes, with the reach above: it could delete or
-  run commands in every machine the owner has in the org, and make machines
-  of its own there, which can mint the owner's token too. boxd offers
-  nothing narrower for a pool machine. This is why the org should be the
-  project's alone.
+- **Root on a pool's machine**, such as a build that escapes onto it, has the
+  reach above: it could delete or run commands in those machines, and make
+  machines of its own. With an org key it can also use or read the key.
+  boxd offers nothing narrower for a pool machine. This is why the org should
+  be the project's alone.
 - **Who may write a provider**, which today is any member of the provider's
   project, can use the key through it, and do more. They cannot read the key
   back, and cannot send it to an endpoint of their own without supplying it.
@@ -200,8 +217,8 @@ What it does not bound:
 
 ## Rotate or remove the key
 
-To rotate the key, create a new one in boxd for the same member of the same
-org, then:
+To rotate the key, create a new one of the same kind in the same org (and, for
+a member key, for the same member), then:
 
 ```sh
 discobox admin provider update boxd --secret driver.apiKey=@new-boxd-key
@@ -209,20 +226,33 @@ discobox admin provider update boxd --secret driver.apiKey=@new-boxd-key
 
 The server takes the new key on its next call to boxd, with no restart. For a
 provider named in `server.yaml`, replace the key in its file or variable and
-restart the server instead. Pools
-keep running, since their machines authenticate as themselves. Then revoke
-the old key in boxd. A key of another member or another org cannot see the
-pools' machines. The server makes new ones, and the old ones keep running in
-the old account, where Discobox can no longer delete them.
+restart the server instead. Pools keep running. A pool on an org key picks up
+the new key within a few minutes. Then revoke the old key in boxd.
+
+A key of the other kind blocks the provider's pools. Discobox creates, moves
+and removes nothing in a blocked pool, and the pool shows an error that says
+to restore a key of the kind it was made with. To change kinds, delete the
+pools while the provider still has a key of their kind, change the key, and
+create new pools. A key of another org, or of another member, cannot see the
+pools' machines. With another member's key the server makes new ones, and the
+old ones keep running in the old account, where Discobox can no longer delete
+them.
+
+A server older than the release that added org keys moves a pool on an org key
+back to the machine's own token, which cannot run the pool. The pool makes no
+boxes until a newer server runs again.
 
 If you think the key leaked, or a pool machine was taken over:
 
-1. Revoke the key in boxd, and set a new one as above.
-2. Delete the pools whose machines may be taken over: that deletes their
-   machines, which ends their credentials within fifteen minutes.
+1. Revoke the key in boxd, and set a new one as above. A token already
+   exchanged for the old key may keep working for up to an hour.
+2. Delete the pools whose machines may be taken over, which deletes their
+   machines.
 3. In boxd, delete every machine in the org that Discobox did not make, and,
    if the key leaked, every API key you did not create. Either credential
-   could have made a machine that keeps minting the owner's token, or a key.
+   could have made a machine that keeps minting tokens, or a key.
+4. With an org key, also delete the taken-over pools' snapshots, which keep
+   what was on the disks.
 
 To remove everything, in order:
 
