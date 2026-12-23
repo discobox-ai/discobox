@@ -6301,6 +6301,34 @@ components:
                 - reason
                 - at
             type: object
+        SandboxWake:
+            additionalProperties: false
+            description: |-
+                The start the server holds for the sandbox, and sends when it falls due: the wake its last
+                power-down carried, or, for one that went down waiting on a person, the immediate start the
+                server sets when its request is answered. It is dropped once the sandbox's pool takes the
+                start, so a wake that is due but not yet sent (its pool is away) shows inSeconds 0, and a
+                running sandbox can carry one for the moment between. Absent when none is held. A person's
+                or a lead's start, stop or restart, a repair, and an archive or delete clear it; a suspend
+                does not. A start made by use (an attach, a request) does not either, so a running sandbox
+                can carry one until its next power-down. Both fields are the server's own reckoning, from
+                the time it holds and its own clock, so a wake the sandbox named wrongly (a clock or time
+                zone off) shows here as a start far from the one asked for. A client shows inSeconds and
+                does not subtract at from its own clock, which can differ from the server's.
+            properties:
+                at:
+                    description: When the server will send the start.
+                    format: date-time
+                    type: string
+                inSeconds:
+                    description: Seconds from the server's now, when it answered, to at, rounded up so that 0 means only that at has passed.
+                    format: int64
+                    minimum: 0
+                    type: integer
+            required:
+                - at
+                - inSeconds
+            type: object
         SandboxPoolRestart:
             additionalProperties: false
             description: |-
@@ -6722,6 +6750,8 @@ components:
                         asked for anything else since this was read. A repair answers with the value the repair
                         itself set. The answer to a suspend carries the value from before that suspend.
                     type: string
+                wake:
+                    "$ref": "#/components/schemas/SandboxWake"
                 poolRestart:
                     "$ref": "#/components/schemas/SandboxPoolRestart"
                 oomKill:

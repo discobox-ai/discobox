@@ -279,6 +279,7 @@ type SandboxTrustRequestStatus = apigen.SandboxTrustRequestStatus
 type SandboxUpdateConfig = apigen.SandboxUpdateConfig
 type SandboxUpgrade = apigen.SandboxUpgrade
 type SandboxUser = apigen.SandboxUser
+type SandboxWake = apigen.SandboxWake
 type Secret = apigen.Secret
 type SecretBinding = apigen.SecretBinding
 type SecretBindingEvent = apigen.SecretBindingEvent

@@ -177,3 +177,39 @@ func TestStatusShowsADotNamedLease(t *testing.T) {
 		t.Fatalf("status = %q, want the dot-named lease", out.String())
 	}
 }
+
+// The time sleep prints is the box's own, and it says so and where the
+// server's is, since the server alone knows when it will start the box.
+func TestSleepWithAWakeSaysTheTimeIsTheBoxsOwn(t *testing.T) {
+	d := testDirs(t)
+	if err := os.WriteFile(d.controlPlane, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := power(d, []string{"sleep", "--wake-in", "2m"}, now, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"by this box's clock", "discobox get", "wakes in"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("sleep printed %q, want it to contain %q", out.String(), want)
+		}
+	}
+	if strings.Contains(out.String(), "warning") {
+		t.Errorf("a pool that wakes boxes was warned about: %q", out.String())
+	}
+}
+
+// Where the pool does not wake boxes there is no server time to point to: the
+// warning that nothing will start the box is all that follows the time, for
+// sleep and for wake alike.
+func TestAWakeOnAPoolThatDoesNotWakeBoxesPointsToNoServerTime(t *testing.T) {
+	for _, args := range [][]string{{"sleep", "--wake-in", "2m"}, {"wake", "ci", "--in", "2m"}} {
+		var out strings.Builder
+		if err := power(testDirs(t), args, now, &out); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out.String(), "discobox get") || !strings.Contains(out.String(), "warning: this sandbox's pool does not wake sandboxes") {
+			t.Errorf("%v printed %q", args, out.String())
+		}
+	}
+}

@@ -19211,6 +19211,52 @@ func (o OptSandboxUser) Or(d SandboxUser) SandboxUser {
 	return d
 }
 
+// NewOptSandboxWake returns new OptSandboxWake with value set to v.
+func NewOptSandboxWake(v SandboxWake) OptSandboxWake {
+	return OptSandboxWake{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxWake is optional SandboxWake.
+type OptSandboxWake struct {
+	Value SandboxWake
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxWake was set.
+func (o OptSandboxWake) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxWake) Reset() {
+	var v SandboxWake
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxWake) SetTo(v SandboxWake) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxWake) Get() (v SandboxWake, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxWake) Or(d SandboxWake) SandboxWake {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptSecretBinding returns new OptSecretBinding with value set to v.
 func NewOptSecretBinding(v SecretBinding) OptSecretBinding {
 	return OptSecretBinding{
@@ -35126,6 +35172,7 @@ type SandboxRuntime struct {
 	// asked for anything else since this was read. A repair answers with the value the repair
 	// itself set. The answer to a suspend carries the value from before that suspend.
 	PowerRevision OptString             `json:"powerRevision"`
+	Wake          OptSandboxWake        `json:"wake"`
 	PoolRestart   OptSandboxPoolRestart `json:"poolRestart"`
 	// The last process the kernel's out-of-memory killer killed in the sandbox, in its current or last
 	// boot, as its sandbox agent last reported it. Present whether or not the sandbox is running.
@@ -35270,6 +35317,11 @@ func (s *SandboxRuntime) GetPowerDown() OptSandboxPowerDown {
 // GetPowerRevision returns the value of PowerRevision.
 func (s *SandboxRuntime) GetPowerRevision() OptString {
 	return s.PowerRevision
+}
+
+// GetWake returns the value of Wake.
+func (s *SandboxRuntime) GetWake() OptSandboxWake {
+	return s.Wake
 }
 
 // GetPoolRestart returns the value of PoolRestart.
@@ -35420,6 +35472,11 @@ func (s *SandboxRuntime) SetPowerDown(val OptSandboxPowerDown) {
 // SetPowerRevision sets the value of PowerRevision.
 func (s *SandboxRuntime) SetPowerRevision(val OptString) {
 	s.PowerRevision = val
+}
+
+// SetWake sets the value of Wake.
+func (s *SandboxRuntime) SetWake(val OptSandboxWake) {
+	s.Wake = val
 }
 
 // SetPoolRestart sets the value of PoolRestart.
@@ -37919,6 +37976,46 @@ func (s *SandboxUser) SetName(val OptString) {
 // SetUID sets the value of UID.
 func (s *SandboxUser) SetUID(val OptInt64) {
 	s.UID = val
+}
+
+// The start the server holds for the sandbox, and sends when it falls due: the wake its last
+// power-down carried, or, for one that went down waiting on a person, the immediate start the
+// server sets when its request is answered. It is dropped once the sandbox's pool takes the
+// start, so a wake that is due but not yet sent (its pool is away) shows inSeconds 0, and a
+// running sandbox can carry one for the moment between. Absent when none is held. A person's
+// or a lead's start, stop or restart, a repair, and an archive or delete clear it; a suspend
+// does not. A start made by use (an attach, a request) does not either, so a running sandbox
+// can carry one until its next power-down. Both fields are the server's own reckoning, from
+// the time it holds and its own clock, so a wake the sandbox named wrongly (a clock or time
+// zone off) shows here as a start far from the one asked for. A client shows inSeconds and
+// does not subtract at from its own clock, which can differ from the server's.
+// Ref: #/components/schemas/SandboxWake
+type SandboxWake struct {
+	// When the server will send the start.
+	At time.Time `json:"at"`
+	// Seconds from the server's now, when it answered, to at, rounded up so that 0 means only that at
+	// has passed.
+	InSeconds int64 `json:"inSeconds"`
+}
+
+// GetAt returns the value of At.
+func (s *SandboxWake) GetAt() time.Time {
+	return s.At
+}
+
+// GetInSeconds returns the value of InSeconds.
+func (s *SandboxWake) GetInSeconds() int64 {
+	return s.InSeconds
+}
+
+// SetAt sets the value of At.
+func (s *SandboxWake) SetAt(val time.Time) {
+	s.At = val
+}
+
+// SetInSeconds sets the value of InSeconds.
+func (s *SandboxWake) SetInSeconds(val int64) {
+	s.InSeconds = val
 }
 
 // Ref: #/components/schemas/Secret

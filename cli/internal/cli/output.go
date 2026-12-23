@@ -403,8 +403,22 @@ func formatClockTime(at time.Time) string {
 
 // downSentence is why a stopped or paused discobox is down, for the console's
 // row under the cursor: the power-down it asked for itself, or the pool
-// restart that stopped it, whichever came last. "" when it is neither.
+// restart that stopped it, whichever came last, then when the server will
+// start it again. The wake is said with no reason too: a box a use started
+// early and that then crashed still holds one. "" when it is none of them.
 func downSentence(sandbox apimodel.Sandbox) string {
+	sentence := downReasonSentence(sandbox)
+	wake := sandboxWakeSentence(sandbox)
+	switch {
+	case sentence == "":
+		return wake
+	case wake == "":
+		return sentence
+	}
+	return sentence + ", " + wake
+}
+
+func downReasonSentence(sandbox apimodel.Sandbox) string {
 	restart, restarted := sandbox.Runtime.PoolRestart.Get()
 	if !restarted {
 		return powerDownSentence(sandbox)
@@ -481,13 +495,48 @@ func sandboxDisplayState(sandbox apimodel.Sandbox) string {
 	word := stateWord(state)
 	switch state {
 	case "stopping", "stopped", "suspended":
+		var notes []string
 		if powerDown, ok := sandbox.Runtime.PowerDown.Get(); ok {
 			if why := powerDownWord(powerDown.Reason); why != "" {
-				word += " (" + why + ")"
+				notes = append(notes, why)
 			}
+		}
+		if wake := sandboxWakeSentence(sandbox); wake != "" {
+			notes = append(notes, wake)
+		}
+		if len(notes) > 0 {
+			word += " (" + strings.Join(notes, ", ") + ")"
 		}
 	}
 	return word
+}
+
+// sandboxWakeSentence is when the server will start a sandbox again, in the
+// server's own reckoning (the API's wake.inSeconds, never the wake's time
+// against this machine's clock, which can differ from the server's): "wakes
+// in 1h59m". "" when the server holds no wake.
+func sandboxWakeSentence(sandbox apimodel.Sandbox) string {
+	wake, ok := sandbox.Runtime.Wake.Get()
+	if !ok {
+		return ""
+	}
+	if wake.InSeconds <= 0 {
+		return "wake due"
+	}
+	// Whole seconds, never a Duration: a wake a box named centuries ahead
+	// is a count that overflows one.
+	seconds := wake.InSeconds
+	switch {
+	case seconds >= 365*24*3600:
+		return "wakes in over a year"
+	case seconds < 60:
+		return fmt.Sprintf("wakes in %ds", seconds)
+	case seconds < 3600:
+		return fmt.Sprintf("wakes in %dm", seconds/60)
+	case seconds%3600 == 0:
+		return fmt.Sprintf("wakes in %dh", seconds/3600)
+	}
+	return fmt.Sprintf("wakes in %dh%dm", seconds/3600, seconds%3600/60)
 }
 
 // powerDownSentence is why a sandbox powered itself down, for the console's

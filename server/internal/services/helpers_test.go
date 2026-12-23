@@ -340,3 +340,87 @@ func TestSandboxToAPIServesTheLastDeleteError(t *testing.T) {
 		t.Fatalf("deleteErrorAt = %v, want %v", got, at)
 	}
 }
+
+// The wake a sandbox reports is the server's own: its recorded time, and the
+// distance to it by the server's clock, whatever zone that clock is in.
+func TestSandboxToAPIReportsTheWakeTheServerHolds(t *testing.T) {
+	zone := time.FixedZone("UTC+7", 7*60*60)
+	now := time.Date(2026, 12, 23, 9, 0, 0, 0, zone)
+	wake := now.Add(2 * time.Minute)
+	sandbox := &model.Sandbox{
+		ID:        "sb_1",
+		ProjectID: "p1",
+		WakeAt:    &wake,
+		ResourceLifecycle: model.ResourceLifecycle{
+			DesiredState: model.DesiredStatePresent,
+		},
+	}
+	got, ok := sandboxWakeToAPI(sandbox, now).Get()
+	if !ok {
+		t.Fatal("no wake reported for a sandbox that holds one")
+	}
+	if got.InSeconds != 120 || !got.At.Equal(wake) {
+		t.Fatalf("wake = %+v, want in 120s at %s", got, wake)
+	}
+
+	// A wake the sandbox named wrongly, a zone off, reads as the distance it is.
+	skewed := now.Add(7*time.Hour + 2*time.Minute)
+	sandbox.WakeAt = &skewed
+	if got, _ := sandboxWakeToAPI(sandbox, now).Get(); got.InSeconds != 7*3600+120 {
+		t.Fatalf("a wake 7h2m away reads in %ds", got.InSeconds)
+	}
+
+	// A wake still ahead is never read as due, however near.
+	near := now.Add(300 * time.Millisecond)
+	sandbox.WakeAt = &near
+	if got, _ := sandboxWakeToAPI(sandbox, now).Get(); got.InSeconds != 1 {
+		t.Fatalf("a wake 300ms away reads in %ds, want 1", got.InSeconds)
+	}
+
+	// A wake centuries off, the date of a file a box can set, never reads
+	// negative: the listing every client reads would refuse it.
+	far := time.Date(2400, 1, 1, 0, 0, 0, 0, time.UTC)
+	sandbox.WakeAt = &far
+	if got, _ := sandboxWakeToAPI(sandbox, now).Get(); got.InSeconds <= 0 || !got.At.Equal(far) {
+		t.Fatalf("a wake in the year 2400 reads %+v", got)
+	}
+
+	// A time the API's four-digit year cannot hold, which a box can send as an
+	// offset time, reports no wake rather than one every client refuses.
+	for _, text := range []string{"9999-12-31T23:59:59-05:00", "0000-01-01T00:00:00+05:00"} {
+		beyond, err := time.Parse(time.RFC3339, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sandbox.WakeAt = &beyond
+		if got, ok := sandboxWakeToAPI(sandbox, now).Get(); ok {
+			t.Fatalf("a wake at %s reports %+v", text, got)
+		}
+	}
+
+	// Due is 0, never negative; no wake, or a sandbox no longer present, none.
+	past := now.Add(-time.Hour)
+	sandbox.WakeAt = &past
+	if got, _ := sandboxWakeToAPI(sandbox, now).Get(); got.InSeconds != 0 {
+		t.Fatalf("a due wake reads in %ds, want 0", got.InSeconds)
+	}
+	sandbox.DesiredState = model.DesiredStateArchived
+	if _, ok := sandboxWakeToAPI(sandbox, now).Get(); ok {
+		t.Fatal("an archived sandbox reports a wake")
+	}
+	sandbox.DesiredState, sandbox.WakeAt = model.DesiredStatePresent, nil
+	if _, ok := sandboxWakeToAPI(sandbox, now).Get(); ok {
+		t.Fatal("a sandbox with no wake reports one")
+	}
+
+	// And through the converter the API serves.
+	soon := time.Now().Add(2 * time.Minute)
+	sandbox.WakeAt = &soon
+	out, err := SandboxToAPI(context.Background(), sandbox, SandboxUpgradeBasis{})
+	if err != nil {
+		t.Fatalf("SandboxToAPI: %v", err)
+	}
+	if served, ok := out.Runtime.Wake.Get(); !ok || served.InSeconds < 115 || served.InSeconds > 120 {
+		t.Fatalf("served wake = %+v, %v; want about 2m", served, ok)
+	}
+}
