@@ -523,16 +523,20 @@ func sandboxWakeSentence(sandbox apimodel.Sandbox) string {
 	if wake.InSeconds <= 0 {
 		return "wake due"
 	}
-	in := time.Duration(wake.InSeconds) * time.Second
+	// Whole seconds, never a Duration: a wake a box named centuries ahead
+	// is a count that overflows one.
+	seconds := wake.InSeconds
 	switch {
-	case in < time.Minute:
-		return fmt.Sprintf("wakes in %ds", wake.InSeconds)
-	case in < time.Hour:
-		return fmt.Sprintf("wakes in %dm", int(in.Minutes()))
-	case in%time.Hour == 0:
-		return fmt.Sprintf("wakes in %dh", int(in.Hours()))
+	case seconds >= 365*24*3600:
+		return "wakes in over a year"
+	case seconds < 60:
+		return fmt.Sprintf("wakes in %ds", seconds)
+	case seconds < 3600:
+		return fmt.Sprintf("wakes in %dm", seconds/60)
+	case seconds%3600 == 0:
+		return fmt.Sprintf("wakes in %dh", seconds/3600)
 	}
-	return fmt.Sprintf("wakes in %dh%dm", int(in.Hours()), int(in.Minutes())%60)
+	return fmt.Sprintf("wakes in %dh%dm", seconds/3600, seconds%3600/60)
 }
 
 // powerDownSentence is why a sandbox powered itself down, for the console's

@@ -89,6 +89,9 @@ func TestTheStateSaysWhenTheServerWillWakeADiscobox(t *testing.T) {
 		{3600, "paused (asleep, wakes in 1h)"},
 		{7*3600 + 120, "paused (asleep, wakes in 7h2m)"},
 		{0, "paused (asleep, wake due)"},
+		// A wake a box named centuries ahead is a count that overflows a
+		// time.Duration, and still reads as far off.
+		{9223372037, "paused (asleep, wakes in over a year)"},
 	} {
 		sb := poweredDownSandbox(apiclientgen.SandboxRuntimeDisplayStateSuspended, apiclientgen.SandboxPowerDownReasonSleep)
 		sb.Runtime.Wake = apiclientgen.NewOptSandboxWake(apiclientgen.SandboxWake{At: time.Now().Add(-time.Hour), InSeconds: tc.inSeconds})
