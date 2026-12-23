@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os/exec"
 	"testing"
+
+	"github.com/discobox-ai/discobox/harness/internal/scripttest"
 )
 
 // codex-normalize.cjs turns a ChatGPT login into a sign-in's secret for
@@ -14,6 +16,7 @@ func TestNormalizeReadsTheProvidersSignIn(t *testing.T) {
 	if err != nil {
 		t.Skip("Node is required for the Codex login normalizer")
 	}
+	scripttest.ReadSources(t)
 	script := `
 const b = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
 const jwt = (c) => b({ alg: "none" }) + "." + b(c) + ".";

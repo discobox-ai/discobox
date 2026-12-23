@@ -29,6 +29,13 @@ These apply to every harness; a harness's own pitfalls are in its
   shell source. Windows backslashes are consumed as shell escapes, and spaces,
   quotes and dollar signs in a checkout path can change the command before the
   tested program sees it. Exercise a path with shell metacharacters locally.
+- In a `harness/<id>` package, the test process itself reads every file that a
+  `sh` or `node` child loads. `scripttest.ReadSources` does that for the
+  package and `harness/capture` (`launchertest.Run` calls it). Call it unless
+  the test already reads all of them. Go's test cache records only the files
+  the test process opens or checks, so otherwise a test run alone with `-run`
+  reports a cached pass after a script changes (#2858). The `harness` root
+  package cannot use it: its paths start one directory down.
 
 - A launcher's resume must still open a session when there is none to
   resume, with the prompt, never fail to the login shell or drop the prompt. A
