@@ -78,7 +78,7 @@ Swapping.
   principals (`server/internal/handlers/secrets.go`); the pool-agent
   `secrets.Resolver` implementation calling it (`pool-agent/proxyagent/secrets.go`);
   the create request carries the sandbox's sentinel set, which
-  `sandboxruntime.CreateSandbox` writes with `proxyagent.UpsertSandboxSentinels`
+  `sandboxruntime.CreateSandbox` writes with `proxyagent.UpdateSandboxPolicy`
   to the secrets file the proxy watches into `Config.Secrets`; anonymous secrets
   and assignments are removed on sandbox delete (`deleteSandboxSecretsTx`); `run`
   shares the `--secret`/fuzzy `--env` handling

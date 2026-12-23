@@ -185,7 +185,7 @@ func TestAGrantsMarkSurvivesSecretsFile(t *testing.T) {
 		{Hosts: []string{"api.github.com"}},
 		{Hosts: []string{"uploads.github.com"}, Body: &secretroute.Body{Places: []string{"/token"}}},
 	}}, Binding: "sbd_1", Revision: "2026-12-04T10:00:00.123456Z"}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"S-GH"}, nil, map[string][]secretroute.Grant{"S-GH": {grant}}, nil, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{"S-GH"}, Grants: map[string][]secretroute.Grant{"S-GH": {grant}}}}); err != nil {
 		t.Fatal(err)
 	}
 	doc, _, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
@@ -212,7 +212,7 @@ func TestAnSSHIdentitysGrantIsDeliveredOnItsHandle(t *testing.T) {
 		t.Fatal("an SSH identity the proxy does not hold yet reads delivered")
 	}
 	ssh := map[string]sandboxconfig.SSHIdentity{"ssh-1": {PublicKey: "ssh-ed25519 AAAA", BindingID: "sbd_ssh"}}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", nil, nil, map[string][]secretroute.Grant{"ssh-1": {grant}}, nil, ssh); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Sentinels: &SandboxSentinels{Grants: map[string][]secretroute.Grant{"ssh-1": {grant}}, SSH: ssh}}); err != nil {
 		t.Fatal(err)
 	}
 	doc, _, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))

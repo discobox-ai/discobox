@@ -57,7 +57,7 @@ func TestSandboxEgressRestrictsOnlyThatSandbox(t *testing.T) {
 
 	apply := func(p egress.Policy) {
 		t.Helper()
-		if err := SetSandboxEgress(root, testProjectID, testPoolID, "sb-1", p); err != nil {
+		if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Egress: new(p)}); err != nil {
 			t.Fatal(err)
 		}
 		doc, _, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
@@ -130,7 +130,7 @@ func TestPolicyFileIsLoadedBeforeServing(t *testing.T) {
 	if err := policy.loadFile(path, nil); err != nil {
 		t.Fatalf("a pool with no policy file yet: %v", err)
 	}
-	if err := SetSandboxEgress(root, testProjectID, testPoolID, "sb-1", egress.Policy{DenyByDefault: true}); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Egress: new(egress.Policy{DenyByDefault: true})}); err != nil {
 		t.Fatal(err)
 	}
 	if err := policy.loadFile(path, nil); err != nil {

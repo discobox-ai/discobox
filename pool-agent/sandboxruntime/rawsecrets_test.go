@@ -1,6 +1,7 @@
 package sandboxruntime
 
 import (
+	"context"
 	"maps"
 	"testing"
 
@@ -15,7 +16,7 @@ import (
 func TestRawSecretsAreNamedOnlyToAnAgentThatTakesThem(t *testing.T) {
 	r := runtimeConfigTestRuntime(t)
 	raw := map[string]proxyagent.RawSentinel{"handle-1": {EnvName: "AWS_SECRET_ACCESS_KEY", Delivery: sandboxconfig.RawDeliveryFile}}
-	if err := proxyagent.UpsertSandboxSentinels(r.root, r.projectID, r.poolID, "sbx_1", nil, raw, nil, nil, nil); err != nil {
+	if err := proxyagent.UpdateSandboxPolicy(context.Background(), r.root, r.projectID, r.poolID, "sbx_1", proxyagent.SandboxPolicy{Sentinels: &proxyagent.SandboxSentinels{Raw: raw}}); err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]string{"AWS_SECRET_ACCESS_KEY": sandboxconfig.RawDeliveryFile}

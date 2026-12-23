@@ -274,7 +274,7 @@ func (k *EngineSentinel) Register(ctx context.Context, source machine.KeySource)
 	if err != nil {
 		return err
 	}
-	return k.register(sentinel)
+	return k.register(ctx, sentinel)
 }
 
 // Keys is source, with any sentinel it reads that is not the one registered
@@ -290,20 +290,23 @@ func (k *EngineSentinel) Keys(source machine.KeySource) machine.KeySource {
 		if err != nil {
 			return machine.Key{}, err
 		}
-		if err := k.register(sentinel); err != nil {
+		if err := k.register(ctx, sentinel); err != nil {
 			return machine.Key{}, fmt.Errorf("register the provisioning key's sentinel with the pool's proxy: %w", err)
 		}
 		return key, nil
 	}
 }
 
-func (k *EngineSentinel) register(sentinel string) error {
+func (k *EngineSentinel) register(ctx context.Context, sentinel string) error {
 	k.registerMu.Lock()
 	defer k.registerMu.Unlock()
 	if sentinel == "" || sentinel == k.registered {
 		return nil
 	}
-	if err := UpsertSandboxSentinels(k.root, k.projectID, k.poolID, EngineClientID, []string{sentinel}, nil, map[string][]secretroute.Grant{sentinel: k.grants}, nil, nil); err != nil {
+	if err := UpdateSandboxPolicy(ctx, k.root, k.projectID, k.poolID, EngineClientID, SandboxPolicy{Sentinels: &SandboxSentinels{
+		Sentinels: []string{sentinel},
+		Grants:    map[string][]secretroute.Grant{sentinel: k.grants},
+	}}); err != nil {
 		return err
 	}
 	k.registered = sentinel

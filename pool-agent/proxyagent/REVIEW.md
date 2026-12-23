@@ -52,3 +52,8 @@
   `controlPlaneCredentials.do`: the pool's own callers (the host trusts loop)
   need the cause in their log, and each already filters its own shutdown.
 - What a 401 means for a credential is the rejection reporter's call (its retry, a harness's rejection scope, ADR 26-10-13-595), never re-derived from an audit row's status. The sandbox's audit read says only what the row records, such as that a delivered credential was carried.
+- The document `readSecretsDoc` returns is one parsed version of SecretsFile,
+  shared by every reader in the process. Never change it, or a slice or map
+  inside it: `append` to one of its slices only after `slices.Clip`, and write
+  through `updateSecretsDoc`, which edits a clone. A new map field of
+  `secretsDoc` is added to `secretsDoc.clone`.

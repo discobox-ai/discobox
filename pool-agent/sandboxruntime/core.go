@@ -22,7 +22,7 @@ import (
 // document, bundles, project layer, file secrets, harness fence and archive
 // marker), the delivery of that document to the sandbox agent, the proxy
 // policy and the credentials broker's environment it stages for the sandbox
-// (publishCredentialEnvironment), the per-sandbox power lock and boot mark,
+// (credentialEnvironment), the per-sandbox power lock and boot mark,
 // the state and progress sinks, the sources' settling, and the pool's Git
 // cache. A container (DockerSandboxRuntime) and a machine
 // (MachineSandboxRuntime) each embed one, and give it what only they know
@@ -173,5 +173,6 @@ func (r *sandboxCore) FenceDestinations(ctx context.Context, req *workerapimodel
 	if req == nil {
 		return nil
 	}
-	return proxyagent.SetSandboxDestinations(ctx, r.root, r.projectID, r.poolID, strings.TrimSpace(req.SandboxId), destinationRule(req.Destinations))
+	rule := destinationRule(req.Destinations)
+	return proxyagent.UpdateSandboxPolicy(ctx, r.root, r.projectID, r.poolID, strings.TrimSpace(req.SandboxId), proxyagent.SandboxPolicy{Destinations: &rule})
 }
