@@ -150,7 +150,11 @@ type boxes interface {
 	takesRuntimeConfig(ctx context.Context, sandboxID string) (bool, error)
 	// waitForSandboxAgent blocks until the agent of a box just started
 	// answers, the box reaches a state it will not answer from or is removed,
-	// or agentReadyBound passes.
+	// or agentReadyBound passes. An agent that had not answered by then is
+	// errAgentNeverUp, if the pool could still see its box: a Docker wait
+	// whose daemon stopped answering is not marked, and a machine's whose
+	// provider did still is (#2686). A wait that ctx ended is never marked:
+	// it says nothing of the agent.
 	waitForSandboxAgent(ctx context.Context, sandboxID string) error
 	// stopRefusedSandbox stops a box whose agent refused the pool's
 	// runtime-config delivery outright, from inside its boot.
