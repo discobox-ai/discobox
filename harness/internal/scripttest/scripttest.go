@@ -20,11 +20,12 @@ import (
 func ReadSources(t testing.TB) {
 	t.Helper()
 	for _, dir := range []string{".", filepath.Join("..", "capture")} {
-		err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		files := os.DirFS(dir)
+		err := fs.WalkDir(files, ".", func(path string, entry fs.DirEntry, err error) error {
 			if err != nil || entry.IsDir() {
 				return err
 			}
-			_, err = os.ReadFile(path)
+			_, err = fs.ReadFile(files, path)
 			return err
 		})
 		if err != nil {
