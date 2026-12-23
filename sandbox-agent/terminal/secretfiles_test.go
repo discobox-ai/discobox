@@ -286,6 +286,10 @@ func TestInstallPutsTheDeliveredLoginBackAndKeepsTheBoxsOthers(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("file = %v, want %v", got, want)
 	}
+	// Windows files have no Unix mode to check.
+	if runtime.GOOS == "windows" {
+		return
+	}
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("mode = %v, %v; want the box's 0600 kept", info.Mode(), err)
 	}
