@@ -43,7 +43,7 @@ func TestCertificateBundleSignsHost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareCertificates() error = %v", err)
 	}
-	cert, err := prepared.Bundle.SignHost("api.example.com")
+	cert, err := prepared.Bundle.SignHost("sandbox-1", "api.example.com")
 	if err != nil {
 		t.Fatalf("SignHost() error = %v", err)
 	}

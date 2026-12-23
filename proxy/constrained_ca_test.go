@@ -30,7 +30,7 @@ func TestConstrainedMITMCAVouchesForItsHostsAlone(t *testing.T) {
 		roots := x509.NewCertPool()
 		roots.AddCert(ca)
 		verify := func(host string) error {
-			leaf, err := bundle.SignHost(host)
+			leaf, err := bundle.SignHost("sandbox-1", host)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -64,7 +64,7 @@ func TestALeafForAnAddressHasNoCommonName(t *testing.T) {
 		t.Fatal(err)
 	}
 	for host, wantCN := range map[string]string{"172.17.0.1": "", "fe80::1": "", "git.example.com": "git.example.com"} {
-		leaf, err := prepared.Bundle.SignHost(host)
+		leaf, err := prepared.Bundle.SignHost("sandbox-1", host)
 		if err != nil {
 			t.Fatal(err)
 		}
