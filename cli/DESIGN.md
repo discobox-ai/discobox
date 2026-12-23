@@ -3317,8 +3317,9 @@ So when the discobox is **owed** its delivery — push-delivered sources and no
 of the rebase-time one: each source is pushed at
 the commit it was pinned to at create — not whatever the local branch points at
 now — along with the workspace snapshot the create captured, and the whole set
-is reported complete. That starts a discobox that has never run, and leaves
-one that ran and went down as it is. `sandboxcreate.DeliverSource`
+is reported complete. That starts a discobox that has never run, unless
+somebody stopped it while it waited. It leaves one that ran and went down as
+it is. `sandboxcreate.DeliverSource`
 does the work in both directions; what a later delivery has to rebuild is the
 `LocalSources` a create carried in memory, which `NewLocalSources` files from
 each source's recorded `localDirectory` (or a `--dir` override, as a
@@ -3377,8 +3378,9 @@ reported.
 `discobox start` and the console's start deliver first when the discobox is
 owed and this machine's to deliver (`deliverAndStart`), because the server
 refuses to start a discobox that is owed its source. The delivery runs a
-discobox that has never run. A discobox that ran and went down stays down, so
-the client then starts it
+discobox that has never run, unless somebody stopped it while it waited. That
+discobox stays down, and so does one that ran and went down, so the client then
+starts it
 ([ADR 26-12-22-301](../docs/adr/26-12-22-301-a-start-that-delivers-a-stopped-boxs-source-also-starts-the-box.md)):
 
 - **It decides from a read made after the delivery.** It starts a discobox

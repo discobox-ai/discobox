@@ -727,7 +727,8 @@ explicit start sends — still an instruction, never stored intent. The one
 exception is a sandbox the rebuild leaves owed its client's delivery: it is
 parked again at `awaiting_source`, with a fresh deadline, and no start is sent,
 since its source must be delivered first (ADR 26-11-03-618 §2). The create that
-follows the delivery starts a container or machine that has never run. A sandbox
+follows the delivery starts a container or machine that has never run, unless
+the sandbox was stopped before then (`StoppedBeforeRun`). A sandbox
 that is still down after that create needs a start (ADR 26-12-22-301).
 
 That same intent carries the re-pin an upgrade would (ADR 0064): repair always
