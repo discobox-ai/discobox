@@ -662,6 +662,13 @@ Docker then shows.
   removals, policy first, and a rebase that took it lost the order: keep the
   steps sequential, material first, each stopping the rest
   (`TestABuildKeepsItsPolicyUntilItsMaterialIsGone`).
+- **A machine build makes its VM only once its build is prepared.** A warm
+  build's listener credential is issued and its plan written before
+  `engine.Create`, so an edge that is not ready (no resolved address, no
+  revocable credential) costs no VM; and the credential is revoked as soon
+  as the script ends, before the stop, which can take minutes. A rebase
+  once put the create first. `TestAWarmBuildRevokesItsCredentialBeforeItsStopAndMakesNoVMWhenRefused`
+  pins both.
 - **Nothing a build is given that is secret touches a disk it commits.** On a
   VM the root disk is what `Commit` freezes, and a file written then deleted
   leaves its bytes in free blocks that every copy carries, readable by root in

@@ -11,10 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/agentlayer"
+	"github.com/discobox-ai/discobox/pkg/layout"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+	"github.com/discobox-ai/discobox/pkg/sandboxuser"
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 	workerclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
+	"github.com/discobox-ai/discobox/pool-agent/proxyagent"
 	"github.com/discobox-ai/vm/pkg/engine"
 	"github.com/discobox-ai/vm/pkg/machine"
 )
@@ -212,6 +216,11 @@ type warmEdgeDriver struct {
 	service    machine.Service
 	revoked    []string
 	failRevoke bool
+	minted     int
+	// events, when set, has each revocation logged in order beside the
+	// machines made (createLogDriver), and onRevoke is called at each.
+	events   *[]string
+	onRevoke func()
 }
 
 func (d *warmEdgeDriver) Instance(_ context.Context, name string) (machine.Instance, error) {
@@ -225,6 +234,7 @@ func (d *warmEdgeDriver) Service(_ context.Context, inst machine.Instance) (mach
 	if inst.Name != "pool-host" {
 		return machine.Service{}, fmt.Errorf("minted for %s, not the pool's own machine", inst.Name)
 	}
+	d.minted++
 	return d.service, nil
 }
 
@@ -233,6 +243,12 @@ func (d *warmEdgeDriver) RevokeCredential(_ context.Context, id string) error {
 		return errors.New("edge unavailable")
 	}
 	d.revoked = append(d.revoked, id)
+	if d.events != nil {
+		*d.events = append(*d.events, "revoke "+id)
+	}
+	if d.onRevoke != nil {
+		d.onRevoke()
+	}
 	return nil
 }
 
@@ -273,6 +289,114 @@ func TestWarmEdgeRetiresOnlyTheBuildCredential(t *testing.T) {
 	}
 	if _, err := os.Stat(r.warmEdgePath(id)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("revoked handle still retained: %v", err)
+	}
+}
+
+// A warm build behind an edge whose host has not resolved is refused before
+// anything is minted, as a plan build is (ADR 26-11-16-619 §3): its bridges
+// would have to resolve the edge's name inside the fence.
+func TestAWarmBuildIsRefusedBeforeThePoolsHostResolves(t *testing.T) {
+	r := newMachineFixture(t, nil).runtime
+	r.poolEndpoints.Proxy = "wss://pool.example.org/tunnel/proxy"
+	r.poolEdge = func() *sandboxconfig.RuntimeEdge { return &sandboxconfig.RuntimeEdge{} }
+	driver := &warmEdgeDriver{Driver: r.engine.Driver, service: machine.Service{PoolURL: "https://pool.example.org", Credential: &machine.Credential{
+		ID: "edge:build-id", Header: "X-Edge-Token", Token: "build-token", Expires: time.Now().Add(time.Hour),
+	}}}
+	engine, err := engine.Open(driver, r.engine.Pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.warmEdge = &WarmEdge{Engine: engine, Host: "pool-host", Address: func() string { return "" }}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	const id = "snapshot_warm-test"
+	if edge, err := r.issueWarmEdge(ctx, id); err == nil || !strings.Contains(err.Error(), "not resolved") {
+		t.Fatalf("warm edge before the host resolved = %+v, %v; want it refused", edge, err)
+	}
+	if driver.minted != 0 {
+		t.Errorf("minted %d credentials for a build that was refused", driver.minted)
+	}
+	if _, err := os.Stat(r.warmEdgePath(id)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refused build left a handle: %v", err)
+	}
+}
+
+// createLogDriver logs each machine it makes beside the warm edge's
+// revocations.
+type createLogDriver struct {
+	machine.Driver
+	events *[]string
+}
+
+func (d *createLogDriver) Create(ctx context.Context, spec machine.InstanceSpec) (machine.Instance, error) {
+	*d.events = append(*d.events, "create "+spec.Name)
+	return d.Driver.Create(ctx, spec)
+}
+
+// A warm build's listener credential is revoked as soon as its script ends,
+// before the stop, which can take minutes, and a build whose credential is
+// refused makes no VM (pool-agent/REVIEW.md, "A snapshot build's proxy
+// record goes only with its box").
+func TestAWarmBuildRevokesItsCredentialBeforeItsStopAndMakesNoVMWhenRefused(t *testing.T) {
+	for _, resolved := range []bool{true, false} {
+		f := newMachineFixture(t, nil)
+		r := f.runtime
+		var events []string
+		e, err := engine.Open(&createLogDriver{Driver: r.engine.Driver, events: &events}, r.engine.Pool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.engine = e
+		r.poolEndpoints = proxyagent.PoolEndpoints("wss://pool.example.org")
+		r.poolEdge = func() *sandboxconfig.RuntimeEdge { t.Fatal("warm imaging read the shared edge credential"); return nil }
+		driver := &warmEdgeDriver{Driver: r.engine.Driver, events: &events, service: machine.Service{PoolURL: "https://pool.example.org", Credential: &machine.Credential{
+			ID: "edge:build-id", Header: "X-Edge-Token", Token: "build-token", Expires: time.Now().Add(24 * time.Hour),
+		}}}
+		hostEngine, err := engine.Open(driver, r.engine.Pool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		address := ""
+		if resolved {
+			address = "192.0.2.1"
+		}
+		r.warmEdge = &WarmEdge{Engine: hostEngine, Host: "pool-host", Address: func() string { return address }}
+		const name = "warm-test"
+		var revokedWhile engine.State
+		driver.onRevoke = func() {
+			if inst, err := r.engine.Driver.Instance(t.Context(), name); err == nil {
+				revokedWhile = r.engine.State(t.Context(), inst)
+			}
+		}
+		plan, err := r.newSnapshotPlan(r.snapshotBase(), machineSnapshotCreate("sbx_1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		uid, gid := int64(1000), int64(1000)
+		warm := &agentlayer.WarmSnapshotPlan{Account: sandboxuser.User{Name: "builder", UID: &uid, GID: &gid, HomeDirectory: "/home/builder"}, Target: "/workspace/project", Commit: strings.Repeat("a", 40), OriginToken: "origin"}
+		id := layout.SnapshotIDPrefix + name
+		ctx, cancel := context.WithTimeout(t.Context(), snapshotBuildTimeout)
+		build := newSnapshotBuild(plan.name())
+		err = r.buildMachineImage(ctx, build, plan, "warmkey", name, id, "", warm, nil, func(machine.Instance) error { return nil })
+		cancel()
+		if !resolved {
+			if err == nil {
+				t.Fatal("a warm build before the pool's host resolved was built")
+			}
+			if len(events) != 0 {
+				t.Errorf("a refused warm build: %v, want no VM made and nothing minted", events)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"create " + name, "revoke edge:build-id"}; !slices.Equal(events, want) {
+			t.Errorf("events = %v, want %v", events, want)
+		}
+		if revokedWhile != engine.Running {
+			t.Errorf("the credential was revoked with the build's machine %s, want it still running, before its stop", revokedWhile)
+		}
 	}
 }
 

@@ -30,8 +30,10 @@ type WarmEdge struct {
 	// is the listener every sandbox, and the build, reaches.
 	Host string
 	// Address is the address a sandbox dials in place of the edge's name,
-	// as the pool resolves it for its sandboxes; empty has the build's
-	// bridges resolve the name.
+	// as the pool resolves it for its sandboxes. Empty, the pool's host has
+	// not resolved yet, and a build is refused before anything is minted or
+	// made: its bridges would have to resolve the name inside the fence
+	// (ADR 26-11-16-619 §3), as a plan build's are refused.
 	Address func() string
 }
 
@@ -48,6 +50,13 @@ func (r *MachineSandboxRuntime) issueWarmEdge(ctx context.Context, id string) (*
 	}
 	if r.warmEdge == nil {
 		return nil, errors.New("the pool has not received its build edge configuration")
+	}
+	var address string
+	if r.warmEdge.Address != nil {
+		address = r.warmEdge.Address()
+	}
+	if address == "" {
+		return nil, errors.New("the pool's host has not resolved yet, so the build could not reach the pool through its edge")
 	}
 	host, err := r.warmEdge.Engine.Get(ctx, r.warmEdge.Host)
 	if err != nil {
@@ -77,10 +86,6 @@ func (r *MachineSandboxRuntime) issueWarmEdge(ctx context.Context, id string) (*
 	deadline, ok := ctx.Deadline()
 	if !ok || c.Expires.Before(deadline) {
 		return nil, errors.New("the warm-build edge credential expires before the build deadline")
-	}
-	var address string
-	if r.warmEdge.Address != nil {
-		address = r.warmEdge.Address()
 	}
 	return &sandboxconfig.RuntimeEdge{Address: address, Header: c.Header, Token: c.Token, Expires: c.Expires}, nil
 }

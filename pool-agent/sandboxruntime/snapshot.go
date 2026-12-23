@@ -392,13 +392,17 @@ func (r *sandboxCore) buildingSnapshots() map[string]bool {
 	return keys
 }
 
-// snapshotBuildsReport is the builds asked for and not yet ended, as the
-// pool reports them, by key.
+// snapshotBuildsReport is the plan builds asked for and not yet ended, as
+// the pool reports them, by key. A warm build is reported with the warm
+// images (ADR 26-11-23-564 §9), never here.
 func (r *sandboxCore) snapshotBuildsReport() []BuildingSnapshot {
 	r.snapshots.mu.Lock()
 	defer r.snapshots.mu.Unlock()
 	out := make([]BuildingSnapshot, 0, len(r.snapshots.active))
 	for key, build := range r.snapshots.active {
+		if build.warmCommit != "" {
+			continue
+		}
 		entry := BuildingSnapshot{Key: key, Plan: build.plan, RequestedAt: build.requested, Box: build.box, Progress: build.progress.clone()}
 		if !build.started.IsZero() {
 			started := build.started

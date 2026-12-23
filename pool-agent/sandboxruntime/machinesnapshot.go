@@ -365,8 +365,10 @@ func (r *MachineSandboxRuntime) buildMachineImage(ctx context.Context, build *sn
 	}
 	if warm != nil {
 		// Revoked as soon as the script is done, not after the stop, which
-		// can take minutes: nothing the script left running keeps a live
-		// listener credential.
+		// can take minutes: nothing the script left running opens a new
+		// connection with it. The driver does not cut one already open
+		// (disco-vm engine.RevokeCredential); the stop that follows ends it,
+		// and the VM is committed only stopped.
 		if err := r.revokeWarmEdge(ctx, id); err != nil {
 			return err
 		}
