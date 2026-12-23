@@ -36,6 +36,11 @@ func newLauncherBox(t *testing.T) *launcherBox {
 		// reads its arguments as POSIX paths, which a Windows host's are not.
 		t.Skip("the shell launcher is a Linux image script")
 	}
+	// Go does not see the files that bash opens. Reading the script here makes
+	// Go run these tests again after an edit to it.
+	if _, err := os.ReadFile(launcherScript); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skipf("no bash to run the launcher with: %v", err)
 	}
