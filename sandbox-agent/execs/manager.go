@@ -873,12 +873,20 @@ func (m *Manager) Live(ctx context.Context, list []Exec) []Exec {
 // It is not a poll. Nothing schedules it while notifications are arriving.
 func (m *Manager) Sweep(ctx context.Context) {
 	byUnit := m.unitsByName(ctx)
+	// The records are read before the runtime files, as List reads them. Create
+	// writes an exec's runtime file before it saves its record, so an exec
+	// created during the sweep has its file listed whenever its record was
+	// loaded. In the other order it can have a record and no listed file, which
+	// reads as an exec a reboot stranded. If a listing has already recorded its
+	// unit and the unit has not started, it is marked lost, and Start then
+	// leaves it unstarted.
+	records := m.loadRecords(ctx)
 	seen := make(map[string]bool)
 	for _, exec := range m.runtimeExecs() {
 		seen[exec.ID] = true
 		_ = m.refreshExecWithUnit(ctx, exec, true, lookupUnit(byUnit, exec.Unit))
 	}
-	for id, record := range m.loadRecords(ctx) {
+	for id, record := range records {
 		if seen[id] || settled(record) {
 			continue
 		}

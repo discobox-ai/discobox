@@ -933,6 +933,10 @@ absent.
   writing its own exit — and when systemd reports a change to its unit, which is
   the only way to see an end the shim did not survive. It sweeps once at
   startup, and on an interval only when no subscription could be established.
+  A sweep or a listing loads the database records before it lists the runtime
+  files. `Create` writes the file before it saves the record. In the other
+  order, an exec created between the two reads has a record and no file, so it
+  can be marked `lost` and never start.
   Readers of that file take no lock, so every
   write replaces it whole — staged beside it, then renamed over it — and a
   reader never meets one truncated or one record spliced with another's tail.
