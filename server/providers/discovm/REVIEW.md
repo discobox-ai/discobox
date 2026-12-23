@@ -32,6 +32,10 @@
   in-machine auth, and an org key cannot see a member pool's private machines,
   which would then read as gone while they run and hold sandbox credentials
   (ADR 26-12-23-322).
+- A pass that removes the pool's machine to make it again asks
+  `poolKeys.checked` first, whatever `settle` would answer from the record.
+  Why: the record an older server left can name in-machine auth for an org
+  pool, and the removal keeps that `Way`, which blocks the pool for good.
 - A sentinel is answered for (`poolKeys.resolve`) only against the record's
   sentinel, compared in constant time, and only for a host the driver's
   declaration names; what is answered is the key as the driver would send it

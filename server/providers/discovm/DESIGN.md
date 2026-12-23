@@ -250,6 +250,8 @@ as ADR 26-10-09-106 §1 places it:
   lost outside discobox: keys revoked, record reset but for the count, a
   new agent with no state
   ([ADR 26-12-01-848](../../../docs/adr/26-12-01-848-a-pool-repair-that-did-not-hold-recreates-the-machine.md)).
+  On a driver with an in-machine setting, that repair removes nothing until the
+  driver's check passes (How a Pool's Machine Authenticates, below).
   Remove deletes it, revokes the pool's keys, then force-removes every
   machine the driver lists in the pool's own scope (`emptyPoolScope`: its
   committed snapshots, a snapshot build's machine, any sandbox machine
@@ -689,7 +691,8 @@ with the provider's key (`poolkey.go`, ADR 26-11-11-080 §9, ADR
   proxy retries (503), and nothing is removed or made again for a sentinel
   record, or for an in-machine record whose machine is not found. A found
   machine set up in-machine, by any of what says so (`Way`, a record with no
-  sentinel, an older server's issued key), is handled as before.
+  sentinel, an older server's issued key), is restarted or deleted as before.
+  A repair that would remove it to make it again waits for the check too.
 - **A pool keeps the kind of key it was made with** (`poolKeys.settle`). A
   pool is blocked, with nothing created, moved or removed and its key refused,
   when its record holds a sentinel and the key allows in-machine auth, or when
@@ -703,6 +706,13 @@ with the provider's key (`poolkey.go`, ADR 26-11-11-080 §9, ADR
   records no machine. A removal of a pool moving to the sentinel records it as the sentinel's first, so the server's
   own removal does not read as a machine the key cannot see. `PoolReconciler`
   saves the record of a removal that fails.
+  One case is left: an older server moved an `org` pool to in-machine auth, the
+  pool is deleted while the check fails, and a step after the machine's removal
+  fails. The next try reads the record as a `member` pool's and is blocked. A
+  `member` key lets the deletion finish, but may not list the machines and
+  snapshots the `org` key made, so whoever deletes the pool then checks the boxd
+  org and removes what is left of it by hand. Deleting does not wait for the
+  check, so that a `member` pool can be deleted while it fails.
 - **None of these**: the pool is blocked, saying why. A driver that issues
   no keys at all and declares no place its key could be swapped is blocked
   before its machine is made (`keyable`), so no machine is billed that no
