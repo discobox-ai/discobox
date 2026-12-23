@@ -1884,3 +1884,30 @@ in isolated dirs, make boxes, then start this tree's server on the same data.
   pool's ID, `docker volume rm discobox-pool-<pool>-docker`, and `sudo rm -rf
   /var/lib/discobox/{identity,cache/projects,proxy/projects}/<project>`. Never
   remove the loop's project.
+
+# Verifying a project's Rex endpoint against a real box (`server/internal/rexproject`)
+
+A box has no `rex-server` unless its repository turns the feature on. Make one
+from a scratch repository with that setting, and wait for the socket:
+
+```bash
+git init -q $S/app && mkdir $S/app/.discobox
+echo '{"features":{"rex":true}}' > $S/app/.discobox/settings.json
+git -C $S/app add -A && git -C $S/app commit -qm init
+id=$(d run -H shell -d $S/app -o json | jq -r .id)
+d exec $id -- ls /run/discobox/rex/server.sock
+```
+
+- The endpoint is `ws://127.0.0.1:8080/api/rex/<projectId>/api/control`,
+  subprotocol `rex.control.v1`, with no token on the dev server. Node's built-in
+  `WebSocket` drives it. Send `{"type":"hello","api_revision":31,
+  "api_min_revision":31,"client":{"kind":"other","name":"probe"}}`, then
+  `{"type":"request","id":…,"method":…,"payload":…}`. `session.list` names one
+  session per box.
+- `session.list_clients` needs a `session.bootstrap` of that session first. It
+  lists the clients the box's rex has connected, not ones it keeps for a
+  reconnect.
+- The box's `journalctl -u discobox-rex-user` logs `control opened` at the
+  WebSocket upgrade and `control ended unexpectedly` for any drop, with or
+  without a `hello`. Neither line shows whether rex made a client. To see that,
+  log in the server where `hello` is written.
