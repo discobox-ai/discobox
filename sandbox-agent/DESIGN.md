@@ -1239,7 +1239,9 @@ absent.
   with the harness's run command, not its relaunch command, and with what its
   create request added to the environment. The agent keeps that addition in
   memory only. A primary must also not be recorded as launched.
-  `Service.Start` records that for every start of the primary that ran.
+  `Service.Start` records that for every start of the primary that ran. It
+  writes the mark once, and logs a failed write rather than failing the start,
+  because a client starts the running primary on every attach.
 - A harness terminal never execs the harness binary directly. `execs.Manager`
   resolves `Shell: true` to the run user's login shell (as for a plain `shell:
   true` exec) and reports that shell as the exec's `Command` — what is literally

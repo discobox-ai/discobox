@@ -296,9 +296,7 @@ func (s *Service) Start(ctx context.Context, caller execcaller.Caller, exec exec
 	// Marked here, where every start of a terminal comes through, a client's
 	// own included.
 	if err == nil && IsPrimary(started) && (started.HasRun() || started.Status == execs.StatusRunning) {
-		if err := s.markPrimaryLaunched(ctx); err != nil {
-			return execs.Exec{}, err
-		}
+		s.markPrimaryLaunched(ctx)
 	}
 	return started, err
 }
@@ -1123,12 +1121,20 @@ func (s *Service) launchPrimary(ctx context.Context, caller execcaller.Caller, p
 }
 
 // markPrimaryLaunched records that the primary's harness has run, so a later
-// launch resumes its session.
-func (s *Service) markPrimaryLaunched(ctx context.Context) error {
+// launch resumes its session. It never fails the start: a client starts the
+// running primary on every attach, and the record keeps that it ran
+// (execs.Exec.HasRun). The mark is written once.
+func (s *Service) markPrimaryLaunched(ctx context.Context) {
 	if s.primaryState == nil {
-		return nil
+		return
 	}
-	return s.primaryState.MarkPrimaryTerminalLaunched(ctx)
+	launched, err := s.primaryState.PrimaryTerminalLaunched(ctx)
+	if err == nil && !launched {
+		err = s.primaryState.MarkPrimaryTerminalLaunched(ctx)
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "record that the primary terminal has launched", "error", err)
+	}
 }
 
 func primaryCreateRequest(harness config.Harness, harnessID string, prompt []string, launched bool) CreateRequest {
