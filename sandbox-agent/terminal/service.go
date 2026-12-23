@@ -456,10 +456,10 @@ func (s *Service) Create(ctx context.Context, caller execcaller.Caller, req Crea
 // terminal's exec id is its durable identity (ADR 0038), so attaching to or
 // starting an ended terminal resumes it rather than addressing a dead record
 // (see Relaunches). The harness's relaunch command, or its run command for a
-// primary that has never run, is typed into a fresh login shell (ADR 0027) in a
-// new unit generation, with the harness, env and secrets re-resolved exactly as
-// Create resolves them. A live terminal is returned untouched; non-terminal
-// execs are never revived.
+// terminal that has never run (a primary also not marked launched), is typed
+// into a fresh login shell (ADR 0027) in a new unit generation, with the
+// harness, env and secrets re-resolved exactly as Create resolves them. A live
+// terminal is returned untouched; non-terminal execs are never revived.
 //
 // Concurrent callers collapse onto one revive keyed by the terminal's id.
 // Without that they race: both read the same dead record, both derive the next
