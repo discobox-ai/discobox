@@ -175,10 +175,11 @@ func (k poolKeys) settle(ctx context.Context, pool *model.Pool, record poolRunti
 	sentinel := placed || (record.Key == nil && record.Way == model.PoolHostKeySentinel)
 	inMachine := record.Key != nil && record.Key.InMachine
 	// own is a machine set up to call as itself, or keyed by an older server
-	// with a key only a member's session issues. A record from before Way was
-	// kept, placed with no key record, was in-machine: a sentinel is recorded
-	// before anything is placed.
-	own := !sentinel && record.Instance != "" && (record.Key != nil || record.Box.Agent != "" || record.Way == model.PoolHostKeyInMachine)
+	// with a key only a member's session issues: any recorded machine that is
+	// not a sentinel's. One with nothing placed on it counts too, since a
+	// record from before Way was kept says nothing else of it, and a sentinel
+	// is recorded from the moment its machine is.
+	own := !sentinel && record.Instance != ""
 	if err := k.checked(ctx); err != nil {
 		switch {
 		case found && inMachine:
