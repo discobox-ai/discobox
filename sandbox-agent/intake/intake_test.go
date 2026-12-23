@@ -1139,3 +1139,32 @@ func TestADocumentWithABrokenAgentKeypairIsRefused(t *testing.T) {
 		t.Fatal("a refused document was kept")
 	}
 }
+
+// A launch waits for the readiness marker and then asks the agent for the
+// delivered secrets, so they are re-read once the files are in place and before
+// the marker is.
+func TestApplyReloadsTheSecretsBeforeReadiness(t *testing.T) {
+	layout := testLayout(t)
+	config := testConfig(layout, testOwner)
+	ready := filepath.Join(layout.ConfigDir, sandboxconfig.SourcesReadyFileName)
+	var reloaded []string
+	config.ReloadSecrets = func() {
+		if exists(ready) {
+			t.Error("the secrets were reloaded after readiness was published")
+		}
+		reloaded = append(reloaded, readFile(t, layout.SecretsPath))
+	}
+	in, err := Open(context.Background(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.Apply(context.Background(), testDocument(t, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(ready) {
+		t.Fatal("the document did not grant readiness")
+	}
+	if len(reloaded) != 1 || !strings.Contains(reloaded[0], "discobox-sentinel-1") {
+		t.Fatalf("reloaded = %q, want the delivered secrets once", reloaded)
+	}
+}

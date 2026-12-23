@@ -50,7 +50,6 @@ import (
 	"github.com/discobox-ai/discobox/sandbox-agent/rawsecrets"
 	"github.com/discobox-ai/discobox/sandbox-agent/resources"
 	"github.com/discobox-ai/discobox/sandbox-agent/rexexec"
-	"github.com/discobox-ai/discobox/sandbox-agent/secretswatch"
 	"github.com/discobox-ai/discobox/sandbox-agent/services"
 	"github.com/discobox-ai/discobox/sandbox-agent/sourceconverge"
 	"github.com/discobox-ai/discobox/sandbox-agent/sourcesready"
@@ -99,11 +98,11 @@ type Config struct {
 	ExecAuditRecorder   execs.AuditRecorder
 	Store               *agentstore.Store
 	// SecretEnv returns the sandbox's current secret-bound env->sentinel map.
-	// Serve wires this to a live secretswatch.Watcher; callers that build a
-	// router directly (e.g. tests) may leave it nil.
+	// The binary wires this to a live secretswatch.Watcher, the one its intake
+	// reloads; nil holds none, as a test may leave it.
 	SecretEnv func() map[string]string
 	// SecretMetadata returns the per-variable secret metadata beside it (ADR
-	// 26-12-03-730), wired by Serve with SecretEnv. Nil is none.
+	// 26-12-03-730), wired with SecretEnv. Nil is none.
 	SecretMetadata func() map[string]sandboxconfig.SecretMetadata
 	// RawSecrets holds the sandbox's raw secrets (ADR 26-10-27-840). Serve
 	// builds one and keeps it filled from the pool; callers that build a
@@ -846,13 +845,6 @@ func cloneInt64(in *int64) *int64 {
 func Serve(ctx context.Context, logger *slog.Logger, cfg Config) error {
 	if logger == nil {
 		logger = slog.Default()
-	}
-	if cfg.SecretEnv == nil {
-		watcher := secretswatch.Watch(ctx, "", "", func(err error) {
-			logger.Warn("sandbox agent secrets watch", "error", err)
-		})
-		cfg.SecretEnv = watcher.Env
-		cfg.SecretMetadata = watcher.Metadata
 	}
 	if cfg.RawSecrets == nil {
 		var owner rawsecrets.Owner

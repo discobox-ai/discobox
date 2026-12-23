@@ -6,8 +6,10 @@
 // the bootstrap, sandbox.json, which this package never writes
 // (ADR 26-10-08-127 §1). Applying a document writes the local files the
 // agent's readers already watch — the secrets file, the proxy material and the
-// bridge configs rendered from it, and the source-readiness marker — so
-// `secretswatch` and `sourcesready` are unchanged by it. What it carries for
+// bridge configs rendered from it, and the source-readiness marker. A reader
+// that serves a file from memory is told to read it again before readiness is
+// published (Config.ReloadSecrets), since its watch would be too late for what
+// is waiting on the marker. What it carries for
 // the agent itself, the idle timeout, the caller applies from Applied.
 //
 // A delivery is all or nothing. Every file is rendered and staged beside its
@@ -130,6 +132,11 @@ type Config struct {
 	Pool *sandboxconfig.PoolEndpoints
 	// Activate is called with the files a delivery changed; nil starts nothing.
 	Activate Activator
+	// ReloadSecrets reads the secrets and metadata files into whatever serves
+	// them from memory. It is called once they are replaced and before
+	// readiness is published, so nothing waiting on the gate reads the ones
+	// before them; nil is nothing that holds them.
+	ReloadSecrets func()
 	// Sources are the bootstrap's sources, whose SSH aliases and the host
 	// keys the client knows for them are written with the SSH files (ADR
 	// 26-12-12-398 §3). The bootstrap is static, so they are given once.
@@ -151,6 +158,7 @@ type Intake struct {
 	owner    Owner
 	pool     *sandboxconfig.PoolEndpoints
 	activate Activator
+	reload   func()
 	sources  []sandboxconfig.Source
 	user     *FileOwner
 
@@ -175,7 +183,7 @@ type Intake struct {
 // delivery repairs it. A document kept for another sandbox or pool is not
 // restored and orders nothing; the first delivery replaces it.
 func Open(ctx context.Context, cfg Config) (*Intake, error) {
-	in := &Intake{layout: cfg.Layout, owner: cfg.Owner, pool: cfg.Pool, activate: cfg.Activate, sources: cfg.Sources, user: cfg.User, first: make(chan struct{})}
+	in := &Intake{layout: cfg.Layout, owner: cfg.Owner, pool: cfg.Pool, activate: cfg.Activate, reload: cfg.ReloadSecrets, sources: cfg.Sources, user: cfg.User, first: make(chan struct{})}
 	layout, owner := cfg.Layout, cfg.Owner
 	data, err := os.ReadFile(layout.StatePath)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -304,14 +312,17 @@ func (in *Intake) Apply(ctx context.Context, doc sandboxconfig.RuntimeConfig) (s
 }
 
 // commit writes doc's files, and the state file when keep is set, as one
-// change, then starts what reads the files that changed, then publishes
-// readiness when doc grants it.
+// change, then has the secrets re-read and starts what reads the files that
+// changed, then publishes readiness when doc grants it.
 func (in *Intake) commit(ctx context.Context, doc sandboxconfig.RuntimeConfig, keep bool) error {
 	body, tail, err := in.plan(doc, keep)
 	if err != nil {
 		return err
 	}
 	activate := func(done []op) error {
+		if in.reload != nil {
+			in.reload()
+		}
 		if in.activate == nil {
 			return nil
 		}

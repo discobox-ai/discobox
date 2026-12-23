@@ -45,15 +45,21 @@ const (
 type Watcher struct {
 	path         string
 	metadataPath string
+	onError      func(error)
+
+	// reloading serializes reloads, reads and all, so that one which read the
+	// files before they were replaced cannot store what it read after one that
+	// read them since.
+	reloading sync.Mutex
 
 	mu       sync.RWMutex
 	env      map[string]string
 	metadata map[string]sandboxconfig.SecretMetadata
 }
 
-// Watch starts watching path (or DefaultPath if empty) in the background,
-// with the metadata at metadataPath (or DefaultMetadataPath), stopping when
-// ctx is done. Both are re-read whenever either changes: the intake writes
+// Watch reads path (or DefaultPath if empty) and the metadata at metadataPath
+// (or DefaultMetadataPath), then watches them in the background, stopping when
+// ctx is done. It makes path's directory if it is not there. Both are re-read whenever either changes: the intake writes
 // the metadata just before the secrets. onError, if set, is called with non-fatal read
 // or watch errors; a missing file is not an error (no secrets assigned yet).
 func Watch(ctx context.Context, path, metadataPath string, onError func(error)) *Watcher {
@@ -63,9 +69,9 @@ func Watch(ctx context.Context, path, metadataPath string, onError func(error)) 
 	if metadataPath == "" {
 		metadataPath = DefaultMetadataPath
 	}
-	w := &Watcher{path: path, metadataPath: metadataPath}
-	w.reload(onError)
-	go w.run(ctx, onError)
+	w := &Watcher{path: path, metadataPath: metadataPath, onError: onError}
+	w.Reload()
+	go w.run(ctx)
 	return w
 }
 
@@ -85,12 +91,17 @@ func (w *Watcher) Metadata() map[string]sandboxconfig.SecretMetadata {
 	return w.metadata
 }
 
-func (w *Watcher) reload(onError func(error)) {
-	w.reloadMetadata(onError)
+// Reload reads both files now, so that Env and Metadata hold what they say
+// when it returns. The intake calls it on replacing them, before it publishes
+// readiness, which the watch's own event would not beat.
+func (w *Watcher) Reload() {
+	w.reloading.Lock()
+	defer w.reloading.Unlock()
+	w.reloadMetadata()
 	data, err := sharedfile.ReadFile(w.path, missingTimeout)
 	if err != nil {
-		if !os.IsNotExist(err) && onError != nil {
-			onError(err)
+		if !os.IsNotExist(err) {
+			w.report(err)
 		}
 		w.mu.Lock()
 		if os.IsNotExist(err) {
@@ -101,9 +112,7 @@ func (w *Watcher) reload(onError func(error)) {
 	}
 	var env map[string]string
 	if err := json.Unmarshal(data, &env); err != nil {
-		if onError != nil {
-			onError(err)
-		}
+		w.report(err)
 		return
 	}
 	w.mu.Lock()
@@ -111,26 +120,32 @@ func (w *Watcher) reload(onError func(error)) {
 	w.mu.Unlock()
 }
 
-func (w *Watcher) run(ctx context.Context, onError func(error)) {
+func (w *Watcher) report(err error) {
+	if w.onError != nil {
+		w.onError(err)
+	}
+}
+
+func (w *Watcher) run(ctx context.Context) {
 	// The file is written atomically (write temp + rename), so watch the
 	// containing directory for the rename rather than the file itself.
 	watcher, err := fsnotify.NewWatcher()
-	if err == nil {
-		if addErr := watcher.Add(filepath.Dir(w.path)); addErr != nil {
-			_ = watcher.Close()
-			watcher = nil
-			if onError != nil {
-				onError(addErr)
-			}
-		}
-	} else if onError != nil {
-		onError(err)
-	}
-	if watcher == nil {
-		w.poll(ctx, onError)
+	if err != nil {
+		w.report(err)
+		w.poll(ctx)
 		return
 	}
 	defer watcher.Close()
+	// The directory is not there at boot where /run starts empty, so it is
+	// made rather than waited for: a watch cannot be added from this loop once
+	// it is draining events.
+	if err := watchDir(watcher, filepath.Dir(w.path)); err != nil {
+		w.report(err)
+		w.poll(ctx)
+		return
+	}
+	// What was written before the watch was on had no event.
+	w.Reload()
 
 	// Backstop the event stream in case an fsnotify event is dropped.
 	ticker := time.NewTicker(backstopInterval)
@@ -144,7 +159,7 @@ func (w *Watcher) run(ctx context.Context, onError func(error)) {
 				return
 			}
 			if name := filepath.Clean(event.Name); name == filepath.Clean(w.path) || name == filepath.Clean(w.metadataPath) {
-				w.reload(onError)
+				w.Reload()
 			}
 		case watchErr, ok := <-watcher.Errors:
 			if !ok {
@@ -154,13 +169,27 @@ func (w *Watcher) run(ctx context.Context, onError func(error)) {
 			// to watch it too, so the temp file a writer renames into place
 			// can be gone by then. That is the rename completing, whose own
 			// event reloads the file; it is not a failure to report.
-			if watchErr != nil && !vanished(watchErr) && onError != nil {
-				onError(watchErr)
+			if watchErr != nil && !vanished(watchErr) {
+				w.report(watchErr)
 			}
+			// An error may stand for events that were dropped.
+			w.Reload()
 		case <-ticker.C:
-			w.reload(onError)
+			w.Reload()
 		}
 	}
+}
+
+// watchDir watches dir, making it first: the secrets directory, the agent's
+// alone, under parents others pass through.
+func watchDir(watcher *fsnotify.Watcher, dir string) error {
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		return err
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	return watcher.Add(dir)
 }
 
 // vanished reports a watch error that says something was gone when the
@@ -170,7 +199,7 @@ func vanished(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 
 // reloadMetadata reads the metadata file. Missing is none: a pool that sends
 // no metadata, or a sandbox whose bindings record none.
-func (w *Watcher) reloadMetadata(onError func(error)) {
+func (w *Watcher) reloadMetadata() {
 	data, err := sharedfile.ReadFile(w.metadataPath, missingTimeout)
 	if os.IsNotExist(err) {
 		w.mu.Lock()
@@ -183,9 +212,7 @@ func (w *Watcher) reloadMetadata(onError func(error)) {
 		err = json.Unmarshal(data, &metadata)
 	}
 	if err != nil {
-		if onError != nil {
-			onError(err)
-		}
+		w.report(err)
 		return
 	}
 	w.mu.Lock()
@@ -195,7 +222,7 @@ func (w *Watcher) reloadMetadata(onError func(error)) {
 
 // poll reloads on a fixed interval. It is the fallback when an fsnotify
 // watcher cannot be established.
-func (w *Watcher) poll(ctx context.Context, onError func(error)) {
+func (w *Watcher) poll(ctx context.Context) {
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 	for {
@@ -203,7 +230,7 @@ func (w *Watcher) poll(ctx context.Context, onError func(error)) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			w.reload(onError)
+			w.Reload()
 		}
 	}
 }
