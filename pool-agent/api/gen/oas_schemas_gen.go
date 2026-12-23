@@ -6540,8 +6540,9 @@ type PoolSOCKSAuditEvent struct {
 	ConnectionId OptString `json:"connectionId"`
 	// When it happened.
 	CreatedAt time.Time `json:"createdAt"`
-	// The operation's own word: the host-key check's verdict, the user a key was offered as, the command
-	// run, or what a refused forward named. Written by the sandbox or the remote, so display data.
+	// The operation's own word: the host-key check's verdict, the user name signed in with or a key was
+	// offered as, the command run, or what a refused forward named. Written by the sandbox or the remote,
+	//  so display data.
 	Detail OptString `json:"detail"`
 	// Destination host the sandbox asked for.
 	Host string `json:"host"`

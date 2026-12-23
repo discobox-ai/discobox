@@ -168,7 +168,8 @@ type SOCKSEvent struct {
 	SecretID           string
 	BindingID          string
 	// Detail is the operation's own word: the host-key record's verdict, the
-	// user an identity was offered as, or the command a session ran.
+	// user signed in with or an identity was offered as, or the command a
+	// session ran.
 	Detail string
 	// ConnectionID is shared by every row about one connection.
 	ConnectionID string
