@@ -259,3 +259,12 @@
   discobox may call. Deleting it with the inventory would have let one send a
   body without end into the server's memory. Those limits are now in
   `limitRequestBodies`, with a test of both routers.
+- A time a sandbox names that the API serves is checked against the date-time's
+  four digits of year, not only against now. The sandbox names it in its status
+  or the date of a file, the server stores it, and the generated client
+  refuses a year outside 0 to 9999, which fails every read of the listing that
+  carries it, for the whole project. `sandboxWakeToAPI` reports no wake for such
+  a time, and sums that could overflow (a saturated `Sub` plus a second) are
+  divisions instead. Why: the wake's `inSeconds` first went negative for a
+  wake in the year 2400, and then `at` was found to break the same way for
+  `9999-12-31T23:59:59-05:00`, which is year 10000 in UTC.
