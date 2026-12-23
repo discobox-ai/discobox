@@ -313,13 +313,14 @@ type sshUpstream struct {
 // row. A key the client holds but may not use there is recorded only when no
 // key was offered at all, as why the session was refused.
 //
-// The host key's row and each key's are admitted first (admit). The remote can
+// The host key's row, the sign-in's and each key's are admitted first (admit). The remote can
 // ask for its host key to be checked again at any time, and each check is a row,
 // so a check past the audit limit ends the session.
 func (t *sshTerminator) dialUpstream(s *sshSession, remote net.Conn, user string) (*sshUpstream, error) {
 	address := sshAddress(s.host, s.port)
 	var hostKeyErr error
 	hostKeyChecked := false
+	signingIn := false
 	callback := func(_ string, _ net.Addr, key ssh.PublicKey) error {
 		hostKeyChecked = true
 		// sshHostRecorded is the longest verdict.
@@ -338,7 +339,21 @@ func (t *sshTerminator) dialUpstream(s *sshSession, remote net.Conn, user string
 			event.BlockedReason = err.Error()
 		}
 		t.audit.RecordSOCKS(event)
-		return err
+		if err != nil || signingIn {
+			return err
+		}
+		// The remote is sent the user name next, before any key is resolved:
+		// x/crypto first asks to sign in with "none". This row keeps the name
+		// whole whatever becomes of the keys.
+		signIn := s.record("ssh-session", true, "", user, nil)
+		if !t.admit(&signIn) {
+			hostKeyErr = errSSHAuditLimit
+			return hostKeyErr
+		}
+		defer signIn.Admission.Release()
+		signingIn = true
+		t.audit.RecordSOCKS(signIn)
+		return nil
 	}
 	var mu sync.Mutex
 	var identities []*recordingSigner

@@ -1406,10 +1406,12 @@ func httpRow(e HTTPEvent) *HTTPExchange {
 	}
 }
 
-// socksRow is a redacted event's row. Text of a refused event is cut to a limit,
-// because it went nowhere. An admitted event's Detail is kept whole: it is the
-// command or the user name the remote was sent, and its admission reserved room
-// for all of it. One SSH packet holds it, so it is at most 256 KiB.
+// socksRow is a redacted event's row. An admitted event's Detail is kept whole: it
+// is the command or the user name the remote was sent, and its admission reserved
+// room for all of it. One SSH packet holds it, so it is at most 256 KiB. A
+// refused event's Detail is cut to a limit. It was not sent, except the user name
+// on the row of a key that was not offered, which the connection's admitted
+// "ssh-session" row keeps whole.
 func socksRow(e SOCKSEvent) *SOCKSConnect {
 	detail := e.Detail
 	if e.Admission == nil && !e.Allowed {

@@ -71,6 +71,11 @@
   a row marked allowed is written without a check, so a sandbox could run
   commands on one connection until the disk is full
   (`TestSSHPastTheAuditLimitSendsNothing`).
+- The remote is sent the SSH user name before any key is resolved or offered, in
+  the "none" request x/crypto always makes first. The `ssh-session` row that
+  keeps it whole is admitted and recorded before that request. Never leave the
+  name to the keys' rows. Why: a sandbox with no usable key had its user name cut
+  on a refused row, or not recorded, after the remote had received all of it.
 - Nothing on the recorder's writer goroutine writes a notice (`writeNotice`).
   Why: it queues a row, and can wait for a `Close` that waits for the writer.
 - A client's HTTP or SOCKS event goes on the shared queue only through

@@ -718,8 +718,12 @@ func TestSSHSpendsNoKeyWithoutTheSandboxsSOCKSCredential(t *testing.T) {
 	credentials := 0
 	for _, row := range rows {
 		switch {
+		case row.Operation == "ssh-session" && row.Allowed:
+			if row.Detail != "git" {
+				t.Fatalf("session row = %+v", row)
+			}
 		case row.Operation == "ssh-session":
-			if row.Allowed || !strings.Contains(row.BlockedReason, "SOCKS credential") {
+			if !strings.Contains(row.BlockedReason, "SOCKS credential") {
 				t.Fatalf("session row = %+v", row)
 			}
 			unproven[row.ConnectionID] = true
@@ -1268,6 +1272,35 @@ func TestSSHRemoteOpensNothingTowardTheBox(t *testing.T) {
 	}
 }
 
+// The remote is sent the user name before any key is offered, so it is recorded
+// whole when the sandbox holds no key, and when the key it holds may not be used
+// there.
+func TestSSHUserNameIsRecordedWholeWithoutAUsableKey(t *testing.T) {
+	user := strings.Repeat("u", 100<<10)
+	for name, clients := range map[string][]SecretClient{
+		"no key":      nil,
+		"refused key": {{ClientID: "sandbox-1", SSHHandles: map[string]string{"handle-1": "sbd-1"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			remote := newSSHRemote(t, nil)
+			f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: clients}}, stubResolver{deny: "not here"})
+			_, address := sshRemoteName(t, remote)
+			if _, err := f.sandboxSSH(f.dial(t, "sandbox-1", address), address, user); err == nil {
+				t.Fatal("signed in without a key")
+			}
+			recorded := 0
+			for _, row := range f.rows(t, "sandbox-1") {
+				if row.Operation == "ssh-session" && row.Allowed && row.Admitted && row.Detail == user {
+					recorded++
+				}
+			}
+			if recorded != 1 {
+				t.Fatalf("%d rows hold the whole user name, want 1", recorded)
+			}
+		})
+	}
+}
+
 // fillingResolver uses up sandbox-1's audit limit as it resolves a key.
 type fillingResolver struct {
 	stubResolver
@@ -1363,6 +1396,29 @@ func TestSSHPastTheAuditLimitSendsNothing(t *testing.T) {
 		}
 		if len(remote.user) != 0 {
 			t.Fatal("the sandbox was signed in to the remote")
+		}
+	})
+
+	t.Run("user name", func(t *testing.T) {
+		remote := newSSHRemote(t, key.PublicKey())
+		f := startSSHProxy(t, config, stub)
+		_, address := sshRemoteName(t, remote)
+		conn := f.dial(t, "sandbox-1", address)
+		waitForTrail(t, f.server)
+		// What is left holds the host key's row, and not one with this name.
+		fillBound(t, f.server)
+		if _, err := f.sandboxSSH(conn, address, strings.Repeat("u", 100<<10)); err == nil || !strings.Contains(err.Error(), auditLimitText) {
+			t.Fatalf("sign in = %v, want the audit limit named", err)
+		}
+		operations := map[string]bool{}
+		for _, row := range f.rows(t, "sandbox-1") {
+			operations[row.Operation] = row.Allowed
+		}
+		if allowed, ok := operations["ssh-session"]; !operations["ssh-host-key"] || !ok || allowed {
+			t.Fatalf("operations allowed = %v, want the host key's and not the session's", operations)
+		}
+		if _, ok := operations["ssh-auth"]; ok {
+			t.Fatal("a key was resolved after the sign-in was refused")
 		}
 	})
 

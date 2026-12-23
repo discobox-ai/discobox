@@ -356,8 +356,8 @@ flowchart TD
   lookup is answered REFUSED (`Server.AdmitDNS`).
 - **Each SSH operation reserves its own row** (`sshTerminator.admit`), because
   one connection carries any number of commands. Without room a command is
-  answered as failed and not sent, a key is not offered, and a host key check
-  fails, which ends the session. A key exchange the remote starts later checks
+  answered as failed and not sent, a key is not offered, and a host key check or
+  a sign-in fails, which ends the session. A key exchange the remote starts later checks
   the host key again, so it can end an open session.
 - **A row of traffic that went out is never dropped for the bound.** Its event
   carries the `Admission`, and its row takes its room from it. A row larger than
@@ -2075,7 +2075,9 @@ sequenceDiagram
   to whatever the remote reaches (`ssh -L`, `-D`, `-w`, `ProxyJump`), or the
   remote's into the sandbox (`ssh -R`, `-X`).
 - **Audit.** Every row of a connection shares its `ConnectionID`, and none is
-  updated: `connect`; `ssh-session`, refused, when the proxy can't take the
+  updated: `connect`; `ssh-session`, allowed, when the remote's host key passed
+  and the proxy starts to sign in (`Detail` the user, which SSH sends before any
+  key), or refused, when the proxy can't take the
   session up (its host certificate can't be made, or its connect presented
   no SOCKS credential); a `connect` refused for a credential that is not
   the client's; `ssh-host-key` (fingerprint, `Detail` recorded, matched
@@ -2088,7 +2090,7 @@ sequenceDiagram
   `x11`), refused; `ssh-request` (`Detail` its type), refused, for any
   other request of the sandbox's the relay does not carry. The recorder redacts the client's raw
   values from every text a SOCKS row keeps (`redactSOCKS`). A host key check, a
-  key, and a command are each admitted against the [client bound](#client-bound)
+  sign-in, a key, and a command are each admitted against the [client bound](#client-bound)
   before they go to the remote.
 
 ## Host Trust
