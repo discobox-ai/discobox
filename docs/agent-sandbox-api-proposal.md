@@ -12,8 +12,7 @@
 > keys, structured error codes, TypeScript SDK, or `discobox task run`. What
 > exists instead is durable execs and services as sandbox-agent routes in
 > `api/openapi/server.yaml` (generated subset: `api/openapi/sandbox.yaml`),
-> `discobox shell` for running a command (it replaced the root `discobox exec`
-> this proposal was written against), `discobox admin exec` for the explicit
+> `discobox exec` for running a command, `discobox admin exec` for the explicit
 > resource form, and `discobox cp`, which copies files with scp over the SSH
 > ingress rather than through a file API. Statements below about current
 > Discobox behavior are corrected to that check. Current design lives in the
@@ -704,7 +703,7 @@ discobox snapshot create SBX_ID --filesystem --wait -o json
 discobox snapshot get SNAPSHOT_ID -o json
 ```
 
-The existing `discobox shell` may continue to select a discobox implicitly for
+The existing `discobox exec` may continue to select a discobox implicitly for
 human use. Agent callers should pass an explicit sandbox ID or set
 `DISCO_SANDBOX_ID`; an explicit argument always wins.
 
@@ -796,9 +795,8 @@ This proposal builds on several existing choices:
 - Sandbox execs are already durable resources with argv, cwd, environment,
   user, PTY state, timestamps, output logs, runtime events, and exit status.
 - The CLI already runs a command in a discobox like a local one: `discobox
-  shell` (which replaced the root `discobox exec`) always attaches stdin,
-  allocates a PTY only when the local terminal is one, forwards signals, and
-  exits with the remote exit status.
+  exec` always attaches stdin, allocates a PTY only when the local terminal is
+  one, forwards signals, and exits with the remote exit status.
 - Provider `AcquireHTTPClient` already points toward delegated, scoped access to
   worker-local operations rather than provider-specific implementations of
   every public endpoint.
@@ -926,11 +924,10 @@ agent.
     resume after its cursor falls outside retention?
 13. Should the CLI's default create/start/stop/delete behavior wait for
     convergence, or should waiting always be explicit?
-14. `discobox shell` takes an optional positional discobox ID, recognized only
-    when it names a discobox `discobox ls` shows for the current directory,
-    with `--` to force none. Is that unambiguous enough for a machine caller,
-    or should the explicit form be `discobox admin exec create --discobox-id`,
-    where exec creation lives today?
+14. `discobox exec` reads its first argument as the discobox. With no
+    arguments, or a leading `--`, it picks the discobox itself. Is that
+    unambiguous enough for a machine caller, or should the explicit form be
+    `discobox admin exec create DISCOBOX -- COMMAND`?
 15. Which capability differences are acceptable, and which must be normalized by
     the worker/sandbox agent so callers never branch on provider kind?
 

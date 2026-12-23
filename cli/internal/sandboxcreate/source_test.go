@@ -554,8 +554,7 @@ func TestResolveRunSourceDirectoryWithoutRepositoryCarriesEverythingAsASnapshot(
 	}
 	local := testLocalSources(source)
 
-	// The directory is what the sandbox mirrors and what apply comes back to;
-	// the repository the source was built in is somewhere else entirely.
+	// The directory is what the sandbox mirrors; the repository the source was built in is somewhere else entirely.
 	if source.LocalDirectory != dir || !source.NoLocalRepository {
 		t.Fatalf("source identity = %#v, want %s recorded as a directory with no repository", source, dir)
 	}

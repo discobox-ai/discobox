@@ -328,9 +328,9 @@ var (
 // printStatus draws the report: a header of both ends' versions and what is
 // being dialed, then one row per layer, then the one thing to do about a failure.
 //
-// The mark and the status word both appear, for the same reason the apply
-// report prints both — color is taken away by the writer for a pipe or a file,
-// and a report pasted into an issue has to still say which layer failed.
+// The mark and the status word both appear: color is taken away by the writer
+// for a pipe or a file, and a report pasted into an issue has to still say which
+// layer failed.
 //
 // The columns are padded here rather than by a tabwriter, because every cell
 // is painted: a tabwriter measures the escape sequences as characters and
