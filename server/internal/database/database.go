@@ -148,9 +148,10 @@ func (db *DB) Maintain(ctx context.Context) {
 // CurrentRead is a read handle that sees every committed write: the read
 // pool when it reads the primary database itself (SQLite and Turso, or
 // Postgres with no read DSN), and the write handle when it is a Postgres
-// replica that may lag. It is for a read that decides a
-// write but must not queue behind write transactions, as SQLite's single
-// write connection would make it.
+// replica that may lag. It is for a read that a lagging replica would make
+// wrong, because it decides a write or follows committed changes, but that
+// must not queue behind write transactions, as SQLite's single write
+// connection would make it.
 func (db *DB) CurrentRead() *gorm.DB {
 	if db.replica {
 		return db.Write

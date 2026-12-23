@@ -48,7 +48,7 @@ func TestAPersonsHeldRequestsEndWhenTheirRoleDoes(t *testing.T) {
 	}
 
 	// Held open, then demoted: the context ends.
-	holds := NewHolds(source)
+	holds := NewHolds(source, HoldRecheckInterval)
 	ended := make(chan struct{})
 	handler := HoldPersonRequests(holds)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		if _, err := st.SetProjectMember(ctx, "proj-1", person, model.ProjectRoleView); err != nil {
@@ -80,7 +80,7 @@ func TestAPersonsHeldRequestsEndWhenTheirRoleDoes(t *testing.T) {
 // A request a person holds open ends when the token they made it with expires,
 // not only when their role does.
 func TestAPersonsHeldRequestEndsWhenTheirTokenExpires(t *testing.T) {
-	holds := NewHolds(PersonRoles{Store: roleStore(t)})
+	holds := NewHolds(PersonRoles{Store: roleStore(t)}, HoldRecheckInterval)
 	ended := make(chan struct{})
 	handler := HoldPersonRequests(holds)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		select {
@@ -99,7 +99,7 @@ func TestAPersonsHeldRequestEndsWhenTheirTokenExpires(t *testing.T) {
 // A handler that hijacks its connection and ignores the request's context
 // still loses the connection when the context ends.
 func TestAHeldHijackedConnectionClosesWhenTheContextEnds(t *testing.T) {
-	holds := NewHolds(PersonRoles{Store: roleStore(t)})
+	holds := NewHolds(PersonRoles{Store: roleStore(t)}, HoldRecheckInterval)
 	handler := HoldPersonRequests(holds)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		conn, _, err := http.NewResponseController(w).Hijack()
 		if err != nil {

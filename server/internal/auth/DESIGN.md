@@ -406,6 +406,10 @@ filtered by changes, or when its people issuer is deleted.
 the context ends at the person's token expiry. A
 check that cannot read the store ends nothing.
 
+The sandboxes service holds a sandbox's requests to its children in a `Holds` of
+its own, with a shorter interval and a source that fails closed (see
+[sandboxes](../resources/sandboxes/DESIGN.md)).
+
 ## Principal Context
 
 `Principal` (`Type`, `UserID`, `PoolID`, `SandboxID`, `ProjectID`, `Issuer`,

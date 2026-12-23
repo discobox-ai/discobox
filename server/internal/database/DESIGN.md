@@ -133,9 +133,9 @@ were slow (#2640). Three things say more:
   same timeline, and so does the event prune's log line
   ([`resources/sandboxes`](../resources/sandboxes/DESIGN.md)).
 
-`CurrentRead` is the read handle for a read that decides a write but must not
-queue on SQLite's one write connection (the store's encryption keys): the read
-pool, unless it is a Postgres replica, which may lag, and then the write pool.
+`CurrentRead` is the read handle for a read that must see every committed write
+but must not queue on SQLite's one write connection (the store's encryption
+keys, its event log, and its child authority notifications): the read pool, unless it is a Postgres replica, which may lag, and then the write pool.
 
 Offline uninstall resolves the configured SQLite file and opens a
 read-only connection without migrations or write-pool initialization. Its
@@ -540,7 +540,7 @@ sandboxes, egress changes to project/pool/config, and resource deletion advance
 separate per-resource access and egress versions in the same transaction.
 Reads observe access/deletion versions; writes also observe egress versions. Versions survive deletion and
 recreation. Status/heartbeat updates do not invalidate streams. This is a
-durable notification channel for child access; readers poll the primary, and
+durable notification channel for child access; readers poll `CurrentRead`, and
 failure to read it invalidates ongoing access. No database is recreated.
 
 ## Credential approval scope
