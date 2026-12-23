@@ -344,6 +344,15 @@ func (h *poolMachine) repairPoolHost(ctx context.Context, pool *model.Pool, make
 	record := decodeRuntimeState(pool)
 	recreate := record.Repair != nil && !repairHeld(pool, record.Repair.At, now)
 	found := record.Instance == "" || record.Instance == inst.ID
+	// A removal here is half of making the machine again, and the new one is
+	// made as a passed check says. Until then settle answers from the record,
+	// which an older server may have left naming a way the key does not
+	// offer: kept past the removal, it blocks the pool (ADR 26-12-23-322 §5).
+	if recreate {
+		if err := h.keys.checked(ctx); err != nil {
+			return fmt.Errorf("pool %s: its machine is not removed to be made again until the provider's account passes its check: %w", pool.ID, err)
+		}
+	}
 	way, err := h.settleRecord(ctx, pool, &record, found, recreate)
 	if err != nil {
 		return err

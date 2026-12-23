@@ -635,6 +635,64 @@ func TestFakePoolMachineInMachineIsDeletedWhileTheCheckFails(t *testing.T) {
 	}
 }
 
+// A repair that would remove the pool's machine to make it again removes
+// nothing until the check passes: a record alone may name a way an older server
+// left behind, which the pool would then keep, and be blocked on for good.
+func TestFakePoolMachineRepairRemovesNothingWhileTheCheckFails(t *testing.T) {
+	for name, tc := range map[string]struct {
+		kind string
+		keep func(*poolRuntimeState)
+		want string
+	}{
+		"member": {"member", func(*poolRuntimeState) {}, model.PoolHostKeyInMachine},
+		"org, moved to in-machine by an older server": {"org", func(r *poolRuntimeState) {
+			r.Key, r.Way = &poolKeyRecord{InMachine: true}, ""
+		}, model.PoolHostKeySentinel},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, driver := newFakePool(t, "")
+			ctx := context.Background()
+			pool := &model.Pool{ID: "pool-unchecked-repair", ProjectID: "project-1"}
+			host := asBoxd(t, r, driver, tc.kind, "bxd_first")
+			t.Cleanup(func() { _ = host.removePoolHost(context.Background(), pool) })
+			maker := newTestMaker()
+			if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.RepairPool(ctx, nil, nil, pool, maker, "", nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			record := recordOf(t, pool)
+			tc.keep(&record)
+			state, err := json.Marshal(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pool.RuntimeState = state
+
+			withKey(t, r, driver, tc.kind, "bxd_first")
+			failCheck(driver)
+			if err := r.RepairPool(ctx, nil, nil, pool, maker, "", nil, nil); !errors.Is(err, sandbox.ErrPoolNotReachable) {
+				t.Fatalf("RepairPool() while the check fails = %v, want it to wait for the check", err)
+			}
+			if _, err := host.instance(ctx, pool); err != nil {
+				t.Fatalf("the machine was removed: %v", err)
+			}
+			if string(pool.RuntimeState) != string(state) {
+				t.Fatalf("record = %s, want %s", pool.RuntimeState, state)
+			}
+
+			driver.checkErr = nil
+			if err := r.RepairPool(ctx, nil, nil, pool, maker, "", nil, nil); err != nil {
+				t.Fatalf("RepairPool() once the check passes = %v", err)
+			}
+			if got := recordOf(t, pool).Way; got != tc.want || len(driver.created) != 2 {
+				t.Fatalf("way = %q with %d machines made, want %q with 2", got, len(driver.created), tc.want)
+			}
+		})
+	}
+}
+
 // The provider's check refuses an account no pool could authenticate with,
 // saying why the pool would: a boxd org token.
 func TestFakePoolMachineCheckRefusesAnOrgToken(t *testing.T) {
