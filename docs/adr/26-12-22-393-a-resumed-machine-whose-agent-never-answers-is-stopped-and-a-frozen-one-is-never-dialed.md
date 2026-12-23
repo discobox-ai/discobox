@@ -55,9 +55,9 @@ can't tell a finished pause from one Archil is about to abandon. #2618 records
 another box with the same log line, whose machine ran again 34 seconds later.
 
 disco-vm commit `525aa4f` (discobox-ai/vm#389) makes `Pause` fail as soon as
-Archil abandons a pause. The pool agent pins `9428a393aaf6`, which is older.
-The new pin is not enough by itself. A pause can still be `pausing` when the
-60 seconds end, and the state read would still accept it.
+Archil abandons a pause. The pool agent at `8355821e9` pins `9428a393aaf6`,
+which is older. A newer pin is not enough by itself. A pause can still be
+`pausing` when the 60 seconds end, and the state read would still accept it.
 
 **The pool can wake a machine it froze.** Archil resumes a paused sandbox for
 any request that carries its port token. `SandboxDialer`
@@ -170,17 +170,35 @@ provider:
 - **The machine is running.** The pool stops it. With a record of `suspended`,
   the pool writes `stopped` first, and the box stays down until its wake's
   start or its next use. With a record of `up`, the same operation then boots
-  the machine. If the pool agent restarts in between, the state poll starts it.
+  the machine. If the operation ends before that boot, because the pool agent
+  restarts or the time limit below passes, the state poll starts it.
 
 The pool stops and boots a box this way once per operation. It never pauses or
 resumes the silent guest again.
 
-**When a stop fails,** the record stays. A stop of a paused machine resumes it
-first, and on Archil that resume can fail and leave the machine running. The
-pool then asks for the stop once more, because a stop of a running machine can
-force it off. After that the state poll acts on the record as §1 says, no more
-often than every five minutes. That is the interval it already uses for a
-failed resume.
+**Each operation has one limit of 10 minutes,** counted from when it takes the
+power lock. The limit covers every operation on a machine with a target record,
+including the state poll's. Two operations are ordinary boots and keep the
+limits they have today: a start that finds the machine stopped, and a restart
+of a machine that had no record.
+
+- No step starts after the limit, and every wait ends with it.
+- A driver call that the limit cuts short may still force the machine off.
+  That forced stop is the only thing that may run past the limit. On Archil it
+  takes up to 11 minutes.
+- A start removes the record when the agent answers or a fresh boot begins. If
+  the start then fails at the limit and still has to stop the machine, it
+  writes `stopped`, and the state poll makes that stop.
+- If the limit ends the wait for a freshly booted agent, the pool does what it
+  does today when that wait's own five minutes run out.
+
+**When a stop fails or the limit passes,** the operation keeps any record
+that is set, releases the lock, and returns the error. It doesn't ask for the
+stop again. The state poll then acts on the record as §1 says, no more often
+than every five minutes. That is the interval it already uses for a failed
+resume. A stop of a paused machine resumes it first, and on Archil that resume
+can fail and leave the machine running. The state poll's stop then finds a
+running machine, which it can force off.
 
 With a record of `stopped`, those later stops don't ask the agent. The box was
 asked to go down, so a healthy agent is no reason to leave it up. The pool
@@ -240,11 +258,8 @@ Confirming uses up the box's request, so nobody would ask again. The record of
 The limit on a freeze stays at one minute. The server allows five minutes for
 the whole power-down (26-12-05-248), and the stop needs the rest.
 
-The implementation needs a disco-vm pin past `525aa4f`, and past
-discobox-ai/vm#400 once that merges. It takes the pin from whichever change to
-it lands first. The work on #2613 is already moving the pin, and two PRs should
-not both change that line of `go.mod`. The rule doesn't read the error's text,
-so it needs no new error type from disco-vm.
+The rule doesn't read the error's text, so it needs no new error type from
+disco-vm.
 
 ### 5. Nothing in the pool connects to a box that has a target record
 
@@ -312,6 +327,10 @@ dialed while its box is down.
 - **Match the driver's message that the pause was abandoned.** It would miss a
   pause that is abandoned after the limit, and it would break when the message
   changes.
+- **Finish every step in one operation.** An operation that stops the machine a
+  second time and lets each step run to its own limit could hold the box's
+  power lock for about 73 minutes on Archil. The record is on disk and the
+  state poll already acts on it, so the state poll can finish what is left.
 - **Check the record only in the callers.** The dialer has callers in the
   status poll, the status wait, the inventory poll, the proxy, source delivery,
   and runtime config. One missed caller wakes the box.
@@ -326,27 +345,26 @@ dialed while its box is down.
 - When the pool itself resumes a machine on Archil, the driver first waits up
   to two minutes for the guest to run a command. A silent guest can therefore
   take about four minutes to detect.
-- One operation can hold a box's power lock for about 73 minutes on Archil, if
-  every step runs to its limit:
+- One operation under §2 can hold a box's power lock for about 21 minutes on
+  Archil:
 
-  | Step | Limit |
+  | Part of the operation | Limit |
   |---|---|
-  | Resume the machine, then kill it when that fails | 21 minutes |
-  | Wait for the agent | 2 minutes |
-  | Stop the machine, then force it off | 12 minutes |
-  | Ask for the stop once more | 12 minutes |
-  | Boot the machine, then kill it when that fails | 21 minutes |
-  | Wait for the agent after the boot | 5 minutes |
+  | Every step: resume, wait for the agent, stop, place files, and boot | 10 minutes together |
+  | A forced stop that is under way when the 10 minutes end | 11 minutes |
 
-  The forced stops take most of it, because Archil's limit for one is 11
-  minutes. Placing files in the machine adds to the total, and so does
-  restarting it onto them. When the state poll resumes a machine, no caller's
-  deadline cuts this short. When it finds a machine already running with a
-  record of `suspended`, it holds the lock for up to 26 minutes, because it
-  neither resumes nor boots.
+  When the state poll finds a machine already running with a record of
+  `suspended`, it holds the lock for up to 14 minutes, because it neither
+  resumes nor boots. That is 2 minutes for the agent, 1 minute for the machine
+  to stop in order, and 11 minutes to force it off. Ordinary boots hold the
+  lock as long as they do today.
 - A person's `exec`, start, or stop waits for that lock. The server gives up on
   a start or an `exec` after 30 minutes and on a stop after 5 (26-12-05-248).
-  Other boxes are not affected, because each box has its own lock.
+  One operation therefore fits inside a start's 30 minutes. A start that first
+  waits for another slow operation can still run out of time, and so can a
+  stop. Other boxes are not affected, because each box has its own lock.
+- A start that reaches the limit returns an error, although the state poll may
+  bring the box up afterwards.
 - Stopping the machine loses what the pause kept in memory: the harness, its
   terminals, and `/run`. The disk is kept. This can happen to a box a person
   suspended, and to a box that was in use when its provider paused it.
@@ -406,14 +424,11 @@ dialed while its box is down.
   was paused.
 - How a start handles an Archil sandbox that is pending or resuming. Archil's
   driver reads it as stopped today, so the start would treat it as a fresh boot
-  and remove the record. discobox-ai/vm#400, a draft, makes the driver wait up
-  to a minute for a pending sandbox and then return `machine.ErrUnavailable`.
-  §4 says how the implementation gets that pin.
+  and remove the record. discobox-ai/vm#400 makes the driver wait up to a minute
+  for a pending sandbox and then return `machine.ErrUnavailable`.
 - How a freeze closes connections held by an older pool agent that is still
   draining after a handover (26-11-26-536). The record is on disk, so that
   process can refuse new connections by the same check.
-- The time limit on a stop that the state poll makes, which has no caller to
-  end it.
 - Whether a box stopped under §2 also shows the reason to its user, beyond the
   pool's log.
 - Why the guest was silent after it ran again. This needs a live Archil
