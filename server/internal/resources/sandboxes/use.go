@@ -80,7 +80,7 @@ func (s *Service) ensureRunning(ctx context.Context, sb *model.Sandbox) error {
 	// The start itself failed, and the failure is what the caller can act on:
 	// a missing bind mount, an image that will not run. git prints a refused
 	// request's body to the person fetching, so this is also what `discobox
-	// apply` says when the sandbox holding the work will not start.
+	// pull` says when the sandbox holding the work will not start.
 	return fmt.Errorf("start sandbox %q: %w; nothing in it can be reached until it starts, so if this persists run `discobox admin box repair %s`", sb.ID, err, sb.ID)
 }
 

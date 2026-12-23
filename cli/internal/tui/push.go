@@ -12,11 +12,9 @@ import (
 // made here since it was created are sent into the origin it fetches from,
 // without anyone asking for it (ADR 26-09-05-008 on automatic push).
 //
-// It is the counterpart of apply.go and deliberately not shaped like it. Apply
-// writes the developer's own working tree, so it is offered on a band and run
-// on a key. A push writes a bare repository that belongs to one discobox, is
-// bound read-only into it, and is read by nothing else — so it cannot interrupt
-// anything, and the offer would only ever be accepted.
+// Nothing asks first. A push writes a bare repository that belongs to one
+// discobox, is bound read-only into it, and is read by nothing else — so it
+// cannot interrupt anything, and an offer to push would only ever be accepted.
 //
 // The push itself is `discobox push` with no flags, through DataSource, for
 // the sources it pushes; a remote source, which that command refreshes, is
