@@ -326,6 +326,19 @@ func (r *MachineSandboxRuntime) buildMachineImage(ctx context.Context, build *sn
 		}
 		err = errors.Join(err, r.removeSnapshotBuildMaterial(detached, id))
 	}()
+	// Prepared before the machine is made: a refusal (an edge not ready)
+	// costs no VM.
+	var edge *sandboxconfig.RuntimeEdge
+	if warm != nil {
+		edge, err = r.issueWarmEdge(ctx, id)
+		if err != nil {
+			return err
+		}
+	}
+	data, agent, err := r.prepareSnapshotBuild(ctx, plan, id, warm, edge)
+	if err != nil {
+		return err
+	}
 	var size MachineSize
 	if plan.Size != nil {
 		size = *plan.Size
@@ -343,23 +356,20 @@ func (r *MachineSandboxRuntime) buildMachineImage(ctx context.Context, build *sn
 		return fmt.Errorf("create the build's machine: %w", err)
 	}
 	made = true
-	var edge *sandboxconfig.RuntimeEdge
-	if warm != nil {
-		edge, err = r.issueWarmEdge(ctx, id)
-		if err != nil {
-			return err
-		}
-	}
-	data, agent, err := r.prepareSnapshotBuild(ctx, plan, id, warm, edge)
-	if err != nil {
-		return err
-	}
 	guest, err := r.engine.Guest(ctx, inst)
 	if err != nil {
 		return err
 	}
 	if err := r.runSnapshotCommand(ctx, build, key, name, guest, agent, plan.Pins, data, warm != nil); err != nil {
 		return err
+	}
+	if warm != nil {
+		// Revoked as soon as the script is done, not after the stop, which
+		// can take minutes: nothing the script left running keeps a live
+		// listener credential.
+		if err := r.revokeWarmEdge(ctx, id); err != nil {
+			return err
+		}
 	}
 	if revoke != nil {
 		if err := revoke(); err != nil {
@@ -373,9 +383,6 @@ func (r *MachineSandboxRuntime) buildMachineImage(ctx context.Context, build *sn
 		return fmt.Errorf("the build's machine is %s after its stop", state)
 	}
 	if warm != nil {
-		if err := r.revokeWarmEdge(ctx, id); err != nil {
-			return err
-		}
 		if err := r.removeSnapshotBuildMaterial(ctx, id); err != nil {
 			return err
 		}
