@@ -442,6 +442,14 @@ func (s *routerTestServices) AssignSandboxHarnessSecrets(_ context.Context, proj
 	return map[string]string{}, nil
 }
 
+func (s *routerTestServices) ListHarnessSignInStates(_ context.Context, projectID string, query services.HarnessSignInStatesQuery) ([]services.HarnessSignIn, bool, error) {
+	config, err := s.harnessConfig(projectID, query.Harness)
+	if err != nil {
+		return nil, false, err
+	}
+	return []services.HarnessSignIn{services.JudgeHarnessSignIn(config, query.Variables)}, true, nil
+}
+
 func (s *routerTestServices) SignInHarnessConfig(_ context.Context, projectID, configID string, _ services.HarnessSignInBody) (*model.HarnessConfig, error) {
 	return s.harnessConfig(projectID, configID)
 }

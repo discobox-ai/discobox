@@ -36,7 +36,6 @@ new task. The console remembers your filters and unfinished prompts.
 | L | Protect the box, or unprotect it when it is protected. Archive and purge are refused for a protected box until a person unprotects it |
 | A | Show or hide archived boxes |
 | u / R | Upgrade / repair in place |
-| H | Review harness settings and login changes |
 | . | Open all available actions |
 | r | Refresh |
 | Esc | Return to the prompt |

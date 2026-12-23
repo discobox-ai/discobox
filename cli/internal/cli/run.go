@@ -263,6 +263,12 @@ SECRET[@ROUTE,...] lets the new discobox give the secret to the discoboxes it
 creates instead. In --from-json, "bindings" lists them. A discobox creating one
 binds only what it may delegate, and delegates nothing.
 
+When the harness needs a login and has none, run asks before it creates
+anything: sign in first, which signs the harness in for every discobox that
+runs it, launch anyway, or cancel. It asks only at a terminal, and never with
+--from-json, with --machine or inside a discobox. There it creates the discobox
+and prints a warning naming the command that signs the harness in.
+
 --discobox-api lets the new discobox call the discobox API through its pool,
 acting only on the discoboxes it leads. A discobox creating one may set it
 only when it has it itself.
@@ -598,6 +604,13 @@ func (a *App) createRunSandbox(cmd *cobra.Command, opts *runCommandOptions, args
 	parsedOpts.Protected = opts.protect
 	parsedOpts.Egress = opts.egress
 	parsedOpts.CPUVCPUs, parsedOpts.MemoryBytes = opts.cpuVCPUs, opts.memory.bytes
+	// Asked here only with a person on this terminal: a window asks in a dialog
+	// of its own, and everybody else is told by the create's warning.
+	if session == nil && !opts.fromJSON && canAskInline(cmd) {
+		if parsedOpts.AnsweredWarning, err = a.offerSignIn(cmd, client, projectID, status, parsedOpts); err != nil {
+			return err
+		}
+	}
 	if err := a.newSandboxSettings(cmd.Context(), client, projectID, opts.pool, !opts.noProjectSkills, getProject, &parsedOpts); err != nil {
 		return err
 	}
@@ -644,6 +657,10 @@ func (a *App) createRunSandbox(cmd *cobra.Command, opts *runCommandOptions, args
 		return writeTerminalSafeJSON(cmd.OutOrStdout(), sandbox)
 	}
 	if opts.detach {
+		if a.output != "json" {
+			// The create has said them already, on the same stderr.
+			sandbox.Warnings = nil
+		}
 		return a.writeSandbox(cmd, sandbox)
 	}
 	return a.attachRunSandbox(cmd, projectID, sandbox)
@@ -737,10 +754,12 @@ func (a *App) askRunHarness(cmd *cobra.Command, client *apiclientgen.Client, pro
 	if err != nil {
 		return "", err
 	}
+	// Best effort: a server that does not say leaves the choices unmarked.
+	signIns, _ := harnessSignInStates(ctx, client, projectID, "", nil)
 	items := make([]pickerItem, 0, len(configs))
 	choices := make(map[string]sandboxcreate.HarnessChoice, len(configs))
 	for _, cfg := range configs {
-		choice := sandboxcreate.RunHarnessChoice(cfg.ID, cfg.Name, cfg.Slug, cfg.Extends.Or(""))
+		choice := sandboxcreate.RunHarnessChoice(cfg.ID, cfg.Name, cfg.Slug, cfg.Extends.Or(""), signIns[cfg.ID])
 		choices[cfg.ID] = choice
 		items = append(items, pickerItem{id: cfg.ID, title: terminalSafe(choice.Label), detail: choice.Detail})
 	}

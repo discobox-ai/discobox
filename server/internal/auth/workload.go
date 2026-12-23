@@ -74,6 +74,7 @@ var workloadRole = []struct {
 	{method: http.MethodGet, path: "pools/*"},
 	{method: http.MethodGet, path: "harness-configs"},
 	{method: http.MethodGet, path: "harness-configs/*"},
+	{method: http.MethodGet, path: "harness-sign-in-states"},
 }
 
 func (a WorkloadRoleAuthorizer) Authorize(r *http.Request) (bool, error) {

@@ -157,6 +157,10 @@ func harnessChoices(current string, box Sandbox, harnesses []Harness) []choice {
 		if h.ID == current {
 			hint = "what the box has now"
 		}
+		if h.SignIn.SignedOut() {
+			label += " · " + h.SignIn.Label()
+			hint += " · " + HarnessesKeyName + " signs it in for every box on it"
+		}
 		choices = append(choices, choice{key: h.ID, label: label, hint: hint})
 	}
 	if !found {

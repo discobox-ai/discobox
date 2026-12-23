@@ -6712,6 +6712,12 @@ SECRET[@ROUTE,...] lets the new discobox give the secret to the discoboxes it
 creates instead. In --from-json, "bindings" lists them. A discobox creating one
 binds only what it may delegate, and delegates nothing.
 
+When the harness needs a login and has none, run asks before it creates
+anything: sign in first, which signs the harness in for every discobox that
+runs it, launch anyway, or cancel. It asks only at a terminal, and never with
+--from-json, with --machine or inside a discobox. There it creates the discobox
+and prints a warning naming the command that signs the harness in.
+
 --discobox-api lets the new discobox call the discobox API through its pool,
 acting only on the discoboxes it leads. A discobox creating one may set it
 only when it has it itself.
