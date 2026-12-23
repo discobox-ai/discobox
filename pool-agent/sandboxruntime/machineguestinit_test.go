@@ -295,6 +295,76 @@ func TestACallerGoneWhileWaitingForTheGuestsInitRecordsNothing(t *testing.T) {
 	requireGuestRepair(t, r, "sbx_42", false)
 }
 
+// A guest recorded lost is reached for no agent: the dial to it says the
+// repair it needs rather than the transport error a guest with no init gives
+// (#2610), so the status poll reports that repair, not an EOF.
+func TestAGuestRecordedLostIsDialedForItsRepair(t *testing.T) {
+	shortenGuestInitWait(t, 50*time.Millisecond)
+	f, _ := freezeFixture(t, nil, "sbx_42")
+	ctx := context.Background()
+	r := f.runtime
+	if err := r.StopSandbox(ctx, "sbx_42", nil); err != nil {
+		t.Fatal(err)
+	}
+	// The stop after the failed start is not carried out, so the machine
+	// still runs, as the archil VM did (#2610).
+	f.driver.initGone.Store(true)
+	f.driver.shutdownRefused.Store(true)
+	f.driver.killRefused.Store(true)
+	if err := r.StartSandbox(ctx, "sbx_42", nil); err == nil {
+		t.Fatal("start of a guest whose init stays gone succeeded")
+	}
+	requireGuestRepair(t, r, "sbx_42", true)
+	if sb, err := r.GetSandbox(ctx, "sbx_42"); err != nil || sb.Status != StatusRunning {
+		t.Fatalf("sbx_42 after the failed start = %+v, %v; want its machine running", sb, err)
+	}
+
+	dial, err := r.SandboxDialer(ctx, "sbx_42", SandboxAgentPort)
+	if err == nil {
+		var conn interface{ Close() error }
+		conn, err = dial.DialContext(ctx)
+		if err == nil {
+			conn.Close()
+		}
+	}
+	if err == nil || !errors.Is(err, machine.ErrGuestNotRunning) || !strings.Contains(err.Error(), "admin box repair sbx_42") {
+		t.Fatalf("dial of a guest recorded lost = %v, want the repair it needs, as machine.ErrGuestNotRunning", err)
+	}
+}
+
+// A provider that cannot be asked leaves the state last seen, and says so in
+// the log once, then once when it answers again: a
+// machine read running and one not read at all look alike otherwise (#2610).
+func TestAStateReadThatFailsIsLoggedOnce(t *testing.T) {
+	logged := captureLog(t)
+	f, _ := freezeFixture(t, nil, "sbx_46")
+	ctx := context.Background()
+	r := f.runtime
+	if sb, err := r.GetSandbox(ctx, "sbx_46"); err != nil || sb.Status != StatusRunning {
+		t.Fatalf("sbx_46 = %+v, %v; want it running", sb, err)
+	}
+	f.driver.stateUnknown.Store(true)
+	for range 2 {
+		if sb, err := r.GetSandbox(ctx, "sbx_46"); err != nil || sb.Status != StatusRunning {
+			t.Fatalf("sbx_46 while unread = %+v, %v; want the state last seen", sb, err)
+		}
+	}
+	line := logged.String()
+	if got := strings.Count(line, "state could not be read"); got != 1 {
+		t.Fatalf("an outage of two reads logged %d times, want once: %q", got, line)
+	}
+	if !strings.Contains(line, "lastState=running") {
+		t.Fatalf("the failed read is not logged with the state kept: %q", line)
+	}
+	f.driver.stateUnknown.Store(false)
+	if _, err := r.GetSandbox(ctx, "sbx_46"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logged.String(), "state is read again") {
+		t.Fatalf("the read that worked again is not logged: %q", logged.String())
+	}
+}
+
 // A power-down on the sandbox's own request logs how it ended: a stop that
 // lands, or one that does not, so a power-down never ends unseen.
 func TestAPowerDownLogsHowItEnded(t *testing.T) {

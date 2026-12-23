@@ -138,6 +138,9 @@ type MachineSandboxRuntime struct {
 	// which answers what the driver cannot say for now (an unreachable
 	// service).
 	observed sync.Map
+	// stateUnread holds each sandbox whose state reads are failing, so one
+	// outage is logged once rather than at every poll.
+	stateUnread sync.Map // sandbox ID → struct{}
 	// endpoints caches each running sandbox's pool endpoint until a dial
 	// fails, the machine changes state, or its edge credential needs renewal.
 	endpoints sync.Map // sandbox ID → *machineEndpointCache
@@ -509,6 +512,11 @@ func (r *MachineSandboxRuntime) status(ctx context.Context, sandboxID string, in
 	if ctx.Err() != nil {
 		state = engine.Unknown
 	}
+	if state != engine.Unknown {
+		if _, failed := r.stateUnread.LoadAndDelete(sandboxID); failed {
+			slog.InfoContext(ctx, "a sandbox machine's state is read again", "sandboxId", sandboxID, "state", state)
+		}
+	}
 	switch state {
 	case engine.Running:
 		return r.observe(sandboxID, StatusRunning), nil
@@ -526,6 +534,13 @@ func (r *MachineSandboxRuntime) status(ctx context.Context, sandboxID string, in
 		return r.observe(sandboxID, StatusStopped), nil
 	}
 	if last, ok := r.lastObserved(sandboxID); ok {
+		// A canceled caller says nothing of the driver; a read that ran out
+		// its time does.
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			if _, failed := r.stateUnread.LoadOrStore(sandboxID, struct{}{}); !failed {
+				slog.WarnContext(ctx, "a sandbox machine's state could not be read; keeping the last state seen", "sandboxId", sandboxID, "lastState", last)
+			}
+		}
 		return last, nil
 	}
 	return "", fmt.Errorf("sandbox %s's machine: the %s driver cannot be asked for its state", sandboxID, r.engine.Driver.Name())
@@ -1927,6 +1942,15 @@ type guestInitLostError struct{ err error }
 func (e *guestInitLostError) Error() string { return e.err.Error() }
 func (e *guestInitLostError) Unwrap() error { return e.err }
 
+// GuestRepairError refuses a connection to a sandbox whose guest init is
+// recorded lost (machineRecord.GuestRepairNeeded). A guest with no init can
+// fail a dial with a plain transport error, an EOF through archil's edge,
+// which says nothing of the repair it needs (#2610).
+type GuestRepairError struct{ SandboxID string }
+
+func (e *GuestRepairError) Error() string { return guestRepairMessage(e.SandboxID) }
+func (e *GuestRepairError) Unwrap() error { return machine.ErrGuestNotRunning }
+
 func guestRepairMessage(sandboxID string) string {
 	return fmt.Sprintf("sandbox %s's guest init is unavailable. Run discobox admin box repair %s", sandboxID, sandboxID)
 }
@@ -2165,12 +2189,20 @@ func writeTreeFile(tw *tar.Writer, name string, mode int64, data []byte) {
 // its pool's machine, its peer, reaches it (ADR 26-10-29-481 §1, disco-vm ADR
 // 26-11-14-610), over TLS where its
 // bootstrap told it to serve TLS (§3). A machine has one service, which is
-// the agent's, so no other port in it is reached this way.
+// the agent's, so no other port in it is reached this way. A sandbox whose
+// guest is recorded lost is refused with a GuestRepairError.
 func (r *MachineSandboxRuntime) SandboxDialer(ctx context.Context, sandboxID string, port int) (*Dialer, error) {
 	if port != SandboxAgentPort {
 		return nil, fmt.Errorf("%w: a machine sandbox is reached at its agent alone, not at port %d", ErrUnsupported, port)
 	}
 	resolve := func(ctx context.Context) (*Dialer, error) {
+		record, recorded, err := r.readMachineRecord(sandboxID)
+		if err != nil {
+			return nil, err
+		}
+		if recorded && record.GuestRepairNeeded {
+			return nil, &GuestRepairError{SandboxID: sandboxID}
+		}
 		value, ok := r.endpoints.Load(sandboxID)
 		if !ok {
 			if !r.hostsSandbox(sandboxID) {
@@ -2479,6 +2511,7 @@ func (r *MachineSandboxRuntime) removeSandbox(ctx context.Context, sandboxID str
 		}
 	}
 	r.observed.Delete(sandboxID)
+	r.stateUnread.Delete(sandboxID)
 	r.endpoints.Delete(sandboxID)
 	if err := r.removeProxyRecord(ctx, sandboxID); err != nil {
 		return err
