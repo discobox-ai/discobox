@@ -7,7 +7,10 @@
   at once narrowed by
   [26-12-08-417](26-12-08-417-several-servers-share-one-postgresql-database-and-lease-what-only-one-may-do.md)
   to a revoke taken by the server that runs iroh: one taken by another
-  server sharing its database is re-checked at the 15-second pass)
+  server sharing its database is re-checked at the 15-second pass; §3's "a
+  store not yet installed" narrowed by
+  [26-12-23-131](26-12-23-131-the-iroh-admission-gate-is-built-with-its-store.md)
+  — the gate is built with its store, so there is no such moment)
 - **§5 superseded by**: [26-12-10-628](26-12-10-628-removing-an-ssh-key-ends-the-connections-it-admitted.md) — removing an SSH key ends the connections it admitted
 - **Date**: 2026-12-10
 - **Issue**: [#2337](https://github.com/discobox-ai/discobox/issues/2337)

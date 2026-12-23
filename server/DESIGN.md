@@ -821,10 +821,7 @@ flowchart TD
     cert -- good --> file
     file{"claimed ID in &lt;data dir&gt;/authorized_ids?"}
     file -- yes --> admit[admit]
-    file -- no --> store{"store installed?"}
-    store -- "not yet" --> wait[wait: deadline or listener cancel]
-    wait --> store
-    store -- yes --> row{"enrolled in peers?"}
+    file -- no --> row{"enrolled in peers?"}
     row -- yes --> admit
     row -- no --> refuse["refuse; the reason is the QUIC close"]
 ```
@@ -845,16 +842,14 @@ handlers close the hijacked connection when their request ends. A re-check
 that cannot answer (an unreadable store) ends nothing. The re-check runs only
 while some peer holds a request open.
 
-The wait exists because the server binds before it initializes: `configureIroh`
-runs once the database is open but before `NewApp` builds the services
-(ADR 26-11-24-664 §3), and the gate is handed its store by `SetStore` when
-`NewApp` returns (ADR 0095 §4). That store is the one the identity is read
-through, on the current-read handle rather than the app store's read pool: a
-replica there could lag behind a revocation and leave the re-check it asks
-for finding the peer still enrolled. A peer arriving in
-that window waits rather than being told it is not enrolled — refusing would be
-a wrong answer that sends an operator to the wrong file. Startup failure closes
-the listener, which cancels the wait and refuses the peers parked on it.
+The gate is built with its store (ADR 26-12-23-131). `configureIroh` runs once
+the database is open and migrated, before `NewApp` builds the services
+(ADR 26-11-24-664 §3), and is handed the store the identity is read through,
+so an enrolled peer is admitted from the moment the endpoint binds. Like a
+peer in `authorized_ids`, it then reads the startup handler's 503 until
+`NewApp` returns. That store is on the current-read handle rather than the app
+store's read pool: a replica there could lag behind a revocation and leave the
+re-check it asks for finding the peer still enrolled.
 
 Enrollment is authorized for any authenticated principal, on every listener the
 router serves; see [auth](internal/auth/DESIGN.md) for what that costs and why
