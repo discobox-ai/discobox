@@ -47,8 +47,8 @@ Global review expectations:
   `agentlayer.AgentLayer` to `ExtractAgent` left five citations of the old
   name, a review note among them, pointing at code that was gone.
 - Removing or renaming a CLI command: grep comments and docs for the bare verb
-  too, `pkg/` included. A grep for `discobox apply` missed "push and apply" and
-  "the apply report", which outlived the command.
+  too, `pkg/` included. A grep for the program name and verb together missed
+  "push and apply" and "the apply report", which outlived the `apply` command.
 - A generator `go tool task generate` runs writes its output through
   `pkg/genfile` (`WriteFile`, or `SyncDir` for a tool that writes a whole
   directory, as `api/internal/genogen` does for ogen), never `os.WriteFile`
