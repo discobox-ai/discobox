@@ -4,6 +4,9 @@
   [26-10-16-965](26-10-16-965-the-omp-judge-answers-with-thinking-off-and-configure-proves-it-can.md);
   §2 narrowed for pending local credentials by
   [26-10-26-573](26-10-26-573-a-harness-exports-local-configuration-back-to-its-config.md); §5 superseded by [26-10-27-880](26-10-27-880-access-to-a-secret-is-a-binding-held-to-static-routes-and-no-judge-decides-it.md); §2 credential-template representation superseded by [26-10-30-457](26-10-30-457-harness-settings-are-literal-and-credentials-use-json-bindings.md))
+
+  §2's delivery through `omp auth import` superseded by
+  [26-12-23-117](26-12-23-117-discobox-puts-its-delivered-logins-back-over-a-login-made-in-a-box.md).
 - **Date**: 2026-10-14
 
 ## Context
