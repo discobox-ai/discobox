@@ -22,7 +22,7 @@ import (
 // it carries, and reset it to its bundle's defaults. Every harness can run;
 // there is no setup to pass first (ADR 26-11-02-152). A harness is signed in
 // from here, for every discobox on it (ADR 26-12-15-359); a login made inside
-// a discobox stays in that discobox (ADR 26-12-18-506).
+// a discobox reaches no other discobox (ADR 26-12-18-506).
 //
 // It is `discobox configure`, folded into the window. That command is this
 // screen opened directly (WithHarnesses), so there is one list of harnesses

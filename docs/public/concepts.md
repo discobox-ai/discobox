@@ -42,9 +42,9 @@ omp, pi and a shell. `discobox configure` opens the harnesses screen, where you
 review settings and logins. `discobox run -H HARNESS` selects one for a task.
 
 Discobox applies a harness's saved configuration when it provisions a box.
-Changes you make to a harness's settings inside a box stay in that box, and so
-does a login you make there. To give every box on a harness the same login,
-sign in to the harness itself, with **l** on the harnesses screen or with
+Changes you make to a harness's settings inside a box stay in that box. A login
+you make there reaches no other box. To give every box on a harness the same
+login, sign in to the harness itself, with **l** on the harnesses screen or with
 `discobox admin harness login HARNESS`. Creating a box on a harness that is not
 signed in offers this sign-in first.
 

@@ -232,7 +232,7 @@ box:
 - **Sign in** opens the provider's sign-in, or asks for an API key. The box is
   created when you finish. Every box on that harness then uses the login.
 - **Launch anyway** creates the box without a login. You can log in inside the
-  box, and that login stays in that box.
+  box, and that login reaches no other box.
 - **Cancel** creates nothing.
 
 Only a project admin can sign in a harness. OpenCode and the shell work without
