@@ -35,6 +35,12 @@ network, snapshot, start, stop, and remove shared machines (disco-vm
 
 Archil pools already use the sentinel.
 
+[ADR 26-12-07-232](26-12-07-232-discobox-drives-disco-vm-through-an-interface-of-its-own-and-sees-nothing-of-how-a-pool-is-isolated-or-authenticated.md)
+would move the choice of credential into disco-vm and remove the code this ADR
+changes. It is not built, and it waits for disco-vm work of its own. This ADR
+changes the code as it is now, so that `org` keys do not wait. Building 232
+replaces this ADR too.
+
 ## Decision
 
 The server and the pool agent gain no code that names boxd. They change how
@@ -54,15 +60,24 @@ For a driver whose definition has an in-machine setting, the server trusts
 `Capabilities` only after `Check` has passed on that driver with the current
 key.
 
-- **What is placed on a pool's machine.** Until `Check` has passed, the server
+The server runs that `Check` itself, when it needs the answer and the driver
+has not passed one. It does not wait for the machine-limit check, which runs
+every ten minutes on a timer kept in the pool's row. Every server shares that
+timer, and a failed check sets it too. A server keeps one driver per provider
+until the provider's row changes, so each server needs one passing `Check` per
+key.
+
+- **What is placed on a pool's machine.** Until `Check` passes, the server
   keeps what the pool's record says was placed, in-machine or sentinel. With no
-  record, it places nothing. So a server restart or a boxd outage does not move
-  a running `org` pool to in-machine.
-- **The provider's key.** The server hands it to a pool's proxy
-  (`resolve-driver-key`) only after `Check` has passed and only while the
-  driver reports `InMachine` false. A `member` key, which also manages API keys
-  and reaches its owner's private machines, therefore never reaches a shared
-  pool machine.
+  record, it does not place the pool agent at all, and tries again at the next
+  reconcile. So a server restart or a boxd outage does not move a running `org`
+  pool to in-machine.
+- **The provider's key.** A pool's proxy asks the server for it
+  (`resolve-driver-key`). Until `Check` passes, the server answers with an
+  error the proxy retries, not the permanent refusal. After it passes, the
+  server hands out the key only while the driver reports `InMachine` false. A
+  `member` key, which reaches every machine of its owner's in the org,
+  therefore never reaches a shared pool machine.
 
 ### 3. A place a key is sent is chosen by the key's prefix
 
@@ -90,6 +105,35 @@ token. The key is never on the machine's disk.
 The pool agent still blocks the proxy and the builder from the machine's own
 token endpoint, which a shared machine has too.
 
+### 5. A pool keeps the way it was set up
+
+disco-vm says a pool keeps the kind of key it was made with (its ADR §8). An
+`org` key cannot see a `member` pool's private machines, so they would look
+gone. The server compares the pool's record with the checked driver, and blocks
+a pool on a mismatch:
+
+| The pool's record | The driver, after `Check` passes | The server |
+| --- | --- | --- |
+| sentinel | `InMachine` true (a `member` key) | blocks the pool |
+| in-machine | `InMachine` false, and the recorded machine is not found | blocks the pool |
+| in-machine | `InMachine` false, and the recorded machine is found | places the sentinel |
+
+On a blocked pool the server creates, moves, and removes nothing, and refuses
+the key to its proxy. The pool shows an error that says to restore a key of the
+kind the pool was made with. Deleting the pool fails and is tried again. A new
+pool on the same provider takes the new kind.
+
+The third row is a pool that an older server moved to in-machine auth. Its
+machine is shared, so the `org` key finds it.
+
+A missing answer never counts as a missing machine:
+
+- A pool with a sentinel record is removed, or has its machine made again, only
+  after `Check` passes.
+- A pool with an in-machine record is handled as today while its machine is
+  found. When it is not found, the server removes the pool or makes a machine
+  again only after `Check` passes.
+
 ## Alternatives rejected
 
 - **Logic in the server that reads the boxd key's kind.** disco-vm already
@@ -104,16 +148,15 @@ token endpoint, which a shared machine has too.
   run on that machine (ADR 26-11-11-080).
 - **A second, `member` key for the pool machine.** It reintroduces the person
   whose key the `org` key replaces, and that key makes private machines.
+- **Only documenting that a provider must not change kind.** Machines that hold
+  sandbox credentials could be left running and billed, and deleting the pool
+  could report success without removing them. The owner chose the block on
+  2026-12-23.
+- **Refusing the provider update that changes the kind.** The write would have
+  to call boxd, so an outage would stop a key rotation. A provider named in
+  `server.yaml` changes at a restart, with no write to refuse.
 - **Reading `Capabilities` without `Check`.** It answers as a `member` key,
   so a restarted server would move an `org` pool to in-machine.
-
-## Deferred
-
-- **Stopping a key of the other kind from being used on a pool.** disco-vm
-  says a pool keeps the kind of key it was made with (its ADR §8), and
-  discobox's documentation will say the same. Revisit if a provider's key is swapped this way in
-  practice. The server would compare the driver's answer with the pool's
-  record, and leave the pool's machines alone on a mismatch.
 
 ## Consequences
 
@@ -122,17 +165,28 @@ token endpoint, which a shared machine has too.
   proxy's memory, and the real values of the sandboxes' secrets. The owner
   accepted that the org is trusted (discobox-ai/vm#405).
 - **Root on the pool machine** can use or read the `org` key, which reaches
-  every shared machine in the org, other pools' included. The key does not
-  expire, so the response to a taken-over pool machine is to revoke it.
-- **Do not change a provider with pools to a key of the other kind.** An `org`
-  key cannot see a `member` pool's machine, so the server would make a new one
-  and the old one would keep running. Deleting the pool could leave machines
-  behind. A `member` key on an `org` pool is not handed to the pool, so the
-  pool stops making boxes.
-- **A boxd provider with a `member` key behaves as today.**
+  every shared machine in the org, other pools' included. Recovering takes more
+  than revoking the key. A token already exchanged lives up to an hour, and
+  disco-vm has not shown that revoking the key ends it. Committed VMs
+  (snapshots) are visible to the org and keep what was on the disk. So the
+  owner also deletes the pools concerned, their snapshots, and any machine
+  discobox did not make.
+- **An older server moves an `org` pool back to in-machine auth**, after a
+  rollback or during a rolling upgrade. It chooses from the driver's definition
+  alone, and removes the sentinel. The pool makes no boxes until a server with
+  this change places it again.
+- **A provider with pools can rotate to a key of the same kind, not the other.**
+  Moving to the other kind means new pools. The old ones are deleted with a key
+  of their own kind first.
+- **A boxd provider with a `member` key behaves as today,** except when a
+  pool's machine is not found and `Check` fails, for example on a host-bound
+  secret. Removing that pool then waits until `Check` passes.
 - **`docs/public/boxd.md`** must say who can reach an `org` pool, that the org
   must hold no host-bound secret of scope `all` or `shared` (the check cannot
-  see them), and how rotation differs. Its statements that a pool machine holds
+  see them), how rotation differs, and how to recover from a taken-over pool
+  machine, snapshots included. Its statement that the server's key manages API
+  keys is wrong for every API key, and is removed. Its statements that a pool
+  machine holds
   no key and no sentinel become true of `member` keys only.
 - **discobox moves its disco-vm pin** to `ecc9d48` or later, in `server` and
   `pool-agent`.
