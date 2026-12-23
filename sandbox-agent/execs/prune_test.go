@@ -259,3 +259,44 @@ func TestRefreshRecordsAnEndNobodyGave(t *testing.T) {
 		t.Fatalf("the next refresh moved the end from %v to %v", first.ExitedAt, second.ExitedAt)
 	}
 }
+
+// The prune lets go of a rex run as Delete does: a run of this boot loses its
+// unit, its keeper, its block and its rex run, and one of an earlier boot,
+// which has none of the rest left, its rex run. Restore would otherwise list
+// both runs at every start of the agent.
+func TestPruneReleasesARexRunAsDeleteDoes(t *testing.T) {
+	audit, units, rex, runs := newRecordingAudit(), &rexUnits{}, &fakeRex{ready: true}, newRunStore()
+	manager, err := NewManagerWithConfig(ManagerConfig{WorkingRoot: "/workspace", RuntimeDir: t.TempDir(), Units: units, Audit: audit, Rex: rex, RexStore: runs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	cutoff := time.Now().UTC().Add(-HistoryRetention)
+	ended := cutoff.Add(-time.Hour)
+	for _, id := range []string{"thisboot", "earlier"} {
+		exec := Exec{ID: id, Unit: "discobox-exec-" + id + "-g1", Runtime: RuntimeRex, Kept: true, BlockID: "block-" + id, Status: StatusExited, CreatedAt: ended.Add(-time.Hour), ExitedAt: &ended}
+		audit.records[id] = exec
+		if err := runs.SaveRexRun(ctx, RexRun{ExecID: id, Unit: exec.Unit}); err != nil {
+			t.Fatal(err)
+		}
+		if id == "thisboot" {
+			exec = manager.withRuntimePaths(exec)
+			if err := writeRuntime(exec.RuntimePath, exec); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if pruned, err := manager.Prune(ctx, cutoff, keepNone); err != nil || pruned != 2 {
+		t.Fatalf("pruned %d execs, %v; want both", pruned, err)
+	}
+	unit := "discobox-exec-thisboot-g1"
+	if want := []string{unit + ".scope", keeperUnit(unit)}; !slices.Equal(units.stopped, want) {
+		t.Errorf("stopped %q, want %q", units.stopped, want)
+	}
+	if want := []string{unit + ".scope block-thisboot"}; !slices.Equal(rex.closed, want) {
+		t.Errorf("closed blocks %q, want %q", rex.closed, want)
+	}
+	if left, _ := runs.ListRexRuns(ctx); len(left) != 0 {
+		t.Errorf("rex runs left: %+v", left)
+	}
+}

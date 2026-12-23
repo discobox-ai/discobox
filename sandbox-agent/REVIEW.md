@@ -1196,6 +1196,12 @@ user waits on every single start.
   (`server`). The prune deletes every other exec 14 days after it ends. A new
   layer that finds its exec by metadata and relaunches it, as services and
   monitors do, adds its key there, or its exec disappears.
+- **What an exec holds outside its record and files is let go of in
+  `Manager.release`.** `Delete` and the prune both remove an exec through
+  `release` and `discard`. A new unit, row or block that a run holds goes in
+  `release`, or one of the two leaves it behind. The prune once kept a kept
+  rex run's keeper and its `rex_runs` row after `Delete` learned to remove
+  them, and nothing failed.
 - **Status polls share one computation.** `GetSandboxAgentStatus` runs
   through `sharedrun.Group` (`github.com/discobox-ai/x/pkg/sharedrun`): one
   computation at a time, shared by the polls that overlap it and canceled

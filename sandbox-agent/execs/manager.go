@@ -1148,17 +1148,8 @@ func (m *Manager) Delete(ctx context.Context, caller execcaller.Caller, id strin
 	if !ok {
 		return ErrNotFound
 	}
-	if err := m.stopRun(ctx, exec); err != nil {
+	if err := m.release(ctx, exec); err != nil {
 		return err
-	}
-	if m.rexStore != nil && exec.onRex() {
-		if err := m.rexStore.DeleteRexRun(ctx, id); err != nil {
-			return fmt.Errorf("delete exec %s rex run: %w", id, err)
-		}
-	}
-	if exec.onRex() && m.rex != nil {
-		m.rex.CloseBlock(unitName(exec), exec.BlockID, 0)
-		m.forgetRexRun(exec)
 	}
 	_ = m.recordEvent(ctx, exec, caller, "exec.stop.requested", "stop requested", map[string]any{"unit": exec.Unit})
 	record := m.lockRecord(id)
@@ -1554,6 +1545,36 @@ func nextUnitGeneration(id, current string) string {
 		}
 	}
 	return base + "-g" + strconv.Itoa(generation)
+}
+
+// release ends an exec's run and lets go of what it holds outside its record
+// and files: its unit and a kept run's keeper, its rex run, and its block.
+// Delete and the prune both remove an exec through it, then through discard,
+// so neither leaves behind what the other cleans up.
+func (m *Manager) release(ctx context.Context, exec Exec) error {
+	if err := m.stopRun(ctx, exec); err != nil {
+		return err
+	}
+	if err := m.deleteRexRun(ctx, exec); err != nil {
+		return err
+	}
+	if exec.onRex() && m.rex != nil {
+		m.rex.CloseBlock(unitName(exec), exec.BlockID, 0)
+		m.forgetRexRun(exec)
+	}
+	return nil
+}
+
+// deleteRexRun removes an exec's rex run, which restore would otherwise list
+// at every start of the agent.
+func (m *Manager) deleteRexRun(ctx context.Context, exec Exec) error {
+	if m.rexStore == nil || !exec.onRex() {
+		return nil
+	}
+	if err := m.rexStore.DeleteRexRun(ctx, exec.ID); err != nil {
+		return fmt.Errorf("delete exec %s rex run: %w", exec.ID, err)
+	}
+	return nil
 }
 
 // forgetRexRun drops what the attaches to a run share, for a run that will
