@@ -19,6 +19,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
@@ -125,6 +126,11 @@ type ServiceConfig struct {
 	// AwaitSources it gates every launch, a revive's too: a box provisions
 	// on every boot.
 	AwaitProvision func(context.Context) error
+	// AwaitProvisionRun blocks until the whole provisioning run is over, async
+	// features included. The boot's last try at a primary terminal that never
+	// ran waits on it (EnsurePrimary); nil waits for nothing. That it failed
+	// does not hold the try back.
+	AwaitProvisionRun func(context.Context) error
 }
 
 // Service is the harness-terminal layer over execs.Manager.
@@ -157,6 +163,7 @@ type Service struct {
 	loadBootSkills        func(context.Context) error
 	awaitSources          func(context.Context) error
 	awaitProvision        func(context.Context) error
+	awaitProvisionRun     func(context.Context) error
 
 	// installing tracks exec IDs whose hook and file setup is still running.
 	// The record exists (execs status "starting") before its process launches, so
@@ -227,6 +234,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 		skillsSources:         append([]sandboxconfig.SkillsSource(nil), cfg.SkillsSources...),
 		awaitSources:          cfg.AwaitSources,
 		awaitProvision:        cfg.AwaitProvision,
+		awaitProvisionRun:     cfg.AwaitProvisionRun,
 		installing:            map[string]struct{}{},
 		launches:              map[string]*terminalLaunch{},
 	}
@@ -428,10 +436,11 @@ func (s *Service) Create(ctx context.Context, caller execcaller.Caller, req Crea
 // Revive relaunches a dead terminal-mode exec in place under its own id: a
 // terminal's exec id is its durable identity (ADR 0038), so attaching to or
 // starting an ended terminal resumes it rather than addressing a dead record
-// (see Relaunches). The harness's relaunch command runs as a fresh login shell's typed-in job
-// (ADR 0027) in a new unit generation, with the harness, env and secrets
-// re-resolved exactly as Create resolves them. A live terminal is returned untouched;
-// non-terminal execs are never revived.
+// (see Relaunches). The harness's relaunch command, or its run command for a
+// primary that has never run, is typed into a fresh login shell (ADR 0027) in a
+// new unit generation, with the harness, env and secrets re-resolved exactly as
+// Create resolves them. A live terminal is returned untouched; non-terminal
+// execs are never revived.
 //
 // Concurrent callers collapse onto one revive keyed by the terminal's id.
 // Without that they race: both read the same dead record, both derive the next
@@ -583,7 +592,16 @@ func (s *Service) revive(ctx context.Context, caller execcaller.Caller, id strin
 			s.returnWake(wake)
 		}
 	}
-	startup, runnerEnv, err := s.startupCommand(harness, harnessID, primary, true)
+	// A primary that has never run has no session to resume, so it runs as a
+	// first launch does.
+	resume := true
+	if primary && exec.NeverRan() && runsHarness(harness, harnessID) && s.primaryState != nil {
+		if resume, err = s.primaryState.PrimaryTerminalLaunched(ctx); err != nil {
+			giveBack()
+			return execs.Exec{}, err
+		}
+	}
+	startup, runnerEnv, err := s.startupCommand(harness, harnessID, primary, resume)
 	if err != nil {
 		giveBack()
 		return execs.Exec{}, err
@@ -607,10 +625,16 @@ func (s *Service) revive(ctx context.Context, caller execcaller.Caller, id strin
 		return execs.Exec{}, err
 	}
 	started, err := s.Start(ctx, caller, revived)
-	if err != nil {
+	if err != nil || started.NeverRan() {
 		giveBack()
+		return started, err
 	}
-	return started, err
+	if primary {
+		if err := s.markPrimaryLaunched(ctx); err != nil {
+			return execs.Exec{}, err
+		}
+	}
+	return started, nil
 }
 
 // resumeStartupCommand is the command a terminal types when it comes back to a
@@ -806,14 +830,74 @@ const ShellHarnessID = "shell"
 
 // EnsurePrimary launches the sandbox's primary terminal on sandbox start. Every
 // sandbox has one: on the first start it runs the resolved harness with the
-// sandbox prompt in the file PromptFileEnv names, on subsequent starts it revives the existing
-// primary record in place (ADR 0038) — same exec id, running the harness's
-// relaunch command — and when no harness is configured it runs a plain shell.
+// sandbox prompt in the file PromptFileEnv names, and on subsequent starts it
+// revives the existing primary record in place (ADR 0038), under the same exec
+// id, running the harness's relaunch command, or its run command when the
+// primary has never run. When no harness is configured it runs a plain shell.
 // It is a no-op when a live primary terminal already exists.
+//
+// A primary that never ran (its shim died before answering, or its command
+// could not be run) is launched again, once after a short pause and once more
+// when the whole provisioning run is over: a box is still being set up when its
+// primary first starts, and nothing else would start it until a client
+// attached.
 func (s *Service) EnsurePrimary(ctx context.Context, prompt []string) error {
+	err := s.bootPrimary(ctx, prompt)
+	for _, wait := range []func(context.Context) error{pausePrimaryRetry, s.awaitProvisionRun} {
+		failed, ok := s.primaryThatNeverRan(ctx)
+		if !ok {
+			return err
+		}
+		slog.WarnContext(ctx, "the primary terminal never ran; launching it again",
+			"exec", failed.ID, "error", failed.Error)
+		if wait != nil {
+			// A provisioning run that failed is no reason not to try; the
+			// agent stopping is.
+			if waitErr := wait(ctx); waitErr != nil && ctx.Err() != nil {
+				return ctx.Err()
+			}
+		}
+		// Asked again: an attach may have run it, or a client stopped or
+		// deleted it, while this waited.
+		if _, ok := s.primaryThatNeverRan(ctx); !ok {
+			return nil
+		}
+		_, err = s.ensurePrimary(ctx, primaryLaunch, prompt)
+	}
+	if failed, ok := s.primaryThatNeverRan(ctx); ok && err == nil {
+		return fmt.Errorf("the primary terminal never ran: %s", failed.Error)
+	}
+	return err
+}
+
+// bootPrimary is the launch of the primary this agent makes at its start.
+func (s *Service) bootPrimary(ctx context.Context, prompt []string) error {
 	defer s.bootLaunched.Store(true)
 	_, err := s.ensurePrimary(ctx, primaryLaunch, prompt)
 	return err
+}
+
+// primaryRetryPause is how long the boot waits before it first launches a
+// primary that never ran again.
+const primaryRetryPause = 2 * time.Second
+
+func pausePrimaryRetry(ctx context.Context) error {
+	select {
+	case <-time.After(primaryRetryPause):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// primaryThatNeverRan is the primary terminal when its last launch failed
+// without running anything, and nobody stopped it.
+func (s *Service) primaryThatNeverRan(ctx context.Context) (execs.Exec, bool) {
+	exec, ok := s.CurrentPrimary(ctx)
+	if !ok || !exec.NeverRan() || exec.Stopped {
+		return execs.Exec{}, false
+	}
+	return exec, true
 }
 
 // ensurePrimary brings the primary terminal up and returns it, collapsing
@@ -942,16 +1026,7 @@ func (s *Service) launchPrimary(ctx context.Context, caller execcaller.Caller, p
 		// sibling record. Newest wins over records that predate ADR 0038.
 		// Revive latches on that id, so an attach addressing this terminal
 		// directly joins this revive instead of starting a second one.
-		revived, err := s.Revive(ctx, caller, newest.ID)
-		if err != nil {
-			return execs.Exec{}, err
-		}
-		if s.primaryState != nil {
-			if err := s.primaryState.MarkPrimaryTerminalLaunched(ctx); err != nil {
-				return execs.Exec{}, err
-			}
-		}
-		return revived, nil
+		return s.Revive(ctx, caller, newest.ID)
 	}
 	// Nothing has ever run in this sandbox, so this is the launch that would
 	// run against a source that has not arrived. A revive above is past this
@@ -1003,12 +1078,23 @@ func (s *Service) launchPrimary(ctx context.Context, caller execcaller.Caller, p
 		s.returnWake(wake)
 		return execs.Exec{}, err
 	}
-	if s.primaryState != nil {
-		if err := s.primaryState.MarkPrimaryTerminalLaunched(ctx); err != nil {
-			return execs.Exec{}, err
-		}
+	if started.NeverRan() {
+		s.returnWake(wake)
+		return started, nil
+	}
+	if err := s.markPrimaryLaunched(ctx); err != nil {
+		return execs.Exec{}, err
 	}
 	return started, nil
+}
+
+// markPrimaryLaunched records that the primary's harness has run, so a later
+// launch resumes its session.
+func (s *Service) markPrimaryLaunched(ctx context.Context) error {
+	if s.primaryState == nil {
+		return nil
+	}
+	return s.primaryState.MarkPrimaryTerminalLaunched(ctx)
 }
 
 func primaryCreateRequest(harness config.Harness, harnessID string, prompt []string, launched bool) CreateRequest {

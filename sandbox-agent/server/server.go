@@ -324,6 +324,12 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 			return rex.AwaitFeature(ctx)
 		}
 	}
+	var awaitProvisionRun func(context.Context) error
+	if cfg.Provision != nil {
+		awaitProvisionRun = func(ctx context.Context) error {
+			return cfg.Provision.AwaitFeatures(ctx, nil)
+		}
+	}
 	// A runtime with no database of its own (a test's) keeps the sentinel
 	// history and the installed files' digests in memory.
 	var sentinelHistory, installedFiles string
@@ -351,6 +357,7 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		SkillsSources:         cfg.SkillsSources,
 		AwaitSources:          awaitSources,
 		AwaitProvision:        awaitProvision,
+		AwaitProvisionRun:     awaitProvisionRun,
 	})
 	if err != nil {
 		return agentRuntime{}, err

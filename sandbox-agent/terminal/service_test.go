@@ -91,6 +91,7 @@ func (f *fakeUnits) List(context.Context) ([]execs.UnitStatus, error) { return n
 // than through the watcher.
 func (f *fakeUnits) Keep(context.Context, execs.KeepRequest) error       { return nil }
 func (f *fakeUnits) Adopt(context.Context, execs.AdoptRequest) error     { return nil }
+func (f *fakeUnits) Release(context.Context, string) error               { return nil }
 func (f *fakeUnits) Contain(context.Context, execs.ContainRequest) error { return nil }
 
 func (f *fakeUnits) Watch(ctx context.Context) (<-chan string, error) {

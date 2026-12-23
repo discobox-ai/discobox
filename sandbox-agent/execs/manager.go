@@ -3,10 +3,12 @@ package execs
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path"
@@ -152,6 +154,13 @@ type Exec struct {
 	LastAccessedAt *time.Time `json:"lastAccessedAt,omitempty"`
 }
 
+// NeverRan reports whether the exec's last launch failed before it ran
+// anything: a run that started records when. Nothing of it happened, so
+// launching it again repeats nothing.
+func (e Exec) NeverRan() bool {
+	return e.Status == StatusFailed && e.StartedAt == nil
+}
+
 type CreateRequest struct {
 	// ID, when set, is used as the exec ID instead of generating a new one. It
 	// lets a caller (such as the terminal layer) correlate the exec with state
@@ -192,6 +201,11 @@ type UnitManager interface {
 	Start(context.Context, StartRequest) (StartResult, error)
 	Stop(context.Context, string) error
 	Status(context.Context, string) (UnitStatus, error)
+	// Release lets go of the hold Start took on a unit, once its run has
+	// answered or been given up on. Until then Status reports how the run
+	// ended, where the unit manager can tell, rather than a unit already
+	// collected. A unit it holds nothing on is not an error.
+	Release(context.Context, string) error
 	List(context.Context) ([]UnitStatus, error)
 	// Watch delivers the name of every exec unit whose state changed, until
 	// ctx ends or the subscription does, when the channel closes. An empty
@@ -823,7 +837,19 @@ func (m *Manager) Create(ctx context.Context, caller execcaller.Caller, req Crea
 	if result.Unit != "" {
 		current.Unit = result.Unit
 	}
-	_ = m.writeRecord(ctx, current)
+	// The unit can fail before Start returns, and the reconcile records it and
+	// releases the unit. That end is not written back to starting.
+	record = m.lockRecord(id)
+	if latest, ok := m.readRuntime(id); ok && latest.Status.Ended() {
+		record.Unlock()
+		return cloneExec(latest), nil
+	}
+	if !record.deleted {
+		if err := writeRuntime(current.RuntimePath, current); err == nil {
+			_ = m.observe(ctx, current)
+		}
+	}
+	record.Unlock()
 	_ = m.recordEvent(ctx, current, noCaller, "exec.prepared", "prepared", map[string]any{"unit": current.Unit})
 	return current, nil
 }
@@ -1215,6 +1241,8 @@ func (m *Manager) Start(ctx context.Context, caller execcaller.Caller, id string
 		return Exec{}, ErrNotFound
 	}
 	if exec.Status != StatusStarting {
+		// Nothing will ask how this unit ended, so it need not be held.
+		_ = m.units.Release(context.WithoutCancel(ctx), unitName(exec))
 		return cloneExec(exec), nil
 	}
 	if exec.onRex() {
@@ -1225,12 +1253,34 @@ func (m *Manager) Start(ctx context.Context, caller execcaller.Caller, id string
 	}
 	started, err := shimproxy.StartJSON[Exec](ctx, exec.SocketPath)
 	if err != nil {
+		// The answer can be lost after the shim has started the command. Its
+		// own record says so, and must not be replaced by a failure that reads
+		// as a run that never was (Exec.NeverRan).
+		if latest, ok := m.readRuntime(exec.ID); ok && latest.Unit == exec.Unit && latest.StartedAt != nil {
+			_ = m.units.Release(context.WithoutCancel(ctx), unitName(exec))
+			slog.WarnContext(ctx, "exec started, but its shim's answer was lost", "exec", exec.ID, "unit", exec.Unit, "error", err)
+			_ = m.observe(ctx, latest)
+			_ = m.recordEvent(ctx, latest, caller, "exec.started", "started", map[string]any{"unit": latest.Unit, "pid": latest.PID})
+			return cloneExec(latest), nil
+		}
+		err = m.startFailure(context.WithoutCancel(ctx), exec, err)
+	}
+	// Answered or given up on, so the unit may be collected. A release that
+	// fails leaves it loaded until the agent's connection ends, and changes
+	// nothing about the run.
+	_ = m.units.Release(context.WithoutCancel(ctx), unitName(exec))
+	if err != nil {
 		exec.Status = StatusFailed
 		exec.Error = err.Error()
 		exitedAt := time.Now().UTC()
 		exec.ExitedAt = &exitedAt
 		recorded := m.writeStartAnswer(ctx, exec)
-		_ = m.recordEvent(ctx, exec, noCaller, "exec.start.failed", "start failed ("+err.Error()+")", map[string]any{"error": err.Error()})
+		// The reconcile logs and records a dead shim it finds first. Every
+		// other failure, a shim's own included, is recorded only here.
+		if recorded.Error == exec.Error || !strings.HasPrefix(recorded.Error, shimEndedText) {
+			slog.ErrorContext(ctx, "start exec", "exec", exec.ID, "unit", exec.Unit, "error", err)
+			_ = m.recordEvent(ctx, exec, noCaller, "exec.start.failed", "start failed ("+err.Error()+")", map[string]any{"error": err.Error()})
+		}
 		return cloneExec(recorded), err
 	}
 	current := mergeExecStatus(exec, started)
@@ -1238,6 +1288,7 @@ func (m *Manager) Start(ctx context.Context, caller execcaller.Caller, id string
 	if current.StartedAt == nil && current.ExitedAt != nil {
 		// The shim ended it without running anything: its command could not
 		// be run, which the exec reports as that command's exit (#1542).
+		slog.WarnContext(ctx, "exec could not be run", "exec", current.ID, "unit", current.Unit, "error", current.Error)
 		details := map[string]any{"unit": current.Unit, "error": current.Error}
 		if current.ExitCode != nil {
 			details["exitCode"] = *current.ExitCode
@@ -1247,6 +1298,39 @@ func (m *Manager) Start(ctx context.Context, caller execcaller.Caller, id string
 	}
 	_ = m.recordEvent(ctx, current, caller, "exec.started", "started", map[string]any{"unit": current.Unit, "pid": current.PID})
 	return cloneExec(recorded), nil
+}
+
+// startFailure says why a shim did not answer a start: what became of its unit,
+// when the unit has ended, ahead of err, which is only that its socket could
+// not be reached. A shim that dies before it listens (in the dynamic loader,
+// say) can record nothing itself.
+func (m *Manager) startFailure(ctx context.Context, exec Exec, err error) error {
+	// An end already on record is the shim's own or the reconcile's, which
+	// released the unit: there is nothing left to ask it. The shim's own is
+	// what err already says.
+	if latest, ok := m.readRuntime(exec.ID); ok && latest.Unit == exec.Unit && latest.Status.Ended() {
+		if strings.HasPrefix(latest.Error, shimEndedText) {
+			return fmt.Errorf("%s: %w", latest.Error, err)
+		}
+		return err
+	}
+	unit, statusErr := m.units.Status(ctx, unitName(exec))
+	if statusErr != nil || !unit.Loaded || unit.Active {
+		return err
+	}
+	return fmt.Errorf("%s: %w", shimEnded(unit), err)
+}
+
+// shimEndedText opens what is recorded of a shim that never answered.
+const shimEndedText = "the exec's shim ended before it answered"
+
+// shimEnded says what became of the unit of a shim that never answered.
+func shimEnded(unit UnitStatus) string {
+	var code int64
+	if unit.ExitCode != nil {
+		code = *unit.ExitCode
+	}
+	return fmt.Sprintf("%s (result %s, status %d)", shimEndedText, cmp.Or(unit.Error, "success"), code)
 }
 
 // writeStartAnswer records what a shim's answer to a start says became of the
@@ -1932,6 +2016,7 @@ func (m *Manager) refreshExecWithUnit(ctx context.Context, exec Exec, runtimePre
 	var (
 		status    UnitStatus
 		statusErr error
+		shimDied  bool
 	)
 	if unit != nil {
 		status = *unit
@@ -1953,7 +2038,17 @@ func (m *Manager) refreshExecWithUnit(ctx context.Context, exec Exec, runtimePre
 		// exec at starting forever: a phantom starting primary terminal makes
 		// EnsurePrimary skip the relaunch and every attach dial a socket that will
 		// never exist.
-		if !unit.Loaded && !notYetLaunched {
+		// A unit that failed under a start nothing recorded is a shim that
+		// died before it could say so. Only the unit knows how, and nothing
+		// may ask it to start: an attach that cannot reach the shim never
+		// does.
+		shimDied = notYetLaunched && !exec.onRex() && unit.Loaded && !unit.Active && unit.Status == StatusFailed
+		if shimDied {
+			exec.Status = StatusFailed
+			exec.Error = shimEnded(unit)
+			exitedAt := time.Now().UTC()
+			exec.ExitedAt = &exitedAt
+		} else if !unit.Loaded && !notYetLaunched {
 			exec.Status = StatusLost
 			exec.Error = "exec unit is no longer loaded"
 			if exec.ExitedAt == nil {
@@ -2026,6 +2121,11 @@ func (m *Manager) refreshExecWithUnit(ctx context.Context, exec Exec, runtimePre
 	_ = writeRuntimeIfChanged(exec.RuntimePath, exec)
 	_ = m.observe(ctx, exec)
 	record.Unlock()
+	if shimDied {
+		slog.ErrorContext(ctx, "exec shim ended before it answered", "exec", exec.ID, "unit", exec.Unit, "error", exec.Error)
+		_ = m.recordEvent(ctx, exec, noCaller, "exec.start.failed", "start failed ("+exec.Error+")", map[string]any{"error": exec.Error})
+		_ = m.units.Release(context.WithoutCancel(ctx), unitName(exec))
+	}
 	if exec.Status.Ended() {
 		m.retireRexInBackground(ctx, exec, retireLinger)
 	}
