@@ -1,6 +1,6 @@
 # 26-12-23-117 — Discobox puts its delivered logins back over a login made in a box
 
-- **Status**: Proposed. It supersedes:
+- **Status**: Accepted. It supersedes:
   - in
     [26-12-18-506](26-12-18-506-save-back-is-removed-and-what-it-saved-stays-with-its-config.md)
     §5, the rule that leaves a credential file alone once it holds a login made
@@ -26,6 +26,8 @@
     a login made in a box for a provider with no sign-in works as before, and
     that one made over a sign-in lasts until the next launch.
 - **Date**: 2026-12-23
+
+  Accepted by merging #2835, 2026-12-23.
 - **Issue**: [#2822](https://github.com/discobox-ai/discobox/issues/2822)
 
 ## Context
