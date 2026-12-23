@@ -11,8 +11,9 @@
 # and wake, ADR 0108 §4), `discobox-ca-anchor` (discobox-trust-ca.service
 # runs it from /opt/discobox/current under that name, since it starts before
 # core is provisioned), `discobox-hook-publish` (the harnesses' hooks),
-# `discobox-monitor` (event monitors, ADR 26-10-31-073) and `discobox-provision` (a
-# feature's placeholders, and waiting on one). The docker feature lays its own.
+# `discobox-monitor` (event monitors, ADR 26-10-31-073), `discobox-provision` (a
+# feature's placeholders, and waiting on one) and `discobox-ssh-proxy` (the
+# pool's SSH to the box). The docker feature lays its own.
 set -eu
 
 dir="${DISCOBOX_PROVISION_FEATURE_DIR:?}"
