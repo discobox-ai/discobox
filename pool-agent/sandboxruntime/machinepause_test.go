@@ -872,3 +872,341 @@ func waitForLists(t *testing.T, lists *atomic.Int32, want int32) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// A box created while the driver lists the pool's machines is not left out of
+// the complete sync built from that list, which the control plane would read
+// as its machine being gone. The create can finish before the driver reads its
+// machines or after.
+func TestACompleteSyncKeepsASandboxCreatedWhileThePoolIsListed(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		hook func(*agentDriver) *atomic.Pointer[func()]
+	}{
+		{"before the driver reads its machines", func(d *agentDriver) *atomic.Pointer[func()] { return &d.beforeList }},
+		{"after the driver reads its machines", func(d *agentDriver) *atomic.Pointer[func()] { return &d.afterList }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMachineFixture(t, nil)
+			r := f.runtime
+			if _, err := r.CreateSandbox(context.Background(), machineCreate("sbx_v")); err != nil {
+				t.Fatal(err)
+			}
+			create := func() {
+				if _, err := r.CreateSandbox(context.Background(), machineCreate("sbx_w")); err != nil {
+					t.Errorf("create a sandbox while the pool is listed: %v", err)
+				}
+			}
+			tc.hook(f.driver).Store(&create)
+
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			// lastState is the last state published for sbx_w before the sync.
+			var lastState string
+			var complete *SandboxStateBatch
+			r.WatchSandboxStates(ctx, slog.Default(), func(_ context.Context, batch SandboxStateBatch) error {
+				if complete != nil {
+					return nil
+				}
+				if batch.Complete {
+					complete = &batch
+					cancel()
+				} else if state := reportedState(batch, "sbx_w"); state != "" {
+					lastState = state
+				}
+				return nil
+			})
+			if complete == nil {
+				t.Fatal("no complete sync was published")
+			}
+			if lastState != StateRunning {
+				t.Fatalf("the create published %q before the sync, want %q", lastState, StateRunning)
+			}
+			if state := reportedState(*complete, "sbx_w"); state != StateRunning && !slices.Contains(complete.Unread, "sbx_w") {
+				t.Fatalf("the complete sync after the create reports sbx_w as %q and unread %v, want it running or unread: leaving it out reports it gone", state, complete.Unread)
+			}
+		})
+	}
+}
+
+// statesToSync runs the state channel until it has published a complete sync
+// and, with after, the delta that follows it, and returns what was published.
+func statesToSync(t *testing.T, r *MachineSandboxRuntime, after bool) []SandboxStateBatch {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	var mu sync.Mutex
+	var batches []SandboxStateBatch
+	var synced bool
+	r.WatchSandboxStates(ctx, slog.Default(), func(_ context.Context, batch SandboxStateBatch) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if ctx.Err() != nil {
+			return nil
+		}
+		batches = append(batches, batch)
+		if synced || (batch.Complete && !after) {
+			cancel()
+		}
+		synced = synced || batch.Complete
+		return nil
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if !synced {
+		t.Fatal("no complete sync was published")
+	}
+	return batches
+}
+
+// A box started after the poll read it as stopped is left unread by the
+// complete sync, which would otherwise record it stopped over the start's own
+// report, and the next poll reports it running. Every batch published before
+// the sync has a lower sequence than the sync.
+func TestACompleteSyncLeavesASandboxStartedAfterItWasReadUnread(t *testing.T) {
+	interval := machineStatePollInterval
+	machineStatePollInterval = 10 * time.Millisecond
+	t.Cleanup(func() { machineStatePollInterval = interval })
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_w")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.StopSandbox(ctx, "sbx_w", nil); err != nil {
+		t.Fatal(err)
+	}
+	r.AwaitBackground(ctx)
+	f.driver.afterState.Store("sbx-w", func() {
+		if err := r.EnsureSandboxRunning(ctx, "sbx_w"); err != nil {
+			t.Errorf("start a sandbox while the pool is read: %v", err)
+		}
+	})
+
+	batches := statesToSync(t, r, true)
+
+	var sync, last int
+	for i, batch := range batches {
+		if batch.Complete {
+			sync = i
+		}
+		if batch.Sequence > batches[last].Sequence {
+			last = i
+		}
+	}
+	complete := batches[sync]
+	if state := reportedState(complete, "sbx_w"); state != "" || !slices.Equal(complete.Unread, []string{"sbx_w"}) {
+		t.Fatalf("complete sync reports sbx_w as %q and unread %v, want unread alone", state, complete.Unread)
+	}
+	for _, batch := range batches[:sync] {
+		if batch.Sequence >= complete.Sequence {
+			t.Fatalf("a batch published before the sync has sequence %d, the sync %d", batch.Sequence, complete.Sequence)
+		}
+	}
+	if got := reportedState(batches[last], "sbx_w"); last <= sync || got != StateRunning {
+		t.Fatalf("the poll after the sync reports sbx_w as %q, want running", got)
+	}
+}
+
+// A box whose machine is gone is left out of the next complete sync, though a
+// state of it published during an earlier poll had that one leave it unread.
+func TestACompleteSyncAfterAPublishStillLeavesOutAMachineThatIsGone(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_w")); err != nil {
+		t.Fatal(err)
+	}
+	remove := func() {
+		r.publishSandboxState(ctx, "sbx_w", StateRunning, nil)
+		inst, err := f.owner.Instance(ctx, "sbx-w")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if err := (&engine.Engine{Driver: f.owner, Pool: machineTestPool}).Remove(ctx, inst, true); err != nil {
+			t.Error(err)
+		}
+	}
+	f.driver.beforeList.Store(&remove)
+
+	first := statesToSync(t, r, false)
+	complete := first[len(first)-1]
+	if !slices.Equal(complete.Unread, []string{"sbx_w"}) {
+		t.Fatalf("the sync built as the state was published has unread %v, want sbx_w", complete.Unread)
+	}
+
+	// A new watch begins with a complete sync.
+	second := statesToSync(t, r, false)
+	complete = second[len(second)-1]
+	if state := reportedState(complete, "sbx_w"); state != "" || len(complete.Unread) != 0 {
+		t.Fatalf("the next sync reports sbx_w as %q and unread %v, want it left out", state, complete.Unread)
+	}
+}
+
+// A state published once the sync is built, while it is being sent, has a
+// later place than the sync, so the control plane keeps it over the sync
+// whichever reaches it first.
+func TestAStatePublishedAsACompleteSyncIsSentIsPlacedAfterIt(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	r := f.runtime
+	if _, err := r.CreateSandbox(context.Background(), machineCreate("sbx_w")); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	var complete, published SandboxStateBatch
+	r.WatchSandboxStates(ctx, slog.Default(), func(_ context.Context, batch SandboxStateBatch) error {
+		switch {
+		case !batch.Complete:
+			published = batch
+		case complete.Sequence == 0:
+			complete = batch
+			r.publishSandboxState(context.Background(), "sbx_w", StateStopping, nil)
+			cancel()
+		}
+		return nil
+	})
+	if reportedState(published, "sbx_w") != StateStopping || published.Sequence <= complete.Sequence {
+		t.Fatalf("published %+v while sending the sync at sequence %d, want stopping placed after it", published, complete.Sequence)
+	}
+}
+
+// A start still under way when the next poll reads its machine as stopped is
+// not reported stopped over the start's own report: the poll sends what it
+// reads of a box only when that differs from what it last sent, or in the first
+// poll, from what it read then.
+func TestAPollDoesNotReportASandboxStillStartingAsStopped(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// first has the start begin during the watch's first poll, rather
+		// than after it has sent the box as stopped.
+		first bool
+		want  []string
+	}{
+		{"during the first poll", true, []string{StateStarting}},
+		{"during a later poll", false, []string{StateStopped, StateStarting}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testAPollDuringAStart(t, tc.first, tc.want)
+		})
+	}
+}
+
+func testAPollDuringAStart(t *testing.T, first bool, want []string) {
+	t.Helper()
+	interval := machineStatePollInterval
+	machineStatePollInterval = 10 * time.Millisecond
+	t.Cleanup(func() { machineStatePollInterval = interval })
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_w")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.StopSandbox(ctx, "sbx_w", nil); err != nil {
+		t.Fatal(err)
+	}
+	r.AwaitBackground(ctx)
+
+	watchCtx, cancel := context.WithCancel(ctx)
+	var mu sync.Mutex
+	var batches []SandboxStateBatch
+	done := make(chan struct{})
+	// The start's machine goes on reading stopped.
+	start := func() { r.publishSandboxState(ctx, "sbx_w", StateStarting, nil) }
+	if first {
+		f.driver.beforeList.Store(&start)
+	}
+	go func() {
+		defer close(done)
+		r.WatchSandboxStates(watchCtx, slog.Default(), func(_ context.Context, batch SandboxStateBatch) error {
+			mu.Lock()
+			defer mu.Unlock()
+			batches = append(batches, batch)
+			if !first && len(batches) == 1 {
+				f.driver.beforeList.Store(&start)
+			}
+			return nil
+		})
+	}()
+	waitForLists(t, &f.driver.listsAnswered, f.driver.listsAnswered.Load()+5)
+	cancel()
+	<-done
+
+	mu.Lock()
+	defer mu.Unlock()
+	var states []string
+	for _, batch := range batches {
+		if state := reportedState(batch, "sbx_w"); state != "" {
+			states = append(states, state)
+		}
+	}
+	if !slices.Equal(states, want) {
+		t.Fatalf("reported %v, want %v: a later poll restated the box", states, want)
+	}
+}
+
+// The same holds for a box no poll has sent yet: a later poll with nothing to
+// send still keeps what it read of it, so the one after does not send it as a
+// change.
+func TestAPollWithNothingToSendKeepsWhatItReadOfANewSandbox(t *testing.T) {
+	interval := machineStatePollInterval
+	machineStatePollInterval = 10 * time.Millisecond
+	t.Cleanup(func() { machineStatePollInterval = interval })
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+
+	watchCtx, cancel := context.WithCancel(ctx)
+	var mu sync.Mutex
+	var states []string
+	done := make(chan struct{})
+	// The first poll sends an empty pool. The box is made and stopped during
+	// the second, which does not read it. A start of it begins during the
+	// third, which does, its machine still reading stopped.
+	var hookRan atomic.Bool
+	start := func() {
+		r.publishSandboxState(ctx, "sbx_w", StateStarting, nil)
+		hookRan.Store(true)
+	}
+	create := func() {
+		if _, err := r.CreateSandbox(ctx, machineCreate("sbx_w")); err != nil {
+			t.Errorf("create a sandbox while the pool is listed: %v", err)
+		}
+		if err := r.StopSandbox(ctx, "sbx_w", nil); err != nil {
+			t.Errorf("stop a sandbox while the pool is listed: %v", err)
+		}
+		r.AwaitBackground(ctx)
+		f.driver.beforeList.Store(&start)
+	}
+	go func() {
+		defer close(done)
+		r.WatchSandboxStates(watchCtx, slog.Default(), func(_ context.Context, batch SandboxStateBatch) error {
+			mu.Lock()
+			defer mu.Unlock()
+			if batch.Complete {
+				f.driver.beforeList.Store(&create)
+			}
+			if state := reportedState(batch, "sbx_w"); state != "" {
+				states = append(states, state)
+			}
+			return nil
+		})
+	}()
+	deadline := time.Now().Add(time.Minute)
+	for !hookRan.Load() {
+		if time.Now().After(deadline) {
+			t.Fatal("the start did not begin")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	waitForLists(t, &f.driver.listsAnswered, f.driver.listsAnswered.Load()+5)
+	cancel()
+	<-done
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(states) == 0 || states[len(states)-1] != StateStarting {
+		t.Fatalf("reported %v, want the start's %q last: a later poll restated the box", states, StateStarting)
+	}
+}
