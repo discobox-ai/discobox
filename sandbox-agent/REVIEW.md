@@ -1201,7 +1201,9 @@ user waits on every single start.
   `release` and `discard`. A new unit, row or block that a run holds goes in
   `release`, or one of the two leaves it behind. The prune once kept a kept
   rex run's keeper and its `rex_runs` row after `Delete` learned to remove
-  them, and nothing failed.
+  them, and nothing failed. The hold a unit's start takes is not let go of
+  there: `Manager.Start` and the reconcile give it back through
+  `UnitManager.Release` once the run answers or its failure is recorded.
 - **Status polls share one computation.** `GetSandboxAgentStatus` runs
   through `sharedrun.Group` (`github.com/discobox-ai/x/pkg/sharedrun`): one
   computation at a time, shared by the polls that overlap it and canceled
