@@ -4,8 +4,11 @@
   - in
     [26-12-18-506](26-12-18-506-save-back-is-removed-and-what-it-saved-stays-with-its-config.md)
     §5, the rule that leaves a credential file alone once it holds a login made
-    in the box, the same protection at install, and the launchers' `guard` for
-    opencode and omp;
+    in the box, the rule that the restore loop considers only entries whose
+    delivered form carries a sentinel, the same protection at install, and the launchers' `guard` for
+    opencode and omp; in §8, the requirement that an in-box login survives the
+    restore loop; and, in its Consequences, that a login made in a box stays
+    there;
   - in
     [26-10-30-457](26-10-30-457-harness-settings-are-literal-and-credentials-use-json-bindings.md),
     the protection of newer local logins that Discobox delivers over, and, for
@@ -19,8 +22,9 @@
     rule in §3 that an account connected inside a box is never logged out; and
   - in
     [26-12-15-359](26-12-15-359-a-client-signs-in-to-a-harness-from-its-bundles-declaration.md)
-    §3, that a running box's files change only at the next harness launch, and
-    that a login made in a box over a sign-in lasts until then.
+    §3, that a running box's files change only at the next harness launch, that
+    a login made in a box for a provider with no sign-in works as before, and
+    that one made over a sign-in lasts until the next launch.
 - **Date**: 2026-12-23
 - **Issue**: [#2822](https://github.com/discobox-ai/discobox/issues/2822)
 
@@ -61,32 +65,60 @@ a deleted entry, or an old sentinel. An environment variable can't be
 overwritten by a login, so there is nothing to put back for the fourth way (see
 Deferred).
 
-A login is delivered when the config has a sentinel to give for it. Discobox
-leaves alone a login made in the box for a provider it delivers nothing for.
-It still removes what it wrote itself for a provider it no longer delivers, for
+A login is delivered when the box has a sentinel for it now. The box's current
+sentinels and sign-ins decide this, not a file in the home. A document that an
+earlier sentinel is still written in, such as
+`.config/discobox/opencode-credentials.json` after an unbind, delivers
+nothing. Discobox leaves alone a login made in the box for a provider it
+delivers nothing for. It still removes what it wrote itself for a provider it no longer delivers, for
 example after a sign-out or an unbind.
 
 ### 1. Credential files
 
-The restore loop writes back each delivered entry whose secret fields don't all
-hold the current sentinel, whatever they hold instead. An entry is one login,
-such as one provider's object in pi's `auth.json`. The loop keeps the rest of
-the file.
+The restore loop writes back each delivered entry that differs. An entry is one
+login, such as one provider's object in pi's `auth.json`. It differs when any
+value Discobox writes there holds something else or is gone, account IDs, claims,
+and scopes included. The one exception is a value the CLI derives and stores
+itself, such as the Copilot token and expiry pi keeps in its sign-in entry.
+
+One login can take more than the entry. The loop writes these back together:
+
+- **The other fields the delivered document sets**, among those the file's
+  schema types. In Codex's `auth.json` they are `OPENAI_API_KEY` and
+  `last_refresh`. Without this, a box's own `last_refresh` would make Codex try,
+  after 28 days, a refresh that a box can't complete.
+- **It removes what the CLI would use instead**, as the sign-in writers do. The
+  harness bundle declares these fields. For Codex they are `auth_mode`, and
+  `tokens` when the delivered login is an API key. For Claude Code they are
+  `primaryApiKey` when the delivered login is OAuth, and `claudeAiOauth` when it
+  is an API key. They are removed from whichever credential file holds them,
+  even one the config delivers nothing into. Claude Code keeps an API key in
+  `.claude.json` and an OAuth login in `.claude/.credentials.json`, so this is
+  what removes a `/login` of the other kind. A field that the delivered logins
+  themselves fill is never removed. Finding one of these fields is a difference
+  on its own.
+
+The loop also removes an entry that is no longer delivered, while that entry
+holds a sentinel the box was delivered earlier and no longer has. It removes the
+other fields Discobox wrote with that login too, and deletes a file that is left
+with nothing else. An `auth.json` with no login in it could otherwise stop Codex
+from starting or make it look signed in. An entry holding anything else is the
+box's own. The loop keeps the rest of the file.
 
 These current rules stay:
 
-- A file delivered with no sentinel, such as Copilot's `config.json`, is never
-  restored.
 - A create-only file is never restored.
 - A file that is no longer JSON is left alone.
 - A variable that a sign-in holds or displaces is left to the sign-in (§2).
+
+Copilot's `config.json` is never restored, because its schema types no field.
 
 A restore or an install never widens an existing file's permissions. The file
 may still hold a real token for a provider Discobox delivers nothing for.
 
 The install at terminal create and revive no longer skips a file that holds a
-login made in the box. It puts back every delivered entry and keeps the entries
-the delivered document doesn't have. A file whose schema types no secret field,
+login made in the box. It applies the same rules as the loop to each delivered
+login, and keeps the box's other entries. A file whose schema types no secret field,
 such as Copilot's, still belongs to the box once it exists, because nothing in
 it says which value Discobox wrote.
 
@@ -98,11 +130,14 @@ database logins back. The agent runs it as the box's user on the same 30-second
 pass. The launcher runs the same command before it starts the CLI, in place of
 today's sign-in step, guard, and import.
 
-The periodic command reads first, and writes only when something differs. Only
-the fields that carry a login count as a difference, along with any field the
-CLI would prefer over them. A value the CLI derives and stores itself doesn't
-count. pi keeps the Copilot token it exchanged in its sign-in entry, and
-resetting that token every pass would force a new exchange each time.
+The periodic command reads first, and writes only when something differs.
+Every field Discobox writes counts, the account ID and claims included. A box
+keeps its sentinel when its config signs in to another account, so comparing
+only the token would send the new token with the old account ID. A field the
+CLI would use instead counts too. The one exception is a value the CLI derives
+and stores itself. pi keeps the Copilot token it exchanged, and its expiry, in
+its sign-in entry, and resetting them every pass would force a new exchange
+each time.
 
 - **Sign-in files** (Claude Code, Codex, pi). The sign-in writer writes the
   sentinel back and removes what the CLI would prefer over it. After a sign-out
@@ -194,10 +229,6 @@ The following logins made in a box are not put back. Revisit when someone
 reports a box that stopped following its config, or left a real token on disk,
 in one of these ways.
 
-- **A login that lands in a field the delivered document doesn't have**, such
-  as an API key added over a delivered ChatGPT or Claude subscription login.
-  The CLI may use it instead of the config's login. Sign-ins don't have this
-  gap, because their writers remove the competing field.
 - **A login delivered as an environment variable**, sign-ins included. A
   `/login` in Copilot writes a real token into `.copilot/config.json`, and that
   token stays.
@@ -213,6 +244,7 @@ pi turns out to keep using a box's login after its file is restored.
 - How a bundle declares the command, and how the declaration reaches the agent.
   A pool refuses fields it doesn't know, so a new field on the pool's create
   request follows 506 §6.
+- How a bundle declares the fields a restore removes.
 - The limits on the lock wait and on a command's run time.
 - Whether the opencode and omp `guard` code is deleted or reused.
 
