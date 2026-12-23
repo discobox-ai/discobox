@@ -21,7 +21,7 @@ func TestConfigureIrohGivesEveryServerAPeerID(t *testing.T) {
 	keys := store.New(db.Write, db.Read)
 	dataDir := t.TempDir()
 
-	admission, id, watch, err := configureIroh(ctx, keys, nil, dataDir, nil, config.IrohSettings{})
+	admission, id, watch, err := configureIroh(ctx, keys, nil, nil, dataDir, nil, config.IrohSettings{})
 	if err != nil {
 		t.Fatalf("configureIroh() error = %v", err)
 	}
@@ -38,7 +38,7 @@ func TestConfigureIrohGivesEveryServerAPeerID(t *testing.T) {
 		t.Fatalf("the identity key was written to the data directory: %v", err)
 	}
 
-	_, again, _, err := configureIroh(ctx, keys, nil, dataDir, nil, config.IrohSettings{})
+	_, again, _, err := configureIroh(ctx, keys, nil, nil, dataDir, nil, config.IrohSettings{})
 	if err != nil {
 		t.Fatalf("configureIroh() again error = %v", err)
 	}
