@@ -691,8 +691,9 @@ with the provider's key (`poolkey.go`, ADR 26-11-11-080 §9, ADR
   when its record holds a sentinel and the key allows in-machine auth, or when
   it was set up in-machine, the key does not allow it, and its machine is not
   found. The record keeps how a machine is set up (`Way`) from the moment it
-  is made, so a pool that never provisioned is judged too. An in-machine record whose machine is found (an older server's) is
-  given the sentinel. A repair that removes a machine clears its record, and
+  is made. A record from before `Way` with a machine and no sentinel is a
+  `member` key's, even with nothing placed on it. An in-machine record whose
+  machine is found (an older server's) is given the sentinel. A repair that removes a machine clears its record, and
   a removal of such a pool records it as the sentinel's first, so the server's
   own removal does not read as a machine the key cannot see. `PoolReconciler`
   saves the record of a removal that fails.

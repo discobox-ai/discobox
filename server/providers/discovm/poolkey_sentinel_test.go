@@ -536,3 +536,24 @@ func TestFakePoolMachineAdoptedKeepsItsKeysKind(t *testing.T) {
 		t.Fatalf("made %d machines, want no second one", len(driver.created))
 	}
 }
+
+// A record from before how a machine is set up was kept, with a machine and
+// nothing placed on it, is a member key's pool: an org key that cannot see the
+// machine does not make a second one.
+func TestFakePoolMachineBlocksAnOlderRecordWithNothingPlaced(t *testing.T) {
+	r, driver := newFakePool(t, "")
+	ctx := context.Background()
+	pool := &model.Pool{ID: "pool-older-unplaced", ProjectID: "project-1", RuntimeState: []byte(`{"instance":"unseen"}`)}
+	asBoxd(t, r, driver, "org", "bxd_THEORGSOWN")
+	for what, err := range map[string]error{
+		"EnsurePool()": r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil),
+		"RemovePool()": r.RemovePool(ctx, nil, nil, pool),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "restore a key of that kind") {
+			t.Fatalf("%s = %v, want the pool blocked", what, err)
+		}
+	}
+	if len(driver.created) != 0 {
+		t.Fatalf("made %d machines, want none", len(driver.created))
+	}
+}
