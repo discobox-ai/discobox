@@ -55,7 +55,11 @@ type ExecState struct {
 	// It is persisted because the runtime file that also carries it is on
 	// tmpfs: after a reboot the record is all there is, and a stopped exec
 	// must not come back as one that crashed.
-	Stopped    bool       `json:"stopped,omitempty"`
+	Stopped bool `json:"stopped,omitempty"`
+	// Ran records that some launch of the exec ran something. A relaunch
+	// clears StartedAt, so this is what says the exec has a session to resume.
+	// It is never cleared, and rows that predate it read false.
+	Ran        bool       `gorm:"not null;default:false" json:"ran,omitempty"`
 	CreatedAt  time.Time  `json:"createdAt"`
 	StartedAt  *time.Time `json:"startedAt,omitempty"`
 	ExitedAt   *time.Time `json:"exitedAt,omitempty"`

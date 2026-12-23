@@ -429,6 +429,7 @@ func (s *Store) ObserveExec(ctx context.Context, current execs.Exec) error {
 		ExitCode:   current.ExitCode,
 		Error:      current.Error,
 		Stopped:    current.Stopped,
+		Ran:        current.HasRun() || s.execRan(current.ID),
 		CreatedAt:  current.CreatedAt,
 		StartedAt:  current.StartedAt,
 		ExitedAt:   current.ExitedAt,
@@ -483,6 +484,13 @@ func (s *Store) ObserveExec(ctx context.Context, current execs.Exec) error {
 	return nil
 }
 
+// execRan reports whether an earlier observation of the exec saw it run.
+func (s *Store) execRan(execID string) bool {
+	s.execCacheMu.RLock()
+	defer s.execCacheMu.RUnlock()
+	return s.execStates[execID].Ran
+}
+
 // unchangedExecState reports whether the copy already holds next's state.
 func (s *Store) unchangedExecState(next ExecState) bool {
 	s.execCacheMu.RLock()
@@ -496,7 +504,7 @@ func (s *Store) unchangedExecState(next ExecState) bool {
 func sameExecState(a, b ExecState) bool {
 	return a.Unit == b.Unit && a.Runtime == b.Runtime && a.BlockID == b.BlockID &&
 		a.Status == b.Status && a.PID == b.PID && equalInt64(a.ExitCode, b.ExitCode) &&
-		a.Error == b.Error && a.Stopped == b.Stopped && a.CreatedAt.Equal(b.CreatedAt) &&
+		a.Error == b.Error && a.Stopped == b.Stopped && a.Ran == b.Ran && a.CreatedAt.Equal(b.CreatedAt) &&
 		equalTime(a.StartedAt, b.StartedAt) && equalTime(a.ExitedAt, b.ExitedAt)
 }
 
@@ -723,6 +731,7 @@ func joinExecState(record execs.Exec, state ExecState) execs.Exec {
 	exec.ExitCode = state.ExitCode
 	exec.Error = state.Error
 	exec.Stopped = state.Stopped
+	exec.Ran = state.Ran
 	exec.StartedAt = state.StartedAt
 	exec.ExitedAt = state.ExitedAt
 	return exec

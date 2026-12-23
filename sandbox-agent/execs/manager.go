@@ -106,8 +106,11 @@ type Exec struct {
 	// it cannot be inferred afterwards: a stopped process and a process killed
 	// by a signal it did not choose leave the same record behind. Cleared by
 	// the next run.
-	Stopped   bool              `json:"stopped,omitempty"`
-	CreatedAt time.Time         `json:"createdAt"`
+	Stopped   bool      `json:"stopped,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+	// Ran records that an earlier launch ran something (HasRun). Only the
+	// agent sets it.
+	Ran       bool              `json:"ran,omitempty"`
 	StartedAt *time.Time        `json:"startedAt,omitempty"`
 	ExitedAt  *time.Time        `json:"exitedAt,omitempty"`
 	Metadata  map[string]string `json:"metadata,omitempty"`
@@ -152,6 +155,12 @@ type Exec struct {
 	// typed, or is attached right now — reported live by the shim like
 	// AttacherCount. Absent when no client ever has, or once the shim is gone.
 	LastAccessedAt *time.Time `json:"lastAccessedAt,omitempty"`
+}
+
+// HasRun reports whether any launch of the exec ran something. NeverRan is only
+// about the last one, and a relaunch clears StartedAt.
+func (e Exec) HasRun() bool {
+	return e.Ran || e.StartedAt != nil
 }
 
 // NeverRan reports whether the exec's last launch failed before it ran
@@ -1251,7 +1260,7 @@ func (m *Manager) Start(ctx context.Context, caller execcaller.Caller, id string
 		}
 		return m.startRexOnce(ctx, caller, exec)
 	}
-	started, err := shimproxy.StartJSON[Exec](ctx, exec.SocketPath)
+	started, err := m.startShim(ctx, exec)
 	if err != nil {
 		// The answer can be lost after the shim has started the command. Its
 		// own record says so, and must not be replaced by a failure that reads
@@ -1300,6 +1309,26 @@ func (m *Manager) Start(ctx context.Context, caller execcaller.Caller, id string
 	return cloneExec(recorded), nil
 }
 
+// shimListenLimit is how long a start waits for a shim whose unit is alive to
+// listen. A loaded box can take longer than one dial's timeout.
+const shimListenLimit = 30 * time.Second
+
+// startShim asks the exec's shim to start, dialing again while the shim is not
+// listening yet and its unit is still alive.
+func (m *Manager) startShim(ctx context.Context, exec Exec) (Exec, error) {
+	deadline := time.Now().Add(shimListenLimit)
+	for {
+		started, err := shimproxy.StartJSON[Exec](ctx, exec.SocketPath)
+		var unreached *shimproxy.UnreachedError
+		if !errors.As(err, &unreached) || ctx.Err() != nil || !time.Now().Before(deadline) {
+			return started, err
+		}
+		if unit, statusErr := m.units.Status(ctx, unitName(exec)); statusErr != nil || !unit.Active {
+			return started, err
+		}
+	}
+}
+
 // startFailure says why a shim did not answer a start: what became of its unit,
 // when the unit has ended, ahead of err, which is only that its socket could
 // not be reached. A shim that dies before it listens (in the dynamic loader,
@@ -1315,8 +1344,20 @@ func (m *Manager) startFailure(ctx context.Context, exec Exec, err error) error 
 		return err
 	}
 	unit, statusErr := m.units.Status(ctx, unitName(exec))
-	if statusErr != nil || !unit.Loaded || unit.Active {
+	if statusErr != nil || !unit.Loaded {
 		return err
+	}
+	if unit.Active {
+		// A shim given up on before it listened is stopped: one that came up
+		// later would write starting over the failure recorded here.
+		var unreached *shimproxy.UnreachedError
+		if !errors.As(err, &unreached) {
+			return err
+		}
+		if stopErr := m.units.Stop(ctx, unitName(exec)); stopErr != nil {
+			return errors.Join(err, fmt.Errorf("stop the shim that did not listen: %w", stopErr))
+		}
+		return fmt.Errorf("the exec's shim did not listen in time and was stopped: %w", err)
 	}
 	return fmt.Errorf("%s: %w", shimEnded(unit), err)
 }
@@ -1519,6 +1560,9 @@ func (m *Manager) forgetRexRun(exec Exec) {
 // with nothing of the last run's.
 func (m *Manager) nextRun(exec Exec, env map[string]string, user *User, runtime Runtime) Exec {
 	current := m.withRuntimePaths(exec)
+	if exec.HasRun() {
+		current.Ran = true
+	}
 	current.Status = StatusStarting
 	current.Runtime = runtime
 	current.Kept = runtime == RuntimeRex
@@ -2378,6 +2422,8 @@ func (m *Manager) loadRecord(ctx context.Context, id string) (Exec, bool) {
 // so it is safe to treat as authoritative.
 func hydrateMetadata(exec, record Exec) Exec {
 	exec.Caller = record.Caller
+	// The shim rewrites the runtime file without it.
+	exec.Ran = exec.Ran || record.Ran
 	if len(exec.Metadata) == 0 && len(record.Metadata) > 0 {
 		exec.Metadata = cloneMap(record.Metadata)
 	}

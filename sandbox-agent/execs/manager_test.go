@@ -22,6 +22,7 @@ import (
 	"github.com/discobox-ai/discobox/sandbox-agent/nestedbridge"
 	"github.com/discobox-ai/discobox/sandbox-agent/runuser"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimruntime"
+	"github.com/discobox-ai/x/shorttmp"
 )
 
 func TestManagerMergesConfigEnvWithRequestOverrides(t *testing.T) {
@@ -1784,5 +1785,116 @@ func TestManagerStartRecordsAFailureTheShimWrote(t *testing.T) {
 	}
 	if failed != 1 {
 		t.Fatalf("events = %q, want one exec.start.failed", events)
+	}
+}
+
+// slowShimUnits is a unit manager whose shim listens only after delay, unless
+// its unit is stopped first. The unit reads active until then.
+type slowShimUnits struct {
+	fakeUnitManager
+	delay   time.Duration
+	stopped chan struct{}
+	stop    sync.Once
+}
+
+func (u *slowShimUnits) Start(ctx context.Context, req StartRequest) (StartResult, error) {
+	// The shim outlives the start that launched it.
+	ctx = context.WithoutCancel(ctx)
+	go func() {
+		select {
+		case <-u.stopped:
+			return
+		case <-time.After(u.delay):
+		}
+		listener, err := (&net.ListenConfig{}).Listen(ctx, "unix", req.SocketPath)
+		if err != nil {
+			return
+		}
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		server := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = fmt.Fprintf(w, `{"id":%q,"unit":%q,"status":%q,"startedAt":%q}`, req.ID, req.Unit, StatusRunning, now)
+		})}
+		go func() {
+			<-u.stopped
+			_ = server.Close()
+		}()
+		_ = server.Serve(listener)
+	}()
+	return StartResult{Unit: req.Unit}, nil
+}
+
+func (u *slowShimUnits) Status(_ context.Context, unit string) (UnitStatus, error) {
+	return UnitStatus{Unit: unit, Loaded: true, Active: true, Status: StatusRunning}, nil
+}
+
+func (u *slowShimUnits) Stop(context.Context, string) error {
+	u.stop.Do(func() { close(u.stopped) })
+	return nil
+}
+
+func newSlowShim(t *testing.T, delay time.Duration) (*Manager, *slowShimUnits, Exec) {
+	t.Helper()
+	dir := shorttmp.Dir(t)
+	units := &slowShimUnits{delay: delay, stopped: make(chan struct{})}
+	t.Cleanup(func() { _ = units.Stop(context.Background(), "") })
+	manager, err := NewManagerWithConfig(ManagerConfig{WorkingRoot: dir, RuntimeDir: filepath.Join(dir, "rt"), Units: units})
+	if err != nil {
+		t.Fatalf("new manager: %v", err)
+	}
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"true"}})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	return manager, units, created
+}
+
+// A shim slower to listen than one dial waits is still started.
+func TestManagerStartWaitsForASlowShim(t *testing.T) {
+	manager, _, created := newSlowShim(t, 5500*time.Millisecond)
+
+	started, err := manager.Start(context.Background(), testCaller, created.ID)
+
+	if err != nil || started.Status != StatusRunning {
+		t.Fatalf("start = %s, %v, want running", started.Status, err)
+	}
+}
+
+// A shim given up on is stopped, so it cannot come up later and write starting
+// over the failure.
+func TestManagerStartStopsAShimItGivesUpOn(t *testing.T) {
+	manager, units, created := newSlowShim(t, time.Hour)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	if _, err := manager.Start(ctx, testCaller, created.ID); err == nil {
+		t.Fatal("a shim that never listened started")
+	}
+
+	select {
+	case <-units.stopped:
+	default:
+		t.Fatal("the shim's unit was left running")
+	}
+	got, _ := manager.Get(context.Background(), created.ID)
+	if !got.NeverRan() || !strings.Contains(got.Error, "did not listen in time") {
+		t.Fatalf("record = %s %q, want the failure with its reason", got.Status, got.Error)
+	}
+}
+
+// Ran survives the relaunches that clear StartedAt.
+func TestRelaunchKeepsThatTheExecRan(t *testing.T) {
+	manager, _, created := newSlowShim(t, 0)
+	ctx := context.Background()
+	if _, err := manager.Start(ctx, testCaller, created.ID); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if _, err := manager.Stop(ctx, testCaller, created.ID); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+
+	relaunched, err := manager.Relaunch(ctx, testCaller, RelaunchRequest{ID: created.ID})
+
+	if err != nil || relaunched.StartedAt != nil || !relaunched.HasRun() {
+		t.Fatalf("relaunched = startedAt %v, ran %t, %v; want it to have run", relaunched.StartedAt, relaunched.HasRun(), err)
 	}
 }
