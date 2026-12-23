@@ -136,10 +136,11 @@ entry for a variable a sign-in holds or displaces.
 
 ## Launcher
 
-- The launcher runs `claude-code-prepare`, which writes the memory setting and
-  runs `claude-code-capture init`. `harness-restart.json` declares that Claude
-  Code reports and names the same script as its preparation, so a session rex
-  resumes without the launcher gets both
+- The launcher runs `claude-code-prepare`, which writes the memory setting,
+  runs the sign-in restore (`signin.cjs ... restore`), and then runs
+  `claude-code-capture init`. `harness-restart.json` declares that Claude Code
+  reports and names the same script as its preparation, so a session rex
+  resumes without the launcher gets all three
   ([restart declarations](../DESIGN.md#image-contract)).
 - `claude-code-capture init` merges onboarding, the
   auto-mode nudge marker, and trust for the actual current directory into

@@ -158,8 +158,10 @@ harness/<id>/Dockerfile .`), so COPY sources include `harness/<id>/`.
 A harness with a `providers` entry has to write its sign-ins
 (`harness/DESIGN.md`, "A sign-in in the launcher"). When its logins are files,
 it needs a sign-in writer, `<id>-signin.cjs`. Its `credentialRestoreCommand`
-runs the writer through `harness/capture/signin.cjs ... restore`, and its
-`launch.sh` runs the same before the CLI starts. When its logins are in a
+runs the writer through `harness/capture/signin.cjs ... restore`, and the same
+runs before the CLI starts: from `launch.sh`, or from the `prepare` script
+when `harness-restart.json` names one, so a resume that skips the launcher
+gets it too. When its logins are in a
 database, its own restore command applies the sign-ins, as omp's does with no
 `<id>-signin.cjs`.
 
