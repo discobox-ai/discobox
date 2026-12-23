@@ -153,7 +153,7 @@ func (h *credentialsHandler) serveRawSecrets(w http.ResponseWriter, r *http.Requ
 	}
 	// The sandbox polls this, and it reads no routes: their notes are the
 	// writer's and the proxy's to log, once a change.
-	doc, _, err := readSecretsDoc(h.secretsPath)
+	doc, _, err := loadSecretsDoc(h.secretsPath)
 	if err != nil {
 		http.Error(w, "raw secrets unavailable", http.StatusServiceUnavailable)
 		return
