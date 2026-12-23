@@ -3243,7 +3243,9 @@ provider credential
   (64 lower-case hex) names no build and is never made a path.
 - **A failure keeps its logs, not its box**: before the box goes, the end of
   each feature log is copied out with `CopyFrom` (`keepSnapshotLogs`,
-  bounded per feature). The box is removed as before.
+  bounded per feature). The box is removed as before. A warm build keeps
+  none: its failure carries the script's stderr tail, and kept logs would
+  sit under a key no plan has, where the plan-failure sweep removes them.
 
 ### On a machine pool
 
@@ -3347,11 +3349,15 @@ snapshot for a repository whose cached default tip holds an executable
   image holds can use it.
 - **Behind a credentialed edge** a build's listener credential is minted for
   it alone: the pool opens its driver in the disco-vm pool of its own
-  machine, which the provider names in the bootstrap, and asks for that
+  machine, which the provider names in the agent's environment
+  (`bundle.MachineHostEnv`), and asks for that
   machine's pool URL, which mints one (`sandboxruntime.WarmEdge`). The
   pool saves its revocation handle (`warm-edge/`) before the guest receives
-  it, and revokes it before the commit; the imaging sweep revokes any handle
-  a failed or interrupted build left.
+  it, and revokes it as soon as the script ends, before the stop; the
+  imaging sweep revokes any handle a failed or interrupted build left. A
+  revoke refuses new connections and leaves one already open to the stop.
+  A pool whose host has not resolved yet is refused before anything is
+  minted or made, as a plan build is.
 - **Records**, by key, under the pool's data: `warm-records/` (the done
   record: VM name, instance, commit, built, last used) and `warm-failures/`
   (a failure holds its commit back for `snapshotRetryAfter`; a moved tip

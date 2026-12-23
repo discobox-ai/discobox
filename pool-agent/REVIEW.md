@@ -662,6 +662,13 @@ Docker then shows.
   removals, policy first, and a rebase that took it lost the order: keep the
   steps sequential, material first, each stopping the rest
   (`TestABuildKeepsItsPolicyUntilItsMaterialIsGone`).
+- **`WarmEdge.Engine` is opened in the provider's disco-vm pool, not the
+  pool's own.** It is there only to look up the pool's own machine
+  (`Get`), mint that machine's pool URL (`URL`, `machine.URLPool`) and
+  revoke one credential by its handle (`RevokeCredential`). Never create,
+  start, stop, destroy or list through it: that pool holds the server's
+  machines, the pool's own included, which ADR 26-11-11-963 §2 keeps out of
+  the pool agent's reach.
 - **A machine build makes its VM only once its build is prepared.** A warm
   build's listener credential is issued and its plan written before
   `engine.Create`, so an edge that is not ready (no resolved address, no
