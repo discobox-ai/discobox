@@ -6,10 +6,12 @@ adopt:
   commands: [go]
   version: {command: go, args: [version], minimum: "1.24"}
 steps:
-  # The installer unpacks the toolchain's module zip.
-  - name: packages
-    packages:
-      debian: [unzip]
+  # apt: install-go.sh installs unzip when the box has none. The step holds
+  # the apt lock through the Go download too, deliberately: a separate unzip
+  # step either marks this box's Go as ours before Go is downloaded (install:
+  # true) or runs apt in a box that adopted its own Go (without it). Only
+  # other background features wait on the lock.
   - name: install
     install: true
+    apt: true
     run: install-go.sh

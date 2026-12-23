@@ -14,7 +14,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/provisionspec"
 )
 
-func TestGoInstallTruncatedArchiveDoesNotPublishPartialToolchain(t *testing.T) {
+func TestGoInstallCorruptArchiveDoesNotPublishPartialToolchain(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux installer")
 	}
@@ -23,16 +23,20 @@ func TestGoInstallTruncatedArchiveDoesNotPublishPartialToolchain(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	// Redirect only the installation prefix; execute the real installer and tar.
+	// Redirect only the installation prefix; execute the real installer and unzip.
 	prefix := filepath.Join(root, "local")
 	if err := os.MkdirAll(prefix, 0755); err != nil {
 		t.Fatal(err)
 	}
-	// A toolchain zip whose download ends early: its central directory, at the
-	// end of the file, is missing.
+	// A toolchain zip with one damaged entry after bin/go: unzip writes bin/go,
+	// then fails on the damaged entry's checksum, leaving a partial GOROOT.
 	archive := toolchainZip(t, []byte("#!/bin/sh\necho incomplete-toolchain\n"))
-	archive = archive[:len(archive)/2]
-	payload := filepath.Join(root, "truncated.zip")
+	damaged := bytes.Index(archive, []byte("package runtime\n"))
+	if damaged < 0 {
+		t.Fatal("no stored entry to damage")
+	}
+	archive[damaged] ^= 0xff
+	payload := filepath.Join(root, "corrupt.zip")
 	if err := os.WriteFile(payload, archive, 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -48,9 +52,9 @@ func TestGoInstallTruncatedArchiveDoesNotPublishPartialToolchain(t *testing.T) {
 	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "TEST_GO_ARCHIVE="+payload)
 	output, err := cmd.CombinedOutput()
 	if err == nil {
-		t.Fatalf("truncated archive unexpectedly succeeded: %s", output)
+		t.Fatalf("corrupt archive unexpectedly succeeded: %s", output)
 	}
-	if !strings.Contains(string(output), "End-of-central-directory signature not found") {
+	if !strings.Contains(string(output), "bad CRC") {
 		t.Fatalf("failed for another reason: %v: %s", err, output)
 	}
 	if _, err := os.Stat(filepath.Join(prefix, "go", "bin", "go")); !os.IsNotExist(err) {
@@ -150,6 +154,9 @@ fi
 			want := "old-toolchain"
 			if recover {
 				want = string(data)
+				if _, err := os.Stat(filepath.Join(prefix, "go", "src", "go.mod")); err != nil {
+					t.Fatalf("src/_go.mod was not renamed to go.mod: %v", err)
+				}
 			}
 			if string(installed) != want {
 				t.Fatalf("toolchain = %q, want %q", installed, want)
@@ -181,12 +188,16 @@ func toolchainZip(t *testing.T, goBinary []byte) []byte {
 	if _, err := w.Write(goBinary); err != nil {
 		t.Fatal(err)
 	}
-	// A second, larger file, so a truncated download cuts into file data.
-	w, err = zw.Create("golang.org/toolchain@v0.0.1-go1.99.0.linux-" + runtime.GOARCH + "/src/runtime/runtime.go")
+	// A second file, stored uncompressed so that a test can damage its bytes.
+	w, err = zw.CreateHeader(&zip.FileHeader{Name: "golang.org/toolchain@v0.0.1-go1.99.0.linux-" + runtime.GOARCH + "/src/runtime/runtime.go", Method: zip.Store})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.Write(bytes.Repeat([]byte("package runtime\n"), 256)); err != nil {
+		t.Fatal(err)
+	}
+	// The proxy's zip names each go.mod in the GOROOT _go.mod.
+	if _, err = zw.Create("golang.org/toolchain@v0.0.1-go1.99.0.linux-" + runtime.GOARCH + "/src/_go.mod"); err != nil {
 		t.Fatal(err)
 	}
 	if err := zw.Close(); err != nil {
