@@ -18,6 +18,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
+	"github.com/discobox-ai/discobox/pkg/execstream/inputwindow"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	services "github.com/discobox-ai/discobox/server/internal/services"
@@ -50,6 +51,8 @@ type stubPoolConsole struct {
 	releaseHeld  sync.Once
 	exitCode     int
 	exitErr      error
+	// waitHeld, when set, is closed by the test to let the command exit.
+	waitHeld chan struct{}
 }
 
 func newStubPoolConsole() *stubPoolConsole {
@@ -107,7 +110,12 @@ func (c *stubPoolConsole) Signal(_ context.Context, name string) error {
 	return nil
 }
 
-func (c *stubPoolConsole) Wait(context.Context) (int, error) { return c.exitCode, c.exitErr }
+func (c *stubPoolConsole) Wait(context.Context) (int, error) {
+	if c.waitHeld != nil {
+		<-c.waitHeld
+	}
+	return c.exitCode, c.exitErr
+}
 
 func (c *stubPoolConsole) Close() error {
 	c.mu.Lock()
@@ -643,12 +651,10 @@ func TestPoolConsoleClosesPastABlockedStdin(t *testing.T) {
 	}
 }
 
-// fillHeldConsoleInput starts pumpPoolConsole on one end of a pipe against a
-// console whose stdin write is held, and writes input frames from the other
-// end until the one the pump's reader is left holding for a full queue: the
-// writer's held frame, the queue, and that one. It returns the client end and
-// a channel closed when the pump returns.
-func fillHeldConsoleInput(ctx context.Context, t *testing.T, console *stubPoolConsole) (net.Conn, <-chan struct{}) {
+// startPoolConsolePump starts pumpPoolConsole on one end of a pipe against a
+// console whose stdin write is held. It returns the client end and a channel
+// closed when the pump returns.
+func startPoolConsolePump(ctx context.Context, t *testing.T, console *stubPoolConsole, acknowledged bool) (net.Conn, <-chan struct{}) {
 	t.Helper()
 	console.writeHeld = make(chan struct{})
 	server, client := net.Pipe()
@@ -656,12 +662,32 @@ func fillHeldConsoleInput(ctx context.Context, t *testing.T, console *stubPoolCo
 	pumped := make(chan struct{})
 	go func() {
 		defer close(pumped)
-		pumpPoolConsole(ctx, console, server)
+		pumpPoolConsole(ctx, console, server, acknowledged)
 	}()
+	return client, pumped
+}
+
+// fillHeldConsoleInput is a session with acknowledged stdin whose client has
+// sent its whole window to a command that takes none of it.
+func fillHeldConsoleInput(ctx context.Context, t *testing.T, console *stubPoolConsole) (net.Conn, <-chan struct{}) {
+	t.Helper()
+	client, pumped := startPoolConsolePump(ctx, t, console, true)
+	if err := frame.Write(client, frame.Input, make([]byte, inputwindow.Size)); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+	return client, pumped
+}
+
+// blockHeldConsoleInput is a session with a client that agreed no window, sent
+// input until the pump's reader is left holding a frame the queue has no room
+// for: the writer's held frame, a queue's worth, and that one.
+func blockHeldConsoleInput(ctx context.Context, t *testing.T, console *stubPoolConsole) (net.Conn, <-chan struct{}) {
+	t.Helper()
+	client, pumped := startPoolConsolePump(ctx, t, console, false)
 	// A pipe write returns once the pump has read the frame, so the last of
 	// these returning means the reader holds a frame it cannot queue.
-	for range consoleInputQueue + 2 {
-		if err := frame.Write(client, frame.Input, []byte("unread\n")); err != nil {
+	for _, size := range []int{1, inputwindow.Size, 1} {
+		if err := frame.Write(client, frame.Input, make([]byte, size)); err != nil {
 			t.Fatalf("write input: %v", err)
 		}
 	}
@@ -683,7 +709,7 @@ func TestPoolConsoleEndsPastAFullInputQueue(t *testing.T) {
 		}
 	}()
 	console.exitCode = 7
-	client, pumped := fillHeldConsoleInput(context.Background(), t, console)
+	client, pumped := blockHeldConsoleInput(context.Background(), t, console)
 	console.endOutput()
 	_ = client.SetReadDeadline(time.Now().Add(5 * time.Second))
 	next, err := frame.Read(client)
@@ -705,7 +731,7 @@ func TestPoolConsoleClosesWhenItsRequestEndsPastAFullInputQueue(t *testing.T) {
 	defer cancel()
 	console := newStubPoolConsole()
 	requestCtx, endRequest := context.WithCancel(context.Background())
-	client, pumped := fillHeldConsoleInput(requestCtx, t, console)
+	client, pumped := blockHeldConsoleInput(requestCtx, t, console)
 	go func() { // the client end drains what the pump reports
 		for {
 			if _, err := frame.Read(client); err != nil {
@@ -884,5 +910,158 @@ func TestPoolConsoleTerminalSaysWhyPastAWriteThatFailedFirst(t *testing.T) {
 	got, err := frame.Read(netConn)
 	if err != nil || got.Type != frame.Error || string(got.Payload) != sandbox.ErrPoolConsoleNoAgent.Error() {
 		t.Fatalf("frame = %d %q, %v; want the no-agent error", got.Type, got.Payload, err)
+	}
+}
+
+// However much stdin a client has sent a command that does not read it, its
+// Ctrl-C still reaches the command and its leaving still ends it.
+func TestPoolConsoleSignalsAndClosesPastAFullInputQueue(t *testing.T) {
+	t.Run("signal", func(t *testing.T) {
+		console := newStubPoolConsole()
+		defer func() { _ = console.Close() }()
+		client, _ := fillHeldConsoleInput(context.Background(), t, console)
+		go func() { _ = frame.Write(client, frame.Signal, []byte("INT")) }()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			console.mu.Lock()
+			got := append([]string(nil), console.signals...)
+			console.mu.Unlock()
+			if reflect.DeepEqual(got, []string{"INT"}) {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("signals=[], want INT: the Signal frame was not read past a full stdin queue")
+	})
+	t.Run("client leaves", func(t *testing.T) {
+		console := newStubPoolConsole()
+		defer func() { _ = console.Close() }()
+		client, _ := fillHeldConsoleInput(context.Background(), t, console)
+		_ = client.Close()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if console.isClosed() {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("the console was not closed after the client left past a full stdin queue")
+	})
+}
+
+// A client that agreed the window is told the bytes the command has taken,
+// those dropped after its stdin failed among them, so it never waits on a
+// stdin that is gone.
+func TestPoolConsoleAcknowledgesStdin(t *testing.T) {
+	for name, writeErr := range map[string]error{"written": nil, "dropped": errors.New("stdin closed")} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			stubs := newRouterTestServices()
+			console := newStubPoolConsole()
+			console.writeErr = writeErr
+			stubs.console = console
+			server := newPoolConsoleTestServer(t, stubs)
+
+			url := "ws" + strings.TrimPrefix(server.URL, "http") + "/api/projects/" + testDefaultProjectID + "/pools/pool-1/console?command=cat"
+			socket, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPClient: server.Client(), Subprotocols: []string{inputwindow.Subprotocol}})
+			if resp != nil && resp.Body != nil {
+				defer resp.Body.Close()
+			}
+			if err != nil {
+				t.Fatalf("dial console: %v", err)
+			}
+			defer func() { _ = socket.CloseNow() }()
+			if socket.Subprotocol() != inputwindow.Subprotocol {
+				t.Fatalf("subprotocol = %q", socket.Subprotocol())
+			}
+			netConn := websocket.NetConn(ctx, socket, websocket.MessageBinary)
+			for _, chunk := range []string{"first", "second"} {
+				if err := frame.Write(netConn, frame.Input, []byte(chunk)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for total := uint64(0); total < uint64(len("firstsecond")); {
+				next, err := frame.Read(netConn)
+				if err != nil || next.Type != frame.InputAck {
+					t.Fatalf("frame=%+v err=%v, want an acknowledgement", next, err)
+				}
+				if total, err = inputwindow.DecodeAck(next.Payload); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// A terminal's route agrees no window: its helper reads the client's frames.
+func TestPoolConsoleTerminalAgreesNoInputWindow(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	stubs := newRouterTestServices()
+	stubs.console = newStubPoolConsole()
+	server := newPoolConsoleTestServer(t, stubs)
+	url := "ws" + strings.TrimPrefix(server.URL, "http") + "/api/projects/" + testDefaultProjectID + "/pools/pool-1/console"
+	socket, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPClient: server.Client(), Subprotocols: []string{inputwindow.Subprotocol}})
+	if resp != nil && resp.Body != nil {
+		defer resp.Body.Close()
+	}
+	if err != nil {
+		t.Fatalf("dial console: %v", err)
+	}
+	defer func() { _ = socket.CloseNow() }()
+	if got := socket.Subprotocol(); got != "" {
+		t.Fatalf("subprotocol = %q, want none", got)
+	}
+}
+
+// A client past its window has broken the protocol: the command is ended and
+// the client told why, with no exit status.
+func TestPoolConsoleEndsAClientPastItsWindow(t *testing.T) {
+	console := newStubPoolConsole()
+	defer func() { _ = console.Close() }()
+	client, pumped := fillHeldConsoleInput(context.Background(), t, console)
+	go func() { _ = frame.Write(client, frame.Input, []byte("x")) }()
+	_ = client.SetReadDeadline(time.Now().Add(5 * time.Second))
+	next, err := frame.Read(client)
+	if err != nil || next.Type != frame.Error || !strings.Contains(string(next.Payload), "window") {
+		t.Fatalf("frame=%+v err=%v, want the window error", next, err)
+	}
+	if next, err := frame.Read(client); err == nil {
+		t.Fatalf("a frame followed the error: %+v", next)
+	}
+	select {
+	case <-pumped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the session did not end")
+	}
+	if !console.isClosed() {
+		t.Fatal("the console was left open")
+	}
+}
+
+// A command can close its output and go on reading stdin, so acknowledgements
+// last until it exits: without them the client stops at its window.
+func TestPoolConsoleAcknowledgesStdinPastTheOutputsEnd(t *testing.T) {
+	console := newStubPoolConsole()
+	defer func() { _ = console.Close() }()
+	console.waitHeld = make(chan struct{})
+	server, client := net.Pipe()
+	defer func() { _ = client.Close() }()
+	go pumpPoolConsole(context.Background(), console, server, true)
+	console.endOutput()
+	_ = client.SetDeadline(time.Now().Add(5 * time.Second))
+	// Long enough for the pump to have seen the output end.
+	time.Sleep(50 * time.Millisecond)
+	if err := frame.Write(client, frame.Input, []byte("late")); err != nil {
+		t.Fatal(err)
+	}
+	next, err := frame.Read(client)
+	if err != nil || next.Type != frame.InputAck {
+		t.Fatalf("frame=%+v err=%v, want an acknowledgement", next, err)
+	}
+	close(console.waitHeld)
+	if next, err = frame.Read(client); err != nil || next.Type != frame.Exit {
+		t.Fatalf("frame=%+v err=%v, want the exit", next, err)
 	}
 }

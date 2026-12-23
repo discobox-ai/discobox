@@ -27,6 +27,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/execstream"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
+	"github.com/discobox-ai/discobox/pkg/execstream/inputwindow"
 )
 
 // Console is every interaction with the terminal and signals this session
@@ -74,6 +75,10 @@ type Options struct {
 	Kind string
 	// Action names what failed in error messages ("attach exec").
 	Action string
+	// InputWindow is Conn's flow control for stdin, when the remote agreed it
+	// (inputwindow.Subprotocol), and nil otherwise. Conn feeds it the
+	// remote's acknowledgements and closes it.
+	InputWindow *inputwindow.Window
 	// RawMode asks for the terminal to be put in raw mode for the session, so
 	// keystrokes reach the remote process instead of the local line discipline.
 	// It is about this side's input alone: a stream can come from a terminal on
@@ -166,6 +171,11 @@ func (s *Session) Stdin() io.Reader { return s.opts.Stdin }
 // stream stalled badly enough to block the write is still escapable: the
 // goroutine that carries the interrupt returns ErrInterrupted instead of
 // queueing behind the one already stuck.
+//
+// With Options.InputWindow, Input waits for room in the window before it takes
+// writeMu, so no other frame, a Signal above all, queues behind input the
+// remote's program is not reading. A payload larger than the room is sent in
+// pieces.
 func (s *Session) WriteFrame(typ byte, payload []byte) error {
 	var interrupt uint64
 	if s.isInterrupt(typ, payload) {
@@ -178,6 +188,21 @@ func (s *Session) WriteFrame(typ byte, payload []byte) error {
 		// Someone typed after the hangup: the terminal did not go away, and
 		// whatever ends the program next is not that hangup.
 		s.hungUp.Store(false)
+	}
+	if window := s.opts.InputWindow; typ == frame.Input && window != nil {
+		for len(payload) > 0 {
+			n, err := window.Take(len(payload))
+			if err != nil {
+				return err
+			}
+			if n == len(payload) {
+				break
+			}
+			if err := s.writeFrame(typ, payload[:n], 0); err != nil {
+				return err
+			}
+			payload = payload[n:]
+		}
 	}
 	return s.writeFrame(typ, payload, interrupt)
 }

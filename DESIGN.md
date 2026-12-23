@@ -149,9 +149,14 @@ and the discobox-ai forks the `go.mod` files use only through `replace`.
   `pkg/execstream/host` serves a process's output to attached clients, and
   `pkg/execstream/client` attaches a caller's stdio to a remote process.
   `pkg/execstream/inputqueue` holds a stream's input between the goroutine
-  reading it and the one writing it on, bounded in bytes and never waited on
-  by the reader, for both ends of the pool console's terminal (ADR
-  26-12-11-469).
+  reading it and the one writing it on, bounded in bytes, for both ends of the
+  pool console's terminal (ADR 26-12-11-469) and for a pool console command's
+  stdin. The reader never waits on the writer, except for a command's client
+  that agreed no input window.
+  `pkg/execstream/inputwindow` is flow control for that stdin: the server
+  acknowledges the bytes it takes and the client keeps what is unacknowledged
+  within a window, so a Signal frame never waits behind input (ADR
+  26-12-21-918).
   `pkg/execstream/keepalive` is the attach websocket's in-band keepalive, for
   an attach that agrees its subprotocol: pings and pongs as frames queued
   with the data, one frame writer, and a peer judged gone only by a read
