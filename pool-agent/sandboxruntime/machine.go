@@ -585,14 +585,18 @@ type unreadSandbox struct {
 // shorten them.
 var (
 	// machineListTimeout bounds the driver's own list of the pool's machines,
-	// which comes before the state reads. It is long because the Archil driver
-	// makes one request per machine, one after another, so a shorter limit
-	// would fail every list of a large pool, and the pool would report
-	// nothing. If each request takes 300 milliseconds, a minute covers 200
-	// machines. A caller with a deadline gets a shorter limit (listLimit).
-	// Once the driver lists without a request per machine
-	// (discobox-ai/vm#402), one short limit can serve every caller.
-	machineListTimeout = time.Minute
+	// which comes before the state reads. A caller with a deadline gets a
+	// shorter limit (listLimit).
+	//
+	// The 3 minutes are temporary. The Archil driver's list makes one request
+	// per machine, one after another, to read the machine's network policy. A
+	// list that runs out of time fails, and the pool then reports no states.
+	// If each request takes 300 milliseconds, 3 minutes covers about 600
+	// machines. The cost is that one request that never answers holds up the
+	// state poll and the status poll for up to 3 minutes. Lower the limit once
+	// discobox carries the disco-vm version with discobox-ai/vm#417, whose
+	// list does not read network policies.
+	machineListTimeout = 3 * time.Minute
 	// machineListReadTimeout bounds each machine's state read. A read that
 	// times out is the state unknown, as any failed read is (status). It is
 	// shorter than machineStateReadTimeout because the resource report lists

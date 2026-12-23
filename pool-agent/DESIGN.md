@@ -1695,12 +1695,16 @@ flowchart LR
   pool at all publishes nothing. `ListSandboxes` itself still fails on an
   unreadable machine: its other readers take an absence as no machine. The
   poll and `ListSandboxes` first ask the driver to list the pool. The driver
-  has a minute to answer (`machineListTimeout`), or half of the time the caller
+  has 3 minutes to answer (`machineListTimeout`), or half of the time the caller
   has left if that is shorter (`listLimit`). The resource report has 30 seconds
-  in all, so its list gets 15. The minute is for a large Archil pool, whose
-  driver makes one request per machine. A list that takes longer fails, so no
-  machine is reported gone because of it, and the poll logs the reason and
-  tries again. The poll and `ListSandboxes` then read the machines' states in
+  in all, so its list gets 15. A list that takes longer fails, so no machine is
+  reported gone because of it, and the poll logs the reason and tries again.
+  The 3 minutes are temporary. The Archil driver's list makes one request per
+  machine to read its network policy, so 3 minutes covers about 600 machines at
+  300 milliseconds each. A request that never answers holds up the state poll
+  and the status poll for that long. Lower the limit once discobox carries the
+  disco-vm version with discobox-ai/vm#417, whose list does not read network
+  policies. The poll and `ListSandboxes` then read the machines' states in
   parallel: 32 at once in each listing (`machineListReads`), each for at most
   5 seconds (`machineListReadTimeout`). Up to 32 machines whose state read gets no
   answer add 5 seconds in total, and each further 32 add 5 more. The resource
