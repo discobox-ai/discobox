@@ -34,7 +34,7 @@ not copied.
 Every harness can run without any setup here. A login made inside a discobox
 stays in that discobox. To give one to every discobox on a harness, sign in
 here (l) or with "discobox admin harness login", or bind a secret with
-"discobox admin secret bind".
+"discobox secret bind".
 
 It is the console's ` + tui.HarnessesKeyName + ` screen: Esc leaves it for the prompt every
 discobox starts from, and Ctrl-C quits.`,
