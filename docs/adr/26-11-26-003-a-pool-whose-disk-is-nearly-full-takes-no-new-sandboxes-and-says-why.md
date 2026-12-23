@@ -12,7 +12,8 @@
 - **Amended by**:
   [26-12-23-703](26-12-23-703-a-pool-at-its-machine-limit-takes-no-new-sandboxes-and-says-why.md):
   adds the `machines` condition, which the server also reads to hold automatic
-  repairs.
+  repairs. When it is the only hold, §4's check refuses a new box's first
+  create and lets every other create through.
 - **Date**: 2026-11-26; amended 2026-12-02, before it merged, by the owner's
   decision on #1098 that a full disk and a host that can't write are two
   conditions with two messages, and the agent derives schedulable from them

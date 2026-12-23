@@ -6,13 +6,18 @@
   and §4's "A create past it is refused by the provider and reported as that
   failure", and the same rule in
   [26-10-09-106](26-10-09-106-disco-vm-is-a-pool-runtime-and-the-server-runs-its-machines.md)
-  §4. It amends
+  §4 and
+  [26-10-23-551](26-10-23-551-a-vm-pool-bootstraps-its-own-agent-from-a-bundle-and-provisions-its-machines.md)
+  §3. It amends
   [26-10-12-711](26-10-12-711-using-a-failed-discobox-with-no-container-repairs-it-once.md)
   §§3-4 (when an automatic repair is recorded and counted),
   [26-11-25-133](26-11-25-133-a-box-its-own-egress-restricts-is-provisioned-before-it-is-a-box.md)
-  (the wait for a snapshot), and
+  (the wait for a snapshot),
+  [26-11-03-986](26-11-03-986-a-machine-pool-snapshots-a-plan-by-committing-a-vm-it-provisioned-and-shut-down.md)
+  §5 (the wait after a failed build), and
   [26-11-26-003](26-11-26-003-a-pool-whose-disk-is-nearly-full-takes-no-new-sandboxes-and-says-why.md)
-  (one more health condition, which the server also reads to hold repairs).
+  (one more health condition, which the server also reads to hold repairs. When it
+  is the only hold, the check refuses only a new box's first create).
 - **Date**: 2026-12-23
 - **Issue**: [#2868](https://github.com/discobox-ai/discobox/issues/2868), its
   first part
@@ -38,8 +43,9 @@ Checked against `main` at `b6d37b971`:
   start usually boots an existing machine. It destroys the machine and creates
   a new one when a create was cut short, or when a machine made from a snapshot
   doesn't come up. An archive stops the machine and keeps it,
-  because the machine's disk is the box's tree. Deleting a box destroys its
-  machine.
+  because the machine's disk is the box's tree. Only purging a box destroys its
+  machine. A person purges it with `discobox admin box purge`, and the server
+  purges an archived box once its retention ends.
 - A repair is an archive followed by a create. The create finds the box's
   machine if it has one. So repairing a box needs a new machine only when the
   box has none.
@@ -60,12 +66,14 @@ report. Its status is `ok` or `full`. `full` holds the pool: the agent reports
 `schedulable: false`, and the pool stays `ready` and not degraded.
 
 The agent sets `full` when its driver refuses any machine create with
-`machine.ErrCapacity`: for a box, for a snapshot build, or during a start. The condition's
-message is written by discobox. It says that the provider is at its machine
-limit, that deleting a box frees a machine, that archiving one doesn't, and that
-existing boxes still start. The agent logs the driver's error and keeps it out
-of the message. `discobox admin pool ls` and `pool get` show the condition as
-they show the others.
+`machine.ErrCapacity`: for a box, for a snapshot build, or during a start. The
+condition's message is written by discobox. It says that the provider is at its
+machine limit, that purging a box (`discobox admin box purge`) frees a machine,
+that raising the provider's limit also makes room, and that existing boxes still
+start. It also says that `discobox delete` and `discobox rm` only archive a box,
+and an archived box keeps its machine until it is purged. The agent logs the
+driver's error and keeps it out of the message. `discobox admin pool ls` and
+`pool get` show the condition as they show the others.
 
 Nothing in this decision applies to a pool whose driver reports a `MaxRunning`
 cap for the sandbox's OS. Such a driver also returns `ErrCapacity` when too
@@ -75,43 +83,62 @@ two refusals apart. Those pools behave as they do today.
 The agent reads only `ErrCapacity`, never error text. Recognizing the
 provider's refusal is the driver's job.
 
-### 2. The condition clears on a destroy, or after five minutes
+### 2. The condition clears when room appears, or after five minutes
 
-The agent sets the condition back to `ok` when either happens:
+The agent sets the condition back to `ok` when any of these happens:
 
-- The agent destroys one of its pool's machines, commits a snapshot build's
-  machine, or creates a machine successfully. A commit frees the build's place
+- The agent destroys a machine that counts toward the limit and isn't about to
+  make it again.
+- The agent commits a snapshot build's machine. A commit frees the build's place
   under the limit, because committed machines don't count.
+- The agent successfully creates a machine that replaces none.
 - Five minutes pass since the last refusal.
 
-The second rule covers room made by someone the pool can't see: another pool,
-another org member, or a raised limit. If the provider is still full, the next
-create is refused and sets `full` again. The agent keeps the condition in
+Destroying a committed snapshot machine frees nothing, so it doesn't clear the
+condition. Neither does a remake, which destroys a box's machine and creates
+another for the same box.
+
+When a purge clears the condition, the agent reports its status before it
+answers the purge. A person who purges a box and creates one at once isn't
+refused by an old report.
+
+The five-minute rule covers room made by someone the pool can't see: another
+pool, another org member, or a raised limit. If the provider is still full, the
+next create is refused and sets `full` again. The agent keeps the condition in
 memory. After an agent restart, the next refusal sets it again.
 
 ### 3. A new box fails at once, with the reason
 
-While the pool is `full`, the check from 26-11-26-003 §4 refuses a create for a
-box the server holds no runtime state for, with the condition's message. That
-covers every new box. It also covers a repair of a box whose create never
-succeeded. The server doesn't wait, and it doesn't try another pool: a box is
-placed only on its own pool.
+While the pool is `full`, the check from 26-11-26-003 §4 refuses a new box's
+first create, with the condition's message. The server doesn't wait, and it
+doesn't try another pool: a box is placed only on its own pool.
 
-A create or start that reaches the pool and is refused for capacity returns a
-typed pool agent error. The server reports it as the same "this pool takes no new
-sandboxes" failure, with the same message, instead of the raw provider error.
-The agent reports its status before it answers that request, so the server
-already sees `full` when it handles the failure.
+When `machines` is the only condition holding the pool, the check lets every
+other create through to the pool's agent. That covers:
 
-Starting, stopping, archiving, and unarchiving an existing box work as before,
-and so does repairing a box the server holds runtime state for.
+- a repair, asked for or automatic;
+- an unarchive and an upgrade;
+- the server's retry of a create it already sent, which may have made the
+  machine before it stalled or its answer was lost;
+- a box waiting for a snapshot, which §5 answers.
 
-A create that fails returns no runtime state to the server, even when the pool
-had already made the box's machine. The box may have failed to start, its
-agent may not have come up, or the answer to its create may have been lost. A
-repair of such a box is refused while the pool is `full`, although it needs no
-new machine. It waits until the condition clears. We accept that, because the
-server can't tell these boxes from boxes that have no machine.
+The server often holds no runtime state for these boxes, so it can't tell
+whether they have a machine. The agent can: it finds an existing machine by
+name. A box that has its machine is therefore never refused for the limit. Any
+other condition holding the pool refuses these creates, as today.
+
+A box made before the server records what it has sent is not treated as new.
+Its creates go through.
+
+The agent itself refuses no create for being `full`, apart from the wait in §5.
+It asks the provider whenever a box needs a new machine. A create or start that
+the provider refuses for capacity returns a typed pool agent error. The server
+reports it as the same "this pool takes no new sandboxes" failure, with the same
+message, instead of the raw provider error. The agent reports its status before
+it answers that request, so the server already sees `full` when it handles the
+failure.
+
+Starting, stopping, and archiving an existing box work as before.
 
 ### 4. Automatic repairs wait for room
 
@@ -120,12 +147,11 @@ automatic repair for a box there that has no container. The action is refused
 with the condition's message, and the box keeps its one automatic repair for
 later.
 
-An automatic repair that the provider refuses for capacity also doesn't count as
-that one repair. The action that asked for it gets the refusal and does not
-record a second repair.
+An automatic repair refused while the pool is full also doesn't count as that
+one repair, whether the provider refused it or the server's check did. The
+action that asked for it gets the refusal and does not record a second repair.
 
-A person can ask for a repair at any time. §3 says which repairs are refused
-while the pool is `full`.
+§3 says when a repair a person asks for reaches the pool.
 
 ### 5. Snapshot builds wait for room
 
@@ -134,15 +160,19 @@ for capacity records no plan failure, so the plan isn't parked for an hour. The
 next create that wants the snapshot after the condition clears asks for the
 build again.
 
-A create that would wait for a snapshot (26-11-25-133) is refused as full
-instead, if it needs a new machine. It neither waits for a build that won't
-start nor falls back to the base.
+A create that waits for a snapshot (26-11-25-133) keeps waiting while its
+plan's build has already made its machine. That build may hold the last place
+under the limit, and frees it when it commits. When no build of the plan has a
+machine, a create that needs a new machine is refused as full. It neither waits
+for a build that won't start nor falls back to the base.
 
 ## Open, for implementation
 
 - The problem type and HTTP status of the pool agent's error.
 - How the server records that a refused automatic repair doesn't count.
 - The exact wording of the condition's message.
+- How the server records that it has already sent a box's create, so its check
+  can tell a new box's first create from the others.
 
 ## Alternatives rejected
 
@@ -162,12 +192,16 @@ start nor falls back to the base.
   the only writer of pool conditions and of `schedulable` (26-11-26-003 §3),
   and it already sees snapshot builds, which the server doesn't drive.
 - **Keep new boxes waiting until there is room.** Room appears only when someone
-  deletes a box, which may be never. The person creating the box is better
+  purges a box, which may be never. The person creating the box is better
   served by the reason now.
+- **Refuse every create the server holds no runtime state for.** That is the
+  check as it is today. A repair archives the box first, which stops its
+  machine. Refusing the create after that would leave a box that has its machine
+  stopped until there is room.
 - **Place the box on another pool.** A box's pool is chosen when it is created,
   and placement only checks that pool.
 - **Report the pool not ready.** The server refuses every request into the boxes
-  of a pool that isn't ready, and deleting boxes is how room is made.
+  of a pool that isn't ready, and purging boxes is how room is made.
 - **Match the provider's error text in discobox.** It would break when the
   provider changes its wording, and each driver would need its own match.
 
@@ -182,10 +216,12 @@ start nor falls back to the base.
 
 - At the limit, a boxd pool shows `machines full`, refuses new boxes with a
   reason, and recovers without anyone touching it.
-- While the pool stays full, one create every five minutes or so may reach the
-  provider and be refused. It fails with the same message.
-- A box refused at create is `failed`. A box the server refused was never sent
-  to the pool, so using it doesn't repair it. Once there is room,
+- While the pool stays full, a repair, or one new box every five minutes or so,
+  may reach the provider and be refused. It fails with the same message.
+- While the pool is full, a failed box gets no automatic repair, even if it has
+  its machine. `discobox admin box repair` repairs it.
+- A new box refused at create is `failed`. A box the server refused was never
+  sent to the pool, so using it doesn't repair it. Once there is room,
   `discobox admin box repair` creates it.
 - A snapshot build can still take the last free machine, so a box create right
   after it is refused. The condition clears when the build commits its machine,

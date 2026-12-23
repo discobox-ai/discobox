@@ -8,7 +8,8 @@
 - **Amended by**:
   [26-12-23-703](26-12-23-703-a-pool-at-its-machine-limit-takes-no-new-sandboxes-and-says-why.md):
   on a pool at its machine limit, a create that needs a new machine is refused
-  instead of waiting for a snapshot.
+  instead of waiting for a snapshot, unless its plan's build already has a
+  machine.
 - **Date**: 2026-11-25
 
   Accepted by the owner by merging #1766, 2026-12-09.
