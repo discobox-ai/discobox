@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -89,13 +90,18 @@ func newRetryService(t *testing.T, units *dyingUnits, state PrimaryStateStore, a
 }
 
 // typed reports whether a launch typed the relaunch command, and fails one
-// that typed no harness at all.
+// that typed no harness at all. Linux types the runner, with a flag to resume;
+// elsewhere the harness's own command is typed.
 func typed(t *testing.T, command []string) (resumed bool) {
 	t.Helper()
-	if len(command) == 0 || command[0] != Runner {
-		t.Fatalf("launch typed %q, want the harness's runner", command)
+	want := Runner
+	if runtime.GOOS != "linux" {
+		want = "codex"
 	}
-	return slices.Contains(command, ResumeFlag)
+	if len(command) == 0 || command[0] != want {
+		t.Fatalf("launch typed %q, want %s", command, want)
+	}
+	return slices.Contains(command, ResumeFlag) || slices.Contains(command, "resume")
 }
 
 func TestBootRelaunchesAPrimaryWhoseShimNeverListened(t *testing.T) {
