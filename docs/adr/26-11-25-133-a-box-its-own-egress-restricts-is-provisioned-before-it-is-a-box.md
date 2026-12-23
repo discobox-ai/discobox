@@ -5,6 +5,10 @@
   box its own level restricts; extends
   [26-11-17-316](26-11-17-316-a-pool-reports-its-snapshots-and-each-box-what-it-started-from.md)
   §5's `startedFrom` with why a box started from the base)
+- **Amended by**:
+  [26-12-23-703](26-12-23-703-a-pool-at-its-machine-limit-takes-no-new-sandboxes-and-says-why.md):
+  on a pool at its machine limit, a create that needs a new machine is refused
+  instead of waiting for a snapshot.
 - **Date**: 2026-11-25
 
   Accepted by the owner by merging #1766, 2026-12-09.

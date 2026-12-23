@@ -7,6 +7,10 @@
   automatically (§§1–3)
 - **Narrowed by**: [26-11-04-167](26-11-04-167-an-explicit-start-waits-for-its-pool-to-return.md) — explicit starts refused by an unreachable pool wait within the request (§6 of 26-10-12-711; §2 of 26-11-03-618). Source-delivery refusals remain.
 - **Narrowed by**: [26-11-07-306](26-11-07-306-initial-pool-bootstrap-waits-on-work-evidence.md) — initial pool bootstrap waits on durable work evidence and fixed operation deadlines.
+- **Amended by**:
+  [26-12-23-703](26-12-23-703-a-pool-at-its-machine-limit-takes-no-new-sandboxes-and-says-why.md):
+  a pool at its machine limit holds back the automatic repair, and a repair
+  refused for the limit isn't counted (§§3-4).
 - **Date**: 2026-10-12
 - **Supersedes**: where [0017](0017-resource-state-is-desired-and-observed-with-no-operations.md)
   §12 places the *decision* to start a sandbox on use (the pool agent's
