@@ -1884,3 +1884,27 @@ in isolated dirs, make boxes, then start this tree's server on the same data.
   pool's ID, `docker volume rm discobox-pool-<pool>-docker`, and `sudo rm -rf
   /var/lib/discobox/{identity,cache/projects,proxy/projects}/<project>`. Never
   remove the loop's project.
+
+# Verifying what a new sandbox agent finds after replacing an old one
+
+An agent replaced partway through a launch is a few milliseconds wide, so make
+it with a stalled copy of the old agent. In a `git archive HEAD` copy, add
+`time.Sleep(time.Hour)` where the old agent should stop, such as after
+`s.execs.Create` in `terminal.Service.Create` for the primary. Build it, the
+unchanged old agent, and yours with `CGO_ENABLED=0 go build
+./cmd/discobox-sandbox-agent` from `sandbox-agent/`.
+
+- Copy each into a dev box with `docker exec -i <box> sh -c 'cat >
+  /var/lib/discobox/agent-<name> && chmod 755 /var/lib/discobox/agent-<name>'`.
+- Swap agents with a drop-in under
+  `/etc/systemd/system/discobox-sandbox-agent.service.d/` that sets an empty
+  `ExecStart=` and then `ExecStart=/var/lib/discobox/agent-<name> --config
+  /etc/discobox/sandbox.json`, then `daemon-reload` and restart the service.
+- To launch a new primary, delete the current one with `admin terminal rm`,
+  then restart into the stalled agent.
+- Runtime records are `/run/discobox/agent-terminals/<exec-id>.json`.
+  Exec units are `discobox-exec-*`.
+- A box from a repository whose `.discobox/settings.json` is
+  `{"features":{"rex":true}}` has rex. Check `runtime` in the primary's record.
+  A primary launch waits one minute for rex, so a slow install leaves the
+  first primary on the shim. Delete that one, and the next one runs on rex.
