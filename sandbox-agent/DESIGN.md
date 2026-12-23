@@ -230,8 +230,15 @@ flowchart LR
   The agent calls `UnitManager.Release` once the shim has answered or the
   status is recorded. `Supervisor` learns nothing from its lock about how a shim
   ended, so its `Release` does nothing.
+- A shim can take longer to listen than one dial waits. `Manager.Start` keeps
+  dialing for 30 seconds while the shim's unit is active. It then stops the
+  unit before it records the failure, so a late shim cannot write `starting`
+  over it.
 - An exec whose launch ran nothing is `failed` with no `startedAt`
-  (`Exec.NeverRan`), so launching it again repeats nothing. When a start's
+  (`Exec.NeverRan`), so launching it again repeats nothing. `NeverRan` is about
+  the last launch only. `Exec.HasRun` says whether any launch ran. A relaunch
+  keeps that in `ran`, and the store keeps `ran` with the observed state, so it
+  survives a reboot. When a start's
   answer is lost but the shim's record says the command started, the record
   stands. The boot launches a primary terminal that never ran again, after 2
   seconds and once more when the whole provisioning run is over. Declared
@@ -1228,8 +1235,11 @@ absent.
   the session list holds one entry per terminal identity. A primary whose
   launch ran nothing is launched again by the same boot
   (`Exec.NeverRan`, [Supervision](#supervision)), and keeps any wake it had
-  been handed. A primary that never ran and was never recorded as launched types the
-  harness's run command, not its relaunch command.
+  been handed. A terminal whose record shows no launch ever ran (`Exec.HasRun`) is revived
+  with the harness's run command, not its relaunch command, and with what its
+  create request added to the environment. The agent keeps that addition in
+  memory only. A primary must also not be recorded as launched.
+  `Service.Start` records that for every start of the primary that ran.
 - A harness terminal never execs the harness binary directly. `execs.Manager`
   resolves `Shell: true` to the run user's login shell (as for a plain `shell:
   true` exec) and reports that shell as the exec's `Command` — what is literally

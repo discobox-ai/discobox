@@ -170,6 +170,9 @@ type Service struct {
 	// the mapper projects these as the "installing" phase to callers. Terminal is
 	// an exec plus this layer, so install belongs here rather than in execs.
 	installingMu sync.Mutex
+	// requestEnv is what each terminal's create request added to its
+	// environment, guarded by installingMu.
+	requestEnv map[string]map[string]string
 	// wake is the DISCOBOX_WAKE value the next launch of the primary carries:
 	// the due wakes and notes for the next start boot handed over (HandWake),
 	// given to one launch only. wakeTaken is whether a launch of the primary
@@ -236,6 +239,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 		awaitProvision:        cfg.AwaitProvision,
 		awaitProvisionRun:     cfg.AwaitProvisionRun,
 		installing:            map[string]struct{}{},
+		requestEnv:            map[string]map[string]string{},
 		launches:              map[string]*terminalLaunch{},
 	}
 	if s.installer == nil {
@@ -288,7 +292,15 @@ func (s *Service) Start(ctx context.Context, caller execcaller.Caller, exec exec
 		}
 		slog.WarnContext(ctx, "start terminal with the restored skills revision", "error", err)
 	}
-	return s.execs.Start(ctx, s.launchCaller(caller, exec), exec.ID)
+	started, err := s.execs.Start(ctx, s.launchCaller(caller, exec), exec.ID)
+	// Marked here, where every start of a terminal comes through, a client's
+	// own included.
+	if err == nil && IsPrimary(started) && (started.HasRun() || started.Status == execs.StatusRunning) {
+		if err := s.markPrimaryLaunched(ctx); err != nil {
+			return execs.Exec{}, err
+		}
+	}
+	return started, err
 }
 
 // launchCaller is who a launch of a terminal is recorded as caused by: caller,
@@ -319,6 +331,9 @@ func (s *Service) Delete(ctx context.Context, caller execcaller.Caller, id strin
 	if err := s.execs.Delete(ctx, caller, id); err != nil {
 		return err
 	}
+	s.installingMu.Lock()
+	delete(s.requestEnv, id)
+	s.installingMu.Unlock()
 	return s.removePrompt(id)
 }
 func (s *Service) Logs(ctx context.Context, id string) ([]execs.LogEntry, error) {
@@ -430,6 +445,12 @@ func (s *Service) Create(ctx context.Context, caller execcaller.Caller, req Crea
 		return execs.Exec{}, err
 	}
 	created = true
+	// Kept for a first launch that fails, and in memory only: an agent that
+	// restarts before the terminal runs relaunches it without. The primary's
+	// is its wakes, which a relaunch takes afresh.
+	if !req.primary {
+		s.keepRequestedEnv(exec.ID, req.Env)
+	}
 	return exec, nil
 }
 
@@ -522,7 +543,13 @@ func (s *Service) awaitProvisioned(ctx context.Context) error {
 // reviveEnv is the environment a terminal comes back with, with the harness's
 // hooks and files installed for it.
 func (s *Service) reviveEnv(ctx context.Context, exec execs.Exec, harness config.Harness) (map[string]string, error) {
-	env := s.execs.Environment(nil, s.defaultUser)
+	// A terminal that has never run is still making its first launch, so it
+	// takes what its create request added to the environment.
+	var requested map[string]string
+	if !exec.HasRun() {
+		requested = s.requestedEnv(exec.ID)
+	}
+	env := s.execs.Environment(requested, s.defaultUser)
 	env["DISCOBOX_TERMINAL_ID"] = exec.ID
 	if s.hookSocketPath != "" {
 		env["DISCOBOX_HOOK_SOCKET"] = s.hookSocketPath
@@ -592,13 +619,15 @@ func (s *Service) revive(ctx context.Context, caller execcaller.Caller, id strin
 			s.returnWake(wake)
 		}
 	}
-	// A primary that has never run has no session to resume, so it runs as a
-	// first launch does.
+	// One with no session to resume runs as a first launch does.
 	resume := true
-	if primary && exec.NeverRan() && runsHarness(harness, harnessID) && s.primaryState != nil {
-		if resume, err = s.primaryState.PrimaryTerminalLaunched(ctx); err != nil {
-			giveBack()
-			return execs.Exec{}, err
+	if !exec.HasRun() && runsHarness(harness, harnessID) {
+		resume = false
+		if primary && s.primaryState != nil {
+			if resume, err = s.primaryState.PrimaryTerminalLaunched(ctx); err != nil {
+				giveBack()
+				return execs.Exec{}, err
+			}
 		}
 	}
 	startup, runnerEnv, err := s.startupCommand(harness, harnessID, primary, resume)
@@ -627,14 +656,8 @@ func (s *Service) revive(ctx context.Context, caller execcaller.Caller, id strin
 	started, err := s.Start(ctx, caller, revived)
 	if err != nil || started.NeverRan() {
 		giveBack()
-		return started, err
 	}
-	if primary {
-		if err := s.markPrimaryLaunched(ctx); err != nil {
-			return execs.Exec{}, err
-		}
-	}
-	return started, nil
+	return started, err
 }
 
 // resumeStartupCommand is the command a terminal types when it comes back to a
@@ -711,6 +734,21 @@ func (s *Service) returnWake(wake string) {
 		s.wake = wake + "\n" + s.wake
 	}
 	s.wakeTaken = false
+}
+
+func (s *Service) keepRequestedEnv(id string, env map[string]string) {
+	if len(env) == 0 {
+		return
+	}
+	s.installingMu.Lock()
+	defer s.installingMu.Unlock()
+	s.requestEnv[id] = maps.Clone(env)
+}
+
+func (s *Service) requestedEnv(id string) map[string]string {
+	s.installingMu.Lock()
+	defer s.installingMu.Unlock()
+	return s.requestEnv[id]
 }
 
 // markInstalling records that an exec's harness setup is running.
@@ -1080,10 +1118,6 @@ func (s *Service) launchPrimary(ctx context.Context, caller execcaller.Caller, p
 	}
 	if started.NeverRan() {
 		s.returnWake(wake)
-		return started, nil
-	}
-	if err := s.markPrimaryLaunched(ctx); err != nil {
-		return execs.Exec{}, err
 	}
 	return started, nil
 }

@@ -690,6 +690,10 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   login shell ran there. A start whose answer was lost after the
   shim ran the command recorded itself that way, and the retry would have run
   the command twice.
+- **Choose between the run and resume commands with `Exec.HasRun`, not
+  `NeverRan`.** A relaunch clears `startedAt`, so after a failed relaunch
+  `NeverRan` is true for a terminal with a session. The run command would send
+  its prompt again.
 - **A rex run's startup command failing to be typed never fails the run.**
   The shim fails such a start, but a rex run's start is already recorded by
   then: ending it reads as the program's own end, which powers a primary's

@@ -5,33 +5,62 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/discobox-ai/discobox/sandbox-agent/config"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
+	"github.com/discobox-ai/discobox/sandbox-agent/execs/execstest"
 	"github.com/discobox-ai/x/shorttmp"
 )
 
-// diesOnceUnits is a unit manager whose first unit starts and is gone before
-// its shim listens, as one that exits 127 in the dynamic loader is. Every
-// later unit runs.
-type diesOnceUnits struct {
+// dyingUnits is a unit manager whose chosen starts leave a unit that is gone
+// before its shim listens, as one that exits 127 in the dynamic loader is.
+// Every other start runs.
+type dyingUnits struct {
 	*shimUnits
-	starts int
+	// dies says whether the start with this number, from 1, is such a one.
+	dies     func(start int) bool
+	starts   int
+	commands [][]string
+	dead     sync.Map
 }
 
-func (u *diesOnceUnits) Start(ctx context.Context, req execs.StartRequest) (execs.StartResult, error) {
+func newDyingUnits(t *testing.T, dies func(int) bool) *dyingUnits {
+	t.Helper()
+	units := &dyingUnits{shimUnits: &shimUnits{}, dies: dies}
+	t.Cleanup(units.Close)
+	return units
+}
+
+func dieOnStart(starts ...int) func(int) bool {
+	return func(start int) bool { return slices.Contains(starts, start) }
+}
+
+func (u *dyingUnits) Start(ctx context.Context, req execs.StartRequest) (execs.StartResult, error) {
 	u.starts++
-	if u.starts == 1 {
+	u.commands = append(u.commands, req.StartupCommand)
+	if u.dies(u.starts) {
+		u.dead.Store(req.Unit, true)
+		u.envs = append(u.envs, execstest.StartEnv(req))
 		return execs.StartResult{Unit: req.Unit}, nil
 	}
+	u.dead.Delete(req.Unit)
 	return u.shimUnits.Start(ctx, req)
 }
 
-func TestBootRelaunchesAPrimaryWhoseShimNeverListened(t *testing.T) {
+func (u *dyingUnits) Status(ctx context.Context, unit string) (execs.UnitStatus, error) {
+	if _, dead := u.dead.Load(unit); dead {
+		return execs.UnitStatus{Unit: unit, Loaded: true, Status: execs.StatusFailed}, nil
+	}
+	return u.shimUnits.Status(ctx, unit)
+}
+
+var codexHarness = config.Harness{ID: "codex", Command: []string{"codex"}, RelaunchCommand: []string{"codex", "resume"}}
+
+func newRetryService(t *testing.T, units *dyingUnits, state PrimaryStateStore, awaitRun func(context.Context) error) *Service {
+	t.Helper()
 	dir := shorttmp.Dir(t)
-	units := &diesOnceUnits{shimUnits: &shimUnits{}}
-	t.Cleanup(units.Close)
 	manager, err := execs.NewManagerWithConfig(execs.ManagerConfig{
 		WorkingRoot: dir,
 		RuntimeDir:  filepath.Join(dir, "rt"),
@@ -44,57 +73,53 @@ func TestBootRelaunchesAPrimaryWhoseShimNeverListened(t *testing.T) {
 	installer := newBlockingInstaller()
 	close(installer.release)
 	svc, err := NewService(ServiceConfig{
-		Execs:        manager,
-		WorkingRoot:  dir,
-		RuntimeDir:   filepath.Join(dir, "rt"),
-		Harness:      config.Harness{ID: "codex", Command: []string{"codex"}},
-		Units:        units,
-		Installer:    installer,
-		PrimaryState: &countingPrimaryState{},
+		Execs:             manager,
+		WorkingRoot:       dir,
+		RuntimeDir:        filepath.Join(dir, "rt"),
+		Harness:           codexHarness,
+		Units:             units,
+		Installer:         installer,
+		PrimaryState:      state,
+		AwaitProvisionRun: awaitRun,
 	})
 	if err != nil {
 		t.Fatalf("new service: %v", err)
 	}
+	return svc
+}
+
+// typed reports whether a launch typed the relaunch command, and fails one
+// that typed no harness at all.
+func typed(t *testing.T, command []string) (resumed bool) {
+	t.Helper()
+	if len(command) == 0 || command[0] != Runner {
+		t.Fatalf("launch typed %q, want the harness's runner", command)
+	}
+	return slices.Contains(command, ResumeFlag)
+}
+
+func TestBootRelaunchesAPrimaryWhoseShimNeverListened(t *testing.T) {
+	units := newDyingUnits(t, dieOnStart(1))
+	svc := newRetryService(t, units, &countingPrimaryState{}, nil)
 
 	if err := svc.EnsurePrimary(context.Background(), nil); err != nil {
 		t.Fatalf("boot's launch gave up after %d start(s): %v", units.starts, err)
+	}
+	// It has no session, so both launches type the run command.
+	if len(units.commands) != 2 || typed(t, units.commands[0]) || typed(t, units.commands[1]) {
+		t.Fatalf("launches = %q, want the run command twice", units.commands)
 	}
 }
 
 // A unit whose shim never listens, however often it is started, is tried three
 // times, the last once the whole provisioning run is over.
 func TestBootGivesUpOnAPrimaryThatNeverRuns(t *testing.T) {
-	dir := shorttmp.Dir(t)
-	units := &neverListensUnits{shimUnits: &shimUnits{}}
-	t.Cleanup(units.Close)
-	manager, err := execs.NewManagerWithConfig(execs.ManagerConfig{
-		WorkingRoot: dir,
-		RuntimeDir:  filepath.Join(dir, "rt"),
-		Env:         map[string]string{"PATH": "/usr/bin"},
-		Units:       units,
-	})
-	if err != nil {
-		t.Fatalf("new exec manager: %v", err)
-	}
-	installer := newBlockingInstaller()
-	close(installer.release)
+	units := newDyingUnits(t, func(int) bool { return true })
 	var startsWhenProvisioned int
-	svc, err := NewService(ServiceConfig{
-		Execs:        manager,
-		WorkingRoot:  dir,
-		RuntimeDir:   filepath.Join(dir, "rt"),
-		Harness:      config.Harness{ID: "codex", Command: []string{"codex"}},
-		Units:        units,
-		Installer:    installer,
-		PrimaryState: &countingPrimaryState{},
-		AwaitProvisionRun: func(context.Context) error {
-			startsWhenProvisioned = units.starts
-			return errors.New("a feature failed")
-		},
+	svc := newRetryService(t, units, &countingPrimaryState{}, func(context.Context) error {
+		startsWhenProvisioned = units.starts
+		return errors.New("a feature failed")
 	})
-	if err != nil {
-		t.Fatalf("new service: %v", err)
-	}
 
 	if err := svc.EnsurePrimary(context.Background(), nil); err == nil {
 		t.Fatal("boot reported a primary that never ran as launched")
@@ -104,65 +129,115 @@ func TestBootGivesUpOnAPrimaryThatNeverRuns(t *testing.T) {
 	}
 }
 
-type neverListensUnits struct {
-	*shimUnits
-	starts int
+// A primary that ran before and whose relaunch dies keeps its session: the
+// retry types the relaunch command and still carries the boot's wakes. That
+// holds when the launch mark was never written, since the record says it ran.
+func TestBootRetryOfARelaunchKeepsTheSessionAndTheWakes(t *testing.T) {
+	for name, marked := range map[string]bool{"marked": true, "unmarked": false} {
+		t.Run(name, func(t *testing.T) {
+			units := newDyingUnits(t, dieOnStart(2))
+			state := &countingPrimaryState{}
+			svc := newRetryService(t, units, state, nil)
+			if err := svc.EnsurePrimary(context.Background(), []string{"say hello"}); err != nil {
+				t.Fatalf("first launch: %v", err)
+			}
+			primary, ok := svc.CurrentPrimary(context.Background())
+			if !ok {
+				t.Fatal("no primary")
+			}
+			markExited(t, svc, primary.ID)
+			state.launched = marked
+			svc.wake, svc.wakeTaken = "/wake/due", false
+
+			if err := svc.EnsurePrimary(context.Background(), []string{"say hello"}); err != nil {
+				t.Fatalf("relaunch: %v", err)
+			}
+
+			if len(units.commands) != 3 || !typed(t, units.commands[1]) || !typed(t, units.commands[2]) {
+				t.Fatalf("launches = %q, want the relaunch command after the first", units.commands)
+			}
+			for _, env := range units.envs[1:] {
+				if env[WakeEnv] != "/wake/due" {
+					t.Errorf("%s = %q, want the wake on the relaunch and its retry", WakeEnv, env[WakeEnv])
+				}
+			}
+		})
+	}
 }
 
-func (u *neverListensUnits) Start(_ context.Context, req execs.StartRequest) (execs.StartResult, error) {
-	u.starts++
-	return execs.StartResult{Unit: req.Unit}, nil
-}
-
-// A primary that has never run has no session, so its retry types the run
-// command rather than the relaunch command.
-func TestBootRetryOfANeverRunPrimaryTypesTheRunCommand(t *testing.T) {
-	dir := shorttmp.Dir(t)
-	units := &recordingDiesOnceUnits{diesOnceUnits: &diesOnceUnits{shimUnits: &shimUnits{}}}
-	t.Cleanup(units.Close)
-	manager, err := execs.NewManagerWithConfig(execs.ManagerConfig{
-		WorkingRoot: dir,
-		RuntimeDir:  filepath.Join(dir, "rt"),
-		Env:         map[string]string{"PATH": "/usr/bin"},
-		Units:       units,
-	})
+// A terminal that has never run, started again by its client, runs as a first
+// launch does, with its prompt and what its create request set, however often
+// the launch failed before.
+func TestReviveOfATerminalThatNeverRanRunsItsPrompt(t *testing.T) {
+	units := newDyingUnits(t, dieOnStart(1, 2))
+	svc := newRetryService(t, units, &countingPrimaryState{}, nil)
+	ctx := context.Background()
+	created, err := svc.Create(ctx, testCaller, CreateRequest{Prompt: "say hello", Env: map[string]string{"ASKED": "yes"}})
 	if err != nil {
-		t.Fatalf("new exec manager: %v", err)
+		t.Fatalf("create: %v", err)
 	}
-	installer := newBlockingInstaller()
-	close(installer.release)
-	svc, err := NewService(ServiceConfig{
-		Execs:        manager,
-		WorkingRoot:  dir,
-		RuntimeDir:   filepath.Join(dir, "rt"),
-		Harness:      config.Harness{ID: "codex", Command: []string{"codex"}, RelaunchCommand: []string{"codex", "resume"}},
-		Units:        units,
-		Installer:    installer,
-		PrimaryState: &countingPrimaryState{},
-	})
-	if err != nil {
-		t.Fatalf("new service: %v", err)
+	if _, err := svc.Start(ctx, testCaller, created); err == nil {
+		t.Fatal("a start whose shim died succeeded")
+	}
+	if _, err := svc.Revive(ctx, testCaller, created.ID); err == nil {
+		t.Fatal("a revive whose shim died succeeded")
 	}
 
-	if err := svc.EnsurePrimary(context.Background(), nil); err != nil {
-		t.Fatalf("ensure primary: %v", err)
+	if _, err := svc.Revive(ctx, testCaller, created.ID); err != nil {
+		t.Fatalf("revive: %v", err)
 	}
-	if len(units.commands) != 2 {
-		t.Fatalf("launches = %q, want two", units.commands)
-	}
-	for _, command := range units.commands {
-		if !slices.Equal(command, []string{Runner}) {
-			t.Errorf("launches = %q, want the run command each time", units.commands)
+
+	for i, command := range units.commands {
+		if typed(t, command) {
+			t.Errorf("launch %d typed %q, want the run command", i+1, command)
 		}
 	}
+	env := units.envs[len(units.envs)-1]
+	if env["ASKED"] != "yes" || env[PromptFileEnv] == "" {
+		t.Errorf("env = ASKED=%q %s=%q, want both", env["ASKED"], PromptFileEnv, env[PromptFileEnv])
+	}
 }
 
-type recordingDiesOnceUnits struct {
-	*diesOnceUnits
-	commands [][]string
+// A client's own start of the primary marks it launched, as the boot's does.
+func TestAClientStartMarksThePrimaryLaunched(t *testing.T) {
+	units := newDyingUnits(t, dieOnStart())
+	state := &countingPrimaryState{}
+	svc := newRetryService(t, units, state, nil)
+	ctx := context.Background()
+	created, err := svc.Create(ctx, testCaller, CreateRequest{primary: true})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	if _, err := svc.Start(ctx, testCaller, created); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+
+	if !state.launched {
+		t.Fatal("the primary ran and was not marked launched")
+	}
 }
 
-func (u *recordingDiesOnceUnits) Start(ctx context.Context, req execs.StartRequest) (execs.StartResult, error) {
-	u.commands = append(u.commands, req.StartupCommand)
-	return u.diesOnceUnits.Start(ctx, req)
+// A primary stopped before it ran has no session either: a client's next start
+// runs it with the run command.
+func TestAPrimaryStoppedBeforeItRanRunsAsNew(t *testing.T) {
+	units := newDyingUnits(t, dieOnStart())
+	state := &countingPrimaryState{}
+	svc := newRetryService(t, units, state, nil)
+	ctx := context.Background()
+	created, err := svc.Create(ctx, testCaller, CreateRequest{primary: true})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := svc.execs.Stop(ctx, testCaller, created.ID); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+
+	if _, err := svc.Revive(ctx, testCaller, created.ID); err != nil {
+		t.Fatalf("revive: %v", err)
+	}
+
+	if typed(t, units.commands[len(units.commands)-1]) {
+		t.Fatalf("launches = %q, want the run command", units.commands)
+	}
 }

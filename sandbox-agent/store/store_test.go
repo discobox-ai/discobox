@@ -1103,3 +1103,31 @@ func TestObserveUnchangedExecDoesNotWrite(t *testing.T) {
 		t.Fatalf("observing an unchanged exec committed a write: data_version %d -> %d", before, after)
 	}
 }
+
+// That an exec ran is kept across the observations of later runs, which have no
+// start of their own, and across a restart of the agent.
+func TestObservedExecKeepsThatItRan(t *testing.T) {
+	ctx := context.Background()
+	dsn := filepath.Join(t.TempDir(), "agent.db")
+	st := openStore(ctx, t, dsn)
+	started := time.Now().UTC()
+	run := execs.Exec{ID: "ex_ran", Unit: "u", Status: execs.StatusExited, StartedAt: &started, CreatedAt: started}
+	if err := st.SaveExecRecord(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ObserveExec(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+
+	relaunch := run
+	relaunch.Unit, relaunch.Status, relaunch.StartedAt = "u-g2", execs.StatusFailed, nil
+	if err := st.ObserveExec(ctx, relaunch); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened := openStore(ctx, t, dsn)
+	got, ok, err := reopened.LoadExecRecord(ctx, run.ID)
+	if err != nil || !ok || !got.HasRun() || got.StartedAt != nil {
+		t.Fatalf("record = %+v, %t, %v; want a failed run of an exec that had run", got, ok, err)
+	}
+}
