@@ -658,7 +658,10 @@ Docker then shows.
   refusal, not the VM's absence, is what keeps that identity from egress
   after (`proxy/DESIGN.md`, Certificate Model). Moving the warm removal
   after the commit, or the refusal off warm identities, needs the other to
-  move with it.
+  move with it. Main's `removeSnapshotBuildMaterial` once joined the two
+  removals, policy first, and a rebase that took it lost the order: keep the
+  steps sequential, material first, each stopping the rest
+  (`TestABuildKeepsItsPolicyUntilItsMaterialIsGone`).
 - **Nothing a build is given that is secret touches a disk it commits.** On a
   VM the root disk is what `Commit` freezes, and a file written then deleted
   leaves its bytes in free blocks that every copy carries, readable by root in

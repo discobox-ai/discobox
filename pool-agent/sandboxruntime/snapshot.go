@@ -698,17 +698,17 @@ func (r *sandboxCore) prepareSnapshotBuild(ctx context.Context, plan snapshotPla
 }
 
 // removeSnapshotBuildMaterial removes what the pool laid for the build id: its
-// egress policy and proxy material, then its tree, each only once what goes
+// proxy material, then its egress policy, then its tree, each only once what goes
 // before it is gone. Its caller has removed the build's box first, or seen it
 // committed, which never runs again: an identity with no egress entry is
 // unrestricted. The tree goes last, since it is what the next sweep finds a
 // build by to try again.
 func (r *sandboxCore) removeSnapshotBuildMaterial(ctx context.Context, id string) error {
-	if err := errors.Join(
-		proxyagent.RemoveSandboxPolicy(ctx, r.root, r.projectID, r.poolID, id),
-		proxyagent.RemoveSandboxMaterial(r.root, r.projectID, r.poolID, id),
-	); err != nil {
-		return fmt.Errorf("remove build %s's proxy record: %w", id, err)
+	if err := proxyagent.RemoveSandboxMaterial(r.root, r.projectID, r.poolID, id); err != nil {
+		return fmt.Errorf("remove build %s's proxy material: %w", id, err)
+	}
+	if err := proxyagent.RemoveSandboxPolicy(ctx, r.root, r.projectID, r.poolID, id); err != nil {
+		return fmt.Errorf("remove build %s's proxy policy: %w", id, err)
 	}
 	return os.RemoveAll(r.root.Snapshot(r.projectID, r.poolID, id))
 }
