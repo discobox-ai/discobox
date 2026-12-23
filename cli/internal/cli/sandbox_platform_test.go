@@ -3,12 +3,15 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 )
 
 // platformPool is a pool hosting platform, as the API returns one.
@@ -109,6 +112,59 @@ func TestRunPlacesTheSourceByThePoolPlatform(t *testing.T) {
 			}
 			if directory != tc.wantDir || destination["workingDirectory"] != tc.wantDir {
 				t.Fatalf("destination = %#v, want %s", destination, tc.wantDir)
+			}
+		})
+	}
+}
+
+func TestRunWithoutDefaultPool(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		pools string
+		cause error
+		want  []string
+	}{
+		{"no pools", "[]", sandboxcreate.ErrNoPools, []string{"no pools", "discobox admin provider ls", "discobox admin pool create", "--provider", "--pool", "discobox admin pool set-default"}},
+		{"no default", "[" + platformPool("pool_win", "win", "windows/amd64") + "]", sandboxcreate.ErrNoDefaultPool, []string{"no default pool", "--pool", "discobox admin pool set-default"}},
+		{"listing refused", "", sandboxcreate.ErrPoolsUnknown, []string{"no default pool", "--pool", "If there are no pools"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			serveSSH := preparePromptCreateSSHSync(t)
+			server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1":
+					_, _ = w.Write([]byte(`{"id":"project-1","name":"P","ownerUserId":"user-1","default":false,"defaultHarnessConfigId":"hc_default","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`))
+				case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/pools":
+					if tc.pools == "" {
+						w.WriteHeader(http.StatusForbidden)
+						return
+					}
+					_, _ = w.Write([]byte(`{"pools":` + tc.pools + `}`))
+				case r.Method == http.MethodPost && r.URL.Path == "/projects/project-1/sandboxes":
+					t.Error("tried to create a box without a pool")
+					http.Error(w, "sandbox pool is required", http.StatusBadRequest)
+				default:
+					if !serveSSH(w, r) {
+						t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+						w.WriteHeader(http.StatusBadRequest)
+					}
+				}
+			}))
+			defer server.Close()
+			cmd := NewRootCommand()
+			var out, errOut bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(&errOut)
+			cmd.SetArgs([]string{"--server", server.URL, "--project", "project-1", "run", "-d", "--no-source", "-p", "say hi"})
+			err := cmd.Execute()
+			if !errors.Is(err, tc.cause) {
+				t.Fatalf("run error = %v, want %v", err, tc.cause)
+			}
+			for _, hint := range tc.want {
+				if !strings.Contains(err.Error(), hint) {
+					t.Fatalf("run error = %v, want %q", err, hint)
+				}
 			}
 		})
 	}

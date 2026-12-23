@@ -4129,6 +4129,16 @@ func (m *Model) runFailed(err error) tea.Cmd {
 	if m.oneShot() {
 		return m.exit(err)
 	}
+	// The command's full instructions lose the remedy when the status row
+	// cuts out the middle. Here a pool is chosen in the run options.
+	switch {
+	case errors.Is(err, sandboxcreate.ErrNoPools):
+		return m.report(true, "no pools. A project admin can run discobox admin pool create")
+	case errors.Is(err, sandboxcreate.ErrNoDefaultPool):
+		return m.report(true, "no default pool. Press Ctrl-O, move down to Pool and choose one")
+	case errors.Is(err, sandboxcreate.ErrPoolsUnknown):
+		return m.report(true, "no default pool. A project admin can create a pool or set a default")
+	}
 	return m.report(true, "%v", err)
 }
 

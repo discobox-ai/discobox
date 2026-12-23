@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -8,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
 )
 
@@ -1118,6 +1120,35 @@ func TestALongErrorKeepsItsCause(t *testing.T) {
 	}
 	if !strings.Contains(message, "…") {
 		t.Fatalf("message row = %q, want the middle cut out", message)
+	}
+}
+
+func TestMissingPoolAdviceFitsTheMessageRow(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		err  error
+		want []string
+	}{
+		{sandboxcreate.ErrNoPools, []string{"no pools", "discobox admin pool create"}},
+		{sandboxcreate.ErrNoDefaultPool, []string{"no default pool", "Ctrl-O", "Pool"}},
+		{sandboxcreate.ErrPoolsUnknown, []string{"no default pool", "create a pool or set a default"}},
+	} {
+		ds := newFakeSource(testSandboxes()...)
+		ds.runErr = fmt.Errorf("%w. Pass --pool <name> for this box", tc.err)
+		m := newTestModel(t, ds)
+		send(t, m, sizeMsg(80, 24))
+		send(t, m, typeString("say hi")...)
+		send(t, m, keyPress("enter"), keyPress("enter"))
+
+		row := messageRow(m)
+		for _, hint := range tc.want {
+			if !strings.Contains(row, hint) {
+				t.Errorf("%v: message row = %q, want %q", tc.err, row, hint)
+			}
+		}
+		if strings.Contains(row, "…") || strings.Contains(row, "--pool") {
+			t.Errorf("expected complete console instructions, got %q", row)
+		}
 	}
 }
 
