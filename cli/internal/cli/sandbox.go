@@ -98,6 +98,7 @@ func (a *App) newSandboxCommand() *cobra.Command {
 	// 26-10-20-317 §2).
 	cmd.AddCommand(hiddenSpelling("suspend", a.newSandboxPauseCommand()))
 	cmd.AddCommand(a.newSandboxRepairCommand())
+	cmd.AddCommand(a.newSandboxDiagnoseCommand())
 	cmd.AddCommand(a.newSandboxReprovisionCommand())
 	cmd.AddCommand(a.newSandboxUpgradeCommand())
 	cmd.AddCommand(a.newSandboxResourcesCommand())

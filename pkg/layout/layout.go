@@ -206,6 +206,13 @@ func (r Root) PoolSandboxes(projectID, poolID string) string {
 	return r.join(r.PoolData(projectID, poolID), "sandboxes")
 }
 
+// PoolDiagnostics is the pool's outbox of diagnostic snapshots the control
+// plane does not have yet (ADR 26-12-12-243 §4). It is durable, so a restart
+// of the pool loses none of them.
+func (r Root) PoolDiagnostics(projectID, poolID string) string {
+	return r.join(r.PoolData(projectID, poolID), "diagnostics")
+}
+
 // PoolSourceData is the parent of durable data shared by sandboxes in one pool
 // according to source identity. Unlike PoolSandboxes, deleting one sandbox
 // must not remove anything below this tree.

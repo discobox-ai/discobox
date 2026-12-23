@@ -90,6 +90,9 @@ type SandboxEventData struct {
 	// 26-12-12-853 §5): its kind, outcome and message only, so a change of
 	// step makes no event. Absent once the sandbox is archived.
 	PowerOperation *SandboxEventPowerOperation `json:"powerOperation,omitempty"`
+	// LastDiagnostic refers to the sandbox's latest diagnostic snapshot, and
+	// carries none of its content (ADR 26-12-12-243 §2).
+	LastDiagnostic *SandboxDiagnosticReference `json:"lastDiagnostic,omitempty"`
 	// OOMKill is the last out-of-memory kill in the sandbox's current or last
 	// boot (Sandbox.LastOOMKill). Unlike Program it is reported whether or
 	// not the sandbox is running: it is most needed on a box that went down

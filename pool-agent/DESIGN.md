@@ -21,6 +21,7 @@ from the in-sandbox `sandbox-agent` API.
 | `.` | Root `poolagent` Go package: boot contract, identity, control-plane HTTP client (`http.go`), status reporting, the standing sandbox-agent status poller (`statuspoll.go`, ADR 0030), resource accounting (`resourcereport.go`, `storagescan.go`, `cgroup.go`), and high-level command orchestration. |
 | `server` | Pool-local HTTP server and the front that serves its listener from startup, before the router exists (`Front`: the control-plane channel's route alone until then), health/metadata endpoints, generated sandbox API route/auth adapter, the sandbox HTTP/sandbox-agent/Git proxy routes, the Git cache routes the control plane forwards clients' deliveries to (`sandbox_git_cache.go`), on-demand start (`autostart.go`), the loopback origin listener the pool proxy forwards sandboxes' origin fetches to (`NewOriginRouter`; see [Git origins](#git-origins)), and the socket it forwards their bundle fetches to (`Config.AssetListener`; see [Bundle Assets](#bundle-assets)). |
 | `assetcache` | The pool's pull-through cache of bundles (ADR 26-10-16-423 §13): each sandbox's record of what it is delivered (`delivery.json`: its agent and its ordered bundles), and each snapshot build's, kept apart from them by its `layout.SnapshotIDPrefix` ID ([Snapshots](#snapshots)), the blob store under `layout.PoolBuild`, filled through the pool's asset client ([`poolassets`](../pkg/poolassets)), the `assets.discobox.internal` handler scoped to one sandbox's bundles, the sweep, and the one layer of a sandbox's agent bundle (`AgentLayer`, `OpenAgentLayer`) and the `sandbox.json` versions its config's label declares the agent reads (`AgentReads`), which only the pool reads. See [Bundle Assets](#bundle-assets). |
+| `diagnosticoutbox` | The diagnostic snapshots the pool has taken and the control plane does not have yet, one file each under `layout.PoolDiagnostics`, and their sender. See [A failed power operation leaves a diagnostic snapshot](#a-failed-power-operation-leaves-a-diagnostic-snapshot). |
 | `cpmux` | Symmetric yamux session over one duplex byte stream, for guests that can only be dialed inward (wslc) and the control-plane channel. |
 | `cpchannel` | Both ends of the control-plane channel the server opens to a remote pool with no `controlPlaneUrl` ([ADR 26-10-30-875](../docs/adr/26-10-30-875-a-remote-pool-reaches-its-control-plane-over-a-channel-the-server-opens.md)): a binary WebSocket at `/api/project/{p}/pool/{p}/control-plane-channel` ([ADR 26-10-31-152](../docs/adr/26-10-31-152-the-control-plane-channel-is-a-websocket.md)), TLS 1.3 pinned to the pool's enrolled key and the server's issuer key, and the pool end (`Channel`) that serves the agent's control-plane socket as HTTP, forwarding each request on a stream of its own over the latest channel's `cpmux` session. The server's end dials it (`Dial`) from `poolruntime`. |
 | `sandboxtoken` | Tokens the pool issues its own sandboxes, signed with the same key under their own audience (`discobox-pool-sandbox`); `origin:fetch` is accepted on the `git-origins` route alone. |
@@ -1055,7 +1056,7 @@ Archived sandboxes are exempt from that latch and fail those routes with 409.
 only once the work is done rather than accepting it: each is a destructive act
 on state only this agent can see, and for `delete` the control plane removes
 its row on the strength of the response (ADR 0022 §§3, 5-6). They wait for that
-lock only while their request lives (`lockPowerOp` takes the request's context): the
+lock only while their request lives (`beginPower` takes the request's context): the
 server stops waiting for a teardown's answer after a deadline, and a teardown
 queued behind a start that never finishes would otherwise run later, unasked,
 once for every retry the server sent (ADR 26-11-24-783 §3). Every holder names
@@ -1165,7 +1166,7 @@ flowchart TD
   outcome.
 - **A join needs nothing queued behind the operation.** Every power operation
   registers before it waits for the lock (`runOp` does it for the four it
-  accepts, `lockPowerOp` for the rest; housekeeping takes `lockPower`, which
+  accepts, `takePowerOp` for the rest; housekeeping takes `lockPower`, which
   neither blocks a join nor drops a kept outcome), so a stop queued behind a start keeps a later start from joining.
   Every way a waiter leaves removes its registration.
 - **A call whose wait ends after acceptance** is answered 503 `operation-running`
@@ -1190,6 +1191,95 @@ flowchart TD
   no handover, beside the front's shutdown so its bound is not added to the
   shutdown's. `CancelOperations` waits only for the operations it ended, and a
   request that reaches acceptance after it began is refused. A new agent of a handover cannot join the old one's operation.
+
+### A failed power operation leaves a diagnostic snapshot
+
+[ADR 26-12-12-243](../docs/adr/26-12-12-243-a-power-operation-that-fails-or-stalls-leaves-a-diagnostic-snapshot-kept-beside-its-box.md).
+Every power operation is a `powerAttempt` (`sandboxruntime/powerattempt.go`).
+`runOp` makes it as it accepts an operation, so a request that the fence
+refuses has none. `beginPower` makes it for the rest, as it takes the power
+lock. The state poll's resume of a machine its provider paused
+(`resumePaused`) answers no request, so it takes the lock as housekeeping does
+and makes its attempt with `newAttempt`. `settle` decides what the operation's error leaves. The attempt travels
+in the operation's context, so each step notes itself where it runs
+(`attemptFrom(ctx).step`). A published boot phase is a step.
+
+```mermaid
+sequenceDiagram
+  participant Op as power operation
+  participant Out as outbox file
+  participant Rec as diagnostics.json
+  participant Guest as provider and guest
+  participant CP as control plane
+  Op->>Out: first version, its writing mark held
+  Op->>Rec: capture recorded
+  Op-->>Op: answers its caller, "(diagnostic ID)"
+  Op->>Guest: questions, 30s in all, power lock still held
+  Op->>Out: whole version, mark and power lock released
+  Out->>CP: sent until taken, refused, or a day old
+```
+
+- **What takes one.** An operation that failed or stalled after it was
+  accepted. A refusal takes none (`powerRefusal`): it says what the sandbox
+  is, or that the operation was not one to do. A stall behind a driver call
+  that an earlier operation abandoned, and a start refused because the guest
+  needs a repair or the root is lost, take none and name the earlier
+  operation's snapshot (`earlierError`). The abandoned call's mark holds that
+  ID, so the other agent of a handover has it, and so does
+  `machineRecord.RefusalDiagnostic`. A refused start whose record has no
+  snapshot to name (an earlier release wrote it, or its snapshot was not
+  kept) takes one, which the record keeps for the refusals after. One that
+  repeats a recent snapshot names it, and the record keeps nothing: a repeat
+  may be of an unlike failure that only shares its key. The record keeps the
+  ID after the server prunes that snapshot: the server keeps a box's newest
+  five and its `first`, so five later snapshots of the box, its failed stops
+  or removals, can leave the refusals naming a snapshot it no longer has.
+  The pool is not told of a prune, and keeping the named snapshot would
+  change the retention the owner decided (#2445).
+  A power-down whose freeze failed and whose stop then worked takes none.
+- **A repeat names the one before.** An outcome with the same kind, outcome,
+  step, and problem type within 10 minutes (`diagnosticRepeat`) takes no new
+  snapshot, unless it records what refuses every later start: those refusals
+  name its snapshot, so it is always one of its own. `diagnostics.json`, in
+  the sandbox's tree, records the captures,
+  and whether the run of failures is still open. The run ends when an
+  operation boots or resumes the sandbox (`cameUp`), so the next snapshot is
+  marked `first`.
+- **The caller does not wait for it.** `settle` returns once the first version
+  is on disk. That version holds everything the pool knows without asking.
+  The provider and guest sections are read after that, on goroutines given
+  up on at `captureTimeout` (30s), with the power lock held so that nothing
+  drives the sandbox meanwhile. The capture is counted in the runtime's
+  background set, so a drain waits for it. `<sandbox>.capture` in the lock tree is held
+  until the questions return, however long a driver ignores its context, and
+  a snapshot that finds it held asks nothing.
+- **Work that runs beside an operation is no step of it.** A create's source
+  pull runs on a context without the attempt (`withoutAttempt`). The create is
+  on `fetching_source` only once its own steps are done and it waits for the
+  pull.
+- **A removal deletes `diagnostics.json` last** (`removeTree`), so a removal
+  that keeps failing on the rest of the tree still repeats its snapshot.
+- **An accepted operation names its snapshot before its outcome is kept.**
+  Whoever joined it, and a retry that reads the kept failure, is given the
+  same ID as the caller that began it. The operation is over for them while
+  the snapshot still holds the power lock.
+- **Two agents of a handover** can each write `diagnostics.json`, and one
+  write can be lost. That costs one extra snapshot or a second `first`.
+- **The outbox is written before `diagnostics.json`**, and what it holds is
+  replayed into that file when it is read. An agent that exits between the
+  two loses nothing.
+- **The outbox** (`diagnosticoutbox`) keeps a sandbox's newest 3 and its
+  newest `first`, 16 MiB in all. The agent that holds its lock sends. It
+  leaves an entry whose writing mark is held, because the control plane keeps
+  the first post of an ID. The mark goes with the process, so the first
+  version of a snapshot whose agent died is sent as it is.
+- **The provider section is what the runtime can ask today**: a container's
+  exit and the end of its log, and a machine's state from its driver. What a
+  driver's provider says of a failed machine needs a driver method in
+  disco-vm.
+- **The power lock's file names its holder** while it is held
+  (`handover.Lock.Note`): the operation, its ID, and when it began.
+  Whatever gives up waiting for the lock is logged with that holder.
 
 ### The durable tree travels
 
@@ -2698,6 +2788,10 @@ This bundle is what makes a box a pool's
 §2): a pool is made the way a pool makes a sandbox, and this is its list's one
 bundle. `bundle` names the files its maker places beside it.
 
+- **Its version**: a release passes `DISCOBOX_VERSION`, which stamps the pool
+  agent with the release, since a diagnostic snapshot names it. The agent's
+  layer therefore differs between every release and main build, as the in-box
+  CLI's does. A development build has none and reports `unknown`.
 - **What it is**: `pool-agent/Dockerfile`'s `bundle` target, `FROM scratch`,
   holding three features (`bundle/features`):
   - `pool-builder-units` lays the builder units and reloads systemd before
@@ -2829,9 +2923,11 @@ restarts its units as it did then (`poolruntime.unitsCommand`).
   once, and a streamed answer, a long poll or an upgrade holds it to its end,
   within `channelHandOver` (20s). The server then dials again, and
   reaches the new agent, the only one accepting. Until then the new agent and
-  proxy reach no control plane: a sentinel the new proxy resolves waits on it. It also waits out the snapshot builds it began
-  (`AwaitBackground`). Its git cache fetches it does not wait out: one no
-  request waits for is stopped as it stops accepting, one a request still
+  proxy reach no control plane: a sentinel the new proxy resolves waits on it.
+  It also waits out the boots, snapshot builds, diagnostic snapshots, and
+  accepted power operations it began (`AwaitBackground`). Its git cache
+  fetches it does not wait out: one no request waits for is stopped as it
+  stops accepting, one a request still
   waits for when it is left, and the rest once its requests are served
   (`DrainFetches`, `StopFetches`; [Git origins](#git-origins)), since the
   next agent fetches for the creates' retries. A draining process exits at

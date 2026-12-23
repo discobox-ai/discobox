@@ -595,6 +595,12 @@ const sandboxAttachedHarnessColumn = "attached_harness_config_ids"
 // clear: a whole-row save of a copy read before a restart would drop it.
 const sandboxPoolRestartColumn = "pool_restart"
 
+// sandboxLastDiagnosticColumn refers to the sandbox's latest diagnostic
+// snapshot, which RecordSandboxDiagnostic alone writes (ADR 26-12-12-243 §2):
+// a snapshot arrives while a reconcile holds a copy of the row, most often one
+// recording the same failure.
+const sandboxLastDiagnosticColumn = "last_diagnostic"
+
 // sandboxEventSeqColumn is the sandbox's latest event, which the event
 // recorder alone writes (ADR 26-10-29-316 §2): a row saved back from a copy
 // read before an event would point it at an older one.
@@ -612,7 +618,7 @@ const sandboxModelUsageColumn = "model_usage"
 var sandboxDeleteErrorColumns = []string{"delete_error", "delete_error_at"}
 
 // sandboxOmittedColumns is what UpdateSandbox never writes.
-var sandboxOmittedColumns = append(append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxStallColumns...), sandboxDiscoboxAPIColumn, sandboxProtectedColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, sandboxModelUsageColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create", "provisioning_ended", "pin_refresh", "agent_probe_at", "agent_unreachable", "agent_status_earlier_run", "teardown_error", "teardown_error_generation", "pool_wait_since", "pool_wait_generation", clause.Associations)
+var sandboxOmittedColumns = append(append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxStallColumns...), sandboxDiscoboxAPIColumn, sandboxProtectedColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxLastDiagnosticColumn, sandboxEventSeqColumn, sandboxModelUsageColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create", "provisioning_ended", "pin_refresh", "agent_probe_at", "agent_unreachable", "agent_status_earlier_run", "teardown_error", "teardown_error_generation", "pool_wait_since", "pool_wait_generation", clause.Associations)
 
 // RecordSandboxDeleteError records why an attempt to remove a sandbox being
 // deleted failed, and when (ADR 26-12-05-146 §1). It is outside the

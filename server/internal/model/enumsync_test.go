@@ -40,6 +40,10 @@ var yamlEnumAliases = map[string]string{
 	// A pool reports a power operation's outcome with the vocabulary the
 	// sandbox event reports it with (ADR 26-12-12-853 §5).
 	"PoolPowerOperation.outcome": "SandboxEventPowerOperation.outcome",
+	// A diagnostic snapshot's outcome, in its document and its listing, is the
+	// one the sandbox refers to it with (ADR 26-12-12-243 §2).
+	"SandboxDiagnosticSummary.outcome":   "SandboxDiagnosticReference.outcome",
+	"SandboxDiagnosticOperation.outcome": "SandboxDiagnosticReference.outcome",
 	// The pool's sandbox OS is a manifest field, embedded in Pool and named
 	// by the create body.
 	"Pool.sandboxOs":                     "PoolManifest.sandboxOs",
@@ -82,6 +86,7 @@ var yamlEnumAliases = map[string]string{
 //
 //nolint:gosec // G101: these are contract enum names, not credentials.
 var yamlOwnedEnums = map[string]string{
+	"SandboxDiagnosticStep.window":           "what bounds a power operation's step, owned by pkg/sandboxdiagnostic; the server stores the document whole",
 	"WhoAmI.kind":                            "which authenticator admitted the caller; no model stores it",
 	"HarnessSignInFlow.kind":                 "Owned by the harness package (SignInPKCEPaste, SignInDeviceCode, SignInCodexDeviceCode), which validates a bundle's declaration; the model stores the providers whole.",
 	"HarnessSignIn.encoding":                 "Owned by the harness package (SignInEncodingJSON, SignInEncodingForm), which validates a bundle's declaration; the model stores the providers whole.",

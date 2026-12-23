@@ -10,8 +10,10 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/layout"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+	"github.com/discobox-ai/discobox/pkg/sandboxdiagnostic"
 	"github.com/discobox-ai/discobox/pkg/sandboxpath"
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
+	"github.com/discobox-ai/discobox/pool-agent/diagnosticoutbox"
 	"github.com/discobox-ai/discobox/pool-agent/gitcache"
 	"github.com/discobox-ai/discobox/pool-agent/handover"
 	"github.com/discobox-ai/discobox/pool-agent/proxyagent"
@@ -61,6 +63,15 @@ type sandboxCore struct {
 	// powerLocks holds, per sandbox, this process's half of its power lock
 	// (see powerlock.go).
 	powerLocks sync.Map
+	// powerWaiters counts, per sandbox, this process's operations waiting for
+	// its power lock.
+	powerWaiters sync.Map
+	// outbox holds the diagnostic snapshots the control plane does not have
+	// yet (diagnosticOutbox); diagnosticsMu orders the changes to every
+	// sandbox's record of its snapshots (diagnosticsRecord).
+	outbox        *diagnosticoutbox.Outbox
+	outboxOnce    sync.Once
+	diagnosticsMu sync.Mutex
 	// proxyRecordLocks holds, per sandbox, this process's half of its
 	// proxy-record lock (see powerlock.go).
 	proxyRecordLocks  sync.Map
@@ -92,8 +103,8 @@ type sandboxCore struct {
 	// bootMarkWarned is when each sandbox's unreadable boot mark was last
 	// logged (warnBootMark).
 	bootMarkWarned sync.Map
-	// background counts the boots and snapshot builds under way in this
-	// process (AwaitBackground).
+	// background counts the boots, snapshot builds, diagnostic snapshots and
+	// accepted power operations under way in this process (AwaitBackground).
 	background handover.InFlight
 	// ops holds each sandbox's accepted power operation and the outcome kept
 	// of its last (operation.go).
@@ -162,6 +173,20 @@ type boxes interface {
 	// layer now recorded for it, with no create request in hand
 	// (settleConverged). The caller holds the sandbox's power lock.
 	rebuildForProjectLayer(ctx context.Context, sb *Sandbox) error
+	// describeRecord adds to pool what the runtime's own record of the
+	// sandbox's box says, and the provider calls still abandoned, asking
+	// nothing outside this process and its files.
+	describeRecord(sandboxID string, pool *sandboxdiagnostic.Pool) error
+	// describeProvider is the provider's own view of the sandbox's box. What
+	// it read before an error is returned with it.
+	describeProvider(ctx context.Context, sandboxID string) (sandboxdiagnostic.Provider, error)
+	// guestCommands runs commands in the sandbox's box, or says why none can
+	// be run.
+	guestCommands(ctx context.Context, sandboxID string) (guestCommand, error)
+	// recordRefusalDiagnostic keeps, beside the record that refuses the
+	// sandbox's starts (its guest needs a repair, or its root is lost), the
+	// diagnostic snapshot of the failure that set it.
+	recordRefusalDiagnostic(sandboxID, id string) error
 }
 
 // FenceDestinations records the destination rule of req's sandbox and loads

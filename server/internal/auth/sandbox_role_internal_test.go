@@ -171,6 +171,23 @@ func TestSandboxRoleDrivesTheTerminalsOfTheDiscoboxesItCreated(t *testing.T) {
 	})
 }
 
+// A discobox reads the diagnostic snapshots of the discoboxes it leads and no
+// others, its own among them: one holds the end of a discobox's journal
+// (ADR 26-12-12-243 §5). None of them reports one.
+func TestSandboxRoleReadsTheDiagnosticsOfTheDiscoboxesItLeads(t *testing.T) {
+	checkRole(t, []roleCase{
+		{"list its worker's", roleLead, http.MethodGet, "/api/projects/default/sandboxes/sbx-worker/diagnostics", http.StatusOK},
+		{"read its worker's", roleLead, http.MethodGet, "/api/projects/proj-1/sandboxes/sbx-worker/diagnostics/01D", http.StatusOK},
+		{"list a person's discobox's", roleLead, http.MethodGet, "/api/projects/default/sandboxes/sbx-persons/diagnostics", http.StatusForbidden},
+		{"read a person's discobox's", roleLead, http.MethodGet, "/api/projects/default/sandboxes/sbx-persons/diagnostics/01D", http.StatusForbidden},
+		{"read its creator's", roleWorker, http.MethodGet, "/api/projects/default/sandboxes/sbx-lead/diagnostics/01D", http.StatusForbidden},
+		{"read its own", roleWorker, http.MethodGet, "/api/projects/default/sandboxes/sbx-worker/diagnostics/01D", http.StatusForbidden},
+		{"read nothing's", roleLead, http.MethodGet, "/api/projects/default/sandboxes/sbx-none/diagnostics", http.StatusNotFound},
+		{"read its worker's in another project", roleLead, http.MethodGet, "/api/projects/proj-2/sandboxes/sbx-worker/diagnostics", http.StatusForbidden},
+		{"report one", roleLead, http.MethodPost, "/api/pool-agent/pool-1/sandbox-diagnostics", http.StatusForbidden},
+	})
+}
+
 // A discobox starts, stops, restarts, repairs, upgrades and reprovisions the
 // discoboxes it created (ADR 26-10-02-478, ADR 26-11-11-560 §5).
 func TestSandboxRolePowersTheDiscoboxesItCreated(t *testing.T) {

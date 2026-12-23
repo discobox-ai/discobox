@@ -455,6 +455,12 @@ type Invoker interface {
 	//
 	// GET /api/pool-agent/{poolId}/sandbox-credential-requests/{requestId}
 	GetSandboxCredentialRequest(ctx context.Context, params GetSandboxCredentialRequestParams) (GetSandboxCredentialRequestRes, error)
+	// GetSandboxDiagnostic invokes get-sandbox-diagnostic operation.
+	//
+	// Read one diagnostic snapshot whole. It holds the end of the sandbox's journal, unredacted.
+	//
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/diagnostics/{diagnosticId}
+	GetSandboxDiagnostic(ctx context.Context, params GetSandboxDiagnosticParams) (GetSandboxDiagnosticRes, error)
 	// GetSandboxExec invokes get-sandbox-exec operation.
 	//
 	// Get an exec runtime in a sandbox.
@@ -695,6 +701,14 @@ type Invoker interface {
 	//
 	// GET /api/pool-agent/{poolId}/sandbox-credentials
 	ListSandboxCredentials(ctx context.Context, params ListSandboxCredentialsParams) (ListSandboxCredentialsRes, error)
+	// ListSandboxDiagnostics invokes list-sandbox-diagnostics operation.
+	//
+	// List what the sandbox's pool recorded each time a power operation on the sandbox failed or stalled,
+	//  newest first and without their content. The newest 5 are kept, and the first of the latest run of
+	// failures if it is older, until the sandbox is deleted.
+	//
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/diagnostics
+	ListSandboxDiagnostics(ctx context.Context, params ListSandboxDiagnosticsParams) (ListSandboxDiagnosticsRes, error)
 	// ListSandboxExecEvents invokes list-sandbox-exec-events operation.
 	//
 	// List recent audit events for a sandbox exec.
@@ -992,6 +1006,15 @@ type Invoker interface {
 	//
 	// POST /api/pool-agent/{poolId}/sandbox-agent-status
 	ReportSandboxAgentStatus(ctx context.Context, request *ReportSandboxAgentStatusBody, params ReportSandboxAgentStatusParams) (ReportSandboxAgentStatusRes, error)
+	// ReportSandboxDiagnostic invokes report-sandbox-diagnostic operation.
+	//
+	// Record one diagnostic snapshot, of a sandbox this pool hosts. Posting the same id again
+	// answers as the first post did. Three refusals are final, each with a problem type of its
+	// own - the pool does not host the sandbox, the snapshot is not valid, or it is over 64 KiB
+	// (413). Any other answer may be asked again.
+	//
+	// POST /api/pool-agent/{poolId}/sandbox-diagnostics
+	ReportSandboxDiagnostic(ctx context.Context, request *SandboxDiagnostic, params ReportSandboxDiagnosticParams) (ReportSandboxDiagnosticRes, error)
 	// ReportSandboxInventories invokes report-sandbox-inventories operation.
 	//
 	// Report the inventory of one or more hosted sandboxes, in full when it changed and by digest when
@@ -8773,6 +8796,136 @@ func (c *Client) sendGetSandboxCredentialRequest(ctx context.Context, params Get
 	return result, nil
 }
 
+// GetSandboxDiagnostic invokes get-sandbox-diagnostic operation.
+//
+// Read one diagnostic snapshot whole. It holds the end of the sandbox's journal, unredacted.
+//
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/diagnostics/{diagnosticId}
+func (c *Client) GetSandboxDiagnostic(ctx context.Context, params GetSandboxDiagnosticParams) (GetSandboxDiagnosticRes, error) {
+	res, err := c.sendGetSandboxDiagnostic(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendGetSandboxDiagnostic(ctx context.Context, params GetSandboxDiagnosticParams) (res GetSandboxDiagnosticRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("get-sandbox-diagnostic"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/diagnostics/{diagnosticId}"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, GetSandboxDiagnosticOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [6]string
+	pathParts[0] = "/api/projects/"
+	{
+		// Encode "projectId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "projectId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ProjectId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/sandboxes/"
+	{
+		// Encode "sandboxId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "sandboxId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.SandboxId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[3] = encoded
+	}
+	pathParts[4] = "/diagnostics/"
+	{
+		// Encode "diagnosticId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "diagnosticId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.DiagnosticId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[5] = encoded
+	}
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeGetSandboxDiagnosticResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
 // GetSandboxExec invokes get-sandbox-exec operation.
 //
 // Get an exec runtime in a sandbox.
@@ -13409,6 +13562,122 @@ func (c *Client) sendListSandboxCredentials(ctx context.Context, params ListSand
 
 	stage = "DecodeResponse"
 	result, err := decodeListSandboxCredentialsResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// ListSandboxDiagnostics invokes list-sandbox-diagnostics operation.
+//
+// List what the sandbox's pool recorded each time a power operation on the sandbox failed or stalled,
+//
+//	newest first and without their content. The newest 5 are kept, and the first of the latest run of
+//
+// failures if it is older, until the sandbox is deleted.
+//
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/diagnostics
+func (c *Client) ListSandboxDiagnostics(ctx context.Context, params ListSandboxDiagnosticsParams) (ListSandboxDiagnosticsRes, error) {
+	res, err := c.sendListSandboxDiagnostics(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendListSandboxDiagnostics(ctx context.Context, params ListSandboxDiagnosticsParams) (res ListSandboxDiagnosticsRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("list-sandbox-diagnostics"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/diagnostics"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, ListSandboxDiagnosticsOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [5]string
+	pathParts[0] = "/api/projects/"
+	{
+		// Encode "projectId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "projectId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ProjectId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/sandboxes/"
+	{
+		// Encode "sandboxId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "sandboxId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.SandboxId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[3] = encoded
+	}
+	pathParts[4] = "/diagnostics"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeListSandboxDiagnosticsResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}
@@ -18770,6 +19039,105 @@ func (c *Client) sendReportSandboxAgentStatus(ctx context.Context, request *Repo
 
 	stage = "DecodeResponse"
 	result, err := decodeReportSandboxAgentStatusResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// ReportSandboxDiagnostic invokes report-sandbox-diagnostic operation.
+//
+// Record one diagnostic snapshot, of a sandbox this pool hosts. Posting the same id again
+// answers as the first post did. Three refusals are final, each with a problem type of its
+// own - the pool does not host the sandbox, the snapshot is not valid, or it is over 64 KiB
+// (413). Any other answer may be asked again.
+//
+// POST /api/pool-agent/{poolId}/sandbox-diagnostics
+func (c *Client) ReportSandboxDiagnostic(ctx context.Context, request *SandboxDiagnostic, params ReportSandboxDiagnosticParams) (ReportSandboxDiagnosticRes, error) {
+	res, err := c.sendReportSandboxDiagnostic(ctx, request, params)
+	return res, err
+}
+
+func (c *Client) sendReportSandboxDiagnostic(ctx context.Context, request *SandboxDiagnostic, params ReportSandboxDiagnosticParams) (res ReportSandboxDiagnosticRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("report-sandbox-diagnostic"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/sandbox-diagnostics"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, ReportSandboxDiagnosticOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [3]string
+	pathParts[0] = "/api/pool-agent/"
+	{
+		// Encode "poolId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "poolId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.PoolId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/sandbox-diagnostics"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeReportSandboxDiagnosticRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeReportSandboxDiagnosticResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}

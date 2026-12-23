@@ -1843,6 +1843,10 @@ type Sandbox struct {
 	// the sandbox running clears it. It is a record, not a state: the
 	// sandbox is stopped because its container is.
 	PoolRestart *SandboxPoolRestart `gorm:"column:pool_restart;type:text;serializer:json" json:"-"`
+	// LastDiagnostic refers to the latest diagnostic snapshot of this sandbox
+	// (ADR 26-12-12-243 §2). Store.RecordSandboxDiagnostic alone writes it. It
+	// is history, as PoolRestart is: a later success leaves it.
+	LastDiagnostic *SandboxDiagnosticReference `gorm:"column:last_diagnostic;type:text;serializer:json" json:"-"`
 	// AutomaticRepair is the last repair nobody typed: the one recorded when an
 	// action found this sandbox failed with no container (ADR 26-10-12-711).
 	// Its generation is what bounds automatic repair to one. A sandbox that
@@ -3317,6 +3321,7 @@ func AllModels() []any {
 		&SecretBindingEvent{},
 		&SandboxSecret{},
 		&SandboxInventory{},
+		&SandboxDiagnostic{},
 		&SandboxSkills{},
 		&SandboxManagedSkills{},
 		&SandboxSkillRevision{},

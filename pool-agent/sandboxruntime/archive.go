@@ -73,12 +73,12 @@ func (r *sandboxCore) hostsSandbox(sandboxID string) bool {
 // that is the state a second archive, or an archive after an out-of-band
 // removal, arrives in — because what makes a sandbox archived is the marker,
 // not the absence of a container.
-func (r *DockerSandboxRuntime) ArchiveSandbox(ctx context.Context, sandboxID string) error {
-	unlock, err := r.lockPowerOp(ctx, sandboxID, "archive")
+func (r *DockerSandboxRuntime) ArchiveSandbox(ctx context.Context, sandboxID string) (err error) {
+	ctx, attempt, err := r.beginPower(ctx, sandboxID, powerArchive, TriggerReconcile)
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer func() { err = attempt.end(err) }()
 
 	root := r.sandboxRoot(sandboxID)
 	if _, err := os.Stat(root); err != nil {
@@ -116,10 +116,12 @@ func (r *DockerSandboxRuntime) ArchiveSandbox(ctx context.Context, sandboxID str
 			return err
 		}
 		r.publishSandboxState(ctx, sandboxID, StateStopping, sb.StartedFrom)
+		attempt.step(stepRemoving, 0)
 		if _, err := r.client.ContainerRemove(ctx, sb.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil {
 			return err
 		}
 	}
+	attempt.step(stepCleaningUp, 0)
 	// The proxy material is disposable: an unarchive recreates the container,
 	// and creation stages fresh material and a fresh client certificate for it.
 	return r.removeProxyRecord(ctx, sandboxID)

@@ -87,7 +87,7 @@ func (s *sandboxService) startOnUse(need sandboxNeed, next http.Handler) http.Ha
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sandboxID := chi.URLParam(r, "sandboxId")
 		if sandboxID != "" {
-			if err := s.runtime.EnsureSandboxRunning(r.Context(), sandboxID); err != nil {
+			if err := s.runtime.EnsureSandboxRunning(sandboxruntime.WithTrigger(r.Context(), sandboxruntime.TriggerStartOnUse), sandboxID); err != nil {
 				// These conflicts tell the caller to unarchive or repair the
 				// sandbox before trying again.
 				if errors.Is(err, sandboxruntime.ErrArchived) || errors.Is(err, sandboxruntime.ErrNoContainer) {
@@ -99,7 +99,7 @@ func (s *sandboxService) startOnUse(need sandboxNeed, next http.Handler) http.Ha
 					// shape. Git and a browser on a sandbox's port print
 					// plain text, so they keep the answer below.
 					if repair := (*sandboxruntime.GuestRepairError)(nil); errors.As(err, &repair) && isAgentAPIRoute(r) {
-						writeGuestRepair(w, r, repair)
+						writeGuestRepair(w, r, err)
 						return
 					}
 					if errors.Is(err, sandboxruntime.ErrNotFound) {

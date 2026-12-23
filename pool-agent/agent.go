@@ -31,6 +31,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/poolauth"
 	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pkg/pprofserve"
+	"github.com/discobox-ai/discobox/pkg/sandboxdiagnostic"
 	"github.com/discobox-ai/discobox/pkg/wire"
 	"github.com/discobox-ai/discobox/pool-agent/assetcache"
 	"github.com/discobox-ai/discobox/pool-agent/buildkitagent"
@@ -817,6 +818,15 @@ func Serve(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap
 				// would read as "this pool hosts nothing".
 				States:   []SandboxState{},
 				Progress: []SandboxProgress{progress},
+			})
+		})
+		go runtime.SendDiagnostics(ctx, logger, func(reportCtx context.Context, document sandboxdiagnostic.Document) error {
+			return reporter.ReportSandboxDiagnostic(reportCtx, SandboxDiagnosticRequest{
+				ControlPlaneURL: bootstrap.ControlPlaneURL,
+				ProjectID:       bootstrap.ProjectID,
+				PoolID:          bootstrap.PoolID,
+				PrivateKey:      identity.PrivateKey,
+				Document:        document,
 			})
 		})
 		// The control plane, not this pool, decides which sandboxes exist, so the

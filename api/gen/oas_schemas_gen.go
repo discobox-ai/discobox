@@ -3677,6 +3677,7 @@ func (*ErrorModelStatusCode) getProjectGatewayRes()              {}
 func (*ErrorModelStatusCode) getProjectRes()                     {}
 func (*ErrorModelStatusCode) getSSHIngressRes()                  {}
 func (*ErrorModelStatusCode) getSandboxCredentialRequestRes()    {}
+func (*ErrorModelStatusCode) getSandboxDiagnosticRes()           {}
 func (*ErrorModelStatusCode) getSandboxProviderInstanceRes()     {}
 func (*ErrorModelStatusCode) getSandboxRes()                     {}
 func (*ErrorModelStatusCode) getSandboxSkillsRes()               {}
@@ -3709,6 +3710,7 @@ func (*ErrorModelStatusCode) listProjectSkillsSourcesRes()       {}
 func (*ErrorModelStatusCode) listProjectsRes()                   {}
 func (*ErrorModelStatusCode) listSSHKeysRes()                    {}
 func (*ErrorModelStatusCode) listSandboxCredentialsRes()         {}
+func (*ErrorModelStatusCode) listSandboxDiagnosticsRes()         {}
 func (*ErrorModelStatusCode) listSandboxHostTrustsRes()          {}
 func (*ErrorModelStatusCode) listSandboxProviderCatalogRes()     {}
 func (*ErrorModelStatusCode) listSandboxProviderInstancesRes()   {}
@@ -3739,6 +3741,7 @@ func (*ErrorModelStatusCode) repairSandboxRes()                  {}
 func (*ErrorModelStatusCode) reportPoolResourcesRes()            {}
 func (*ErrorModelStatusCode) reportPoolSandboxStatesRes()        {}
 func (*ErrorModelStatusCode) reportSandboxAgentStatusRes()       {}
+func (*ErrorModelStatusCode) reportSandboxDiagnosticRes()        {}
 func (*ErrorModelStatusCode) reportSandboxInventoriesRes()       {}
 func (*ErrorModelStatusCode) reportSandboxSecretRejectionRes()   {}
 func (*ErrorModelStatusCode) resetHarnessConfigRes()             {}
@@ -9353,6 +9356,25 @@ func (s *ListSandboxCredentialsResponse) SetCredentials(val []SandboxCredential)
 }
 
 func (*ListSandboxCredentialsResponse) listSandboxCredentialsRes() {}
+
+// A sandbox's diagnostic snapshots, newest first.
+// Ref: #/components/schemas/ListSandboxDiagnosticsBody
+type ListSandboxDiagnosticsBody struct {
+	// The snapshots.
+	Diagnostics []SandboxDiagnosticSummary `json:"diagnostics"`
+}
+
+// GetDiagnostics returns the value of Diagnostics.
+func (s *ListSandboxDiagnosticsBody) GetDiagnostics() []SandboxDiagnosticSummary {
+	return s.Diagnostics
+}
+
+// SetDiagnostics sets the value of Diagnostics.
+func (s *ListSandboxDiagnosticsBody) SetDiagnostics(val []SandboxDiagnosticSummary) {
+	s.Diagnostics = val
+}
+
+func (*ListSandboxDiagnosticsBody) listSandboxDiagnosticsRes() {}
 
 // Ref: #/components/schemas/ListSandboxProviderCatalogBody
 type ListSandboxProviderCatalogBody struct {
@@ -17365,6 +17387,328 @@ func (o OptSandboxCredentialRequestPartStatusRaw) Get() (v SandboxCredentialRequ
 
 // Or returns value if set, or given parameter if does not.
 func (o OptSandboxCredentialRequestPartStatusRaw) Or(d SandboxCredentialRequestPartStatusRaw) SandboxCredentialRequestPartStatusRaw {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxDiagnosticGuest returns new OptSandboxDiagnosticGuest with value set to v.
+func NewOptSandboxDiagnosticGuest(v SandboxDiagnosticGuest) OptSandboxDiagnosticGuest {
+	return OptSandboxDiagnosticGuest{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxDiagnosticGuest is optional SandboxDiagnosticGuest.
+type OptSandboxDiagnosticGuest struct {
+	Value SandboxDiagnosticGuest
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxDiagnosticGuest was set.
+func (o OptSandboxDiagnosticGuest) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxDiagnosticGuest) Reset() {
+	var v SandboxDiagnosticGuest
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxDiagnosticGuest) SetTo(v SandboxDiagnosticGuest) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxDiagnosticGuest) Get() (v SandboxDiagnosticGuest, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxDiagnosticGuest) Or(d SandboxDiagnosticGuest) SandboxDiagnosticGuest {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxDiagnosticPool returns new OptSandboxDiagnosticPool with value set to v.
+func NewOptSandboxDiagnosticPool(v SandboxDiagnosticPool) OptSandboxDiagnosticPool {
+	return OptSandboxDiagnosticPool{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxDiagnosticPool is optional SandboxDiagnosticPool.
+type OptSandboxDiagnosticPool struct {
+	Value SandboxDiagnosticPool
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxDiagnosticPool was set.
+func (o OptSandboxDiagnosticPool) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxDiagnosticPool) Reset() {
+	var v SandboxDiagnosticPool
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxDiagnosticPool) SetTo(v SandboxDiagnosticPool) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxDiagnosticPool) Get() (v SandboxDiagnosticPool, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxDiagnosticPool) Or(d SandboxDiagnosticPool) SandboxDiagnosticPool {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxDiagnosticPowerLock returns new OptSandboxDiagnosticPowerLock with value set to v.
+func NewOptSandboxDiagnosticPowerLock(v SandboxDiagnosticPowerLock) OptSandboxDiagnosticPowerLock {
+	return OptSandboxDiagnosticPowerLock{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxDiagnosticPowerLock is optional SandboxDiagnosticPowerLock.
+type OptSandboxDiagnosticPowerLock struct {
+	Value SandboxDiagnosticPowerLock
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxDiagnosticPowerLock was set.
+func (o OptSandboxDiagnosticPowerLock) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxDiagnosticPowerLock) Reset() {
+	var v SandboxDiagnosticPowerLock
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxDiagnosticPowerLock) SetTo(v SandboxDiagnosticPowerLock) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxDiagnosticPowerLock) Get() (v SandboxDiagnosticPowerLock, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxDiagnosticPowerLock) Or(d SandboxDiagnosticPowerLock) SandboxDiagnosticPowerLock {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxDiagnosticProvider returns new OptSandboxDiagnosticProvider with value set to v.
+func NewOptSandboxDiagnosticProvider(v SandboxDiagnosticProvider) OptSandboxDiagnosticProvider {
+	return OptSandboxDiagnosticProvider{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxDiagnosticProvider is optional SandboxDiagnosticProvider.
+type OptSandboxDiagnosticProvider struct {
+	Value SandboxDiagnosticProvider
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxDiagnosticProvider was set.
+func (o OptSandboxDiagnosticProvider) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxDiagnosticProvider) Reset() {
+	var v SandboxDiagnosticProvider
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxDiagnosticProvider) SetTo(v SandboxDiagnosticProvider) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxDiagnosticProvider) Get() (v SandboxDiagnosticProvider, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxDiagnosticProvider) Or(d SandboxDiagnosticProvider) SandboxDiagnosticProvider {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxDiagnosticReference returns new OptSandboxDiagnosticReference with value set to v.
+func NewOptSandboxDiagnosticReference(v SandboxDiagnosticReference) OptSandboxDiagnosticReference {
+	return OptSandboxDiagnosticReference{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxDiagnosticReference is optional SandboxDiagnosticReference.
+type OptSandboxDiagnosticReference struct {
+	Value SandboxDiagnosticReference
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxDiagnosticReference was set.
+func (o OptSandboxDiagnosticReference) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxDiagnosticReference) Reset() {
+	var v SandboxDiagnosticReference
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxDiagnosticReference) SetTo(v SandboxDiagnosticReference) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxDiagnosticReference) Get() (v SandboxDiagnosticReference, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxDiagnosticReference) Or(d SandboxDiagnosticReference) SandboxDiagnosticReference {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxDiagnosticStepWindow returns new OptSandboxDiagnosticStepWindow with value set to v.
+func NewOptSandboxDiagnosticStepWindow(v SandboxDiagnosticStepWindow) OptSandboxDiagnosticStepWindow {
+	return OptSandboxDiagnosticStepWindow{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxDiagnosticStepWindow is optional SandboxDiagnosticStepWindow.
+type OptSandboxDiagnosticStepWindow struct {
+	Value SandboxDiagnosticStepWindow
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxDiagnosticStepWindow was set.
+func (o OptSandboxDiagnosticStepWindow) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxDiagnosticStepWindow) Reset() {
+	var v SandboxDiagnosticStepWindow
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxDiagnosticStepWindow) SetTo(v SandboxDiagnosticStepWindow) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxDiagnosticStepWindow) Get() (v SandboxDiagnosticStepWindow, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxDiagnosticStepWindow) Or(d SandboxDiagnosticStepWindow) SandboxDiagnosticStepWindow {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxDiagnosticSteps returns new OptSandboxDiagnosticSteps with value set to v.
+func NewOptSandboxDiagnosticSteps(v SandboxDiagnosticSteps) OptSandboxDiagnosticSteps {
+	return OptSandboxDiagnosticSteps{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxDiagnosticSteps is optional SandboxDiagnosticSteps.
+type OptSandboxDiagnosticSteps struct {
+	Value SandboxDiagnosticSteps
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxDiagnosticSteps was set.
+func (o OptSandboxDiagnosticSteps) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxDiagnosticSteps) Reset() {
+	var v SandboxDiagnosticSteps
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxDiagnosticSteps) SetTo(v SandboxDiagnosticSteps) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxDiagnosticSteps) Get() (v SandboxDiagnosticSteps, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxDiagnosticSteps) Or(d SandboxDiagnosticSteps) SandboxDiagnosticSteps {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -26804,6 +27148,11 @@ type ReportSandboxAgentStatusNoContent struct{}
 
 func (*ReportSandboxAgentStatusNoContent) reportSandboxAgentStatusRes() {}
 
+// ReportSandboxDiagnosticNoContent is response for ReportSandboxDiagnostic operation.
+type ReportSandboxDiagnosticNoContent struct{}
+
+func (*ReportSandboxDiagnosticNoContent) reportSandboxDiagnosticRes() {}
+
 // Ref: #/components/schemas/ReportSandboxInventoriesBody
 type ReportSandboxInventoriesBody struct {
 	// One entry for each sandbox whose inventory this pool agent read this tick.
@@ -31712,6 +32061,1240 @@ func (s *SandboxCredentialRouteList) SetRoutes(val []string) {
 	s.Routes = val
 }
 
+// What a sandbox's pool recorded when a power operation on the sandbox failed or stalled.
+// Every section but operation is optional, and one that could not be captured says why in its
+// error. The text in it is the sandbox's, its provider's or the pool's own output, unredacted,
+// with its control characters removed.
+// Ref: #/components/schemas/SandboxDiagnostic
+type SandboxDiagnostic struct {
+	// The snapshot, a ULID the pool assigned.
+	ID string `json:"id"`
+	// The sandbox it is of.
+	SandboxId string `json:"sandboxId"`
+	// When the pool took it, on the pool's clock.
+	At time.Time `json:"at"`
+	// Whether it is the first of a run of failures and stalls.
+	First bool `json:"first"`
+	// The version of the server that received it. Set by the server.
+	ServerVersion OptString                    `json:"serverVersion"`
+	Operation     SandboxDiagnosticOperation   `json:"operation"`
+	Steps         OptSandboxDiagnosticSteps    `json:"steps"`
+	Pool          OptSandboxDiagnosticPool     `json:"pool"`
+	Provider      OptSandboxDiagnosticProvider `json:"provider"`
+	Guest         OptSandboxDiagnosticGuest    `json:"guest"`
+}
+
+// GetID returns the value of ID.
+func (s *SandboxDiagnostic) GetID() string {
+	return s.ID
+}
+
+// GetSandboxId returns the value of SandboxId.
+func (s *SandboxDiagnostic) GetSandboxId() string {
+	return s.SandboxId
+}
+
+// GetAt returns the value of At.
+func (s *SandboxDiagnostic) GetAt() time.Time {
+	return s.At
+}
+
+// GetFirst returns the value of First.
+func (s *SandboxDiagnostic) GetFirst() bool {
+	return s.First
+}
+
+// GetServerVersion returns the value of ServerVersion.
+func (s *SandboxDiagnostic) GetServerVersion() OptString {
+	return s.ServerVersion
+}
+
+// GetOperation returns the value of Operation.
+func (s *SandboxDiagnostic) GetOperation() SandboxDiagnosticOperation {
+	return s.Operation
+}
+
+// GetSteps returns the value of Steps.
+func (s *SandboxDiagnostic) GetSteps() OptSandboxDiagnosticSteps {
+	return s.Steps
+}
+
+// GetPool returns the value of Pool.
+func (s *SandboxDiagnostic) GetPool() OptSandboxDiagnosticPool {
+	return s.Pool
+}
+
+// GetProvider returns the value of Provider.
+func (s *SandboxDiagnostic) GetProvider() OptSandboxDiagnosticProvider {
+	return s.Provider
+}
+
+// GetGuest returns the value of Guest.
+func (s *SandboxDiagnostic) GetGuest() OptSandboxDiagnosticGuest {
+	return s.Guest
+}
+
+// SetID sets the value of ID.
+func (s *SandboxDiagnostic) SetID(val string) {
+	s.ID = val
+}
+
+// SetSandboxId sets the value of SandboxId.
+func (s *SandboxDiagnostic) SetSandboxId(val string) {
+	s.SandboxId = val
+}
+
+// SetAt sets the value of At.
+func (s *SandboxDiagnostic) SetAt(val time.Time) {
+	s.At = val
+}
+
+// SetFirst sets the value of First.
+func (s *SandboxDiagnostic) SetFirst(val bool) {
+	s.First = val
+}
+
+// SetServerVersion sets the value of ServerVersion.
+func (s *SandboxDiagnostic) SetServerVersion(val OptString) {
+	s.ServerVersion = val
+}
+
+// SetOperation sets the value of Operation.
+func (s *SandboxDiagnostic) SetOperation(val SandboxDiagnosticOperation) {
+	s.Operation = val
+}
+
+// SetSteps sets the value of Steps.
+func (s *SandboxDiagnostic) SetSteps(val OptSandboxDiagnosticSteps) {
+	s.Steps = val
+}
+
+// SetPool sets the value of Pool.
+func (s *SandboxDiagnostic) SetPool(val OptSandboxDiagnosticPool) {
+	s.Pool = val
+}
+
+// SetProvider sets the value of Provider.
+func (s *SandboxDiagnostic) SetProvider(val OptSandboxDiagnosticProvider) {
+	s.Provider = val
+}
+
+// SetGuest sets the value of Guest.
+func (s *SandboxDiagnostic) SetGuest(val OptSandboxDiagnosticGuest) {
+	s.Guest = val
+}
+
+func (*SandboxDiagnostic) getSandboxDiagnosticRes() {}
+
+// A call to the sandbox's provider the pool stopped waiting for.
+// Ref: #/components/schemas/SandboxDiagnosticAbandonedCall
+type SandboxDiagnosticAbandonedCall struct {
+	// What the call was.
+	Operation string `json:"operation"`
+	// When it began.
+	Began OptDateTime `json:"began"`
+}
+
+// GetOperation returns the value of Operation.
+func (s *SandboxDiagnosticAbandonedCall) GetOperation() string {
+	return s.Operation
+}
+
+// GetBegan returns the value of Began.
+func (s *SandboxDiagnosticAbandonedCall) GetBegan() OptDateTime {
+	return s.Began
+}
+
+// SetOperation sets the value of Operation.
+func (s *SandboxDiagnosticAbandonedCall) SetOperation(val string) {
+	s.Operation = val
+}
+
+// SetBegan sets the value of Began.
+func (s *SandboxDiagnosticAbandonedCall) SetBegan(val OptDateTime) {
+	s.Began = val
+}
+
+// What the sandbox's own system answered. Absent parts are ones it did not answer.
+// Ref: #/components/schemas/SandboxDiagnosticGuest
+type SandboxDiagnosticGuest struct {
+	// Systemctl is-system-running.
+	SystemState OptString `json:"systemState"`
+	// Systemctl list-jobs.
+	Jobs OptString `json:"jobs"`
+	// Systemctl list-units --failed.
+	FailedUnits OptString `json:"failedUnits"`
+	// The end of its journal.
+	Journal OptString `json:"journal"`
+	// Why the section, or part of it, could not be captured. Absent when all of it was.
+	Error OptString `json:"error"`
+	// Whether text was dropped to keep the section within its size.
+	Truncated OptBool `json:"truncated"`
+}
+
+// GetSystemState returns the value of SystemState.
+func (s *SandboxDiagnosticGuest) GetSystemState() OptString {
+	return s.SystemState
+}
+
+// GetJobs returns the value of Jobs.
+func (s *SandboxDiagnosticGuest) GetJobs() OptString {
+	return s.Jobs
+}
+
+// GetFailedUnits returns the value of FailedUnits.
+func (s *SandboxDiagnosticGuest) GetFailedUnits() OptString {
+	return s.FailedUnits
+}
+
+// GetJournal returns the value of Journal.
+func (s *SandboxDiagnosticGuest) GetJournal() OptString {
+	return s.Journal
+}
+
+// GetError returns the value of Error.
+func (s *SandboxDiagnosticGuest) GetError() OptString {
+	return s.Error
+}
+
+// GetTruncated returns the value of Truncated.
+func (s *SandboxDiagnosticGuest) GetTruncated() OptBool {
+	return s.Truncated
+}
+
+// SetSystemState sets the value of SystemState.
+func (s *SandboxDiagnosticGuest) SetSystemState(val OptString) {
+	s.SystemState = val
+}
+
+// SetJobs sets the value of Jobs.
+func (s *SandboxDiagnosticGuest) SetJobs(val OptString) {
+	s.Jobs = val
+}
+
+// SetFailedUnits sets the value of FailedUnits.
+func (s *SandboxDiagnosticGuest) SetFailedUnits(val OptString) {
+	s.FailedUnits = val
+}
+
+// SetJournal sets the value of Journal.
+func (s *SandboxDiagnosticGuest) SetJournal(val OptString) {
+	s.Journal = val
+}
+
+// SetError sets the value of Error.
+func (s *SandboxDiagnosticGuest) SetError(val OptString) {
+	s.Error = val
+}
+
+// SetTruncated sets the value of Truncated.
+func (s *SandboxDiagnosticGuest) SetTruncated(val OptBool) {
+	s.Truncated = val
+}
+
+// The power operation that failed or stalled.
+// Ref: #/components/schemas/SandboxDiagnosticOperation
+type SandboxDiagnosticOperation struct {
+	// The operation, as the pool agent's logs name it.
+	ID string `json:"id"`
+	// What it was, such as create, start, restart, ensure-running, stop, suspend or power-down.
+	Kind string `json:"kind"`
+	// What asked for it, such as reconcile, instruction, use, wake, power-down, start-on-use,
+	// provider-pause or reaper.
+	Trigger OptString `json:"trigger"`
+	// When the pool accepted it.
+	Began time.Time `json:"began"`
+	// When it ended, or was declared stalled.
+	Ended time.Time `json:"ended"`
+	// Failed when it is known to have failed; stalled when the pool does not know how it ended.
+	Outcome SandboxDiagnosticOperationOutcome `json:"outcome"`
+	// The step it was on, when the pool knew it.
+	Step OptString `json:"step"`
+	// The error it ended with.
+	Message OptString `json:"message"`
+	// The type of the problem the pool answered it with, when it has one of its own.
+	ProblemType OptString `json:"problemType"`
+	// Why the section, or part of it, could not be captured. Absent when all of it was.
+	Error OptString `json:"error"`
+	// Whether text was dropped to keep the section within its size.
+	Truncated OptBool `json:"truncated"`
+}
+
+// GetID returns the value of ID.
+func (s *SandboxDiagnosticOperation) GetID() string {
+	return s.ID
+}
+
+// GetKind returns the value of Kind.
+func (s *SandboxDiagnosticOperation) GetKind() string {
+	return s.Kind
+}
+
+// GetTrigger returns the value of Trigger.
+func (s *SandboxDiagnosticOperation) GetTrigger() OptString {
+	return s.Trigger
+}
+
+// GetBegan returns the value of Began.
+func (s *SandboxDiagnosticOperation) GetBegan() time.Time {
+	return s.Began
+}
+
+// GetEnded returns the value of Ended.
+func (s *SandboxDiagnosticOperation) GetEnded() time.Time {
+	return s.Ended
+}
+
+// GetOutcome returns the value of Outcome.
+func (s *SandboxDiagnosticOperation) GetOutcome() SandboxDiagnosticOperationOutcome {
+	return s.Outcome
+}
+
+// GetStep returns the value of Step.
+func (s *SandboxDiagnosticOperation) GetStep() OptString {
+	return s.Step
+}
+
+// GetMessage returns the value of Message.
+func (s *SandboxDiagnosticOperation) GetMessage() OptString {
+	return s.Message
+}
+
+// GetProblemType returns the value of ProblemType.
+func (s *SandboxDiagnosticOperation) GetProblemType() OptString {
+	return s.ProblemType
+}
+
+// GetError returns the value of Error.
+func (s *SandboxDiagnosticOperation) GetError() OptString {
+	return s.Error
+}
+
+// GetTruncated returns the value of Truncated.
+func (s *SandboxDiagnosticOperation) GetTruncated() OptBool {
+	return s.Truncated
+}
+
+// SetID sets the value of ID.
+func (s *SandboxDiagnosticOperation) SetID(val string) {
+	s.ID = val
+}
+
+// SetKind sets the value of Kind.
+func (s *SandboxDiagnosticOperation) SetKind(val string) {
+	s.Kind = val
+}
+
+// SetTrigger sets the value of Trigger.
+func (s *SandboxDiagnosticOperation) SetTrigger(val OptString) {
+	s.Trigger = val
+}
+
+// SetBegan sets the value of Began.
+func (s *SandboxDiagnosticOperation) SetBegan(val time.Time) {
+	s.Began = val
+}
+
+// SetEnded sets the value of Ended.
+func (s *SandboxDiagnosticOperation) SetEnded(val time.Time) {
+	s.Ended = val
+}
+
+// SetOutcome sets the value of Outcome.
+func (s *SandboxDiagnosticOperation) SetOutcome(val SandboxDiagnosticOperationOutcome) {
+	s.Outcome = val
+}
+
+// SetStep sets the value of Step.
+func (s *SandboxDiagnosticOperation) SetStep(val OptString) {
+	s.Step = val
+}
+
+// SetMessage sets the value of Message.
+func (s *SandboxDiagnosticOperation) SetMessage(val OptString) {
+	s.Message = val
+}
+
+// SetProblemType sets the value of ProblemType.
+func (s *SandboxDiagnosticOperation) SetProblemType(val OptString) {
+	s.ProblemType = val
+}
+
+// SetError sets the value of Error.
+func (s *SandboxDiagnosticOperation) SetError(val OptString) {
+	s.Error = val
+}
+
+// SetTruncated sets the value of Truncated.
+func (s *SandboxDiagnosticOperation) SetTruncated(val OptBool) {
+	s.Truncated = val
+}
+
+// Failed when it is known to have failed; stalled when the pool does not know how it ended.
+type SandboxDiagnosticOperationOutcome string
+
+const (
+	SandboxDiagnosticOperationOutcomeFailed  SandboxDiagnosticOperationOutcome = "failed"
+	SandboxDiagnosticOperationOutcomeStalled SandboxDiagnosticOperationOutcome = "stalled"
+)
+
+// AllValues returns all SandboxDiagnosticOperationOutcome values.
+func (SandboxDiagnosticOperationOutcome) AllValues() []SandboxDiagnosticOperationOutcome {
+	return []SandboxDiagnosticOperationOutcome{
+		SandboxDiagnosticOperationOutcomeFailed,
+		SandboxDiagnosticOperationOutcomeStalled,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s SandboxDiagnosticOperationOutcome) MarshalText() ([]byte, error) {
+	switch s {
+	case SandboxDiagnosticOperationOutcomeFailed:
+		return []byte(s), nil
+	case SandboxDiagnosticOperationOutcomeStalled:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *SandboxDiagnosticOperationOutcome) UnmarshalText(data []byte) error {
+	switch SandboxDiagnosticOperationOutcome(data) {
+	case SandboxDiagnosticOperationOutcomeFailed:
+		*s = SandboxDiagnosticOperationOutcomeFailed
+		return nil
+	case SandboxDiagnosticOperationOutcomeStalled:
+		*s = SandboxDiagnosticOperationOutcomeStalled
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// What the pool knew of the sandbox when the operation ended.
+// Ref: #/components/schemas/SandboxDiagnosticPool
+type SandboxDiagnosticPool struct {
+	PowerLock OptSandboxDiagnosticPowerLock `json:"powerLock"`
+	// Calls to the sandbox's provider the pool had stopped waiting for and that had not returned.
+	AbandonedCalls []SandboxDiagnosticAbandonedCall `json:"abandonedCalls"`
+	// Whether the pool records the sandbox's init as lost, so that only a repair brings it back.
+	GuestRepairNeeded OptBool `json:"guestRepairNeeded"`
+	// Whether the pool records the sandbox's machine as booting without the service that runs its init,
+	// so that every start is refused and a repair, which starts the same disk, cannot bring it back.
+	RootLost OptBool `json:"rootLost"`
+	// Whether the pool records the sandbox as having come up since its last stop.
+	Started OptBool `json:"started"`
+	// Why the pool records it as not having come up.
+	StartedReason OptString `json:"startedReason"`
+	// Whether the pool records the sandbox as frozen.
+	Frozen OptBool `json:"frozen"`
+	// The agent layer the pool placed in the sandbox.
+	Layer OptString `json:"layer"`
+	// The bundles the sandbox is pinned to, each name@digest.
+	Pins []string `json:"pins"`
+	// The version of the pool agent that took the snapshot.
+	PoolAgentVersion OptString `json:"poolAgentVersion"`
+	// The sandbox agent the pool places in the sandbox, as its bundle's name and digest.
+	SandboxAgentVersion OptString `json:"sandboxAgentVersion"`
+	// Why the section, or part of it, could not be captured. Absent when all of it was.
+	Error OptString `json:"error"`
+	// Whether text was dropped to keep the section within its size.
+	Truncated OptBool `json:"truncated"`
+}
+
+// GetPowerLock returns the value of PowerLock.
+func (s *SandboxDiagnosticPool) GetPowerLock() OptSandboxDiagnosticPowerLock {
+	return s.PowerLock
+}
+
+// GetAbandonedCalls returns the value of AbandonedCalls.
+func (s *SandboxDiagnosticPool) GetAbandonedCalls() []SandboxDiagnosticAbandonedCall {
+	return s.AbandonedCalls
+}
+
+// GetGuestRepairNeeded returns the value of GuestRepairNeeded.
+func (s *SandboxDiagnosticPool) GetGuestRepairNeeded() OptBool {
+	return s.GuestRepairNeeded
+}
+
+// GetRootLost returns the value of RootLost.
+func (s *SandboxDiagnosticPool) GetRootLost() OptBool {
+	return s.RootLost
+}
+
+// GetStarted returns the value of Started.
+func (s *SandboxDiagnosticPool) GetStarted() OptBool {
+	return s.Started
+}
+
+// GetStartedReason returns the value of StartedReason.
+func (s *SandboxDiagnosticPool) GetStartedReason() OptString {
+	return s.StartedReason
+}
+
+// GetFrozen returns the value of Frozen.
+func (s *SandboxDiagnosticPool) GetFrozen() OptBool {
+	return s.Frozen
+}
+
+// GetLayer returns the value of Layer.
+func (s *SandboxDiagnosticPool) GetLayer() OptString {
+	return s.Layer
+}
+
+// GetPins returns the value of Pins.
+func (s *SandboxDiagnosticPool) GetPins() []string {
+	return s.Pins
+}
+
+// GetPoolAgentVersion returns the value of PoolAgentVersion.
+func (s *SandboxDiagnosticPool) GetPoolAgentVersion() OptString {
+	return s.PoolAgentVersion
+}
+
+// GetSandboxAgentVersion returns the value of SandboxAgentVersion.
+func (s *SandboxDiagnosticPool) GetSandboxAgentVersion() OptString {
+	return s.SandboxAgentVersion
+}
+
+// GetError returns the value of Error.
+func (s *SandboxDiagnosticPool) GetError() OptString {
+	return s.Error
+}
+
+// GetTruncated returns the value of Truncated.
+func (s *SandboxDiagnosticPool) GetTruncated() OptBool {
+	return s.Truncated
+}
+
+// SetPowerLock sets the value of PowerLock.
+func (s *SandboxDiagnosticPool) SetPowerLock(val OptSandboxDiagnosticPowerLock) {
+	s.PowerLock = val
+}
+
+// SetAbandonedCalls sets the value of AbandonedCalls.
+func (s *SandboxDiagnosticPool) SetAbandonedCalls(val []SandboxDiagnosticAbandonedCall) {
+	s.AbandonedCalls = val
+}
+
+// SetGuestRepairNeeded sets the value of GuestRepairNeeded.
+func (s *SandboxDiagnosticPool) SetGuestRepairNeeded(val OptBool) {
+	s.GuestRepairNeeded = val
+}
+
+// SetRootLost sets the value of RootLost.
+func (s *SandboxDiagnosticPool) SetRootLost(val OptBool) {
+	s.RootLost = val
+}
+
+// SetStarted sets the value of Started.
+func (s *SandboxDiagnosticPool) SetStarted(val OptBool) {
+	s.Started = val
+}
+
+// SetStartedReason sets the value of StartedReason.
+func (s *SandboxDiagnosticPool) SetStartedReason(val OptString) {
+	s.StartedReason = val
+}
+
+// SetFrozen sets the value of Frozen.
+func (s *SandboxDiagnosticPool) SetFrozen(val OptBool) {
+	s.Frozen = val
+}
+
+// SetLayer sets the value of Layer.
+func (s *SandboxDiagnosticPool) SetLayer(val OptString) {
+	s.Layer = val
+}
+
+// SetPins sets the value of Pins.
+func (s *SandboxDiagnosticPool) SetPins(val []string) {
+	s.Pins = val
+}
+
+// SetPoolAgentVersion sets the value of PoolAgentVersion.
+func (s *SandboxDiagnosticPool) SetPoolAgentVersion(val OptString) {
+	s.PoolAgentVersion = val
+}
+
+// SetSandboxAgentVersion sets the value of SandboxAgentVersion.
+func (s *SandboxDiagnosticPool) SetSandboxAgentVersion(val OptString) {
+	s.SandboxAgentVersion = val
+}
+
+// SetError sets the value of Error.
+func (s *SandboxDiagnosticPool) SetError(val OptString) {
+	s.Error = val
+}
+
+// SetTruncated sets the value of Truncated.
+func (s *SandboxDiagnosticPool) SetTruncated(val OptBool) {
+	s.Truncated = val
+}
+
+// The lock that lets one power operation at a time drive the sandbox.
+// Ref: #/components/schemas/SandboxDiagnosticPowerLock
+type SandboxDiagnosticPowerLock struct {
+	// Whether the operation held it while the snapshot was taken. When it did not, something else may
+	// have driven the sandbox meanwhile.
+	Held bool `json:"held"`
+	// What held it, such as start or stop.
+	Holder OptString `json:"holder"`
+	// The power operation that held it, when one did.
+	OperationId OptString `json:"operationId"`
+	// When it was taken.
+	Began OptDateTime `json:"began"`
+	// How many requests waited for it in the pool agent that took the snapshot.
+	Waiting OptInt64 `json:"waiting"`
+}
+
+// GetHeld returns the value of Held.
+func (s *SandboxDiagnosticPowerLock) GetHeld() bool {
+	return s.Held
+}
+
+// GetHolder returns the value of Holder.
+func (s *SandboxDiagnosticPowerLock) GetHolder() OptString {
+	return s.Holder
+}
+
+// GetOperationId returns the value of OperationId.
+func (s *SandboxDiagnosticPowerLock) GetOperationId() OptString {
+	return s.OperationId
+}
+
+// GetBegan returns the value of Began.
+func (s *SandboxDiagnosticPowerLock) GetBegan() OptDateTime {
+	return s.Began
+}
+
+// GetWaiting returns the value of Waiting.
+func (s *SandboxDiagnosticPowerLock) GetWaiting() OptInt64 {
+	return s.Waiting
+}
+
+// SetHeld sets the value of Held.
+func (s *SandboxDiagnosticPowerLock) SetHeld(val bool) {
+	s.Held = val
+}
+
+// SetHolder sets the value of Holder.
+func (s *SandboxDiagnosticPowerLock) SetHolder(val OptString) {
+	s.Holder = val
+}
+
+// SetOperationId sets the value of OperationId.
+func (s *SandboxDiagnosticPowerLock) SetOperationId(val OptString) {
+	s.OperationId = val
+}
+
+// SetBegan sets the value of Began.
+func (s *SandboxDiagnosticPowerLock) SetBegan(val OptDateTime) {
+	s.Began = val
+}
+
+// SetWaiting sets the value of Waiting.
+func (s *SandboxDiagnosticPowerLock) SetWaiting(val OptInt64) {
+	s.Waiting = val
+}
+
+// The sandbox's own provider's view of it: its container or machine.
+// Ref: #/components/schemas/SandboxDiagnosticProvider
+type SandboxDiagnosticProvider struct {
+	// The container or machine, as its provider names it.
+	ID OptString `json:"id"`
+	// Its name.
+	Name OptString `json:"name"`
+	// Its state, in the provider's words.
+	Status OptString `json:"status"`
+	// Why it exited, in the provider's words.
+	ExitReason OptString `json:"exitReason"`
+	// The exit code of its first process, when it has exited.
+	ExitCode OptInt64 `json:"exitCode"`
+	// Whether the provider says it was killed for want of memory.
+	OomKilled OptBool `json:"oomKilled"`
+	// What the provider recorded as going wrong with it.
+	Failure OptString `json:"failure"`
+	// When it last exited.
+	FinishedAt OptDateTime `json:"finishedAt"`
+	// The end of its log.
+	LogTail OptString `json:"logTail"`
+	// Why the section, or part of it, could not be captured. Absent when all of it was.
+	Error OptString `json:"error"`
+	// Whether text was dropped to keep the section within its size.
+	Truncated OptBool `json:"truncated"`
+}
+
+// GetID returns the value of ID.
+func (s *SandboxDiagnosticProvider) GetID() OptString {
+	return s.ID
+}
+
+// GetName returns the value of Name.
+func (s *SandboxDiagnosticProvider) GetName() OptString {
+	return s.Name
+}
+
+// GetStatus returns the value of Status.
+func (s *SandboxDiagnosticProvider) GetStatus() OptString {
+	return s.Status
+}
+
+// GetExitReason returns the value of ExitReason.
+func (s *SandboxDiagnosticProvider) GetExitReason() OptString {
+	return s.ExitReason
+}
+
+// GetExitCode returns the value of ExitCode.
+func (s *SandboxDiagnosticProvider) GetExitCode() OptInt64 {
+	return s.ExitCode
+}
+
+// GetOomKilled returns the value of OomKilled.
+func (s *SandboxDiagnosticProvider) GetOomKilled() OptBool {
+	return s.OomKilled
+}
+
+// GetFailure returns the value of Failure.
+func (s *SandboxDiagnosticProvider) GetFailure() OptString {
+	return s.Failure
+}
+
+// GetFinishedAt returns the value of FinishedAt.
+func (s *SandboxDiagnosticProvider) GetFinishedAt() OptDateTime {
+	return s.FinishedAt
+}
+
+// GetLogTail returns the value of LogTail.
+func (s *SandboxDiagnosticProvider) GetLogTail() OptString {
+	return s.LogTail
+}
+
+// GetError returns the value of Error.
+func (s *SandboxDiagnosticProvider) GetError() OptString {
+	return s.Error
+}
+
+// GetTruncated returns the value of Truncated.
+func (s *SandboxDiagnosticProvider) GetTruncated() OptBool {
+	return s.Truncated
+}
+
+// SetID sets the value of ID.
+func (s *SandboxDiagnosticProvider) SetID(val OptString) {
+	s.ID = val
+}
+
+// SetName sets the value of Name.
+func (s *SandboxDiagnosticProvider) SetName(val OptString) {
+	s.Name = val
+}
+
+// SetStatus sets the value of Status.
+func (s *SandboxDiagnosticProvider) SetStatus(val OptString) {
+	s.Status = val
+}
+
+// SetExitReason sets the value of ExitReason.
+func (s *SandboxDiagnosticProvider) SetExitReason(val OptString) {
+	s.ExitReason = val
+}
+
+// SetExitCode sets the value of ExitCode.
+func (s *SandboxDiagnosticProvider) SetExitCode(val OptInt64) {
+	s.ExitCode = val
+}
+
+// SetOomKilled sets the value of OomKilled.
+func (s *SandboxDiagnosticProvider) SetOomKilled(val OptBool) {
+	s.OomKilled = val
+}
+
+// SetFailure sets the value of Failure.
+func (s *SandboxDiagnosticProvider) SetFailure(val OptString) {
+	s.Failure = val
+}
+
+// SetFinishedAt sets the value of FinishedAt.
+func (s *SandboxDiagnosticProvider) SetFinishedAt(val OptDateTime) {
+	s.FinishedAt = val
+}
+
+// SetLogTail sets the value of LogTail.
+func (s *SandboxDiagnosticProvider) SetLogTail(val OptString) {
+	s.LogTail = val
+}
+
+// SetError sets the value of Error.
+func (s *SandboxDiagnosticProvider) SetError(val OptString) {
+	s.Error = val
+}
+
+// SetTruncated sets the value of Truncated.
+func (s *SandboxDiagnosticProvider) SetTruncated(val OptBool) {
+	s.Truncated = val
+}
+
+// The sandbox's latest diagnostic snapshot: what its pool recorded when a power
+// operation on it last failed or stalled. It is history: a later success leaves it, and the
+// next snapshot replaces it. Absent when the sandbox has none. Read the snapshot itself from
+// the sandbox's diagnostics.
+// Ref: #/components/schemas/SandboxDiagnosticReference
+type SandboxDiagnosticReference struct {
+	// The snapshot, as the diagnostic routes and messages ending in "(diagnostic <id>)" name it.
+	ID string `json:"id"`
+	// When the pool took it.
+	At time.Time `json:"at"`
+	// What the operation was, such as create, start, restart, ensure-running or stop.
+	Operation string `json:"operation"`
+	// Failed when the operation is known to have failed; stalled when the pool lost sight of it and does
+	// not know how it ended.
+	Outcome SandboxDiagnosticReferenceOutcome `json:"outcome"`
+}
+
+// GetID returns the value of ID.
+func (s *SandboxDiagnosticReference) GetID() string {
+	return s.ID
+}
+
+// GetAt returns the value of At.
+func (s *SandboxDiagnosticReference) GetAt() time.Time {
+	return s.At
+}
+
+// GetOperation returns the value of Operation.
+func (s *SandboxDiagnosticReference) GetOperation() string {
+	return s.Operation
+}
+
+// GetOutcome returns the value of Outcome.
+func (s *SandboxDiagnosticReference) GetOutcome() SandboxDiagnosticReferenceOutcome {
+	return s.Outcome
+}
+
+// SetID sets the value of ID.
+func (s *SandboxDiagnosticReference) SetID(val string) {
+	s.ID = val
+}
+
+// SetAt sets the value of At.
+func (s *SandboxDiagnosticReference) SetAt(val time.Time) {
+	s.At = val
+}
+
+// SetOperation sets the value of Operation.
+func (s *SandboxDiagnosticReference) SetOperation(val string) {
+	s.Operation = val
+}
+
+// SetOutcome sets the value of Outcome.
+func (s *SandboxDiagnosticReference) SetOutcome(val SandboxDiagnosticReferenceOutcome) {
+	s.Outcome = val
+}
+
+// Failed when the operation is known to have failed; stalled when the pool lost sight of it and does
+// not know how it ended.
+type SandboxDiagnosticReferenceOutcome string
+
+const (
+	SandboxDiagnosticReferenceOutcomeFailed  SandboxDiagnosticReferenceOutcome = "failed"
+	SandboxDiagnosticReferenceOutcomeStalled SandboxDiagnosticReferenceOutcome = "stalled"
+)
+
+// AllValues returns all SandboxDiagnosticReferenceOutcome values.
+func (SandboxDiagnosticReferenceOutcome) AllValues() []SandboxDiagnosticReferenceOutcome {
+	return []SandboxDiagnosticReferenceOutcome{
+		SandboxDiagnosticReferenceOutcomeFailed,
+		SandboxDiagnosticReferenceOutcomeStalled,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s SandboxDiagnosticReferenceOutcome) MarshalText() ([]byte, error) {
+	switch s {
+	case SandboxDiagnosticReferenceOutcomeFailed:
+		return []byte(s), nil
+	case SandboxDiagnosticReferenceOutcomeStalled:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *SandboxDiagnosticReferenceOutcome) UnmarshalText(data []byte) error {
+	switch SandboxDiagnosticReferenceOutcome(data) {
+	case SandboxDiagnosticReferenceOutcomeFailed:
+		*s = SandboxDiagnosticReferenceOutcomeFailed
+		return nil
+	case SandboxDiagnosticReferenceOutcomeStalled:
+		*s = SandboxDiagnosticReferenceOutcomeStalled
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// A progress signal a step was watched by.
+// Ref: #/components/schemas/SandboxDiagnosticSignal
+type SandboxDiagnosticSignal struct {
+	// The signal.
+	Name string `json:"name"`
+	// Its last value.
+	Value OptString `json:"value"`
+	// When it last moved.
+	MovedAt OptDateTime `json:"movedAt"`
+}
+
+// GetName returns the value of Name.
+func (s *SandboxDiagnosticSignal) GetName() string {
+	return s.Name
+}
+
+// GetValue returns the value of Value.
+func (s *SandboxDiagnosticSignal) GetValue() OptString {
+	return s.Value
+}
+
+// GetMovedAt returns the value of MovedAt.
+func (s *SandboxDiagnosticSignal) GetMovedAt() OptDateTime {
+	return s.MovedAt
+}
+
+// SetName sets the value of Name.
+func (s *SandboxDiagnosticSignal) SetName(val string) {
+	s.Name = val
+}
+
+// SetValue sets the value of Value.
+func (s *SandboxDiagnosticSignal) SetValue(val OptString) {
+	s.Value = val
+}
+
+// SetMovedAt sets the value of MovedAt.
+func (s *SandboxDiagnosticSignal) SetMovedAt(val OptDateTime) {
+	s.MovedAt = val
+}
+
+// One step of a power operation.
+// Ref: #/components/schemas/SandboxDiagnosticStep
+type SandboxDiagnosticStep struct {
+	// The step.
+	Name string `json:"name"`
+	// When it began.
+	Began time.Time `json:"began"`
+	// When it ended. Absent for the step the operation was on when it ended.
+	Ended OptDateTime `json:"ended"`
+	// What bounds the step - silence is how long its signals may stand still, fixed is how long it may
+	// take. Absent when it has no bound of its own.
+	Window OptSandboxDiagnosticStepWindow `json:"window"`
+	// How long the window is.
+	WindowSeconds OptInt64 `json:"windowSeconds"`
+	// How long a step with a silence window may take in all.
+	CeilingSeconds OptInt64 `json:"ceilingSeconds"`
+	// What a step with a silence window was watched by.
+	Signals []SandboxDiagnosticSignal `json:"signals"`
+}
+
+// GetName returns the value of Name.
+func (s *SandboxDiagnosticStep) GetName() string {
+	return s.Name
+}
+
+// GetBegan returns the value of Began.
+func (s *SandboxDiagnosticStep) GetBegan() time.Time {
+	return s.Began
+}
+
+// GetEnded returns the value of Ended.
+func (s *SandboxDiagnosticStep) GetEnded() OptDateTime {
+	return s.Ended
+}
+
+// GetWindow returns the value of Window.
+func (s *SandboxDiagnosticStep) GetWindow() OptSandboxDiagnosticStepWindow {
+	return s.Window
+}
+
+// GetWindowSeconds returns the value of WindowSeconds.
+func (s *SandboxDiagnosticStep) GetWindowSeconds() OptInt64 {
+	return s.WindowSeconds
+}
+
+// GetCeilingSeconds returns the value of CeilingSeconds.
+func (s *SandboxDiagnosticStep) GetCeilingSeconds() OptInt64 {
+	return s.CeilingSeconds
+}
+
+// GetSignals returns the value of Signals.
+func (s *SandboxDiagnosticStep) GetSignals() []SandboxDiagnosticSignal {
+	return s.Signals
+}
+
+// SetName sets the value of Name.
+func (s *SandboxDiagnosticStep) SetName(val string) {
+	s.Name = val
+}
+
+// SetBegan sets the value of Began.
+func (s *SandboxDiagnosticStep) SetBegan(val time.Time) {
+	s.Began = val
+}
+
+// SetEnded sets the value of Ended.
+func (s *SandboxDiagnosticStep) SetEnded(val OptDateTime) {
+	s.Ended = val
+}
+
+// SetWindow sets the value of Window.
+func (s *SandboxDiagnosticStep) SetWindow(val OptSandboxDiagnosticStepWindow) {
+	s.Window = val
+}
+
+// SetWindowSeconds sets the value of WindowSeconds.
+func (s *SandboxDiagnosticStep) SetWindowSeconds(val OptInt64) {
+	s.WindowSeconds = val
+}
+
+// SetCeilingSeconds sets the value of CeilingSeconds.
+func (s *SandboxDiagnosticStep) SetCeilingSeconds(val OptInt64) {
+	s.CeilingSeconds = val
+}
+
+// SetSignals sets the value of Signals.
+func (s *SandboxDiagnosticStep) SetSignals(val []SandboxDiagnosticSignal) {
+	s.Signals = val
+}
+
+// What bounds the step - silence is how long its signals may stand still, fixed is how long it may
+// take. Absent when it has no bound of its own.
+type SandboxDiagnosticStepWindow string
+
+const (
+	SandboxDiagnosticStepWindowSilence SandboxDiagnosticStepWindow = "silence"
+	SandboxDiagnosticStepWindowFixed   SandboxDiagnosticStepWindow = "fixed"
+)
+
+// AllValues returns all SandboxDiagnosticStepWindow values.
+func (SandboxDiagnosticStepWindow) AllValues() []SandboxDiagnosticStepWindow {
+	return []SandboxDiagnosticStepWindow{
+		SandboxDiagnosticStepWindowSilence,
+		SandboxDiagnosticStepWindowFixed,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s SandboxDiagnosticStepWindow) MarshalText() ([]byte, error) {
+	switch s {
+	case SandboxDiagnosticStepWindowSilence:
+		return []byte(s), nil
+	case SandboxDiagnosticStepWindowFixed:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *SandboxDiagnosticStepWindow) UnmarshalText(data []byte) error {
+	switch SandboxDiagnosticStepWindow(data) {
+	case SandboxDiagnosticStepWindowSilence:
+		*s = SandboxDiagnosticStepWindowSilence
+		return nil
+	case SandboxDiagnosticStepWindowFixed:
+		*s = SandboxDiagnosticStepWindowFixed
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// The steps the operation went through.
+// Ref: #/components/schemas/SandboxDiagnosticSteps
+type SandboxDiagnosticSteps struct {
+	// The steps in the order they began. The oldest are dropped first when truncated.
+	Steps []SandboxDiagnosticStep `json:"steps"`
+	// Why the section, or part of it, could not be captured. Absent when all of it was.
+	Error OptString `json:"error"`
+	// Whether text was dropped to keep the section within its size.
+	Truncated OptBool `json:"truncated"`
+}
+
+// GetSteps returns the value of Steps.
+func (s *SandboxDiagnosticSteps) GetSteps() []SandboxDiagnosticStep {
+	return s.Steps
+}
+
+// GetError returns the value of Error.
+func (s *SandboxDiagnosticSteps) GetError() OptString {
+	return s.Error
+}
+
+// GetTruncated returns the value of Truncated.
+func (s *SandboxDiagnosticSteps) GetTruncated() OptBool {
+	return s.Truncated
+}
+
+// SetSteps sets the value of Steps.
+func (s *SandboxDiagnosticSteps) SetSteps(val []SandboxDiagnosticStep) {
+	s.Steps = val
+}
+
+// SetError sets the value of Error.
+func (s *SandboxDiagnosticSteps) SetError(val OptString) {
+	s.Error = val
+}
+
+// SetTruncated sets the value of Truncated.
+func (s *SandboxDiagnosticSteps) SetTruncated(val OptBool) {
+	s.Truncated = val
+}
+
+// One diagnostic snapshot of a sandbox, without the snapshot's own content.
+// Ref: #/components/schemas/SandboxDiagnosticSummary
+type SandboxDiagnosticSummary struct {
+	// The snapshot.
+	ID string `json:"id"`
+	// The power operation it is of.
+	OperationId string `json:"operationId"`
+	// What the operation was, such as create, start, restart, ensure-running or stop.
+	Operation string `json:"operation"`
+	// How the operation ended.
+	Outcome SandboxDiagnosticSummaryOutcome `json:"outcome"`
+	// The step the operation was on, when the pool knew it.
+	Step OptString `json:"step"`
+	// When the pool took it, no later than receivedAt.
+	At time.Time `json:"at"`
+	// When the control plane received it.
+	ReceivedAt time.Time `json:"receivedAt"`
+	// Whether it is the first of a run of failures and stalls, taken with none before it since the
+	// sandbox last came up.
+	First bool `json:"first"`
+}
+
+// GetID returns the value of ID.
+func (s *SandboxDiagnosticSummary) GetID() string {
+	return s.ID
+}
+
+// GetOperationId returns the value of OperationId.
+func (s *SandboxDiagnosticSummary) GetOperationId() string {
+	return s.OperationId
+}
+
+// GetOperation returns the value of Operation.
+func (s *SandboxDiagnosticSummary) GetOperation() string {
+	return s.Operation
+}
+
+// GetOutcome returns the value of Outcome.
+func (s *SandboxDiagnosticSummary) GetOutcome() SandboxDiagnosticSummaryOutcome {
+	return s.Outcome
+}
+
+// GetStep returns the value of Step.
+func (s *SandboxDiagnosticSummary) GetStep() OptString {
+	return s.Step
+}
+
+// GetAt returns the value of At.
+func (s *SandboxDiagnosticSummary) GetAt() time.Time {
+	return s.At
+}
+
+// GetReceivedAt returns the value of ReceivedAt.
+func (s *SandboxDiagnosticSummary) GetReceivedAt() time.Time {
+	return s.ReceivedAt
+}
+
+// GetFirst returns the value of First.
+func (s *SandboxDiagnosticSummary) GetFirst() bool {
+	return s.First
+}
+
+// SetID sets the value of ID.
+func (s *SandboxDiagnosticSummary) SetID(val string) {
+	s.ID = val
+}
+
+// SetOperationId sets the value of OperationId.
+func (s *SandboxDiagnosticSummary) SetOperationId(val string) {
+	s.OperationId = val
+}
+
+// SetOperation sets the value of Operation.
+func (s *SandboxDiagnosticSummary) SetOperation(val string) {
+	s.Operation = val
+}
+
+// SetOutcome sets the value of Outcome.
+func (s *SandboxDiagnosticSummary) SetOutcome(val SandboxDiagnosticSummaryOutcome) {
+	s.Outcome = val
+}
+
+// SetStep sets the value of Step.
+func (s *SandboxDiagnosticSummary) SetStep(val OptString) {
+	s.Step = val
+}
+
+// SetAt sets the value of At.
+func (s *SandboxDiagnosticSummary) SetAt(val time.Time) {
+	s.At = val
+}
+
+// SetReceivedAt sets the value of ReceivedAt.
+func (s *SandboxDiagnosticSummary) SetReceivedAt(val time.Time) {
+	s.ReceivedAt = val
+}
+
+// SetFirst sets the value of First.
+func (s *SandboxDiagnosticSummary) SetFirst(val bool) {
+	s.First = val
+}
+
+// How the operation ended.
+type SandboxDiagnosticSummaryOutcome string
+
+const (
+	SandboxDiagnosticSummaryOutcomeFailed  SandboxDiagnosticSummaryOutcome = "failed"
+	SandboxDiagnosticSummaryOutcomeStalled SandboxDiagnosticSummaryOutcome = "stalled"
+)
+
+// AllValues returns all SandboxDiagnosticSummaryOutcome values.
+func (SandboxDiagnosticSummaryOutcome) AllValues() []SandboxDiagnosticSummaryOutcome {
+	return []SandboxDiagnosticSummaryOutcome{
+		SandboxDiagnosticSummaryOutcomeFailed,
+		SandboxDiagnosticSummaryOutcomeStalled,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s SandboxDiagnosticSummaryOutcome) MarshalText() ([]byte, error) {
+	switch s {
+	case SandboxDiagnosticSummaryOutcomeFailed:
+		return []byte(s), nil
+	case SandboxDiagnosticSummaryOutcomeStalled:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *SandboxDiagnosticSummaryOutcome) UnmarshalText(data []byte) error {
+	switch SandboxDiagnosticSummaryOutcome(data) {
+	case SandboxDiagnosticSummaryOutcomeFailed:
+		*s = SandboxDiagnosticSummaryOutcomeFailed
+		return nil
+	case SandboxDiagnosticSummaryOutcomeStalled:
+		*s = SandboxDiagnosticSummaryOutcomeStalled
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
 // Ref: #/components/schemas/SandboxExec
 type SandboxExec struct {
 	// Set only when this was answered from the discobox's last inventory rather than by the discobox,
@@ -35125,8 +36708,9 @@ type SandboxRuntime struct {
 	// change it. Send it back as ifPowerRevision to start the sandbox only if nobody has
 	// asked for anything else since this was read. A repair answers with the value the repair
 	// itself set. The answer to a suspend carries the value from before that suspend.
-	PowerRevision OptString             `json:"powerRevision"`
-	PoolRestart   OptSandboxPoolRestart `json:"poolRestart"`
+	PowerRevision  OptString                     `json:"powerRevision"`
+	PoolRestart    OptSandboxPoolRestart         `json:"poolRestart"`
+	LastDiagnostic OptSandboxDiagnosticReference `json:"lastDiagnostic"`
 	// The last process the kernel's out-of-memory killer killed in the sandbox, in its current or last
 	// boot, as its sandbox agent last reported it. Present whether or not the sandbox is running.
 	OomKill OptSandboxOOMKill `json:"oomKill"`
@@ -35277,6 +36861,11 @@ func (s *SandboxRuntime) GetPoolRestart() OptSandboxPoolRestart {
 	return s.PoolRestart
 }
 
+// GetLastDiagnostic returns the value of LastDiagnostic.
+func (s *SandboxRuntime) GetLastDiagnostic() OptSandboxDiagnosticReference {
+	return s.LastDiagnostic
+}
+
 // GetOomKill returns the value of OomKill.
 func (s *SandboxRuntime) GetOomKill() OptSandboxOOMKill {
 	return s.OomKill
@@ -35425,6 +37014,11 @@ func (s *SandboxRuntime) SetPowerRevision(val OptString) {
 // SetPoolRestart sets the value of PoolRestart.
 func (s *SandboxRuntime) SetPoolRestart(val OptSandboxPoolRestart) {
 	s.PoolRestart = val
+}
+
+// SetLastDiagnostic sets the value of LastDiagnostic.
+func (s *SandboxRuntime) SetLastDiagnostic(val OptSandboxDiagnosticReference) {
+	s.LastDiagnostic = val
 }
 
 // SetOomKill sets the value of OomKill.

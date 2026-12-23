@@ -2831,6 +2831,8 @@ components:
                     $ref: '#/components/schemas/SandboxPoolRestart'
                 powerOperation:
                     $ref: '#/components/schemas/SandboxEventPowerOperation'
+                lastDiagnostic:
+                    $ref: '#/components/schemas/SandboxDiagnosticReference'
             required:
                 - projectId
                 - sandboxId
@@ -2865,6 +2867,410 @@ components:
             required:
                 - kind
                 - outcome
+            type: object
+        SandboxDiagnosticReference:
+            additionalProperties: false
+            description: |-
+                The sandbox's latest diagnostic snapshot: what its pool recorded when a power
+                operation on it last failed or stalled. It is history: a later success leaves it, and the
+                next snapshot replaces it. Absent when the sandbox has none. Read the snapshot itself from
+                the sandbox's diagnostics.
+            properties:
+                id:
+                    description: The snapshot, as the diagnostic routes and messages ending in "(diagnostic <id>)" name it
+                    type: string
+                at:
+                    description: When the pool took it
+                    format: date-time
+                    type: string
+                operation:
+                    description: What the operation was, such as create, start, restart, ensure-running or stop
+                    type: string
+                outcome:
+                    description: failed when the operation is known to have failed; stalled when the pool lost sight of it and does not know how it ended
+                    enum:
+                        - failed
+                        - stalled
+                    type: string
+            required:
+                - id
+                - at
+                - operation
+                - outcome
+            type: object
+        SandboxDiagnosticSummary:
+            additionalProperties: false
+            description: |-
+                One diagnostic snapshot of a sandbox, without the snapshot's own content.
+            properties:
+                id:
+                    description: The snapshot
+                    type: string
+                operationId:
+                    description: The power operation it is of
+                    type: string
+                operation:
+                    description: What the operation was, such as create, start, restart, ensure-running or stop
+                    type: string
+                outcome:
+                    description: How the operation ended
+                    enum:
+                        - failed
+                        - stalled
+                    type: string
+                step:
+                    description: The step the operation was on, when the pool knew it
+                    type: string
+                at:
+                    description: When the pool took it, no later than receivedAt
+                    format: date-time
+                    type: string
+                receivedAt:
+                    description: When the control plane received it
+                    format: date-time
+                    type: string
+                first:
+                    description: Whether it is the first of a run of failures and stalls, taken with none before it since the sandbox last came up
+                    type: boolean
+            required:
+                - id
+                - operationId
+                - operation
+                - outcome
+                - at
+                - receivedAt
+                - first
+            type: object
+        ListSandboxDiagnosticsBody:
+            additionalProperties: false
+            description: |-
+                A sandbox's diagnostic snapshots, newest first.
+            properties:
+                diagnostics:
+                    description: The snapshots
+                    items:
+                        $ref: '#/components/schemas/SandboxDiagnosticSummary'
+                    type: array
+            required:
+                - diagnostics
+            type: object
+        SandboxDiagnostic:
+            additionalProperties: false
+            description: |-
+                What a sandbox's pool recorded when a power operation on the sandbox failed or stalled.
+                Every section but operation is optional, and one that could not be captured says why in its
+                error. The text in it is the sandbox's, its provider's or the pool's own output, unredacted,
+                with its control characters removed.
+            properties:
+                id:
+                    description: The snapshot, a ULID the pool assigned
+                    type: string
+                sandboxId:
+                    description: The sandbox it is of
+                    type: string
+                at:
+                    description: When the pool took it, on the pool's clock
+                    format: date-time
+                    type: string
+                first:
+                    description: Whether it is the first of a run of failures and stalls
+                    type: boolean
+                serverVersion:
+                    description: The version of the server that received it. Set by the server.
+                    type: string
+                operation:
+                    $ref: '#/components/schemas/SandboxDiagnosticOperation'
+                steps:
+                    $ref: '#/components/schemas/SandboxDiagnosticSteps'
+                pool:
+                    $ref: '#/components/schemas/SandboxDiagnosticPool'
+                provider:
+                    $ref: '#/components/schemas/SandboxDiagnosticProvider'
+                guest:
+                    $ref: '#/components/schemas/SandboxDiagnosticGuest'
+            required:
+                - id
+                - sandboxId
+                - at
+                - first
+                - operation
+            type: object
+        SandboxDiagnosticOperation:
+            additionalProperties: false
+            description: |-
+                The power operation that failed or stalled.
+            properties:
+                id:
+                    description: The operation, as the pool agent's logs name it
+                    type: string
+                kind:
+                    description: What it was, such as create, start, restart, ensure-running, stop, suspend or power-down
+                    type: string
+                trigger:
+                    description: What asked for it, such as reconcile, instruction, use, wake, power-down, start-on-use, provider-pause or reaper
+                    type: string
+                began:
+                    description: When the pool accepted it
+                    format: date-time
+                    type: string
+                ended:
+                    description: When it ended, or was declared stalled
+                    format: date-time
+                    type: string
+                outcome:
+                    description: failed when it is known to have failed; stalled when the pool does not know how it ended
+                    enum:
+                        - failed
+                        - stalled
+                    type: string
+                step:
+                    description: The step it was on, when the pool knew it
+                    type: string
+                message:
+                    description: The error it ended with
+                    type: string
+                problemType:
+                    description: The type of the problem the pool answered it with, when it has one of its own
+                    type: string
+                error:
+                    description: Why the section, or part of it, could not be captured. Absent when all of it was.
+                    type: string
+                truncated:
+                    description: Whether text was dropped to keep the section within its size.
+                    type: boolean
+            required:
+                - id
+                - kind
+                - began
+                - ended
+                - outcome
+            type: object
+        SandboxDiagnosticSteps:
+            additionalProperties: false
+            description: |-
+                The steps the operation went through.
+            properties:
+                steps:
+                    description: The steps in the order they began. The oldest are dropped first when truncated.
+                    items:
+                        $ref: '#/components/schemas/SandboxDiagnosticStep'
+                    type: array
+                error:
+                    description: Why the section, or part of it, could not be captured. Absent when all of it was.
+                    type: string
+                truncated:
+                    description: Whether text was dropped to keep the section within its size.
+                    type: boolean
+            type: object
+        SandboxDiagnosticStep:
+            additionalProperties: false
+            description: |-
+                One step of a power operation.
+            properties:
+                name:
+                    description: The step
+                    type: string
+                began:
+                    description: When it began
+                    format: date-time
+                    type: string
+                ended:
+                    description: When it ended. Absent for the step the operation was on when it ended.
+                    format: date-time
+                    type: string
+                window:
+                    description: What bounds the step - silence is how long its signals may stand still, fixed is how long it may take. Absent when it has no bound of its own.
+                    enum:
+                        - silence
+                        - fixed
+                    type: string
+                windowSeconds:
+                    description: How long the window is
+                    format: int64
+                    type: integer
+                ceilingSeconds:
+                    description: How long a step with a silence window may take in all
+                    format: int64
+                    type: integer
+                signals:
+                    description: What a step with a silence window was watched by
+                    items:
+                        $ref: '#/components/schemas/SandboxDiagnosticSignal'
+                    type: array
+            required:
+                - name
+                - began
+            type: object
+        SandboxDiagnosticSignal:
+            additionalProperties: false
+            description: |-
+                A progress signal a step was watched by.
+            properties:
+                name:
+                    description: The signal
+                    type: string
+                value:
+                    description: Its last value
+                    type: string
+                movedAt:
+                    description: When it last moved
+                    format: date-time
+                    type: string
+            required:
+                - name
+            type: object
+        SandboxDiagnosticPool:
+            additionalProperties: false
+            description: |-
+                What the pool knew of the sandbox when the operation ended.
+            properties:
+                powerLock:
+                    $ref: '#/components/schemas/SandboxDiagnosticPowerLock'
+                abandonedCalls:
+                    description: Calls to the sandbox's provider the pool had stopped waiting for and that had not returned
+                    items:
+                        $ref: '#/components/schemas/SandboxDiagnosticAbandonedCall'
+                    type: array
+                guestRepairNeeded:
+                    description: Whether the pool records the sandbox's init as lost, so that only a repair brings it back
+                    type: boolean
+                rootLost:
+                    description: Whether the pool records the sandbox's machine as booting without the service that runs its init, so that every start is refused and a repair, which starts the same disk, cannot bring it back
+                    type: boolean
+                started:
+                    description: Whether the pool records the sandbox as having come up since its last stop
+                    type: boolean
+                startedReason:
+                    description: Why the pool records it as not having come up
+                    type: string
+                frozen:
+                    description: Whether the pool records the sandbox as frozen
+                    type: boolean
+                layer:
+                    description: The agent layer the pool placed in the sandbox
+                    type: string
+                pins:
+                    description: The bundles the sandbox is pinned to, each name@digest
+                    items:
+                        type: string
+                    type: array
+                poolAgentVersion:
+                    description: The version of the pool agent that took the snapshot
+                    type: string
+                sandboxAgentVersion:
+                    description: The sandbox agent the pool places in the sandbox, as its bundle's name and digest
+                    type: string
+                error:
+                    description: Why the section, or part of it, could not be captured. Absent when all of it was.
+                    type: string
+                truncated:
+                    description: Whether text was dropped to keep the section within its size.
+                    type: boolean
+            type: object
+        SandboxDiagnosticPowerLock:
+            additionalProperties: false
+            description: |-
+                The lock that lets one power operation at a time drive the sandbox.
+            properties:
+                held:
+                    description: Whether the operation held it while the snapshot was taken. When it did not, something else may have driven the sandbox meanwhile.
+                    type: boolean
+                holder:
+                    description: What held it, such as start or stop
+                    type: string
+                operationId:
+                    description: The power operation that held it, when one did
+                    type: string
+                began:
+                    description: When it was taken
+                    format: date-time
+                    type: string
+                waiting:
+                    description: How many requests waited for it in the pool agent that took the snapshot
+                    format: int64
+                    type: integer
+            required:
+                - held
+            type: object
+        SandboxDiagnosticAbandonedCall:
+            additionalProperties: false
+            description: |-
+                A call to the sandbox's provider the pool stopped waiting for.
+            properties:
+                operation:
+                    description: What the call was
+                    type: string
+                began:
+                    description: When it began
+                    format: date-time
+                    type: string
+            required:
+                - operation
+            type: object
+        SandboxDiagnosticProvider:
+            additionalProperties: false
+            description: |-
+                The sandbox's own provider's view of it: its container or machine.
+            properties:
+                id:
+                    description: The container or machine, as its provider names it
+                    type: string
+                name:
+                    description: Its name
+                    type: string
+                status:
+                    description: Its state, in the provider's words
+                    type: string
+                exitReason:
+                    description: Why it exited, in the provider's words
+                    type: string
+                exitCode:
+                    description: The exit code of its first process, when it has exited
+                    format: int64
+                    type: integer
+                oomKilled:
+                    description: Whether the provider says it was killed for want of memory
+                    type: boolean
+                failure:
+                    description: What the provider recorded as going wrong with it
+                    type: string
+                finishedAt:
+                    description: When it last exited
+                    format: date-time
+                    type: string
+                logTail:
+                    description: The end of its log
+                    type: string
+                error:
+                    description: Why the section, or part of it, could not be captured. Absent when all of it was.
+                    type: string
+                truncated:
+                    description: Whether text was dropped to keep the section within its size.
+                    type: boolean
+            type: object
+        SandboxDiagnosticGuest:
+            additionalProperties: false
+            description: |-
+                What the sandbox's own system answered. Absent parts are ones it did not answer.
+            properties:
+                systemState:
+                    description: systemctl is-system-running
+                    type: string
+                jobs:
+                    description: systemctl list-jobs
+                    type: string
+                failedUnits:
+                    description: systemctl list-units --failed
+                    type: string
+                journal:
+                    description: The end of its journal
+                    type: string
+                error:
+                    description: Why the section, or part of it, could not be captured. Absent when all of it was.
+                    type: string
+                truncated:
+                    description: Whether text was dropped to keep the section within its size.
+                    type: boolean
             type: object
         SandboxOOMKill:
             additionalProperties: false
@@ -6724,6 +7130,8 @@ components:
                     type: string
                 poolRestart:
                     "$ref": "#/components/schemas/SandboxPoolRestart"
+                lastDiagnostic:
+                    "$ref": "#/components/schemas/SandboxDiagnosticReference"
                 oomKill:
                     "$ref": "#/components/schemas/SandboxOOMKill"
                     description: The last process the kernel's out-of-memory killer killed in the sandbox, in its current or last boot, as its sandbox agent last reported it. Present whether or not the sandbox is running.
@@ -10919,6 +11327,46 @@ paths:
             summary: Report the inventory of one or more hosted sandboxes, in full when it changed and by digest when it did not
             tags:
                 - Pools
+    /api/pool-agent/{poolId}/sandbox-diagnostics:
+        post:
+            operationId: report-sandbox-diagnostic
+            description: |-
+                Record one diagnostic snapshot, of a sandbox this pool hosts. Posting the same id again
+                answers as the first post did. Three refusals are final, each with a problem type of its
+                own - the pool does not host the sandbox, the snapshot is not valid, or it is over 64 KiB
+                (413). Any other answer may be asked again.
+            parameters:
+                - description: Pool ID
+                  in: path
+                  name: poolId
+                  required: true
+                  schema:
+                    description: Pool ID
+                    type: string
+                - description: Bearer pool agent assertion signed with the registered pool agent private key
+                  in: header
+                  name: Authorization
+                  schema:
+                    description: Bearer pool agent assertion signed with the registered pool agent private key
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/SandboxDiagnostic'
+                required: true
+            responses:
+                204:
+                    description: Recorded
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: Report a diagnostic snapshot of a hosted sandbox
+            tags:
+                - Pools
     /api/pool-agent/{poolId}/sandbox-agent-status:
         post:
             operationId: report-sandbox-agent-status
@@ -13179,6 +13627,85 @@ paths:
                                 $ref: '#/components/schemas/ErrorModel'
                     description: Error
             summary: Restart a sandbox
+            tags:
+                - Sandboxes
+    /api/projects/{projectId}/sandboxes/{sandboxId}/diagnostics:
+        get:
+            operationId: list-sandbox-diagnostics
+            description: List what the sandbox's pool recorded each time a power operation on the sandbox failed or stalled, newest first and without their content. The newest 5 are kept, and the first of the latest run of failures if it is older, until the sandbox is deleted.
+            parameters:
+                - description: Project ID
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    default: default
+                    description: Project ID
+                    type: string
+                - description: Sandbox ID
+                  in: path
+                  name: sandboxId
+                  required: true
+                  schema:
+                    description: Sandbox ID
+                    type: string
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListSandboxDiagnosticsBody'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: List a sandbox's diagnostic snapshots
+            tags:
+                - Sandboxes
+    /api/projects/{projectId}/sandboxes/{sandboxId}/diagnostics/{diagnosticId}:
+        get:
+            operationId: get-sandbox-diagnostic
+            description: Read one diagnostic snapshot whole. It holds the end of the sandbox's journal, unredacted.
+            parameters:
+                - description: Project ID
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    default: default
+                    description: Project ID
+                    type: string
+                - description: Sandbox ID
+                  in: path
+                  name: sandboxId
+                  required: true
+                  schema:
+                    description: Sandbox ID
+                    type: string
+                - description: Diagnostic snapshot ID
+                  in: path
+                  name: diagnosticId
+                  required: true
+                  schema:
+                    description: Diagnostic snapshot ID
+                    type: string
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SandboxDiagnostic'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: Read one of a sandbox's diagnostic snapshots
             tags:
                 - Sandboxes
     /api/projects/{projectId}/sandboxes/{sandboxId}/repair:

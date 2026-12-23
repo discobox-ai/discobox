@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/discobox-ai/discobox/pkg/layout"
 	workerclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 )
@@ -18,7 +17,8 @@ import (
 
 func newOperationCore(t *testing.T) *sandboxCore {
 	t.Helper()
-	return &sandboxCore{root: layout.ContainerAt(t.TempDir())}
+	r := testDockerRuntime(&DockerSandboxRuntime{root: withTestRoot(t), projectID: "proj_1", poolID: "pool_1"})
+	return &r.sandboxCore
 }
 
 // operation is a test's accepted operation: body runs on the agent's own
@@ -50,7 +50,6 @@ func (o *operation) body(ctx context.Context) (struct{}, error) {
 func runTestOperation(ctx context.Context, c *sandboxCore, id string, kind opKind, a admission, body func(context.Context) (struct{}, error)) error {
 	_, err := runOp(ctx, c, opRun[struct{}]{
 		id: id, kind: kind, admission: a,
-		lock: func(ctx context.Context) (func(), error) { return c.lockPower(ctx, id, string(kind)) },
 		body: body,
 	})
 	return err
@@ -232,7 +231,6 @@ func TestAKeptCreateIsReadOnlyWhileItsBoxStands(t *testing.T) {
 	create := func(op *operation) error {
 		_, err := runOp(context.Background(), c, opRun[struct{}]{
 			id: "box", kind: opCreate, admission: admission{create: "a"},
-			lock:   func(ctx context.Context) (func(), error) { return c.lockPower(ctx, "box", "create") },
 			stands: func(context.Context) bool { return standing },
 			body:   op.body,
 		})
@@ -308,9 +306,9 @@ func TestAStopQueuedBehindAStartKeepsALaterStartFromJoining(t *testing.T) {
 
 	stopped := make(chan struct{})
 	go func() {
-		unlock, err := c.lockPowerOp(context.Background(), "box", "stop")
+		hold, err := c.takePowerOp(context.Background(), "box", "stop")
 		if err == nil {
-			unlock()
+			hold.release()
 		}
 		close(stopped)
 	}()
@@ -370,7 +368,7 @@ func TestAStopWhoseWaitEndsBehindAnAcceptedOperationSaysSo(t *testing.T) {
 	awaitStarted(t, running)
 	budget, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
-	_, err := c.lockPowerOp(budget, "box", "stop")
+	_, err := c.takePowerOp(budget, "box", "stop")
 	var behind *BehindOperationError
 	if !errors.As(err, &behind) || behind.Kind != "start" || !errors.Is(err, ErrBehindOperation) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("a stop behind a start = %v, want it to say a start is running", err)
@@ -385,7 +383,7 @@ func TestAStopWhoseWaitEndsBehindAnAcceptedOperationSaysSo(t *testing.T) {
 	defer release()
 	budget2, cancel2 := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel2()
-	if _, err := c.lockPowerOp(budget2, "box", "stop"); errors.Is(err, ErrBehindOperation) || !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := c.takePowerOp(budget2, "box", "stop"); errors.Is(err, ErrBehindOperation) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("a stop behind a lock no operation holds = %v", err)
 	}
 }
@@ -518,7 +516,6 @@ func TestARefusedJoinerLeavesNoAdmissionBehind(t *testing.T) {
 	refused := errors.New("not authorized")
 	_, err := runOp(context.Background(), c, opRun[struct{}]{
 		id: "box", kind: opStart, admission: epochAdmission(4, 0),
-		lock:      func(ctx context.Context) (func(), error) { return c.lockPower(ctx, "box", "start") },
 		joinFence: func(context.Context) error { return refused },
 		body:      op.body,
 	})

@@ -410,6 +410,18 @@ func (s *routerTestServices) RepairSandbox(_ context.Context, projectID, sandbox
 	return s.instructSandbox(projectID, sandboxID)
 }
 
+func (s *routerTestServices) ListSandboxDiagnostics(context.Context, string, string) ([]services.SandboxDiagnosticSummary, error) {
+	return []services.SandboxDiagnosticSummary{}, nil
+}
+
+func (s *routerTestServices) GetSandboxDiagnostic(_ context.Context, _, sandboxID, diagnosticID string) (*services.SandboxDiagnostic, error) {
+	return &services.SandboxDiagnostic{ID: diagnosticID, SandboxId: sandboxID}, nil
+}
+
+func (s *routerTestServices) ReportSandboxDiagnostic(context.Context, string, services.SandboxDiagnostic) error {
+	return nil
+}
+
 func (s *routerTestServices) UpgradeSandbox(_ context.Context, projectID, sandboxID string, _ services.UpgradeSandboxBody) (*model.Sandbox, error) {
 	return s.instructSandbox(projectID, sandboxID)
 }

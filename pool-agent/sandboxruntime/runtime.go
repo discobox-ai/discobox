@@ -33,6 +33,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/layout"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+	"github.com/discobox-ai/discobox/pkg/sandboxdiagnostic"
 	"github.com/discobox-ai/discobox/pkg/sandboxpath"
 	"github.com/discobox-ai/discobox/pkg/sandboxuser"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
@@ -388,10 +389,16 @@ type Runtime interface {
 	// A boot can end without the sandbox up, so a caller that waited looks at
 	// the sandbox again.
 	AwaitSandboxBoot(ctx context.Context, sandboxID string) error
-	// AwaitBackground waits, until ctx ends, for every boot and snapshot
-	// build this process began to end: a draining agent's last wait (ADR
-	// 26-11-26-536 §3).
+	// AwaitBackground waits, until ctx ends, for every boot, snapshot build
+	// and diagnostic snapshot this process began to end, and every power
+	// operation it accepted: a draining agent's last wait (ADR 26-11-26-536
+	// §3).
 	AwaitBackground(ctx context.Context) error
+	// SendDiagnostics sends the diagnostic snapshots of failed and stalled
+	// power operations with send, which answers a *diagnosticoutbox.RefusedError
+	// for one that is not to be sent again, until ctx ends. One agent of a
+	// pool sends at a time.
+	SendDiagnostics(ctx context.Context, logger *slog.Logger, send func(context.Context, sandboxdiagnostic.Document) error)
 	// GitOriginPath is the repository behind a source's origin route, as the
 	// sandbox itself reaches it: its namespace of this pool's cache, served
 	// fetch-only (ADR 26-10-10-545 §7), or the bare origin repository an
@@ -703,15 +710,15 @@ func (r *DockerSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapi
 	// the sandbox's power lock and its plan's snapshot, if it waits for one,
 	// is built.
 	return runOp(ctx, &r.sandboxCore, opRun[*Sandbox]{
-		id: sandboxID, kind: opCreate, admission: createAdmission(req),
+		id: sandboxID, kind: opCreate, admission: createAdmission(req), trigger: TriggerReconcile,
 		// A create can start a container, so it waits out a cache clear and
 		// holds one off until it is done (see clearcache.go).
 		//
 		// Replacing a container is a power operation on this sandbox as much
 		// as a start or a stop is, and it reads the power state it is
-		// preserving (ADR 0021 §3). Taking the same per-sandbox lock is what
+		// preserving (ADR 0021 §3). The per-sandbox lock runOp takes is what
 		// stops an auto-start (ADR 0017 §12) from racing the replacement.
-		lock: func(ctx context.Context) (func(), error) { return r.lockGated(ctx, sandboxID, "create") },
+		gate: r.starts.enter,
 		fence: func(ctx context.Context) error {
 			if err := r.finishSuspend(ctx, sandboxID); err != nil {
 				return err
@@ -1047,6 +1054,7 @@ func (r *DockerSandboxRuntime) buildSandboxContainer(ctx context.Context, sandbo
 		r.endBoot(sandboxID, boot, err)
 		return nil, false, err
 	}
+	attemptFrom(ctx).cameUp()
 	// The container is up and the agent inside it is not yet answering. This is
 	// the last phase the pool agent can see: what happens after it is the
 	// sandbox agent's own boot, which reports on no channel this one owns
@@ -2338,11 +2346,11 @@ func (r *DockerSandboxRuntime) reapSandbox(ctx context.Context, sandboxID string
 }
 
 func (r *DockerSandboxRuntime) removeSandbox(ctx context.Context, sandboxID string, purge bool) (resultErr error) {
-	unlock, err := r.lockPowerOp(ctx, sandboxID, "removal")
+	ctx, attempt, err := r.beginPower(ctx, sandboxID, powerRemoval, removalTrigger(purge))
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer func() { resultErr = attempt.end(resultErr) }()
 	// Before the lock is let go of, and only once the sandbox is gone: a
 	// removal that failed leaves it, and a boot of it, to be seen by
 	// another process of the pool.
@@ -2357,10 +2365,12 @@ func (r *DockerSandboxRuntime) removeSandbox(ctx context.Context, sandboxID stri
 		return err
 	}
 	if err == nil {
+		attempt.step(stepRemoving, 0)
 		if _, err := r.client.ContainerRemove(ctx, sb.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil {
 			return err
 		}
 	}
+	attempt.step(stepCleaningUp, 0)
 	// Once the container is gone, so nothing records more, and before the
 	// tree, so a purge the proxy could not take is retried with the
 	// sandbox still on the pool.
@@ -2380,7 +2390,31 @@ func (r *DockerSandboxRuntime) removeSandbox(ctx context.Context, sandboxID stri
 	if err := r.removePublishedImages(sandboxID); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(r.sandboxRoot(sandboxID)); err != nil {
+	return r.removeTree(sandboxID)
+}
+
+// removeTree removes the sandbox's tree, what its diagnostic snapshots recorded
+// last: a removal that cannot take the rest away is retried, and a retry that
+// found no record would take the same snapshot again as the first of its run.
+// An entry that cannot be removed does not keep the others: a purge leaves on
+// the pool only what it could not delete, never what sorts after it.
+func (r *sandboxCore) removeTree(sandboxID string) error {
+	root := r.sandboxRoot(sandboxID)
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	errs := []error{err}
+	for _, entry := range entries {
+		if entry.Name() != diagnosticsRecordName {
+			errs = append(errs, os.RemoveAll(filepath.Join(root, entry.Name())))
+		}
+	}
+	err = errors.Join(errs...)
+	if err == nil {
+		err = os.RemoveAll(root)
+	}
+	if err != nil {
 		return fmt.Errorf("remove sandbox data for %s: %w", sandboxID, err)
 	}
 	return nil
@@ -3521,6 +3555,10 @@ type MemorySandboxRuntime struct {
 	// appliedRuntimeConfig is the revision the status poll last reported for
 	// each sandbox (ConvergeRuntimeConfig).
 	appliedRuntimeConfig map[string]int64
+}
+
+// SendDiagnostics sends nothing: this runtime's operations take no snapshots.
+func (r *MemorySandboxRuntime) SendDiagnostics(context.Context, *slog.Logger, func(context.Context, sandboxdiagnostic.Document) error) {
 }
 
 func NewMemorySandboxRuntime() *MemorySandboxRuntime {

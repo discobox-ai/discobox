@@ -286,10 +286,13 @@ type opRun[T any] struct {
 	id        string
 	kind      opKind
 	admission admission
-	// lock waits for what the operation holds (the start gate, the power
-	// lock) on the request's context and returns what lets go of them. It is
-	// run once the request has registered.
-	lock func(ctx context.Context) (release func(), err error)
+	// trigger is what operations of this kind are made for, unless the
+	// request's context says otherwise (WithTrigger).
+	trigger Trigger
+	// gate waits for what the operation enters before it takes the power lock
+	// (a container pool's start gate), on the request's context, and returns
+	// what leaves it. It is run once the request has registered. Nil is none.
+	gate func(ctx context.Context) (leave func(), err error)
 	// fence is what must still hold under the lock, on the request's context,
 	// for the request to be accepted: the start epoch's authorization, a
 	// create's early snapshot question.
@@ -423,14 +426,23 @@ func runOp[T any](ctx context.Context, c *sandboxCore, run opRun[T]) (T, error) 
 			unregister()
 		}
 	}()
-	release, err := run.lock(ctx)
+	leave := func() {}
+	if run.gate != nil {
+		var err error
+		if leave, err = run.gate(ctx); err != nil {
+			return zero, err
+		}
+	}
+	hold, err := c.takePower(ctx, run.id, string(run.kind))
 	if err != nil {
+		leave()
 		return zero, err
 	}
 	accepted := false
 	defer func() {
 		if !accepted {
-			release()
+			hold.release()
+			leave()
 		}
 	}()
 	// The operation this request queued behind may have ended meanwhile.
@@ -475,20 +487,18 @@ func runOp[T any](ctx context.Context, c *sandboxCore, run opRun[T]) (T, error) 
 	c.ops.running[op] = struct{}{}
 	c.ops.mu.Unlock()
 	accepted = true
+	opCtx, attempt := c.newAttempt(opCtx, hold, string(run.kind), run.trigger)
 	go func() {
 		defer ended()
 		result, err := runBody(opCtx, run.body)
-		if err != nil {
-			err = PowerOutcome(err)
-			// A context that ended under the operation (the agent's drain or
-			// exit) leaves its outcome unknown (825 §4).
-			if opCtx.Err() != nil && !errors.Is(err, ErrStalled) && !errors.Is(err, ErrSnapshotPending) && !definiteOutcome(err) {
-				err = &stalledError{err: err}
-			}
-		}
+		// The outcome names its diagnostic snapshot before it is kept, so
+		// whoever joined or reads it later is given the same one. The snapshot
+		// may keep the power lock past the operation's end.
+		letGo, err := attempt.settle(err)
 		cancel()
 		c.finishOp(run.id, op, any(result), err)
-		release()
+		letGo()
+		leave()
 		close(op.done)
 	}()
 	return waitOp[T](ctx, run, op)
@@ -615,7 +625,9 @@ type pullError struct{ err error }
 func (e *pullError) Error() string { return e.err.Error() }
 func (e *pullError) Unwrap() error { return e.err }
 
-// withSourcePull runs create with the context's source pull beside it.
+// withSourcePull runs create with the context's source pull beside it. The
+// pull's progress is no step of the create (powerAttempt) while the create has
+// steps of its own: the create waits on the pull only once they are done.
 func withSourcePull(ctx context.Context, create func(context.Context) (*Sandbox, error)) (*Sandbox, error) {
 	pull, _ := ctx.Value(sourcePullKey{}).(func(context.Context) (map[string]sourcecache.Delivery, error))
 	if pull == nil {
@@ -626,9 +638,12 @@ func withSourcePull(ctx context.Context, create func(context.Context) (*Sandbox,
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		deliveries, pullErr = pull(ctx)
+		deliveries, pullErr = pull(withoutAttempt(ctx))
 	}()
 	sb, err := create(ctx)
+	if err == nil {
+		attemptFrom(ctx).step(PhaseFetchingSource, 0)
+	}
 	<-done
 	if err == nil && pullErr != nil {
 		err = pullErr

@@ -914,6 +914,12 @@ rule set per restart.
   worktree git route carries the sandbox-agent authorization header too, and
   git prints no JSON body, so a header check hides the repair command from the
   person fetching their work off the box (#2610).
+- **Answer that refusal with the whole error, not the `GuestRepairError`
+  that `errors.As` finds.** A refused start's error ends with the diagnostic
+  snapshot it names (`diagnosedError`), and the `GuestRepairError` inside it
+  has only the repair's message. Why: on the start-on-use 409 the snapshot ID was lost
+  while the plain-text answers kept it, and for a box whose every start is
+  refused that ID is the only pointer to what happened.
 - **A new error from `SandboxDialer` gets its pool API answer in the same
   change.** Answer it in the API's error shape on the sandbox-agent proxy.
   Why: unanswered, it is a plain-text 500 that a generated client cannot
@@ -1113,7 +1119,7 @@ is #2285 again.
   and a map marshals in random order. Why: either keys no create, or a different
   one each time, so no create ever joined or read a kept outcome.
 - **A request registers before it waits for the power lock, and every way
-  out removes the registration.** A power operation takes `lockPowerOp` (or
+  out removes the registration.** A power operation takes `beginPower` (or
   goes through `runOp`), which registers; housekeeping takes `lockPower`, which
   does not. Why:
   a registration that outlives its request keeps every later retry from joining
@@ -1203,6 +1209,43 @@ is #2285 again.
   machine that is not running or paused, stopping included, so the retried
   stop reads as done and the stuck stop settles one backoff later. That
   stays open until #2476 decides what archil's read can prove.
+- **A power operation goes through `runOp`, or begins with `beginPower` and
+  returns through `attempt.end(err)`**, never a bare `lockPower` with its own
+  release. Why: only those take the snapshot, name it in the error, and keep the
+  lock while the snapshot is read (ADR 26-12-12-243 §3). `lockPower` is for a
+  holder that is no power operation, such as a cache clear. An operation that
+  answers no request (`resumePaused`) uses `takePower` and `newAttempt`
+  instead: `beginPower` would keep a start from joining, and drop a kept
+  outcome.
+- **Work that runs beside a power operation notes no step on its attempt**: it
+  gets a context from `withoutAttempt`. Why: a create's source pull published
+  its progress on the create's context, so every failure met while it ran was
+  recorded at `fetching_source`, and unlike failures repeated each other's
+  snapshot.
+- **What follows a step notes its own.** Why: a removal's audit purge ran under
+  `removing_container` once the container was gone, and its failure named the
+  snapshot of an earlier container removal.
+- **A failure that records what refuses every later start (`refusesStarts`)
+  takes a snapshot of its own, never a repeat's, and a refused start that
+  names an earlier snapshot names the one that record keeps
+  (`RefusalDiagnostic`).** Why: a repeat matches on kind, outcome, step and
+  problem type, so a lost root found by a start minutes after an unlike
+  failure at the same step kept that failure's snapshot, and every refusal
+  after it named a snapshot that never said the root was lost. Unlike
+  failures repeating each other has now happened twice.
+- **A new machine record flag that decides what a box does next is copied
+  into the snapshot's pool section (`describeRecord`, `sandboxdiagnostic.Pool`)
+  and shown by the CLI.** Why: `RootLost` refused every start but no
+  snapshot said so, so the snapshot of a later failed stop read as a box with
+  nothing recorded against it.
+- **A new error that says what a sandbox is, or refuses an operation before
+  it did anything, joins `powerRefusal`.** Why: left out, every client that
+  asks again takes a snapshot of nothing, and pushes out one of a failure.
+- **A new thing read for a snapshot is asked in `captureOutside`, under its
+  deadline and mark**, and what comes before the first version is written
+  reads the pool's own files alone. Why: the operation has often just failed
+  because the provider or the guest stopped answering, and the caller waits
+  for the first version.
 - **Waiting on an abandoned call ends with the caller's context, as an
   error that wraps it**, never as a refusal. Why: the server settles a
   teardown the agent refuses as `failed`, and retries one it gets no answer

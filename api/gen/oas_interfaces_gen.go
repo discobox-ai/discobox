@@ -265,6 +265,10 @@ type GetSandboxCredentialRequestRes interface {
 	getSandboxCredentialRequestRes()
 }
 
+type GetSandboxDiagnosticRes interface {
+	getSandboxDiagnosticRes()
+}
+
 type GetSandboxExecRes interface {
 	getSandboxExecRes()
 }
@@ -419,6 +423,10 @@ type ListSSHKeysRes interface {
 
 type ListSandboxCredentialsRes interface {
 	listSandboxCredentialsRes()
+}
+
+type ListSandboxDiagnosticsRes interface {
+	listSandboxDiagnosticsRes()
 }
 
 type ListSandboxExecEventsRes interface {
@@ -587,6 +595,10 @@ type ReportPoolSandboxStatesRes interface {
 
 type ReportSandboxAgentStatusRes interface {
 	reportSandboxAgentStatusRes()
+}
+
+type ReportSandboxDiagnosticRes interface {
+	reportSandboxDiagnosticRes()
 }
 
 type ReportSandboxInventoriesRes interface {

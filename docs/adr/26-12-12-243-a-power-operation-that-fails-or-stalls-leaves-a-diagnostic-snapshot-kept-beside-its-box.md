@@ -1,15 +1,12 @@
 # 26-12-12-243 — A power operation that fails or stalls leaves a diagnostic snapshot, kept beside its box
 
-- **Status**: Proposed (amends [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
+- **Status**: Accepted (amends [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
   §1, as [26-12-07-186](26-12-07-186-sandbox-events-carry-a-listing-projection.md)
   left it: the event data gains `lastDiagnostic`, a reference with no
-  diagnostic content. To be accepted with or after 26-12-12-853, Proposed
-  in [#2447](https://github.com/discobox-ai/discobox/pull/2447) for #2444,
-  and 26-12-12-825, Proposed in
-  [#2451](https://github.com/discobox-ai/discobox/pull/2451) for #2446, as
-  of their `138c196` and `bc29aeb`. Takes up 853's Deferred "A diagnostic
-  snapshot on a stall")
+  diagnostic content. Takes up [26-12-12-853](26-12-12-853-a-power-operation-fails-on-silence-not-elapsed-time-and-an-unknown-outcome-is-stalled-not-failed.md)'s
+  Deferred "A diagnostic snapshot on a stall")
 - **Date**: 2026-12-12
+  Accepted by merging #2448, 2026-12-21
 - **Issue**: [#2445](https://github.com/discobox-ai/discobox/issues/2445)
 - **Relates to**: 26-12-12-853 ([#2447](https://github.com/discobox-ai/discobox/pull/2447)),
   whose outcomes, steps and records this uses;

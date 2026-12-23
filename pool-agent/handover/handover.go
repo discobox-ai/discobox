@@ -25,6 +25,7 @@ package handover
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -192,6 +193,66 @@ func (l *Lock) Release() error {
 		return nil
 	}
 	return err
+}
+
+// Path is the held lock's file.
+func (l *Lock) Path() string {
+	if l == nil || l.file == nil {
+		return ""
+	}
+	return l.file.Name()
+}
+
+// Note writes note into the held lock's file, in place of what it said; an
+// empty note clears it. It says what holds the lock, to whoever reads it with
+// ReadNote.
+func (l *Lock) Note(note []byte) error {
+	if l == nil || l.file == nil {
+		return nil
+	}
+	err := writeNote(l.file, note)
+	if !errors.Is(err, os.ErrClosed) {
+		return err
+	}
+	// settle closed it already: the lock is this process's own record, and
+	// the file is written by its path.
+	file, err := os.OpenFile(l.file.Name(), os.O_RDWR, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return errors.Join(writeNote(file, note), file.Close())
+}
+
+func writeNote(file *os.File, note []byte) error {
+	if _, err := file.WriteAt(note, 0); err != nil {
+		return err
+	}
+	return file.Truncate(int64(len(note)))
+}
+
+// noteLimit bounds what ReadNote reads.
+const noteLimit = 4 << 10
+
+// ReadNote is what the holder of the lock at path wrote into it (Note): nil
+// where nothing holds it, whatever its file says, or the holder wrote nothing.
+// A note read while it is written may be cut short.
+func ReadNote(path string) ([]byte, error) {
+	held, err := Held(path)
+	if err != nil || !held {
+		return nil, err
+	}
+	file, err := os.Open(path) //nolint:gosec // G304: a lock path of the pool's own
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	return io.ReadAll(io.LimitReader(file, noteLimit))
 }
 
 // Held reports whether any process holds the lock at path now, alone or as a

@@ -20,6 +20,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/poolauth"
 	"github.com/discobox-ai/discobox/pkg/poolhealth"
+	"github.com/discobox-ai/discobox/pkg/sandboxdiagnostic"
 	"github.com/discobox-ai/discobox/pkg/wire"
 )
 
@@ -302,6 +303,9 @@ type StatusClient interface {
 type SandboxStateClient interface {
 	ReportSandboxStates(ctx context.Context, req SandboxStateRequest) error
 	ListHeldSandboxes(ctx context.Context, req HeldSandboxesRequest) ([]string, error)
+	// ReportSandboxDiagnostic sends one diagnostic snapshot of a power
+	// operation that failed or stalled (ADR 26-12-12-243 §4).
+	ReportSandboxDiagnostic(ctx context.Context, req SandboxDiagnosticRequest) error
 }
 
 // SandboxAgentStatusClient mints scoped sandbox-agent tokens and pushes
@@ -541,6 +545,15 @@ type HeldSandboxesRequest struct {
 	ProjectID       string
 	PoolID          string
 	PrivateKey      ed25519.PrivateKey
+}
+
+// SandboxDiagnosticRequest reports one diagnostic snapshot.
+type SandboxDiagnosticRequest struct {
+	ControlPlaneURL string
+	ProjectID       string
+	PoolID          string
+	PrivateKey      ed25519.PrivateKey
+	Document        sandboxdiagnostic.Document
 }
 
 // MintSandboxAgentStatusTokensRequest asks the control plane for short-lived

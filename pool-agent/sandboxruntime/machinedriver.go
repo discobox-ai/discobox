@@ -2,11 +2,13 @@ package sandboxruntime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/discobox-ai/vm/pkg/engine"
@@ -35,6 +37,12 @@ import (
 // abandonedSuffix names a machine's abandoned-call mark in the lock tree.
 const abandonedSuffix = ".abandoned"
 
+// The driver calls driveDown runs, as its logs and errors name them.
+const (
+	driverStop    = "stop"
+	driverRemoval = "removal"
+)
+
 // abandonedMarkWait bounds taking an abandoned call's mark, as bootMarkWait
 // does a boot's: nothing locks the file alone for longer than a removal of
 // it.
@@ -47,6 +55,61 @@ type abandonedCall struct {
 	began time.Time
 	// done is closed when the call returns.
 	done chan struct{}
+	// by is the power operation that abandoned it, nil for none.
+	by *powerAttempt
+	// mark is the call's mark on disk, whose file names the call; mu orders
+	// its notes with its release.
+	mu   sync.Mutex
+	mark *handover.Lock
+	// diagnostic is the snapshot of the operation that abandoned the call,
+	// empty until it is taken (name).
+	diagnostic string
+}
+
+// abandonedNote is what an abandoned call's mark says of it.
+type abandonedNote struct {
+	Operation string    `json:"operation"`
+	Began     time.Time `json:"began"`
+	// Diagnostic is the diagnostic snapshot of the operation that abandoned
+	// it, which every operation stalled behind the call names.
+	Diagnostic string `json:"diagnostic,omitempty"`
+}
+
+// note writes the call into its mark. The caller holds mu.
+func (c *abandonedCall) note() {
+	data, err := json.Marshal(abandonedNote{Operation: c.op, Began: c.began.UTC(), Diagnostic: c.diagnostic})
+	if err == nil {
+		err = c.mark.Note(data)
+	}
+	if err != nil {
+		slog.Warn("an abandoned machine driver call's mark does not say what it is", "operation", c.op, "error", err)
+	}
+}
+
+// name keeps the diagnostic snapshot of the operation that abandoned the call
+// with it.
+func (c *abandonedCall) name(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.diagnostic = id
+	c.note()
+}
+
+func (c *abandonedCall) named() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.diagnostic
+}
+
+// readAbandoned is what the mark at path says of the abandoned call holding
+// it, in this process or another.
+func readAbandoned(path string) (abandonedNote, bool) {
+	data, err := handover.ReadNote(path)
+	if err != nil || len(data) == 0 {
+		return abandonedNote{}, false
+	}
+	var note abandonedNote
+	return note, json.Unmarshal(data, &note) == nil
 }
 
 func (r *MachineSandboxRuntime) abandonedMarkPath(name string) string {
@@ -62,6 +125,11 @@ func (r *MachineSandboxRuntime) abandonedMarkPath(name string) string {
 // machine, removed with no lock of its own, may have two, each marked and
 // each waited for.
 func (r *MachineSandboxRuntime) driveDown(ctx context.Context, name, op string, call func(context.Context) error) error {
+	step := stepStopping
+	if op == driverRemoval {
+		step = stepRemoving
+	}
+	attemptFrom(ctx).step(step, 0)
 	// Inside an accepted operation the bound is that of the request that
 	// began it (ADR 26-12-12-825 §4). An abandoned call keeps it, and its
 	// timer ends with it.
@@ -86,7 +154,7 @@ func (r *MachineSandboxRuntime) driveDown(ctx context.Context, name, op string, 
 		return err
 	default:
 	}
-	abandoned := &abandonedCall{op: op, began: began, done: make(chan struct{})}
+	abandoned := &abandonedCall{op: op, began: began, done: make(chan struct{}), by: attemptFrom(ctx)}
 	r.abandoned.Store(name, abandoned)
 	markCtx, cancel := context.WithTimeout(context.Background(), abandonedMarkWait)
 	mark, markErr := handover.Mark(markCtx, r.abandonedMarkPath(name))
@@ -94,11 +162,19 @@ func (r *MachineSandboxRuntime) driveDown(ctx context.Context, name, op string, 
 	if markErr != nil {
 		slog.Warn("an abandoned machine driver call is not marked on disk", "machine", name, "operation", op, "error", markErr)
 	}
+	abandoned.mu.Lock()
+	abandoned.mark = mark
+	abandoned.note()
+	abandoned.mu.Unlock()
+	abandoned.by.abandons(abandoned)
 	elapsed := time.Since(began).Round(time.Millisecond)
 	slog.WarnContext(ctx, "abandoned a machine driver call its caller stopped waiting for", "machine", name, "operation", op, "after", elapsed, "error", ctx.Err())
 	go func() {
 		err := <-result
-		_ = mark.Release()
+		abandoned.mu.Lock()
+		_ = abandoned.mark.Release()
+		abandoned.mark = nil
+		abandoned.mu.Unlock()
 		r.forgetAbandonedMark(name)
 		r.abandoned.CompareAndDelete(name, abandoned)
 		close(abandoned.done)
@@ -124,13 +200,20 @@ func (r *MachineSandboxRuntime) awaitAbandoned(ctx context.Context, name string)
 		select {
 		case <-abandoned.done:
 		case <-ctx.Done():
-			return fmt.Errorf("machine %s is still in a %s abandoned %s ago: %w", name, abandoned.op, time.Since(abandoned.began).Round(time.Second), ctx.Err())
+			return &earlierError{
+				err:        fmt.Errorf("machine %s is still in a %s abandoned %s ago: %w", name, abandoned.op, time.Since(abandoned.began).Round(time.Second), ctx.Err()),
+				diagnostic: abandoned.named(),
+			}
 		}
 	}
 	path := r.abandonedMarkPath(name)
 	if err := handover.AwaitFree(ctx, path); err != nil {
 		if ctx.Err() != nil {
-			return fmt.Errorf("machine %s is still in a driver call another agent of the pool abandoned: %w", name, err)
+			note, _ := readAbandoned(path)
+			return &earlierError{
+				err:        fmt.Errorf("machine %s is still in a driver call another agent of the pool abandoned: %w", name, err),
+				diagnostic: note.Diagnostic,
+			}
 		}
 		return fmt.Errorf("machine %s's abandoned-call mark: %w", name, err)
 	}

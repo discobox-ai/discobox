@@ -643,6 +643,15 @@ func (UnimplementedHandler) GetSandboxCredentialRequest(ctx context.Context, par
 	return r, ht.ErrNotImplemented
 }
 
+// GetSandboxDiagnostic implements get-sandbox-diagnostic operation.
+//
+// Read one diagnostic snapshot whole. It holds the end of the sandbox's journal, unredacted.
+//
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/diagnostics/{diagnosticId}
+func (UnimplementedHandler) GetSandboxDiagnostic(ctx context.Context, params GetSandboxDiagnosticParams) (r GetSandboxDiagnosticRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
 // GetSandboxExec implements get-sandbox-exec operation.
 //
 // Get an exec runtime in a sandbox.
@@ -996,6 +1005,19 @@ func (UnimplementedHandler) ListSSHKeys(ctx context.Context, params ListSSHKeysP
 //
 // GET /api/pool-agent/{poolId}/sandbox-credentials
 func (UnimplementedHandler) ListSandboxCredentials(ctx context.Context, params ListSandboxCredentialsParams) (r ListSandboxCredentialsRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// ListSandboxDiagnostics implements list-sandbox-diagnostics operation.
+//
+// List what the sandbox's pool recorded each time a power operation on the sandbox failed or stalled,
+//
+//	newest first and without their content. The newest 5 are kept, and the first of the latest run of
+//
+// failures if it is older, until the sandbox is deleted.
+//
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/diagnostics
+func (UnimplementedHandler) ListSandboxDiagnostics(ctx context.Context, params ListSandboxDiagnosticsParams) (r ListSandboxDiagnosticsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
@@ -1419,6 +1441,18 @@ func (UnimplementedHandler) ReportPoolSandboxStates(ctx context.Context, req *Re
 //
 // POST /api/pool-agent/{poolId}/sandbox-agent-status
 func (UnimplementedHandler) ReportSandboxAgentStatus(ctx context.Context, req *ReportSandboxAgentStatusBody, params ReportSandboxAgentStatusParams) (r ReportSandboxAgentStatusRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// ReportSandboxDiagnostic implements report-sandbox-diagnostic operation.
+//
+// Record one diagnostic snapshot, of a sandbox this pool hosts. Posting the same id again
+// answers as the first post did. Three refusals are final, each with a problem type of its
+// own - the pool does not host the sandbox, the snapshot is not valid, or it is over 64 KiB
+// (413). Any other answer may be asked again.
+//
+// POST /api/pool-agent/{poolId}/sandbox-diagnostics
+func (UnimplementedHandler) ReportSandboxDiagnostic(ctx context.Context, req *SandboxDiagnostic, params ReportSandboxDiagnosticParams) (r ReportSandboxDiagnosticRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 

@@ -121,6 +121,12 @@ func (f *fakeSandboxService) SuspendSandbox(context.Context, string, string, ser
 func (f *fakeSandboxService) RepairSandbox(context.Context, string, string) (*model.Sandbox, error) {
 	panic("not implemented")
 }
+func (f *fakeSandboxService) ListSandboxDiagnostics(context.Context, string, string) ([]services.SandboxDiagnosticSummary, error) {
+	panic("not implemented")
+}
+func (f *fakeSandboxService) GetSandboxDiagnostic(context.Context, string, string, string) (*services.SandboxDiagnostic, error) {
+	panic("not implemented")
+}
 func (f *fakeSandboxService) UpgradeSandbox(context.Context, string, string, services.UpgradeSandboxBody) (*model.Sandbox, error) {
 	panic("not implemented")
 }

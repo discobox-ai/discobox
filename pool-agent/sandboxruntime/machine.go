@@ -305,6 +305,10 @@ type machineRecord struct {
 	// ErrRootLost without asking the driver, until an archive, and so a
 	// repair, clears it and starts the same root again.
 	RootLost bool `json:"rootLost,omitempty"`
+	// RefusalDiagnostic is the diagnostic snapshot of the failure that set
+	// GuestRepairNeeded or RootLost, which every start refused for it names.
+	// It is cleared with them.
+	RefusalDiagnostic string `json:"refusalDiagnostic,omitempty"`
 	// TreePlaced is the instance an imported tree's staged `data` and
 	// `sources` were placed in (placeImportedTree), written once the copy
 	// is synced to its disk. While it is set the machine holds the tree,
@@ -766,8 +770,7 @@ func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerap
 	// that follow, settling a create cut short among them, run on the agent's
 	// own context.
 	return runOp(ctx, &r.sandboxCore, opRun[*Sandbox]{
-		id: sandboxID, kind: opCreate, admission: createAdmission(req),
-		lock: func(ctx context.Context) (func(), error) { return r.lockPower(ctx, sandboxID, "create") },
+		id: sandboxID, kind: opCreate, admission: createAdmission(req), trigger: TriggerReconcile,
 		fence: func(ctx context.Context) error {
 			if err := r.harnessCreateAllowed(sandboxID, req.HarnessChangeId.Or("")); err != nil {
 				return err
@@ -1014,6 +1017,7 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 			}
 			current, booting := r.booting.Load(sandboxID)
 			if resultErr != nil && stopMade && booting && current == madeBoot {
+				attemptFrom(ctx).failed()
 				stopCtx, cancel := context.WithTimeout(detach(ctx), machineStopTimeout+time.Minute)
 				if err := r.stopMachine(stopCtx, sandboxID); err != nil {
 					slog.WarnContext(stopCtx, "stop a sandbox machine made running whose create failed", "sandboxId", sandboxID, "error", err)
@@ -1028,6 +1032,9 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 		return nil, false, err
 	}
 	stopMade = madeRunning
+	if madeRunning {
+		attemptFrom(ctx).cameUp()
+	}
 	if record.Instance != inst.ID {
 		// Made just now, or found by name after a create that was lost: this
 		// machine has not been started by this record.
@@ -1762,6 +1769,11 @@ func (c *placeStepCut) Error() string { return c.reason }
 func placeStep(ctx context.Context, sandboxID, step string, bound time.Duration, heard *stepActivity, run func(context.Context) error) error {
 	stepCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
+	attempt := attemptFrom(ctx)
+	attempt.step(step, bound)
+	if heard != nil {
+		defer func() { attempt.heard(placeApplySilence, placeApplyCeiling, heard.seen()) }()
+	}
 	began := time.Now()
 	done := make(chan struct{})
 	logged := make(chan bool, 1)
@@ -1929,10 +1941,22 @@ func (r *MachineSandboxRuntime) recordGuestInitFailure(ctx context.Context, sand
 	slog.ErrorContext(ctx, "a sandbox machine's guest init is unavailable; it needs a repair", "sandboxId", sandboxID, "error", cause)
 	record, ok, err := r.readMachineRecord(sandboxID)
 	if err == nil && ok {
-		record.GuestRepairNeeded = true
+		record.GuestRepairNeeded, record.RefusalDiagnostic = true, ""
 		err = r.writeMachineRecord(sandboxID, record)
+		attemptFrom(ctx).refusesStarts()
 	}
 	return &guestInitLostError{err: fmt.Errorf("%w: %w", &GuestRepairError{SandboxID: sandboxID}, errors.Join(cause, err))}
+}
+
+// recordRefusalDiagnostic keeps the snapshot of the failure that recorded
+// the guest as needing a repair, or the root as lost, with that record.
+func (r *MachineSandboxRuntime) recordRefusalDiagnostic(sandboxID, id string) error {
+	record, ok, err := r.readMachineRecord(sandboxID)
+	if err != nil || !ok || !record.GuestRepairNeeded && !record.RootLost {
+		return err
+	}
+	record.RefusalDiagnostic = id
+	return r.writeMachineRecord(sandboxID, record)
 }
 
 // guestInitLostError is a guest's init recorded lost (recordGuestInitFailure),
@@ -1988,8 +2012,9 @@ func (r *MachineSandboxRuntime) recordRootLost(ctx context.Context, sandboxID st
 	slog.ErrorContext(ctx, "a sandbox machine boots without the service that runs its init; its provider may have lost its disk", "sandboxId", sandboxID, "error", cause)
 	record, ok, err := r.readMachineRecord(sandboxID)
 	if err == nil && ok {
-		record.RootLost, record.Frozen = true, false
+		record.RootLost, record.Frozen, record.RefusalDiagnostic = true, false, ""
 		err = r.writeMachineRecord(sandboxID, record)
+		attemptFrom(ctx).refusesStarts()
 	}
 	return &rootLostError{err: fmt.Errorf("%s: %w", rootLostMessage(sandboxID), errors.Join(cause, err))}
 }
@@ -2011,15 +2036,26 @@ func rootLostMessage(sandboxID string) string {
 }
 
 // startRefusal is why a start of a sandbox whose machine record is record is
-// refused before it asks the driver anything, or nil.
-func startRefusal(sandboxID string, record machineRecord) error {
+// refused before it asks the driver anything, or nil. It names the
+// diagnostic snapshot of the failure that recorded why, so the refused start
+// takes none of its own. A record with no snapshot (one an earlier release
+// wrote, or whose snapshot was not kept) has the refused start take one, and
+// keeps it for the refusals after (nameIn).
+func startRefusal(ctx context.Context, sandboxID string, record machineRecord) error {
+	var err error
 	switch {
 	case record.RootLost:
-		return &rootLostError{err: errors.New(rootLostMessage(sandboxID))}
+		err = &rootLostError{err: errors.New(rootLostMessage(sandboxID))}
 	case record.GuestRepairNeeded:
-		return &GuestRepairError{SandboxID: sandboxID}
+		err = &GuestRepairError{SandboxID: sandboxID}
+	default:
+		return nil
 	}
-	return nil
+	if record.RefusalDiagnostic == "" {
+		attemptFrom(ctx).keepRefusalSnapshot()
+		return err
+	}
+	return &earlierError{err: err, diagnostic: record.RefusalDiagnostic}
 }
 
 // applyCommand is `discobox-provision apply` on a machine placed before with
@@ -2425,12 +2461,12 @@ func (r *MachineSandboxRuntime) observedSandbox(ctx context.Context, sandboxID s
 // ArchiveSandbox stops the sandbox's machine and keeps it: its disk is the
 // durable tree archiving keeps (ADR 0022 §6). What goes is the proxy
 // material, which the unarchiving create stages again.
-func (r *MachineSandboxRuntime) ArchiveSandbox(ctx context.Context, sandboxID string) error {
-	unlock, err := r.lockPowerOp(ctx, sandboxID, "archive")
+func (r *MachineSandboxRuntime) ArchiveSandbox(ctx context.Context, sandboxID string) (err error) {
+	ctx, attempt, err := r.beginPower(ctx, sandboxID, powerArchive, TriggerReconcile)
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer func() { err = attempt.end(err) }()
 	root := r.sandboxRoot(sandboxID)
 	if _, err := os.Stat(root); err != nil {
 		if !os.IsNotExist(err) {
@@ -2459,12 +2495,13 @@ func (r *MachineSandboxRuntime) ArchiveSandbox(ctx context.Context, sandboxID st
 	if err := r.stopMachine(ctx, sandboxID); err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
+	attempt.step(stepCleaningUp, 0)
 	record, ok, err := r.readMachineRecord(sandboxID)
 	if err != nil {
 		return err
 	}
 	if ok && (record.GuestRepairNeeded || record.RootLost) {
-		record.GuestRepairNeeded, record.RootLost = false, false
+		record.GuestRepairNeeded, record.RootLost, record.RefusalDiagnostic = false, false, ""
 		if err := r.writeMachineRecord(sandboxID, record); err != nil {
 			return err
 		}
@@ -2487,11 +2524,11 @@ func (r *MachineSandboxRuntime) reapSandbox(ctx context.Context, sandboxID strin
 }
 
 func (r *MachineSandboxRuntime) removeSandbox(ctx context.Context, sandboxID string, purge bool) (resultErr error) {
-	unlock, err := r.lockPowerOp(ctx, sandboxID, "removal")
+	ctx, attempt, err := r.beginPower(ctx, sandboxID, powerRemoval, removalTrigger(purge))
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer func() { resultErr = attempt.end(resultErr) }()
 	// Before the lock is let go of, and only once the sandbox is gone: a
 	// removal that failed leaves it, and a boot of it, to be seen by
 	// another process of the pool.
@@ -2503,6 +2540,7 @@ func (r *MachineSandboxRuntime) removeSandbox(ctx context.Context, sandboxID str
 	if err := r.removeMachine(ctx, sandboxID); err != nil {
 		return err
 	}
+	attempt.step(stepCleaningUp, 0)
 	// Once the machine is gone, and before the tree, as the Docker
 	// runtime's.
 	if purge {
@@ -2521,10 +2559,7 @@ func (r *MachineSandboxRuntime) removeSandbox(ctx context.Context, sandboxID str
 	if err := r.removePublishedImages(sandboxID); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(r.sandboxRoot(sandboxID)); err != nil {
-		return fmt.Errorf("remove sandbox data for %s: %w", sandboxID, err)
-	}
-	return nil
+	return r.removeTree(sandboxID)
 }
 
 // removeMachine destroys the sandbox's machine and confirms it is gone.
@@ -2551,7 +2586,7 @@ func (r *MachineSandboxRuntime) destroyMachine(ctx context.Context, name string)
 	if err != nil {
 		return fmt.Errorf("look up machine %s: %w", name, err)
 	}
-	err = r.driveDown(ctx, name, "removal", func(ctx context.Context) error {
+	err = r.driveDown(ctx, name, driverRemoval, func(ctx context.Context) error {
 		return r.engine.Remove(ctx, inst, true)
 	})
 	if err != nil {
@@ -2776,12 +2811,15 @@ const resumeRetryInterval = 5 * time.Minute
 // resumes it with what it held (engine.Start), and places what its agent
 // boots on as any start does. Under the power lock it starts only one still
 // paused: one stopped since the poll saw it stays stopped.
-func (r *MachineSandboxRuntime) resumePaused(ctx context.Context, sandboxID string) error {
-	unlock, err := r.lockPower(ctx, sandboxID, "resume")
+func (r *MachineSandboxRuntime) resumePaused(ctx context.Context, sandboxID string) (err error) {
+	// Taken as housekeeping is, with no place on the sandbox's operation
+	// record: it answers no request.
+	hold, err := r.takePower(ctx, sandboxID, string(opStart))
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	ctx, attempt := r.newAttempt(ctx, hold, string(opStart), triggerProviderPause)
+	defer func() { err = attempt.end(err) }()
 	sb, err := r.powerTarget(ctx, sandboxID)
 	if err != nil || sb.Status != StatusPaused {
 		return err

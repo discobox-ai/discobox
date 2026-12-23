@@ -175,6 +175,10 @@ type CloneProgress struct {
 // progress that nobody is listening for is dropped rather than queued, and the
 // complete sync remains the thing that makes the channel correct.
 func (r *sandboxCore) PublishSandboxProgress(ctx context.Context, observation SandboxProgressObservation) {
+	// Each phase of a power operation is a step of it, watched or not.
+	if observation.Phase != "" {
+		attemptFrom(ctx).step(observation.Phase, 0)
+	}
 	publish, _ := r.progressPublisher.Load().(func(context.Context, SandboxProgressObservation) error)
 	if publish == nil || strings.TrimSpace(observation.SandboxID) == "" || strings.TrimSpace(observation.Phase) == "" {
 		return

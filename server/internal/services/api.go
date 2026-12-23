@@ -77,6 +77,8 @@ type MintSandboxAgentStatusTokensResponseBody = apimodel.MintSandboxAgentStatusT
 type SandboxAgentStatusToken = apimodel.SandboxAgentStatusToken
 type ReportPoolResourcesBody = apimodel.ReportPoolResourcesBody
 type ReportSandboxAgentStatusBody = apimodel.ReportSandboxAgentStatusBody
+type SandboxDiagnostic = apimodel.SandboxDiagnostic
+type SandboxDiagnosticSummary = apimodel.SandboxDiagnosticSummary
 type ReportSandboxInventoriesBody = apimodel.ReportSandboxInventoriesBody
 type ReportSandboxInventoriesResponseBody = apimodel.ReportSandboxInventoriesResponseBody
 type OptBool = serverapi.OptBool
@@ -237,6 +239,11 @@ type SandboxService interface {
 	// The rebuild lands on the harness config's current image: the same intent
 	// carries the re-pin an upgrade would (ADR 0062).
 	RepairSandbox(ctx context.Context, projectID, sandboxID string) (*model.Sandbox, error)
+	// ListSandboxDiagnostics lists the sandbox's diagnostic snapshots, newest
+	// first, without their documents (ADR 26-12-12-243 §5).
+	ListSandboxDiagnostics(ctx context.Context, projectID, sandboxID string) ([]SandboxDiagnosticSummary, error)
+	// GetSandboxDiagnostic returns one of them whole.
+	GetSandboxDiagnostic(ctx context.Context, projectID, sandboxID, diagnosticID string) (*SandboxDiagnostic, error)
 	// UpgradeSandbox re-pins the sandbox to its harness config's current image.
 	// The pool agent recreates the container from it and keeps the power state
 	// it had (ADR 0021).
@@ -548,6 +555,10 @@ type PoolService interface {
 	// ReportSandboxInventories records what the pool's sandboxes' list reads
 	// answer, and names the sandboxes it needs in full (ADR 26-10-11-657 §2).
 	ReportSandboxInventories(ctx context.Context, poolID string, input ReportSandboxInventoriesBody) (*ReportSandboxInventoriesResponseBody, error)
+	// ReportSandboxDiagnostic records one diagnostic snapshot of a sandbox the
+	// pool hosts. Recording the same ID again changes nothing
+	// (ADR 26-12-12-243 §4).
+	ReportSandboxDiagnostic(ctx context.Context, poolID string, input SandboxDiagnostic) error
 	ReportPoolResources(ctx context.Context, poolID string, input ReportPoolResourcesBody) error
 	// ListPoolHeldSandboxes returns the ID of every sandbox row on the pool, in
 	// any state: the set whose trees the pool agent may not reap

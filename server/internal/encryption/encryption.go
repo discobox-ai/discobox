@@ -54,6 +54,12 @@ func SandboxInventory(projectID, sandboxID string) Field {
 	return Field{Scope: projectID, Purpose: "sandbox_inventories.document", ResourceID: projectID + "/" + sandboxID}
 }
 
+// SandboxDiagnostic is a diagnostic snapshot's document, which holds its
+// sandbox's journal (ADR 26-12-12-243 §2).
+func SandboxDiagnostic(projectID, diagnosticID string) Field {
+	return Field{Scope: projectID, Purpose: "sandbox_diagnostics.document", ResourceID: projectID + "/" + diagnosticID}
+}
+
 // SandboxProviderSecrets is a provider instance's encrypted_config: the
 // fields its definition types secret (ADR 26-10-31-694 §1).
 func SandboxProviderSecrets(projectID, providerID string) Field {

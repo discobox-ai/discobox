@@ -2740,13 +2740,15 @@ tasks:
           DOCKERFILE: server/providers/dockerworker/sandbox-image/Dockerfile
       # The pool bundle, a pool's box's one bundle (ADR 26-10-24-953 §2): a
       # multi-architecture index, since it carries the pool agent's binaries.
-      # FROM scratch, so it needs no base image.
+      # FROM scratch, so it needs no base image. DISCOBOX_VERSION stamps the
+      # pool agent, which a diagnostic snapshot names.
       - task: release:image
         vars:
           IMAGE: pool-agent-bundle
           DOCKERFILE: pool-agent/Dockerfile
           TARGET: bundle
           BUNDLE: "yes"
+          BUILD_ARGS: '--build-arg DISCOBOX_VERSION={{.TAG}}'
       # The agent bundle the server's release pins (ADR 26-10-24-953 §2): the
       # agent alone, a multi-architecture index like the platform bundle, with
       # darwin's agent beside Linux's (ADR 26-11-11-963 §9).

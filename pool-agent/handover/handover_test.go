@@ -137,3 +137,33 @@ func TestInFlightCountsAHandlerUntilItReturns(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A holder's note is read only while the lock is held, and only the last one
+// written: a holder that died says nothing.
+func TestANoteIsItsHoldersAlone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sbx_1.power")
+	if note, err := ReadNote(path); err != nil || note != nil {
+		t.Fatalf("note of a lock never taken = %q, %v", note, err)
+	}
+	lock, err := Acquire(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lock.Path() != path {
+		t.Fatalf("Path = %q, want %q", lock.Path(), path)
+	}
+	for _, note := range []string{`{"operation":"a longer note"}`, `{"operation":"stop"}`} {
+		if err := lock.Note([]byte(note)); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := ReadNote(path); err != nil || string(got) != note {
+			t.Fatalf("note = %q, %v; want %q", got, err, note)
+		}
+	}
+	if err := lock.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if note, err := ReadNote(path); err != nil || note != nil {
+		t.Fatalf("note of a lock let go of = %q, %v", note, err)
+	}
+}

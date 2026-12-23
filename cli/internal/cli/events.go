@@ -65,6 +65,11 @@ terminal's shell exited. One a restart of its pool's VM stopped says
 why=pool-restart until it runs again. A discobox stopped by a person, or one
 that went down any other way, a crash among them, has none.
 
+A discobox with a diagnostic snapshot, what its pool recorded when a start, a
+stop, or another power operation on it failed or stalled, says the latest one's
+ID, diagnostic=. A new ID is a new failure. The ID stays once the discobox runs
+again. Read the snapshot with "discobox admin box diagnose".
+
 A line is also printed when what the console would show a band for changes:
 approvals=N is how many requests the discobox filed wait on a person
 (credentials, host trust and the rest, with their kinds after the count when
@@ -162,6 +167,16 @@ type sandboxEventData struct {
 	Approvals  []sandboxEventApproval  `json:"approvals,omitempty"`
 	Rejections []sandboxEventRejection `json:"rejections,omitempty"`
 	OOMKill    *sandboxEventOOMKill    `json:"oomKill,omitempty"`
+	// LastDiagnostic is the discobox's latest diagnostic snapshot
+	// (ADR 26-12-12-243 §2).
+	LastDiagnostic *sandboxEventDiagnostic `json:"lastDiagnostic,omitempty"`
+}
+
+type sandboxEventDiagnostic struct {
+	ID        string    `json:"id"`
+	At        time.Time `json:"at"`
+	Operation string    `json:"operation"`
+	Outcome   string    `json:"outcome"`
 }
 
 type sandboxEventApproval struct {
@@ -421,6 +436,9 @@ func (a *App) writeSandboxEvent(cmd *cobra.Command, event sandboxEvent) error {
 	// which the discobox now is (ADR 26-12-21-993 §5).
 	if data.Protected {
 		fields = append(fields, "protected")
+	}
+	if diagnostic := data.LastDiagnostic; diagnostic != nil {
+		fields = append(fields, "diagnostic="+terminalSafe(diagnostic.ID))
 	}
 	if tags := sandboxmeta.FormatTags(data.Tags); tags != "" {
 		fields = append(fields, "tags="+terminalSafe(tags))

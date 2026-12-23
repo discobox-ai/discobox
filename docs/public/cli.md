@@ -981,6 +981,52 @@ discobox admin box create [--name NAME] [flags]
 | --wait-timeout | duration | 2m0s | Maximum time to wait |
 | --working-directory | string |  | Working directory inside the discobox |
 
+## discobox admin box diagnose
+
+~~~~text
+Show what a discobox's pool recorded when a start, a stop, or another power
+operation on it failed or stalled.
+
+The pool takes a snapshot when that happens: the operation and its error, the
+steps it went through, what the pool knew of the discobox, what its container
+or machine said, and the end of its own journal. An error that ends in
+"(diagnostic ID)" names the snapshot taken of it.
+
+It prints the latest snapshot, or the one --id names. --list lists them, newest
+first. The newest five are kept, and the first of the latest run of failures if
+it is older, until the discobox is deleted. A later start that works does not
+remove them, so a snapshot may be of a failure that is over.
+
+A part that could not be read says why. The journal is printed as the discobox
+wrote it, so read it before you share it: it may hold secrets. With -o json the
+whole snapshot is printed as the server documents it (SandboxDiagnostic).
+~~~~
+
+```text
+discobox admin box diagnose DISCOBOX [flags]
+```
+
+Examples:
+
+```text
+  discobox admin box diagnose mybox
+  discobox admin box diagnose mybox --list
+  discobox admin box diagnose mybox -o json
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for diagnose Value when passed without an argument: true. |
+| --id | string |  | Print this snapshot instead of the latest |
+| --list | bool | false | List the discobox's snapshots instead of printing one Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
 ## discobox admin box export
 
 ~~~~text
@@ -5696,6 +5742,11 @@ why=sleep when an agent in it went to sleep, why=exit when its primary
 terminal's shell exited. One a restart of its pool's VM stopped says
 why=pool-restart until it runs again. A discobox stopped by a person, or one
 that went down any other way, a crash among them, has none.
+
+A discobox with a diagnostic snapshot, what its pool recorded when a start, a
+stop, or another power operation on it failed or stalled, says the latest one's
+ID, diagnostic=. A new ID is a new failure. The ID stays once the discobox runs
+again. Read the snapshot with "discobox admin box diagnose".
 
 A line is also printed when what the console would show a band for changes:
 approvals=N is how many requests the discobox filed wait on a person

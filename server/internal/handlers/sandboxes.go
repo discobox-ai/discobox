@@ -199,6 +199,22 @@ func (h *Handler) RepairSandbox(ctx context.Context, params serverapi.RepairSand
 	return &body, nil
 }
 
+func (h *Handler) ListSandboxDiagnostics(ctx context.Context, params serverapi.ListSandboxDiagnosticsParams) (serverapi.ListSandboxDiagnosticsRes, error) {
+	diagnostics, err := h.services.Sandboxes.ListSandboxDiagnostics(ctx, params.ProjectId, params.SandboxId)
+	if err != nil {
+		return apiError(err), nil
+	}
+	return &apimodel.ListSandboxDiagnosticsBody{Diagnostics: diagnostics}, nil
+}
+
+func (h *Handler) GetSandboxDiagnostic(ctx context.Context, params serverapi.GetSandboxDiagnosticParams) (serverapi.GetSandboxDiagnosticRes, error) {
+	diagnostic, err := h.services.Sandboxes.GetSandboxDiagnostic(ctx, params.ProjectId, params.SandboxId, params.DiagnosticId)
+	if err != nil {
+		return apiError(err), nil
+	}
+	return diagnostic, nil
+}
+
 func (h *Handler) UpgradeSandbox(ctx context.Context, req *apimodel.UpgradeSandboxBody, params serverapi.UpgradeSandboxParams) (serverapi.UpgradeSandboxRes, error) {
 	sandbox, err := h.services.Sandboxes.UpgradeSandbox(ctx, params.ProjectId, params.SandboxId, *req)
 	if err != nil {

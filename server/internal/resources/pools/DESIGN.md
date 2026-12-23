@@ -722,6 +722,28 @@ reports. A record that cannot be written is logged: failing the pass would
 repair the pool again. Nothing starts the boxes (ADR 0017 §13); they start
 on use, as any stopped box does.
 
+## A pool reports what a failed power operation looked like
+
+A pool agent posts a diagnostic snapshot of each power operation that failed
+or stalled
+([ADR 26-12-12-243](../../../../docs/adr/26-12-12-243-a-power-operation-that-fails-or-stalls-leaves-a-diagnostic-snapshot-kept-beside-its-box.md),
+[pool-agent](../../../../pool-agent/DESIGN.md#a-failed-power-operation-leaves-a-diagnostic-snapshot)).
+`ReportSandboxDiagnostic` takes it from the pool that hosts the sandbox:
+
+- it strips every control character but tab and newline from every string,
+  since the strings hold what a guest and a provider wrote;
+- it sets the server's version, and stores the snapshot
+  (`Store.RecordSandboxDiagnostic`);
+- it logs a new snapshot once, with its IDs, outcome, step, and the
+  operation's error. It never logs the guest section, which is the
+  sandbox's content.
+
+The pool drops a snapshot only on a refusal with a problem type of
+`pkg/sandboxdiagnostic`: not hosted (409), invalid (400), or over 64 KiB
+(413, from `diagnosticBody` in `internal/server`). It sends one refused any
+other way again, so a new refusal that no retry can change needs a type of
+its own there and in the agent's client.
+
 ## Initial bootstrap waits
 
 The reconciler binds executor reports to the durable attempt and generation

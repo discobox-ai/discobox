@@ -83,11 +83,12 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   columns under Field Ownership), `RecordPoolRestart`, the
   `pool_restart` writer, and `RecordSandboxStall` and `ClearSandboxStall`,
   the stall columns' writers (`ApplySandboxStateReports` writes
-  `power_operation`).
+  `power_operation`), and `RecordSandboxDiagnostic`, the `last_diagnostic`
+  writer.
   One called outside a transaction opens one (`inSandboxTx`). A new writer of
   `desired_state`, `state`, `runtime_state`, `agent_status`, `tags`,
-  `meta_name`, `power_down`, `pool_restart`, the stall columns or
-  `power_operation` must do the same. An event's `name` is
+  `meta_name`, `power_down`, `pool_restart`, `last_diagnostic`, the stall
+  columns or `power_operation` must do the same. An event's `name` is
   `Sandbox.ListedName` of the row (its meta name, else its primary terminal's
   window title, else its handle; [ADR 26-12-01-572](../../../docs/adr/26-12-01-572-an-event-names-a-box-as-its-listing-does.md)),
   and its `handle` the `name` column, so a rename or a retitle that changes
@@ -107,7 +108,9 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   26-12-01-242 §3), its box limit's size from `size_memory_bytes`.
   `powerOperation` is `Sandbox.CurrentPowerOperation`: the pool's record's
   kind, outcome and message, short of the archive intent, so a change of
-  its step or last-movement time makes no event (ADR 26-12-12-853 §5). The
+  its step or last-movement time makes no event (ADR 26-12-12-853 §5).
+  `lastDiagnostic` is the `last_diagnostic` column whole, whatever the
+  sandbox's state: it is history, and holds nothing of the snapshot. The
   `errorMessage` reads the stall columns through `RuntimeMessage`. Startup backfill appends
   current snapshots where old JSON lacks the recorded message, retaining history
   and sequence numbers.
@@ -320,6 +323,22 @@ save silently replays a stale value.
   `running` and is a transition or was made at or after the restart began:
   the restart is recorded when the repair returns, which can be after the
   new agent already reported the box running again.
+- A sandbox's `last_diagnostic`, the reference to its latest diagnostic
+  snapshot ([ADR 26-12-12-243](../../../docs/adr/26-12-12-243-a-power-operation-that-fails-or-stalls-leaves-a-diagnostic-snapshot-kept-beside-its-box.md)
+  §2), is written by `RecordSandboxDiagnostic` alone, so `UpdateSandbox` omits
+  it (`sandboxLastDiagnosticColumn`): a snapshot arrives while a reconcile
+  holds a copy of the row, often one recording the same failure. It moves
+  only to a later `(at, id)`, so a snapshot sent late does not replace a
+  newer one, and nothing clears it.
+- `sandbox_diagnostics` holds the snapshots, each document sealed. In one
+  transaction, `RecordSandboxDiagnostic` inserts the row, moves
+  `last_diagnostic`, and prunes past the newest 5 and the newest marked
+  `first`. A snapshot already held changes nothing, so the first post of an
+  ID is the one kept. It answers `ErrNotFound` for a sandbox the pool does not
+  host and `ErrDiagnosticTaken` for an ID that is another sandbox's. A
+  listing omits the documents. `at` is never later than `received_at`, so a
+  pool whose clock is ahead does not hold the latest place. The rows are
+  deleted with the sandbox.
 - A sandbox's wait for a pool coming back (`pool_wait_since`,
   `pool_wait_generation`, #2281) is written by `RecordSandboxPoolWait` alone,
   once per generation and cleared when a create lands, and `UpdateSandbox`
@@ -385,7 +404,8 @@ IDs already carried by persisted rows.
 With `WithKeyring`, the store seals secret material on write with the
 project's own data key (ADR 26-11-02-902) and opens it only on request:
 `secrets.encrypted_value` (`OpenSecretValue`), `sandboxes.secret_state`
-(`OpenSandboxSecretState`), `sandbox_inventories.document` and
+(`OpenSandboxSecretState`), `sandbox_inventories.document`,
+`sandbox_diagnostics.document` (`GetSandboxDiagnostic`), and
 `sandbox_provider_instances.encrypted_config` (`OpenSandboxProviderSecrets`). Each value is
 bound to its `encryption.Field`. Reads also accept a value stored unsealed or
 sealed by an earlier release; a write seals it again. Deleting secrets
@@ -450,6 +470,8 @@ providers service answers it with a 409.
 `ErrHarnessConfigNameTaken` is store-owned: `CreateHarnessConfig` or
 `UpdateHarnessConfig` refused by `idx_harness_config_project_name`. The harness
 config service checks no name first either.
+`ErrDiagnosticTaken` is store-owned: `RecordSandboxDiagnostic` refused because
+another sandbox already has a snapshot with that ID.
 
 Map database-specific not-found errors to `ErrNotFound` at the store boundary
 (`mapNotFound`). Use `ErrGenerationConflict` when a generation-guarded or

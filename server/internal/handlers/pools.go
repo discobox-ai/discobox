@@ -273,6 +273,13 @@ func (h *Handler) ReportSandboxInventories(ctx context.Context, req *apimodel.Re
 	return resp, nil
 }
 
+func (h *Handler) ReportSandboxDiagnostic(ctx context.Context, req *apimodel.SandboxDiagnostic, params serverapi.ReportSandboxDiagnosticParams) (serverapi.ReportSandboxDiagnosticRes, error) {
+	if err := h.services.Pools.ReportSandboxDiagnostic(ctx, params.PoolId, *req); err != nil {
+		return apiError(err), nil
+	}
+	return &serverapi.ReportSandboxDiagnosticNoContent{}, nil
+}
+
 func (h *Handler) ReportPoolResources(ctx context.Context, req *apimodel.ReportPoolResourcesBody, params serverapi.ReportPoolResourcesParams) (serverapi.ReportPoolResourcesRes, error) {
 	if err := h.services.Pools.ReportPoolResources(ctx, params.PoolId, *req); err != nil {
 		return apiError(err), nil
