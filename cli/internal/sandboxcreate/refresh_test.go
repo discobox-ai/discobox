@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -196,6 +197,51 @@ func TestAPrivateRemotesRefreshFollowsTheCredentialPolicy(t *testing.T) {
 	}
 }
 
+// A lent credential is approved to its helper only when the pool judged it:
+// a refresh answered with bindings was made with a binding, so the credential
+// was never tried, whatever the status.
+func TestALentCredentialIsApprovedOnlyWhenThePoolTriedIt(t *testing.T) {
+	pool, _, source := refreshFixture(t)
+	log := filepath.Join(t.TempDir(), "helper.log")
+	// An empty helper first clears the helpers system and global config name,
+	// such as Git for Windows's credential manager, so this one is the only
+	// helper approve reaches.
+	t.Setenv("GIT_CONFIG_COUNT", "3")
+	t.Setenv("GIT_CONFIG_KEY_1", "credential.helper")
+	t.Setenv("GIT_CONFIG_VALUE_1", "")
+	t.Setenv("GIT_CONFIG_KEY_2", "credential.helper")
+	t.Setenv("GIT_CONFIG_VALUE_2", "!f() { echo \"$1\" >> '"+filepath.ToSlash(log)+"'; echo username=reader; echo password=secret; }; f")
+	bound := []apiclientgen.SourceBinding{{ID: "sbd_1"}}
+	for _, test := range []struct {
+		name     string
+		status   apiclientgen.SourceRefreshStatus
+		bindings []apiclientgen.SourceBinding
+		approved bool
+	}{
+		{"refreshed", apiclientgen.SourceRefreshStatusRefreshed, nil, true},
+		{"refreshed with a binding", apiclientgen.SourceRefreshStatusRefreshed, bound, false},
+		{"missing branch with a binding", apiclientgen.SourceRefreshStatusMissingBranch, bound, false},
+	} {
+		if err := os.Remove(log); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		answer := refreshAnswer(test.status)
+		answer.Bindings = test.bindings
+		pool.answers = append(pool.answers, refreshAnswer(apiclientgen.SourceRefreshStatusNeedsCredential), answer)
+		_, _ = RefreshSource(t.Context(), pool, pool.server.URL, "token", "p", "sbx-one", source, RefreshOptions{Branch: "main", Delivery: DeliveryOptions{Credentials: GitCredentialsLend}})
+		if len(pool.answers) != 0 {
+			t.Fatalf("%s: the credential was not lent", test.name)
+		}
+		calls, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(calls), "store"); got != test.approved {
+			t.Errorf("%s: helper calls %q, approved %v, want %v", test.name, calls, got, test.approved)
+		}
+	}
+}
+
 // A discobox never lends: inside one, a private remote is fetched by the
 // box's own Git, whatever the policy says.
 func TestADiscoboxRefreshesAPrivateRemoteItself(t *testing.T) {
@@ -206,5 +252,39 @@ func TestADiscoboxRefreshesAPrivateRemoteItself(t *testing.T) {
 	result, err := RefreshSource(t.Context(), pool, pool.server.URL, "token", "p", "sbx-one", source, RefreshOptions{Delivery: DeliveryOptions{Credentials: GitCredentialsLend}})
 	if err != nil || result.By != RefreshedThisMachine || pool.refs("sbx-one", "primary")["refs/remotes/origin/main"] != second {
 		t.Fatalf("refresh in a discobox = %+v, %v", result, err)
+	}
+}
+
+// A refresh the pool made with a git route binding that failed is reported
+// as failed, naming the binding: no credential is lent, and nothing is
+// fetched here, whatever the policy says (ADR 26-12-21-520 §5).
+func TestABoundRefreshThatFailsIsNotRetriedHere(t *testing.T) {
+	pool, _, source := refreshFixture(t)
+	for _, status := range []apiclientgen.SourceRefreshStatus{apiclientgen.SourceRefreshStatusNeedsCredential, apiclientgen.SourceRefreshStatusUnreachable, apiclientgen.SourceRefreshStatusBindingConflict} {
+		answer := refreshAnswer(status)
+		answer.Host, answer.Path = apiclientgen.NewOptString("example.com"), apiclientgen.NewOptString("acme/widget.git")
+		answer.Bindings = []apiclientgen.SourceBinding{{ID: "sbd_1", Env: []string{"GH_TOKEN"}}}
+		pool.answers = append(pool.answers, answer)
+		pushes := pool.pushes.Load()
+		_, err := RefreshSource(t.Context(), pool, pool.server.URL, "token", "p", "sbx-one", source, RefreshOptions{Delivery: DeliveryOptions{Credentials: GitCredentialsLend}})
+		if err == nil || !strings.Contains(err.Error(), "sbd_1 (GH_TOKEN)") {
+			t.Fatalf("%s: refresh = %v, want an error naming the binding", status, err)
+		}
+		if len(pool.answers) != 0 || pool.pushes.Load() != pushes {
+			t.Fatalf("%s: a failed bound refresh was retried with a credential or made here", status)
+		}
+	}
+	// A branch the remote does not have is not the binding's failure: the
+	// ordinary error names the branch, and nothing is lent or fetched here.
+	answer := refreshAnswer(apiclientgen.SourceRefreshStatusMissingBranch)
+	answer.Bindings = []apiclientgen.SourceBinding{{ID: "sbd_1", Env: []string{"GH_TOKEN"}}}
+	pool.answers = append(pool.answers, answer)
+	pushes := pool.pushes.Load()
+	_, err := RefreshSource(t.Context(), pool, pool.server.URL, "token", "p", "sbx-one", source, RefreshOptions{Branch: "tpyo", Delivery: DeliveryOptions{Credentials: GitCredentialsLend}})
+	if err == nil || !strings.Contains(err.Error(), `no branch "tpyo"`) || strings.Contains(err.Error(), "binding") {
+		t.Fatalf("missing branch: refresh = %v, want the ordinary missing-branch error", err)
+	}
+	if len(pool.answers) != 0 || pool.pushes.Load() != pushes {
+		t.Fatal("missing branch: a bound refresh was retried with a credential or made here")
 	}
 }

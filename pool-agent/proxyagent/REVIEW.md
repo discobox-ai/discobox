@@ -22,15 +22,43 @@
 - Read legacy blocked or judged routes as an explicit refusal of their
   entire required list, including routes stored outside the main lists.
   Preserve list boundaries through rewriting and rollback readers.
-- A field added to a route in SecretsFile is read past by an older agent's
-  `json.Unmarshal`, at the same `secretsDocVersion`, and a version bump does
-  not help, since a reader takes any version from its own up as its own. If
-  dropping the field widens the route (a body block read away leaves an open
-  route for the headers), keep such routes outside the lists an older agent
-  reads (`bodyRoutes`), so it holds the lists without them, never wider.
-  Each new kind of such route gets a key of its own (`websocketRoutes`): one
-  moved into a key an older agent already reads is read there without the
-  field, as wide as if it had stayed in the lists.
+- Keep a route with a block an older reader may not know out of the lists
+  that reader reads, in a key of its own (`bodyRoutes`, `websocketRoutes`,
+  `gitRoutes`, `strictMethodRoutes`, `sshRoutes`). A proxy unit can run
+  older than its agent until it restarts. One from before strict route
+  decoding (83bdd0873, 2026-12-08) reads past an unknown field and keeps the
+  route without it, which can widen it: a body block read away leaves an
+  open route for the headers. One from after refuses the field, fails its
+  read of the whole file, and keeps its last policy for every box, which may
+  be wider than the new one. Neither reads past it safely, so never reason
+  from only one of them. A version bump does not help, since a reader takes
+  any version from its own up as its own. Each new kind gets its own key: a
+  route moved into a key an older reader already reads is met there. The
+  reason for the Git key was first written as "it would be read as a plain
+  path route", true only of the oldest readers.
+- A bound source pull's loopback proxy (`GitProxy`) carries a CONNECT to the
+  remote's host and port only, and only from a caller holding its token. Any
+  wider forward would let anything on the pool host reach any host as the
+  box. Keep its token out of process arguments. The bound pull reports a 403
+  to its CONNECT as blocked by the pool proxy, so only a CONNECT the pool
+  proxy refused goes out as a 403. Its own refusals are a 405 for a request
+  that is not a CONNECT and a 421 for another host, such as a redirect's,
+  and a failure to reach the pool proxy is a 502. A 403 for any of those
+  would send a person to the box's egress rules, which are not the cause.
+- A bound pull waits for the proxy unit to take up the box's policy
+  (`AwaitSecretsApplied`), or the pull fails for a reason the binding does
+  not have. Every write of `SecretsFile` goes through `updateSecretsDoc`,
+  which advances `serial`, and every policy the proxy takes up goes through
+  `markSecretsApplied`, which marks every document from the proxy's first
+  load, serial 0 and a missing file included. A mark written only for a
+  document with a serial left a new or just-upgraded pool with none, so its
+  first bound pull went out unwaited. The wait gives up after 30 seconds,
+  and skips a proxy that never wrote a mark, because an older proxy unit
+  runs beside a newer agent until the unit restarts. Going ahead without the
+  mark is safe only while two things hold: the proxy refuses a request
+  carrying a sentinel it knows that no grant allows, and a sentinel it does
+  not know is worth nothing without the box's client certificate. Keep both
+  so.
 - Keep `pkg/requestprogress`'s heartbeat well inside `gateHTTPTimeout`. A
   call the control plane answers only once its work lands (repair, purge, a
   start's wait) is kept open through the gate by nothing but those repeated

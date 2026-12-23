@@ -615,6 +615,40 @@ type pullError struct{ err error }
 func (e *pullError) Error() string { return e.err.Error() }
 func (e *pullError) Unwrap() error { return e.err }
 
+// stagedKey marks a create's context with what tells the source pull beside
+// it that the create has staged the sandbox's proxy policy (markStaged), and
+// the pull's context with the channel that says so (AwaitStaged).
+type (
+	markStagedKey struct{}
+	stagedKey     struct{}
+)
+
+// markStaged tells the source pull beside a create that the sandbox's proxy
+// policy is written: its sentinels, their routes and its client certificate.
+// It does nothing on a context no pull runs beside.
+func markStaged(ctx context.Context) {
+	if mark, ok := ctx.Value(markStagedKey{}).(func()); ok {
+		mark()
+	}
+}
+
+// AwaitStaged waits, in a create's source pull, until the create has staged
+// the sandbox's proxy policy or has ended without it: a bound pull is decided
+// from the box's bindings as the proxy holds them (ADR 26-12-21-520 §2). A
+// pull no create runs beside does not wait.
+func AwaitStaged(ctx context.Context) error {
+	staged, ok := ctx.Value(stagedKey{}).(<-chan struct{})
+	if !ok {
+		return nil
+	}
+	select {
+	case <-staged:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // withSourcePull runs create with the context's source pull beside it.
 func withSourcePull(ctx context.Context, create func(context.Context) (*Sandbox, error)) (*Sandbox, error) {
 	pull, _ := ctx.Value(sourcePullKey{}).(func(context.Context) (map[string]sourcecache.Delivery, error))
@@ -623,12 +657,16 @@ func withSourcePull(ctx context.Context, create func(context.Context) (*Sandbox,
 	}
 	var deliveries map[string]sourcecache.Delivery
 	var pullErr error
+	staged := make(chan struct{})
+	var once sync.Once
+	mark := func() { once.Do(func() { close(staged) }) }
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		deliveries, pullErr = pull(ctx)
+		deliveries, pullErr = pull(context.WithValue(ctx, stagedKey{}, (<-chan struct{})(staged)))
 	}()
-	sb, err := create(ctx)
+	sb, err := create(context.WithValue(ctx, markStagedKey{}, mark))
+	mark()
 	<-done
 	if err == nil && pullErr != nil {
 		err = pullErr

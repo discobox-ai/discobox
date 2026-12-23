@@ -1988,9 +1988,9 @@ type CreateSandboxCredentialRequestBody struct {
 	// a route to that exact host and no host beneath it.
 	Hosts []string `json:"hosts"`
 	// Routes the use part will send the credential on, each in the typed form `[METHODS ]HOSTS[PATHS][
-	// graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]` (ADR 26-10-27-880 §4), such as `GET
-	// api.github.com/repos/o/r/**` or `api.github.com/graphql graphql=query`. A route that does not
-	// parse refuses the request.
+	// graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]][ git=fetch,push]`
+	// (ADR 26-10-27-880 §4), such as `GET api.github.com/repos/o/r/**` or `api.github.com/graphql
+	// graphql=query`. A route that does not parse refuses the request.
 	Routes []string `json:"routes"`
 	// Credential policy files naming the use part's routes (ADR 26-11-02-022 §2), exclusive with hosts
 	// and routes. The server resolves each document; a request over its limits, or with a document that
@@ -7020,13 +7020,13 @@ type HarnessRoute struct {
 	// Path patterns, each matched against the whole request path one segment at a time: `*` is exactly
 	// one segment, `**` as the last segment is zero or more, anything else is literal, compared exactly,
 	// case and trailing dots included (so /repos/acme/** does not allow /Repos/ACME/...). A trailing /
-	// counts: /a does not allow /a/, which /a/ and /a/** do. Under any pattern but /**, a request
-	// carries no credential when its path, sent or decoded, holds a character outside ASCII, a control
-	// character, a \, ?, #, space or any other character a path carries only escaped, a ( then a letter
-	// then a ( (an ASP.NET cookieless token such as (S(x))), an empty segment, or a segment of dots,
-	// spaces and + alone (., .., ..., .+), or when its URL does not parse, since an upstream may read
-	// such a path another way. A pattern whose literal segment holds any of these, or a % escape, is
-	// refused. Empty is any path.
+	// counts: /a does not allow /a/, which /a/ and /a/** do. Under any pattern but /**, and under every
+	// pattern of a route with a Git block, a request carries no credential when its path, sent or
+	// decoded, holds a character outside ASCII, a control character, a \, ?, #, space or any other
+	// character a path carries only escaped, a ( then a letter then a ( (an ASP.NET cookieless token
+	// such as (S(x))), an empty segment, or a segment of dots, spaces and + alone (., .., ..., .+), or
+	// when its URL does not parse, since an upstream may read such a path another way. A pattern whose
+	// literal segment holds any of these, or a % escape, is refused. Empty is any path.
 	Paths []string `json:"paths"`
 }
 
@@ -20217,6 +20217,52 @@ func (o OptSecretRouteBody) Get() (v SecretRouteBody, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptSecretRouteBody) Or(d SecretRouteBody) SecretRouteBody {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSecretRouteGit returns new OptSecretRouteGit with value set to v.
+func NewOptSecretRouteGit(v SecretRouteGit) OptSecretRouteGit {
+	return OptSecretRouteGit{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSecretRouteGit is optional SecretRouteGit.
+type OptSecretRouteGit struct {
+	Value SecretRouteGit
+	Set   bool
+}
+
+// IsSet returns true if OptSecretRouteGit was set.
+func (o OptSecretRouteGit) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSecretRouteGit) Reset() {
+	var v SecretRouteGit
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSecretRouteGit) SetTo(v SecretRouteGit) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSecretRouteGit) Get() (v SecretRouteGit, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSecretRouteGit) Or(d SecretRouteGit) SecretRouteGit {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -41101,15 +41147,16 @@ type SecretRoute struct {
 	// Path patterns, each matched against the whole request path one segment at a time: `*` is exactly
 	// one segment, `**` as the last segment is zero or more, anything else is literal, compared exactly,
 	// case and trailing dots included (so /repos/acme/** does not allow /Repos/ACME/...). A trailing /
-	// counts: /a does not allow /a/, which /a/ and /a/** do. Under any pattern but /**, a request
-	// carries no credential when its path, sent or decoded, holds a character outside ASCII, a control
-	// character, a \, ?, #, space or any other character a path carries only escaped, a ( then a letter
-	// then a ( (an ASP.NET cookieless token such as (S(x))), an empty segment, or a segment of dots,
-	// spaces and + alone (., .., ..., .+), or when its URL does not parse, since an upstream may read
-	// such a path another way. A pattern whose literal segment holds any of these, or a % escape, is
-	// refused. Empty is any path.
+	// counts: /a does not allow /a/, which /a/ and /a/** do. Under any pattern but /**, and under every
+	// pattern of a route with a Git block, a request carries no credential when its path, sent or
+	// decoded, holds a character outside ASCII, a control character, a \, ?, #, space or any other
+	// character a path carries only escaped, a ( then a letter then a ( (an ASP.NET cookieless token
+	// such as (S(x))), an empty segment, or a segment of dots, spaces and + alone (., .., ..., .+), or
+	// when its URL does not parse, since an upstream may read such a path another way. A pattern whose
+	// literal segment holds any of these, or a % escape, is refused. Empty is any path.
 	Paths     []string                `json:"paths"`
 	SSH       OptSecretRouteSSH       `json:"ssh"`
+	Git       OptSecretRouteGit       `json:"git"`
 	Websocket OptSecretRouteWebSocket `json:"websocket"`
 }
 
@@ -41146,6 +41193,11 @@ func (s *SecretRoute) GetPaths() []string {
 // GetSSH returns the value of SSH.
 func (s *SecretRoute) GetSSH() OptSecretRouteSSH {
 	return s.SSH
+}
+
+// GetGit returns the value of Git.
+func (s *SecretRoute) GetGit() OptSecretRouteGit {
+	return s.Git
 }
 
 // GetWebsocket returns the value of Websocket.
@@ -41188,6 +41240,11 @@ func (s *SecretRoute) SetSSH(val OptSecretRouteSSH) {
 	s.SSH = val
 }
 
+// SetGit sets the value of Git.
+func (s *SecretRoute) SetGit(val OptSecretRouteGit) {
+	s.Git = val
+}
+
 // SetWebsocket sets the value of Websocket.
 func (s *SecretRoute) SetWebsocket(val OptSecretRouteWebSocket) {
 	s.Websocket = val
@@ -41222,6 +41279,73 @@ func (s *SecretRouteBody) GetPlaces() []string {
 // SetPlaces sets the value of Places.
 func (s *SecretRouteBody) SetPlaces(val []string) {
 	s.Places = val
+}
+
+// Narrows a route to Git's smart-HTTP requests for a repository. A fetch is a GET of
+// <repo>/info/refs?service=git-upload-pack and a POST of <repo>/git-upload-pack. A push is a GET of
+// <repo>/info/refs?service=git-receive-pack and a POST of <repo>/git-receive-pack. The route's paths
+// name repositories without .git, and match the request's path with that suffix and one trailing .
+// git removed, so github.com/acme/web matches fetches of both https://github.com/acme/web and
+// https://github.com/acme/web.git. A route with no paths matches a fetch or push of any repository
+// on its hosts. A route with a Git block matches no other request, names no methods, and has no
+// other block. It refuses a request whose path an upstream may read another way under every path
+// pattern, /** and none included. Its credential goes in the headers or query, as Git sends a
+// password.
+// Ref: #/components/schemas/SecretRouteGit
+type SecretRouteGit struct {
+	// Fetch, push, or both. At least one.
+	Operations []SecretRouteGitOperationsItem `json:"operations"`
+}
+
+// GetOperations returns the value of Operations.
+func (s *SecretRouteGit) GetOperations() []SecretRouteGitOperationsItem {
+	return s.Operations
+}
+
+// SetOperations sets the value of Operations.
+func (s *SecretRouteGit) SetOperations(val []SecretRouteGitOperationsItem) {
+	s.Operations = val
+}
+
+type SecretRouteGitOperationsItem string
+
+const (
+	SecretRouteGitOperationsItemFetch SecretRouteGitOperationsItem = "fetch"
+	SecretRouteGitOperationsItemPush  SecretRouteGitOperationsItem = "push"
+)
+
+// AllValues returns all SecretRouteGitOperationsItem values.
+func (SecretRouteGitOperationsItem) AllValues() []SecretRouteGitOperationsItem {
+	return []SecretRouteGitOperationsItem{
+		SecretRouteGitOperationsItemFetch,
+		SecretRouteGitOperationsItemPush,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s SecretRouteGitOperationsItem) MarshalText() ([]byte, error) {
+	switch s {
+	case SecretRouteGitOperationsItemFetch:
+		return []byte(s), nil
+	case SecretRouteGitOperationsItemPush:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *SecretRouteGitOperationsItem) UnmarshalText(data []byte) error {
+	switch SecretRouteGitOperationsItem(data) {
+	case SecretRouteGitOperationsItemFetch:
+		*s = SecretRouteGitOperationsItemFetch
+		return nil
+	case SecretRouteGitOperationsItemPush:
+		*s = SecretRouteGitOperationsItemPush
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
 }
 
 // Narrows a route to GraphQL requests by their parsed documents (ADR 26-10-27-880 §4): the body's,
@@ -41323,15 +41447,16 @@ type SecretRouteInput struct {
 	// Path patterns, each matched against the whole request path one segment at a time: `*` is exactly
 	// one segment, `**` as the last segment is zero or more, anything else is literal, compared exactly,
 	// case and trailing dots included (so /repos/acme/** does not allow /Repos/ACME/...). A trailing /
-	// counts: /a does not allow /a/, which /a/ and /a/** do. Under any pattern but /**, a request
-	// carries no credential when its path, sent or decoded, holds a character outside ASCII, a control
-	// character, a \, ?, #, space or any other character a path carries only escaped, a ( then a letter
-	// then a ( (an ASP.NET cookieless token such as (S(x))), an empty segment, or a segment of dots,
-	// spaces and + alone (., .., ..., .+), or when its URL does not parse, since an upstream may read
-	// such a path another way. A pattern whose literal segment holds any of these, or a % escape, is
-	// refused. Empty is any path.
+	// counts: /a does not allow /a/, which /a/ and /a/** do. Under any pattern but /**, and under every
+	// pattern of a route with a Git block, a request carries no credential when its path, sent or
+	// decoded, holds a character outside ASCII, a control character, a \, ?, #, space or any other
+	// character a path carries only escaped, a ( then a letter then a ( (an ASP.NET cookieless token
+	// such as (S(x))), an empty segment, or a segment of dots, spaces and + alone (., .., ..., .+), or
+	// when its URL does not parse, since an upstream may read such a path another way. A pattern whose
+	// literal segment holds any of these, or a % escape, is refused. Empty is any path.
 	Paths     []string                `json:"paths"`
 	SSH       OptSecretRouteSSH       `json:"ssh"`
+	Git       OptSecretRouteGit       `json:"git"`
 	Websocket OptSecretRouteWebSocket `json:"websocket"`
 }
 
@@ -41368,6 +41493,11 @@ func (s *SecretRouteInput) GetPaths() []string {
 // GetSSH returns the value of SSH.
 func (s *SecretRouteInput) GetSSH() OptSecretRouteSSH {
 	return s.SSH
+}
+
+// GetGit returns the value of Git.
+func (s *SecretRouteInput) GetGit() OptSecretRouteGit {
+	return s.Git
 }
 
 // GetWebsocket returns the value of Websocket.
@@ -41408,6 +41538,11 @@ func (s *SecretRouteInput) SetPaths(val []string) {
 // SetSSH sets the value of SSH.
 func (s *SecretRouteInput) SetSSH(val OptSecretRouteSSH) {
 	s.SSH = val
+}
+
+// SetGit sets the value of Git.
+func (s *SecretRouteInput) SetGit(val OptSecretRouteGit) {
+	s.Git = val
 }
 
 // SetWebsocket sets the value of Websocket.
@@ -41886,13 +42021,54 @@ func (s *SetProjectMemberBodyRole) UnmarshalText(data []byte) error {
 	}
 }
 
+// One of the box's secret bindings, named for a source pulled with it.
+// Ref: #/components/schemas/SourceBinding
+type SourceBinding struct {
+	// The binding's ID. Empty when the control plane that delivered the binding did not name it.
+	ID string `json:"id"`
+	// The variables the binding's credential is delivered in.
+	Env []string `json:"env"`
+}
+
+// GetID returns the value of ID.
+func (s *SourceBinding) GetID() string {
+	return s.ID
+}
+
+// GetEnv returns the value of Env.
+func (s *SourceBinding) GetEnv() []string {
+	return s.Env
+}
+
+// SetID sets the value of ID.
+func (s *SourceBinding) SetID(val string) {
+	s.ID = val
+}
+
+// SetEnv sets the value of Env.
+func (s *SourceBinding) SetEnv(val []string) {
+	s.Env = val
+}
+
 // Ref: #/components/schemas/SourceDelivery
 type SourceDelivery struct {
-	// Delivered, needs_credential, missing_commit, or unreachable.
+	// Delivered, needs_credential, missing_commit, unreachable, or binding_conflict, when more than one
+	// of the box's bindings has a git=fetch route for the remote, so the pool did not pull it.
 	Status   string    `json:"status"`
 	Protocol OptString `json:"protocol"`
 	Host     OptString `json:"host"`
 	Path     OptString `json:"path"`
+	// Set for a source the pool pulled through its proxy with the box's git route binding, a binding
+	// with a git=fetch route for the remote: that binding. With status binding_conflict, every binding
+	// that was one. A source with bindings that did not deliver gets no client's credential: fix what
+	// status and answer name, then ask for the source again.
+	Bindings []SourceBinding `json:"bindings"`
+	// Set only on a source with bindings that did not deliver, when the remote or the pool's proxy said
+	// more than status does. not_found: the remote answered 404, so the repository does not exist or the
+	// binding's credential cannot see it. forbidden: the remote answered 403 without asking for a
+	// credential. blocked: the pool's proxy refused the fetch, under the box's egress rules or the
+	// binding's routes. A pool may add values, so a client reads one it does not know as no answer.
+	Answer OptString `json:"answer"`
 }
 
 // GetStatus returns the value of Status.
@@ -41915,6 +42091,16 @@ func (s *SourceDelivery) GetPath() OptString {
 	return s.Path
 }
 
+// GetBindings returns the value of Bindings.
+func (s *SourceDelivery) GetBindings() []SourceBinding {
+	return s.Bindings
+}
+
+// GetAnswer returns the value of Answer.
+func (s *SourceDelivery) GetAnswer() OptString {
+	return s.Answer
+}
+
 // SetStatus sets the value of Status.
 func (s *SourceDelivery) SetStatus(val string) {
 	s.Status = val
@@ -41933,6 +42119,16 @@ func (s *SourceDelivery) SetHost(val OptString) {
 // SetPath sets the value of Path.
 func (s *SourceDelivery) SetPath(val OptString) {
 	s.Path = val
+}
+
+// SetBindings sets the value of Bindings.
+func (s *SourceDelivery) SetBindings(val []SourceBinding) {
+	s.Bindings = val
+}
+
+// SetAnswer sets the value of Answer.
+func (s *SourceDelivery) SetAnswer(val OptString) {
+	s.Answer = val
 }
 
 // Ref: #/components/schemas/SourceRefUpdate
@@ -41983,11 +42179,24 @@ type SourceRefresh struct {
 	// Refreshed when the pool reached the remote and wrote what it has; needs_credential when the remote
 	// refused an anonymous or lent pull, with protocol, host and path to fill a credential for;
 	// unreachable when the pool could not reach the remote, so the client fetches it and pushes instead;
-	// missing_branch when the remote has no such branch.
+	// missing_branch when the remote has no such branch; binding_conflict when more than one of the
+	// box's bindings has a git=fetch route for the remote, so the pool did not refresh. A refresh with
+	// bindings that did not refresh is not retried with a client's credential or on the client's machine.
 	Status   SourceRefreshStatus `json:"status"`
 	Protocol OptString           `json:"protocol"`
 	Host     OptString           `json:"host"`
 	Path     OptString           `json:"path"`
+	// Set for a source the pool pulled through its proxy with the box's git route binding, a binding
+	// with a git=fetch route for the remote: that binding. With status binding_conflict, every binding
+	// that was one. A source with bindings that did not deliver gets no client's credential: fix what
+	// status and answer name, then ask for the source again.
+	Bindings []SourceBinding `json:"bindings"`
+	// Set only on a source with bindings that did not deliver, when the remote or the pool's proxy said
+	// more than status does. not_found: the remote answered 404, so the repository does not exist or the
+	// binding's credential cannot see it. forbidden: the remote answered 403 without asking for a
+	// credential. blocked: the pool's proxy refused the fetch, under the box's egress rules or the
+	// binding's routes. A pool may add values, so a client reads one it does not know as no answer.
+	Answer OptString `json:"answer"`
 	// The refs the refresh moved, by their names in the source's Git namespace.
 	Updates []SourceRefUpdate `json:"updates"`
 }
@@ -42010,6 +42219,16 @@ func (s *SourceRefresh) GetHost() OptString {
 // GetPath returns the value of Path.
 func (s *SourceRefresh) GetPath() OptString {
 	return s.Path
+}
+
+// GetBindings returns the value of Bindings.
+func (s *SourceRefresh) GetBindings() []SourceBinding {
+	return s.Bindings
+}
+
+// GetAnswer returns the value of Answer.
+func (s *SourceRefresh) GetAnswer() OptString {
+	return s.Answer
 }
 
 // GetUpdates returns the value of Updates.
@@ -42037,6 +42256,16 @@ func (s *SourceRefresh) SetPath(val OptString) {
 	s.Path = val
 }
 
+// SetBindings sets the value of Bindings.
+func (s *SourceRefresh) SetBindings(val []SourceBinding) {
+	s.Bindings = val
+}
+
+// SetAnswer sets the value of Answer.
+func (s *SourceRefresh) SetAnswer(val OptString) {
+	s.Answer = val
+}
+
 // SetUpdates sets the value of Updates.
 func (s *SourceRefresh) SetUpdates(val []SourceRefUpdate) {
 	s.Updates = val
@@ -42047,7 +42276,9 @@ func (*SourceRefresh) pullSandboxSourceRes() {}
 // Refreshed when the pool reached the remote and wrote what it has; needs_credential when the remote
 // refused an anonymous or lent pull, with protocol, host and path to fill a credential for;
 // unreachable when the pool could not reach the remote, so the client fetches it and pushes instead;
-// missing_branch when the remote has no such branch.
+// missing_branch when the remote has no such branch; binding_conflict when more than one of the
+// box's bindings has a git=fetch route for the remote, so the pool did not refresh. A refresh with
+// bindings that did not refresh is not retried with a client's credential or on the client's machine.
 type SourceRefreshStatus string
 
 const (
@@ -42055,6 +42286,7 @@ const (
 	SourceRefreshStatusNeedsCredential SourceRefreshStatus = "needs_credential"
 	SourceRefreshStatusUnreachable     SourceRefreshStatus = "unreachable"
 	SourceRefreshStatusMissingBranch   SourceRefreshStatus = "missing_branch"
+	SourceRefreshStatusBindingConflict SourceRefreshStatus = "binding_conflict"
 )
 
 // AllValues returns all SourceRefreshStatus values.
@@ -42064,6 +42296,7 @@ func (SourceRefreshStatus) AllValues() []SourceRefreshStatus {
 		SourceRefreshStatusNeedsCredential,
 		SourceRefreshStatusUnreachable,
 		SourceRefreshStatusMissingBranch,
+		SourceRefreshStatusBindingConflict,
 	}
 }
 
@@ -42077,6 +42310,8 @@ func (s SourceRefreshStatus) MarshalText() ([]byte, error) {
 	case SourceRefreshStatusUnreachable:
 		return []byte(s), nil
 	case SourceRefreshStatusMissingBranch:
+		return []byte(s), nil
+	case SourceRefreshStatusBindingConflict:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -42097,6 +42332,9 @@ func (s *SourceRefreshStatus) UnmarshalText(data []byte) error {
 		return nil
 	case SourceRefreshStatusMissingBranch:
 		*s = SourceRefreshStatusMissingBranch
+		return nil
+	case SourceRefreshStatusBindingConflict:
+		*s = SourceRefreshStatusBindingConflict
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -42836,6 +43074,10 @@ type UpdatePoolStatusBody struct {
 	SentinelWebSocket OptBool `json:"sentinelWebSocket"`
 	// The pool proxy requires readable overrides for method-scoped POST routes.
 	SentinelStrictMethods OptBool `json:"sentinelStrictMethods"`
+	// The agent takes a sentinel route's Git block, and its proxy matches it against Git's smart-HTTP
+	// requests. Declared on every report; an agent from before Git blocks sends none, and is sent no
+	// route with a Git block.
+	SentinelGit OptBool `json:"sentinelGit"`
 	// The agent takes a sentinel route's body places that name a form field (form:NAME), and its proxy
 	// swaps a sentinel at the URL-encoded form fields they name. Declared on every report; an agent from
 	// before form places sends none, and is sent its body routes without them.
@@ -42959,6 +43201,11 @@ func (s *UpdatePoolStatusBody) GetSentinelWebSocket() OptBool {
 // GetSentinelStrictMethods returns the value of SentinelStrictMethods.
 func (s *UpdatePoolStatusBody) GetSentinelStrictMethods() OptBool {
 	return s.SentinelStrictMethods
+}
+
+// GetSentinelGit returns the value of SentinelGit.
+func (s *UpdatePoolStatusBody) GetSentinelGit() OptBool {
+	return s.SentinelGit
 }
 
 // GetSentinelFormPlaces returns the value of SentinelFormPlaces.
@@ -43099,6 +43346,11 @@ func (s *UpdatePoolStatusBody) SetSentinelWebSocket(val OptBool) {
 // SetSentinelStrictMethods sets the value of SentinelStrictMethods.
 func (s *UpdatePoolStatusBody) SetSentinelStrictMethods(val OptBool) {
 	s.SentinelStrictMethods = val
+}
+
+// SetSentinelGit sets the value of SentinelGit.
+func (s *UpdatePoolStatusBody) SetSentinelGit(val OptBool) {
+	s.SentinelGit = val
 }
 
 // SetSentinelFormPlaces sets the value of SentinelFormPlaces.

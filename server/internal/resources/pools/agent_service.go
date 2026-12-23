@@ -115,6 +115,7 @@ func (s *Service) UpdatePoolStatus(ctx context.Context, poolID string, input ser
 			Generations:         input.SentinelGenerations.Or(false),
 			BodyPlaces:          input.SentinelBodyPlaces.Or(false),
 			WebSocket:           input.SentinelWebSocket.Or(false),
+			Git:                 input.SentinelGit.Or(false),
 			FormPlaces:          input.SentinelFormPlaces.Or(false),
 			GrantMarks:          input.SentinelGrantMarks.Or(false),
 			StrictMethods:       input.SentinelStrictMethods.Or(false),

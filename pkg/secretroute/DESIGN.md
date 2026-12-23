@@ -133,3 +133,24 @@ route that matched nothing. A stored route was normalized, so it holds no
 `://` and reads as before. What is normalized from raw input each time it is
 read, a harness image's declared routes and a box's policy documents, is now
 refused where it named one.
+
+# Git routes
+
+A `git` block (ADR 26-12-21-520 §1), typed `git=fetch`, `git=push` or
+`git=fetch,push`, makes a route match Git's smart-HTTP requests for one
+repository and nothing else. A fetch is `GET <repo>/info/refs?service=git-upload-pack`
+and `POST <repo>/git-upload-pack`. A push is the same pair with
+`git-receive-pack`. `gitRequest` reads a request path as a repository path
+and an operation: it strips the Git suffix, then one trailing `.git`, so the
+route `github.com/acme/web` matches requests for both `acme/web` and
+`acme/web.git`. An `info/refs` request must name exactly one `service`.
+
+`normalizeGit` refuses a Git route that names methods or another protocol
+block, and a path ending in `.git` or `/`. A Git route matches only a
+credential carried in headers or the query string.
+
+`gitContained` proves containment. A parent with a Git block contains a
+child with a subset of its operations, on contained hosts and paths. A
+parent with no protocol block contains a Git child when its methods include
+GET and POST, and its paths cover every request path under the child's
+repositories (`gitRequestPatterns`).

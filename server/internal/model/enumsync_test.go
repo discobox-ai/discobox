@@ -91,12 +91,13 @@ var yamlOwnedEnums = map[string]string{
 	"PoolProxy.mode":                         "Owned by pkg/pooloutbound and validated at the API/configuration boundary; the model stores sealed intent.",
 	"SecretRequestPartDecision.scope":        "approval input excludes legacy-unknown, which only describes older stored decisions",
 	"SecretRouteGraphQL.operations[]":        "the GraphQL operation types a route names, owned by pkg/secretroute, whose Normalize refuses any other; model.SecretRoute is that package's Route",
+	"SecretRouteGit.operations[]":            "the Git operations a route names, owned by pkg/secretroute, whose Normalize refuses any other; model.SecretRoute is that package's Route",
 	"UpdateSecretBindingBody.raw":            "a binding's raw delivery plus none, which makes it a sentinel again (ADR 26-10-27-840)",
 	"ResolveSandboxRawSecretResponse.status": "a narrowing of the resolve status: a raw value is never pending, only handed over or refused",
 	"Pool.health":                            "derived by Pool.Health from heartbeat freshness and reported readiness",
 	"RefreshSecretBody.via":                  "a narrowing of SecretRefreshAnswer.via: a client says it ran the command or a person entered the value; update is recorded only for an ordinary write",
 	"Job.status":                             "job status is derived from the reconcile dirty set (jobs.jobFromMark); model.Job.Status is untagged text",
-	"SourceRefresh.status":                   "a refresh's outcome, owned by pkg/sourcecache (Refreshed, NeedsCredential, Unreachable, MissingBranch) and answered by the pool; never stored, so no model holds it",
+	"SourceRefresh.status":                   "a refresh's outcome, owned by pkg/sourcecache (Refreshed, NeedsCredential, Unreachable, MissingBranch, BindingConflict) and answered by the pool; never stored, so no model holds it",
 	// Both axes now diverge per resource, which is what a single embedded tag
 	// cannot express: the shared tag is the union, and each resource's schema
 	// narrows it (ADR 0017 §2, ADR 0022 §1).

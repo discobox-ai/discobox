@@ -321,12 +321,14 @@ components:
                         type: string
                     type: array
                 paths:
-                    description: "Path patterns, each matched against the whole request path one segment at a time: `*` is exactly one segment, `**` as the last segment is zero or more, anything else is literal, compared exactly, case and trailing dots included (so /repos/acme/** does not allow /Repos/ACME/...). A trailing / counts: /a does not allow /a/, which /a/ and /a/** do. Under any pattern but /**, a request carries no credential when its path, sent or decoded, holds a character outside ASCII, a control character, a \\, ?, #, space or any other character a path carries only escaped, a ( then a letter then a ( (an ASP.NET cookieless token such as (S(x))), an empty segment, or a segment of dots, spaces and + alone (., .., ..., .+), or when its URL does not parse, since an upstream may read such a path another way. A pattern whose literal segment holds any of these, or a % escape, is refused. Empty is any path."
+                    description: "Path patterns, each matched against the whole request path one segment at a time: `*` is exactly one segment, `**` as the last segment is zero or more, anything else is literal, compared exactly, case and trailing dots included (so /repos/acme/** does not allow /Repos/ACME/...). A trailing / counts: /a does not allow /a/, which /a/ and /a/** do. Under any pattern but /**, and under every pattern of a route with a Git block, a request carries no credential when its path, sent or decoded, holds a character outside ASCII, a control character, a \\, ?, #, space or any other character a path carries only escaped, a ( then a letter then a ( (an ASP.NET cookieless token such as (S(x))), an empty segment, or a segment of dots, spaces and + alone (., .., ..., .+), or when its URL does not parse, since an upstream may read such a path another way. A pattern whose literal segment holds any of these, or a % escape, is refused. Empty is any path."
                     items:
                         type: string
                     type: array
                 ssh:
                     $ref: '#/components/schemas/SentinelRouteSSH'
+                git:
+                    $ref: '#/components/schemas/SentinelRouteGit'
                 websocket:
                     $ref: '#/components/schemas/SentinelRouteWebSocket'
             required:
@@ -343,6 +345,22 @@ components:
                         minimum: 1
                         type: integer
                     type: array
+            type: object
+        SentinelRouteGit:
+            additionalProperties: false
+            description: "Narrows a route to Git's smart-HTTP requests for a repository. A fetch is a GET of <repo>/info/refs?service=git-upload-pack and a POST of <repo>/git-upload-pack. A push is a GET of <repo>/info/refs?service=git-receive-pack and a POST of <repo>/git-receive-pack. The route's paths name repositories without .git, and match the request's path with that suffix and one trailing .git removed, so github.com/acme/web matches fetches of both https://github.com/acme/web and https://github.com/acme/web.git. A route with no paths matches a fetch or push of any repository on its hosts. A route with a Git block matches no other request, names no methods, and has no other block. It refuses a request whose path an upstream may read another way under every path pattern, /** and none included. Its credential goes in the headers or query, as Git sends a password."
+            properties:
+                operations:
+                    description: fetch, push, or both. At least one.
+                    items:
+                        enum:
+                            - fetch
+                            - push
+                        type: string
+                    minItems: 1
+                    type: array
+            required:
+                - operations
             type: object
         SentinelRouteWebSocket:
             additionalProperties: false
@@ -836,18 +854,40 @@ components:
             properties:
                 status:
                     type: string
-                    description: refreshed, needs_credential, unreachable, or missing_branch.
+                    description: refreshed, needs_credential, unreachable, missing_branch, or binding_conflict.
                 protocol:
                     type: string
                 host:
                     type: string
                 path:
                     type: string
+                bindings:
+                    type: array
+                    description: "Set for a source the pool pulled through its proxy with the box's git route binding, a binding with a git=fetch route for the remote: that binding. With status binding_conflict, every binding that was one. A source with bindings that did not deliver gets no client's credential: fix what status and answer name, then ask for the source again."
+                    items:
+                        $ref: '#/components/schemas/SourceBinding'
+                answer:
+                    type: string
+                    description: "Set only on a source with bindings that did not deliver, when the remote or the pool's proxy said more than status does. not_found: the remote answered 404, so the repository does not exist or the binding's credential cannot see it. forbidden: the remote answered 403 without asking for a credential. blocked: the pool's proxy refused the fetch, under the box's egress rules or the binding's routes."
                 updates:
                     type: array
                     description: The refs a refresh moved in the source's namespace.
                     items:
                         $ref: '#/components/schemas/SourceRefUpdate'
+        SourceBinding:
+            additionalProperties: false
+            type: object
+            description: One of the box's secret bindings, named for a source pulled with it.
+            required: [id]
+            properties:
+                id:
+                    type: string
+                    description: The binding's ID. Empty when the control plane that delivered the binding did not name it.
+                env:
+                    type: array
+                    description: The variables the binding's credential is delivered in.
+                    items:
+                        type: string
         SourceRefUpdate:
             additionalProperties: false
             type: object
@@ -1002,13 +1042,21 @@ components:
             properties:
                 status:
                     type: string
-                    description: delivered, needs_credential, missing_commit, or unreachable.
+                    description: delivered, needs_credential, missing_commit, unreachable, or binding_conflict.
                 protocol:
                     type: string
                 host:
                     type: string
                 path:
                     type: string
+                bindings:
+                    type: array
+                    description: "Set for a source the pool pulled through its proxy with the box's git route binding, a binding with a git=fetch route for the remote: that binding. With status binding_conflict, every binding that was one. A source with bindings that did not deliver gets no client's credential: fix what status and answer name, then ask for the source again."
+                    items:
+                        $ref: '#/components/schemas/SourceBinding'
+                answer:
+                    type: string
+                    description: "Set only on a source with bindings that did not deliver, when the remote or the pool's proxy said more than status does. not_found: the remote answered 404, so the repository does not exist or the binding's credential cannot see it. forbidden: the remote answered 403 without asking for a credential. blocked: the pool's proxy refused the fetch, under the box's egress rules or the binding's routes."
         PoolSandboxInstance:
             additionalProperties: false
             properties:

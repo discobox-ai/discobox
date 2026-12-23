@@ -295,6 +295,12 @@ func sourceRefreshToAPI(refresh sourcecache.Refresh) *apimodel.SourceRefresh {
 	if refresh.Path != "" {
 		out.Path = serverapi.NewOptString(refresh.Path)
 	}
+	for _, binding := range refresh.Bindings {
+		out.Bindings = append(out.Bindings, apimodel.SourceBinding{ID: binding.ID, Env: binding.Env})
+	}
+	if refresh.Answer != "" {
+		out.Answer = serverapi.NewOptString(refresh.Answer)
+	}
 	for _, update := range refresh.Updates {
 		item := apimodel.SourceRefUpdate{Ref: update.Ref}
 		if update.Old != "" {

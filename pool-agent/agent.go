@@ -590,6 +590,7 @@ func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.R
 			UsageRoutes:           true,
 			DestinationRules:      true,
 			SentinelWebSocket:     true,
+			SentinelGit:           true,
 			SentinelFormPlaces:    true,
 			SentinelStrictMethods: true,
 			SecretMetadata:        true,

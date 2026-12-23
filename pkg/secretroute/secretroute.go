@@ -29,6 +29,7 @@ type Route struct {
 	Body      *Body      `json:"body,omitempty"`
 	WebSocket *WebSocket `json:"websocket,omitempty"`
 	SSH       *SSH       `json:"ssh,omitempty"`
+	Git       *Git       `json:"git,omitempty"`
 }
 
 // UnmarshalJSON rejects retired policy fields and unknown route attributes.
@@ -40,7 +41,7 @@ func (r *Route) UnmarshalJSON(data []byte) error {
 	}
 	for name := range fields {
 		switch name {
-		case "hosts", "methods", "paths", "graphql", "mcp", "body", "websocket", "ssh":
+		case "hosts", "methods", "paths", "graphql", "mcp", "body", "websocket", "ssh", "git":
 		default:
 			return fmt.Errorf("unexpected route field %q", name)
 		}
@@ -142,14 +143,14 @@ func normalizeSSH(s SSH) (SSH, error) {
 // shows such a route by its hosts alone asks this, and a new block is added
 // here once.
 func (r Route) HostWide() bool {
-	return len(r.Methods) == 0 && len(r.Paths) == 0 && r.GraphQL == nil && r.MCP == nil && r.Body == nil && r.WebSocket == nil && r.SSH == nil
+	return len(r.Methods) == 0 && len(r.Paths) == 0 && r.GraphQL == nil && r.MCP == nil && r.Body == nil && r.WebSocket == nil && r.SSH == nil && r.Git == nil
 }
 
 // AnyHost is the route host that covers every host (ADR 26-10-27-939).
 const AnyHost = "*"
 
 // Syntax is the typed form of a credential route.
-const Syntax = "[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]]"
+const Syntax = "[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]][ git=fetch,push]"
 
 var graphqlOperations = []string{"query", "mutation", "subscription"}
 
@@ -164,7 +165,7 @@ func Normalize(r Route) (Route, error) {
 	out := Route{}
 	if len(r.Hosts) == 0 {
 		if r.Hosts != nil && len(r.Methods) == 0 && len(r.Paths) == 0 &&
-			r.GraphQL == nil && r.MCP == nil && r.Body == nil && r.WebSocket == nil {
+			r.GraphQL == nil && r.MCP == nil && r.Body == nil && r.WebSocket == nil && r.Git == nil {
 			return Route{Hosts: []string{}}, nil
 		}
 		return Route{}, fmt.Errorf("a route must name a host")
@@ -191,7 +192,7 @@ func Normalize(r Route) (Route, error) {
 		out.Paths = append(out.Paths, normalized)
 	}
 	if r.SSH != nil {
-		if len(r.Methods) != 0 || len(r.Paths) != 0 || r.GraphQL != nil || r.MCP != nil || r.Body != nil || r.WebSocket != nil {
+		if len(r.Methods) != 0 || len(r.Paths) != 0 || r.GraphQL != nil || r.MCP != nil || r.Body != nil || r.WebSocket != nil || r.Git != nil {
 			return Route{}, fmt.Errorf("an SSH route accepts hosts only")
 		}
 		ssh, err := normalizeSSH(*r.SSH)
@@ -199,6 +200,13 @@ func Normalize(r Route) (Route, error) {
 			return Route{}, err
 		}
 		out.SSH = &ssh
+	}
+	if r.Git != nil {
+		git, err := normalizeGit(r, out.Paths)
+		if err != nil {
+			return Route{}, err
+		}
+		out.Git = git
 	}
 	if r.GraphQL != nil && r.MCP != nil {
 		return Route{}, fmt.Errorf("a route matches GraphQL or MCP, not both: no request body is both")
@@ -431,7 +439,7 @@ func sortedSet(list []string) []string {
 
 // Parse reads a route as a person types it (Syntax):
 //
-//	[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]]
+//	[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]][ git=fetch,push]
 //
 // METHODS is an optional first word of upper-case methods joined by commas.
 // HOSTS is a comma list up to the first "/", and PATHS from it, several
@@ -443,7 +451,9 @@ func sortedSet(list []string) []string {
 // comma followed by anything else is part of the pointer before it. The ws= PLACES
 // are one JSON array of message places, {"at": POINTER, "when": {NAME:
 // SCALAR}}, read as one JSON value. PORTS is a comma list of the ports an SSH
-// route opens, 22 when it names none. The explicit empty route is [].
+// route opens, 22 when it names none.
+// git= is fetch, push, or both joined by a comma. The explicit empty route
+// is [].
 func Parse(text string) (Route, error) {
 	text = strings.TrimSpace(text)
 	if meant, ok := urlTyped(text); ok {
@@ -575,6 +585,15 @@ func parseWords(text string) (Route, error) {
 				}
 				route.Body.Places = append(route.Body.Places, piece)
 			}
+		case "git":
+			if route.Git != nil {
+				return Route{}, fmt.Errorf("a route has one git=")
+			}
+			operations, err := splitList("git=fetch,push", value)
+			if err != nil {
+				return Route{}, err
+			}
+			route.Git = &Git{Operations: operations}
 		default:
 			return Route{}, fmt.Errorf("%q is not part of a route: a route is %s", word, Syntax)
 		}
@@ -728,6 +747,10 @@ func Format(r Route) string {
 			}
 			b.WriteString(strconv.Itoa(port))
 		}
+	}
+	if r.Git != nil {
+		b.WriteString(" git=")
+		b.WriteString(strings.Join(r.Git.Operations, ","))
 	}
 	return b.String()
 }

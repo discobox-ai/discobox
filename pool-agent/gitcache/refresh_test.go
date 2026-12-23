@@ -58,10 +58,10 @@ func TestRefreshMovesOnlyTheNamespacesRecordOfTheRemote(t *testing.T) {
 	}
 	release()
 	request := sourcecache.RefreshRequest{Key: key, Remote: url, SandboxID: "sbx-one", Slug: "primary"}
-	if _, err := store.Refresh(t.Context(), request, nil); err == nil {
+	if _, err := store.Refresh(t.Context(), request, nil, nil); err == nil {
 		t.Fatal("a source never delivered was refreshed")
 	}
-	if result, err := store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-one", Slug: "primary", Commit: base, Branch: "main"}, nil); err != nil || result.Status != sourcecache.Delivered {
+	if result, err := store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-one", Slug: "primary", Commit: base, Branch: "main"}, nil, nil); err != nil || result.Status != sourcecache.Delivered {
 		t.Fatalf("deliver: %+v, %v", result, err)
 	}
 	namespace := Namespace("sbx-one", "primary")
@@ -75,7 +75,7 @@ func TestRefreshMovesOnlyTheNamespacesRecordOfTheRemote(t *testing.T) {
 
 	// One branch: only it and the tags; nothing is pruned.
 	request.Branch = "staging"
-	result, err := store.Refresh(t.Context(), request, nil)
+	result, err := store.Refresh(t.Context(), request, nil, nil)
 	if err != nil || result.Status != sourcecache.Refreshed {
 		t.Fatalf("refresh staging: %+v, %v", result, err)
 	}
@@ -90,20 +90,20 @@ func TestRefreshMovesOnlyTheNamespacesRecordOfTheRemote(t *testing.T) {
 	}
 
 	request.Branch = "absent"
-	if result, err := store.Refresh(t.Context(), request, nil); err != nil || result.Status != sourcecache.MissingBranch {
+	if result, err := store.Refresh(t.Context(), request, nil, nil); err != nil || result.Status != sourcecache.MissingBranch {
 		t.Fatalf("refresh of a branch the remote does not have: %+v, %v", result, err)
 	}
 
 	// Every branch: gone is pruned, and a second refresh moves nothing.
 	request.Branch = ""
-	result, err = store.Refresh(t.Context(), request, nil)
+	result, err = store.Refresh(t.Context(), request, nil, nil)
 	if err != nil || result.Status != sourcecache.Refreshed {
 		t.Fatalf("refresh: %+v, %v", result, err)
 	}
 	if got := updates(result); got != "refs/remotes/origin/gone "+base+" " {
 		t.Fatalf("refresh moved %s", got)
 	}
-	if result, err = store.Refresh(t.Context(), request, nil); err != nil || len(result.Updates) != 0 {
+	if result, err = store.Refresh(t.Context(), request, nil, nil); err != nil || len(result.Updates) != 0 {
 		t.Fatalf("a refresh of a current namespace moved %+v, %v", result, err)
 	}
 	if got := resolve(t.Context(), path, namespaceRef(namespace, "refs/heads/main")); got != boxCommit {
@@ -115,11 +115,11 @@ func TestRefreshMovesOnlyTheNamespacesRecordOfTheRemote(t *testing.T) {
 	requireCredential.Store(true)
 	main := w.commit("main")
 	w.git("push", remote, main+":refs/heads/main")
-	if result, err = store.Refresh(t.Context(), request, nil); err != nil || result.Status != sourcecache.NeedsCredential || result.Host == "" {
+	if result, err = store.Refresh(t.Context(), request, nil, nil); err != nil || result.Status != sourcecache.NeedsCredential || result.Host == "" {
 		t.Fatalf("anonymous refresh of a private remote: %+v, %v", result, err)
 	}
 	request.Credential = &sourcecache.Credential{Username: "reader", Password: "password"}
-	result, err = store.Refresh(t.Context(), request, nil)
+	result, err = store.Refresh(t.Context(), request, nil, nil)
 	if err != nil || result.Status != sourcecache.Refreshed || updates(result) != "refs/remotes/origin/main "+base+" "+main {
 		t.Fatalf("lent refresh: %+v, %v", result, err)
 	}

@@ -2334,8 +2334,12 @@ A source's origin is a namespace of this pool's Git cache
 The pool keeps one bare repository per cache key — the source's remote,
 normalized, so every sandbox of a remote shares one object store
 (`sourcecache`, `gitcache`) — and each source of each sandbox has
-`refs/namespaces/<sandboxID>-<slug>/` in one of them. The pool tries an anonymous HTTPS pull alongside create (ADR 26-10-23-948),
-pinning each source from the refs that pull obtained. Unadvertised commits
+`refs/namespaces/<sandboxID>-<slug>/` in one of them. The pool tries an HTTPS pull alongside create (ADR 26-10-23-948),
+pinning each source from the refs that pull obtained. The pull is anonymous,
+unless one of the box's bindings has a Git route for the remote: then it
+waits for the create to stage the box's proxy policy and goes through the
+pool proxy with that binding ([A pull with a git route
+binding](#a-pull-with-a-git-route-binding)). Unadvertised commits
 are fetched into an empty repository first, so an object already cached cannot
 stand in for evidence that the remote supplied it. The create returns per-source
 results; failed pulls leave delivery to a client. A credential can be lent for
@@ -2550,6 +2554,68 @@ flowchart TD
   router serves, not the decoded one an escaped slash can make name another
   sandbox. The cache routes take `sandbox:write` for a pin or a push and
   `sandbox:read` otherwise.
+
+#### A pull with a git route binding
+
+A git route binding is a box's binding that has a route with a `git=fetch`
+block for the source's remote. When a box has exactly one, the pool pulls
+the source through the pool proxy as the box
+([ADR 26-12-21-520](../docs/adr/26-12-21-520-a-boxs-first-source-pull-is-authenticated-by-a-git-route-binding-through-the-pool-proxy.md)
+§2). The pool agent never holds the binding's value.
+
+- **Deciding** (`Runtime.BindSourcePull`): the pool reads the box's sentinels
+  and grants from the proxy's `SecretsFile` (`proxyagent.GitRouteBindings`).
+  A sentinel qualifies when a live grant allows both fetch requests and one
+  of its lists allows them through Git routes alone. A plain host route is
+  not enough. With no binding the pull is anonymous or uses a lent
+  credential, as before. With two or more the pool does not pull, and
+  answers `binding_conflict` naming them (§3). With one, a lent credential
+  is dropped.
+- **Ordering at create.** A create's pull waits until the create has staged
+  the box's proxy policy (`markStaged`, `AwaitStaged`), but only when the
+  create request has a Git route (`createHasGitRoute`). Other pulls still run
+  beside the image pull. Each write of `SecretsFile` advances its `serial`.
+  The proxy unit writes the serial it took up to `SecretsFile.applied`, and a
+  bound pull waits for it (`AwaitSecretsApplied`). A current proxy unit
+  writes the file from its first load, serial 0 included. The pull does not
+  wait for a proxy unit that never wrote it, which is older than the agent
+  and runs beside it until the unit restarts, and it stops waiting after 30
+  seconds. The pull then goes ahead. A proxy that knows the sentinel but has
+  no grant allowing the request refuses it, and one that does not know the
+  sentinel sends it on as it is, worth nothing without the box's client
+  certificate, so the pull only fails.
+- **The connection** (`proxyagent.OpenGitProxy`): a loopback HTTP proxy for
+  this one pull. It answers only a CONNECT to the remote's host and port,
+  from a caller holding its random token, and carries it to the pool proxy
+  under the box's client certificate. Git gets the proxy URL and a CA file
+  holding the pool proxy's MITM CA limited to that host, through
+  `GIT_CONFIG_*` variables, so the token is not in the process arguments.
+  The proxy's URL and CA file are gitcache's own (`gitcache.ProxyRoute`),
+  passed beside the pull's credential, which is the box's sentinel. Git
+  sends it as the Basic password with a username chosen by host
+  (`gitPullUsername`): `oauth2` for gitlab.com, `x-token-auth` for
+  bitbucket.org, and `x-access-token` for any other. The pool proxy swaps
+  the sentinel as it would for the box.
+- **Outcome.** The delivery or refresh names the binding (`bindings`). A
+  bound pull never joins a shared fetch, since it has a credential. A
+  refresh is decided the same way (§5). A bound fetch that fails also says
+  what was answered beyond its status (`answer`, from gitcache's
+  `boundAnswer`): `blocked` when the pool proxy refused it, `not_found` for
+  the remote's 404, and `forbidden` for a 403 that asked for no credential.
+  The proxy's refusals reach Git's message as `blocked by proxy:`, and a
+  CONNECT it refused reaches Git as a 403, which `GitProxy` passes on in
+  place of its 502. `GitProxy` answers its own refusals with other codes
+  than 403, so they never read as blocked. A bound fetch of an unadvertised
+  commit is `missing_commit` only when Git says the remote has no such
+  object, and otherwise reports what failed.
+  `BoundFailure` words its advice from the answer, and sends a person to the
+  binding only when the binding is the likely cause.
+- **Older readers.** A route with a Git block is kept under the
+  `gitRoutes` key of `SecretsFile`, so a proxy unit older than its agent
+  never reads one. Depending on its age, such a unit would read past the
+  field and keep a plain path route, or fail its read of the whole file and
+  keep its last policy. The agent declares `sentinelGit`, and the control
+  plane sends Git routes only to an agent that does.
 
 ## Bundle Assets
 

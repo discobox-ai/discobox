@@ -53,6 +53,11 @@ func approvalRouteCells(routes []secretroute.Route) []approvalRouteRow {
 			for _, place := range route.WebSocket.Places {
 				operations = append(operations, place.Describe())
 			}
+		case route.Git != nil:
+			// A Git route's paths name repositories, and its operations
+			// are what Git may do with each: fetch, push, or both.
+			base.protocol = 5
+			operations = route.Git.Operations
 		}
 		paths := route.Paths
 		if len(paths) == 0 {
@@ -103,7 +108,7 @@ func approvalRouteSection(label string, part *RequestPart) section {
 	if len(rows) == 0 {
 		sec.lines = []line{{text: "No destinations allowed", tone: toneDim}}
 	}
-	protocols := []string{"HTTP", "GraphQL", "MCP", "HTTP body", "WebSocket messages"}
+	protocols := []string{"HTTP", "GraphQL", "MCP", "HTTP body", "WebSocket messages", "Git"}
 	for start := 0; start < len(rows); {
 		end := start + 1
 		for end < len(rows) && rows[end].protocol == rows[start].protocol && rows[end].host == rows[start].host {
@@ -122,7 +127,11 @@ func approvalRouteSection(label string, part *RequestPart) section {
 		if showMethod {
 			headers = append(headers, "METHOD")
 		}
-		headers = append(headers, "PATH")
+		if protocol == 5 {
+			headers = append(headers, "REPOSITORY")
+		} else {
+			headers = append(headers, "PATH")
+		}
 		switch protocol {
 		case 1:
 			headers = append(headers, "OPERATION", "FIELDS")
@@ -132,6 +141,8 @@ func approvalRouteSection(label string, part *RequestPart) section {
 			headers = append(headers, "BODY PLACES")
 		case 4:
 			headers = append(headers, "MESSAGE PLACE")
+		case 5:
+			headers = append(headers, "GIT")
 		}
 		table := [][]string{headers}
 		for _, row := range group {
@@ -145,7 +156,7 @@ func approvalRouteSection(label string, part *RequestPart) section {
 				cells = append(cells, row.operation, row.names)
 			case 2, 3:
 				cells = append(cells, row.names)
-			case 4:
+			case 4, 5:
 				cells = append(cells, row.operation)
 			}
 			table = append(table, cells)
@@ -236,6 +247,9 @@ func approvalTableFits(routes []secretroute.Route) bool {
 		}
 		if r.Body != nil {
 			names += joined(r.Body.Places)
+		}
+		if r.Git != nil {
+			operations = len(r.Git.Operations)
 		}
 		if r.WebSocket != nil {
 			operations = len(r.WebSocket.Places)

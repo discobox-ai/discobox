@@ -45,10 +45,10 @@ type fetchFlight struct {
 	// prefix holds what the fetch brought, until the last pull reading it
 	// leaves.
 	prefix string
-	// challenged and fetchErr are why the remote refused or failed the
-	// fetch, which a pull answers with a status.
-	challenged bool
-	fetchErr   error
+	// traced and fetchErr are why the remote refused or failed the fetch,
+	// which a pull answers with a status.
+	traced   fetchTrace
+	fetchErr error
 	// err is a failure of the pool's own, or the fetch's context ending: a
 	// pull that waited on it fetches again for itself.
 	err error
@@ -138,7 +138,7 @@ func (s *Store) StopFetches(ctx context.Context) error {
 // A pull whose ctx ends while it waits gets ctx's error and the flight it
 // left, which may still be fetching: the caller keeps the cache held until
 // that flight's done is closed, so the sweep never prunes under it.
-func (s *Store) fetchRemote(ctx context.Context, path string, u *url.URL, credential *sourcecache.Credential, share bool, trace *pullTrace, report func(gitprogress.Progress)) (flight *fetchFlight, joined bool, err error) {
+func (s *Store) fetchRemote(ctx context.Context, path string, u *url.URL, credential *sourcecache.Credential, via *ProxyRoute, share bool, trace *pullTrace, report func(gitprogress.Progress)) (flight *fetchFlight, joined bool, err error) {
 	locks := s.lock(path)
 	anonymous := credential == nil
 	var fetchCtx context.Context
@@ -173,7 +173,7 @@ func (s *Store) fetchRemote(ctx context.Context, path string, u *url.URL, creden
 	s.mu.Unlock()
 	stop := flight.watch(trace.progress(report))
 	if !joined {
-		go flight.run(fetchCtx, locks, path, u, credential)
+		go flight.run(fetchCtx, locks, path, u, credential, via)
 	}
 	select {
 	case <-flight.done:
@@ -209,7 +209,7 @@ func (s *Store) fetchRemote(ctx context.Context, path string, u *url.URL, creden
 		if joined && ctx.Err() == nil {
 			// The fetch failed on its own account; this pull fetches for
 			// itself rather than inherit that.
-			return s.fetchRemote(ctx, path, u, credential, false, trace, report)
+			return s.fetchRemote(ctx, path, u, credential, via, false, trace, report)
 		}
 		if ctx.Err() != nil {
 			// The pull has gone: nothing is fetched again for it.
@@ -223,7 +223,7 @@ func (s *Store) fetchRemote(ctx context.Context, path string, u *url.URL, creden
 // run is the fetch: into a scratch prefix of its own, then the cache's record
 // of the remote from what it brought. It runs under ctx, which is the fetch's
 // own, while the pulls that wait on it hold the cache.
-func (f *fetchFlight) run(ctx context.Context, locks *cacheLocks, path string, u *url.URL, credential *sourcecache.Credential) {
+func (f *fetchFlight) run(ctx context.Context, locks *cacheLocks, path string, u *url.URL, credential *sourcecache.Credential, via *ProxyRoute) {
 	s := f.store
 	now := time.Now()
 	t := &pullTrace{op: "fetch", attrs: []any{"cacheKey", sourcecache.RemoteKey(u.String()), "shared", f.shared}, started: now, mark: now}
@@ -266,7 +266,7 @@ func (f *fetchFlight) run(ctx context.Context, locks *cacheLocks, path string, u
 		return
 	}
 	f.prefix, f.cleanup = prefix, done
-	env, args, err := pullArgs(tmp, u, credential)
+	env, args, err := pullArgs(tmp, u, credential, via)
 	if err != nil {
 		f.err = err
 		return
@@ -275,7 +275,7 @@ func (f *fetchFlight) run(ctx context.Context, locks *cacheLocks, path string, u
 	// Negotiate from the remote's own refs alone: every namespace holds a
 	// copy of them, and offering each copy again says nothing new.
 	args = append(args, "--negotiation-tip="+RemoteRefPrefix+"*", "+refs/heads/*:"+prefix+"heads/*", "+refs/tags/*:"+prefix+"tags/*")
-	challenged, fetchErr := fetch(ctx, path, env, t.progress(f.progress), args...)
+	traced, fetchErr := fetch(ctx, path, env, t.progress(f.progress), args...)
 	t.step("fetch")
 	if fetchErr != nil {
 		if ctx.Err() != nil {
@@ -283,7 +283,7 @@ func (f *fetchFlight) run(ctx context.Context, locks *cacheLocks, path string, u
 			return
 		}
 		t.fetchFailed(fetchErr)
-		f.challenged, f.fetchErr = challenged, fetchErr
+		f.traced, f.fetchErr = traced, fetchErr
 		return
 	}
 	if err := s.recordFetched(ctx, path, prefix, t); err != nil {

@@ -99,7 +99,8 @@ type poolAgentClient struct {
 // takes: of a route's place blocks, its body block
 // (model.Pool.SentinelBodyPlaces, #1012), the form places in one
 // (model.Pool.SentinelFormPlaces, #1577), and its WebSocket block
-// (model.Pool.SentinelWebSocket, ADR 26-11-06-442); and of a grant, the
+// (model.Pool.SentinelWebSocket, ADR 26-11-06-442); of a route's Git block
+// (model.Pool.SentinelGit, ADR 26-12-21-520 §1); and of a grant, the
 // binding and revision that mark it (model.Pool.SentinelGrantMarks, ADR
 // 26-12-04-514 §2); and a route's ssh block with the sandbox's SSH
 // identities (model.Pool.SentinelSSH, ADR 26-12-12-398 §§4-5). An agent is sent no route with a block it has not
@@ -111,13 +112,14 @@ type sentinelShape struct {
 	formPlaces    bool
 	strictMethods bool
 	webSocket     bool
+	git           bool
 	grantMarks    bool
 	ssh           bool
 }
 
 // sentinelShapeOf is what a pool's agent last declared it takes.
 func sentinelShapeOf(pool *model.Pool) sentinelShape {
-	return sentinelShape{bodyPlaces: pool.SentinelBodyPlaces, formPlaces: pool.SentinelFormPlaces, strictMethods: pool.SentinelStrictMethods, webSocket: pool.SentinelWebSocket, grantMarks: pool.SentinelGrantMarks, ssh: pool.SentinelSSH}
+	return sentinelShape{bodyPlaces: pool.SentinelBodyPlaces, formPlaces: pool.SentinelFormPlaces, strictMethods: pool.SentinelStrictMethods, webSocket: pool.SentinelWebSocket, grantMarks: pool.SentinelGrantMarks, ssh: pool.SentinelSSH, git: pool.SentinelGit}
 }
 
 // newPoolAgentClient is a client of one pool's agent over lease, speaking
@@ -1509,7 +1511,7 @@ func sandboxFromPool(in *poolapimodel.PoolSandboxInstance, poolID string) *sandb
 	}
 	deliveries := map[string]sourcecache.Delivery{}
 	for slug, d := range in.SourceDeliveries.Or(nil) {
-		deliveries[slug] = sourcecache.Delivery{Status: d.Status, Protocol: d.Protocol.Or(""), Host: d.Host.Or(""), Path: d.Path.Or("")}
+		deliveries[slug] = deliveryFromPool(d)
 	}
 	runtime := in.Runtime
 	metadata := map[string]string(runtime.Metadata)
@@ -1780,7 +1782,8 @@ func poolSentinelRoutes(in map[string][]secretroute.Grant, takes sentinelShape) 
 // poolRouteLists states route lists the way the pool agent reads them. An
 // agent that has not declared it takes body places is sent no route with a
 // body block, and one that has not declared it takes WebSocket places none
-// with a WebSocket block (takes). One that takes body places but has not
+// with a WebSocket block, and one that has not declared Git blocks none with
+// a Git block (takes). One that takes body places but has not
 // declared form places is sent each body route without its form places, and
 // not at all when it names nothing else. That only narrows: such an agent
 // swaps nothing in a body, form or message, so an open one allowed it
@@ -1794,7 +1797,7 @@ func poolRouteLists(lists [][]secretroute.Route, takes sentinelShape) [][]poolcl
 	for _, routes := range lists {
 		list := make([]poolclient.SentinelRoute, 0, len(routes))
 		for _, route := range routes {
-			if len(route.Hosts) == 0 || route.Body != nil && !takes.bodyPlaces || route.WebSocket != nil && !takes.webSocket || route.SSH != nil && !takes.ssh {
+			if len(route.Hosts) == 0 || route.Body != nil && !takes.bodyPlaces || route.WebSocket != nil && !takes.webSocket || route.SSH != nil && !takes.ssh || route.Git != nil && !takes.git {
 				continue
 			}
 			if !takes.strictMethods && slices.Contains(route.Methods, http.MethodPost) {
@@ -1832,6 +1835,13 @@ func poolRouteLists(lists [][]secretroute.Route, takes sentinelShape) [][]poolcl
 			}
 			if route.WebSocket != nil {
 				item.Websocket = poolclient.NewOptSentinelRouteWebSocket(poolSentinelWebSocket(route.WebSocket))
+			}
+			if route.Git != nil {
+				block := poolclient.SentinelRouteGit{Operations: make([]poolclient.SentinelRouteGitOperationsItem, 0, len(route.Git.Operations))}
+				for _, operation := range route.Git.Operations {
+					block.Operations = append(block.Operations, poolclient.SentinelRouteGitOperationsItem(operation))
+				}
+				item.Git = poolclient.NewOptSentinelRouteGit(block)
 			}
 
 			list = append(list, item)
@@ -1948,7 +1958,21 @@ func (p *poolAgentClient) PullSource(ctx context.Context, ref sandbox.SandboxRef
 	if err != nil {
 		return sourcecache.Delivery{}, mapPoolClientError(err)
 	}
-	return sourcecache.Delivery{Status: result.Status, Protocol: result.Protocol.Or(""), Host: result.Host.Or(""), Path: result.Path.Or("")}, nil
+	return deliveryFromPool(*result), nil
+}
+
+// deliveryFromPool is a pool's answer for one source, as the control plane
+// records it.
+func deliveryFromPool(d poolapimodel.SourceDelivery) sourcecache.Delivery {
+	return sourcecache.Delivery{Status: d.Status, Protocol: d.Protocol.Or(""), Host: d.Host.Or(""), Path: d.Path.Or(""), Bindings: bindingsFromPool(d.Bindings), Answer: d.Answer.Or("")}
+}
+
+func bindingsFromPool(in []poolapimodel.SourceBinding) []sourcecache.Binding {
+	var out []sourcecache.Binding
+	for _, b := range in {
+		out = append(out, sourcecache.Binding{ID: b.ID, Env: b.Env})
+	}
+	return out
 }
 
 func (p *poolAgentClient) RefreshSource(ctx context.Context, ref sandbox.SandboxRef, request sourcecache.RefreshRequest) (sourcecache.Refresh, error) {
@@ -1968,7 +1992,7 @@ func (p *poolAgentClient) RefreshSource(ctx context.Context, ref sandbox.Sandbox
 	if err != nil {
 		return sourcecache.Refresh{}, mapPoolClientError(err)
 	}
-	out := sourcecache.Refresh{Delivery: sourcecache.Delivery{Status: result.Status, Protocol: result.Protocol.Or(""), Host: result.Host.Or(""), Path: result.Path.Or("")}}
+	out := sourcecache.Refresh{Delivery: sourcecache.Delivery{Status: result.Status, Protocol: result.Protocol.Or(""), Host: result.Host.Or(""), Path: result.Path.Or(""), Bindings: bindingsFromPool(result.Bindings), Answer: result.Answer.Or("")}}
 	for _, update := range result.Updates {
 		out.Updates = append(out.Updates, sourcecache.RefUpdate{Ref: update.Ref, Old: update.Old.Or(""), New: update.New.Or("")})
 	}

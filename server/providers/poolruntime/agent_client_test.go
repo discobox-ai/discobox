@@ -599,3 +599,24 @@ func TestASignInGoesOnlyToAnAgentThatTakesIt(t *testing.T) {
 		}
 	}
 }
+
+// A route with a Git block goes only to an agent that declared it takes
+// them: an older one's decoder refuses the field, which would fail every
+// create and sentinel update sent to it. Leaving the route out only narrows
+// what the list allows.
+func TestPoolRouteListsSendGitRoutesOnlyToAnAgentThatTakesThem(t *testing.T) {
+	gitRoute, err := secretroute.Parse("github.com/acme/web git=fetch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := secretroute.Route{Hosts: []string{"api.github.com"}, Methods: []string{"GET"}}
+	lists := [][]secretroute.Route{{plain, gitRoute}}
+	old := poolRouteLists(lists, sentinelShape{})
+	if len(old) != 1 || len(old[0]) != 1 || old[0][0].Git.IsSet() {
+		t.Fatalf("an agent that takes no Git routes was sent %+v", old)
+	}
+	current := poolRouteLists(lists, sentinelShape{git: true})
+	if len(current) != 1 || len(current[0]) != 2 || !current[0][1].Git.IsSet() || len(current[0][1].Git.Value.Operations) != 1 || current[0][1].Git.Value.Operations[0] != "fetch" {
+		t.Fatalf("an agent that takes Git routes was sent %+v", current)
+	}
+}

@@ -31,7 +31,7 @@ var ErrNotDelivered = errors.New("the source has not been delivered into this po
 // `git fetch --prune` drops them. With one, it is that branch and the tags.
 //
 // Every refresh is logged as a pull is (pullTrace).
-func (s *Store) Refresh(ctx context.Context, request sourcecache.RefreshRequest, report func(gitprogress.Progress)) (result sourcecache.Refresh, err error) {
+func (s *Store) Refresh(ctx context.Context, request sourcecache.RefreshRequest, via *ProxyRoute, report func(gitprogress.Progress)) (result sourcecache.Refresh, err error) {
 	trace := startPullTrace(ctx, "refresh", request.Key, request.SandboxID, request.Slug)
 	defer func() { trace.finish(ctx, result.Status, err) }()
 	u, delivery, ok := remoteURL(request.Key, request.Remote)
@@ -75,7 +75,7 @@ func (s *Store) Refresh(ctx context.Context, request sourcecache.RefreshRequest,
 		return result, err
 	}
 	defer done()
-	env, args, err := pullArgs(tmp, u, request.Credential)
+	env, args, err := pullArgs(tmp, u, request.Credential, via)
 	if err != nil {
 		return result, err
 	}
@@ -86,12 +86,16 @@ func (s *Store) Refresh(ctx context.Context, request sourcecache.RefreshRequest,
 		heads = "+refs/heads/" + branch + ":" + prefix + "heads/" + branch
 	}
 	trace.step("scratch")
-	challenged, err := fetch(ctx, path, env, trace.progress(report), append(args, heads, "+refs/tags/*:"+prefix+"tags/*")...)
+	traced, err := fetch(ctx, path, env, trace.progress(report), append(args, heads, "+refs/tags/*:"+prefix+"tags/*")...)
 	trace.step("fetch")
 	if err != nil {
 		trace.fetchFailed(err)
+		if via != nil {
+			result.Answer = boundAnswer(traced, err)
+		}
 		switch {
-		case needsCredential(challenged, err):
+		case result.Answer != "":
+		case needsCredential(traced.challenged, err):
 			result.Status = sourcecache.NeedsCredential
 		case branch != "" && strings.Contains(err.Error(), "couldn't find remote ref"):
 			result.Status = sourcecache.MissingBranch

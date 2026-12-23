@@ -126,7 +126,7 @@ func TestConcurrentAnonymousPullsShareOneFetch(t *testing.T) {
 		go func() {
 			defer func() { ended <- i }()
 			report := func(gitprogress.Progress) { progress[i].Add(1) }
-			results[i], errs[i] = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: r.url, SandboxID: "sbx-" + string(rune('a'+i)), Slug: "primary", Commit: commit, Branch: "main"}, report)
+			results[i], errs[i] = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: r.url, SandboxID: "sbx-" + string(rune('a'+i)), Slug: "primary", Commit: commit, Branch: "main"}, nil, report)
 		}()
 	}
 	// The fetch is released only once every pull waits on it. A pull that
@@ -173,7 +173,7 @@ func TestAPullPacksTheCachesRefs(t *testing.T) {
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	w.git("clone", "--bare", w.dir, remote)
 	r, store, path := newSlowRemote(t, remote)
-	result, err := store.Pull(t.Context(), sourcecache.PullRequest{Key: sourcecache.RemoteKey(r.url), Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: commit, Branch: "main"}, nil)
+	result, err := store.Pull(t.Context(), sourcecache.PullRequest{Key: sourcecache.RemoteKey(r.url), Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: commit, Branch: "main"}, nil, nil)
 	if err != nil || result.Status != sourcecache.Delivered {
 		t.Fatalf("pull: %+v, %v", result, err)
 	}
@@ -214,7 +214,7 @@ func TestAPullThatJoinedAnOlderFetchFetchesAgain(t *testing.T) {
 	leaderDone := make(chan struct{})
 	go func() {
 		defer close(leaderDone)
-		leader, leaderErr = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: first, Branch: "main"}, nil)
+		leader, leaderErr = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: first, Branch: "main"}, nil, nil)
 	}()
 	select {
 	case <-r.refsRead:
@@ -230,7 +230,7 @@ func TestAPullThatJoinedAnOlderFetchFetchesAgain(t *testing.T) {
 	joinedDone := make(chan struct{})
 	go func() {
 		defer close(joinedDone)
-		result, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: r.url, SandboxID: "sbx-b", Slug: "primary", Commit: second, Branch: "main"}, nil)
+		result, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: r.url, SandboxID: "sbx-b", Slug: "primary", Commit: second, Branch: "main"}, nil, nil)
 	}()
 	// The first fetch is released only once the second pull waits on it. A
 	// second pull that never joins is held in a fetch of its own, or ends.
@@ -300,7 +300,7 @@ func TestACredentialedPullDoesNotShareItsFetch(t *testing.T) {
 	lentDone := make(chan struct{})
 	go func() {
 		defer close(lentDone)
-		lent, lentErr = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: commit, Branch: "main", Credential: &sourcecache.Credential{Username: "reader", Password: "password"}}, nil)
+		lent, lentErr = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: commit, Branch: "main", Credential: &sourcecache.Credential{Username: "reader", Password: "password"}}, nil, nil)
 	}()
 	select {
 	case <-r.refsRead:
@@ -315,7 +315,7 @@ func TestACredentialedPullDoesNotShareItsFetch(t *testing.T) {
 	anonymousDone := make(chan struct{})
 	go func() {
 		defer close(anonymousDone)
-		anonymous, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: r.url, SandboxID: "sbx-b", Slug: "primary", Commit: commit, Branch: "main"}, nil)
+		anonymous, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: r.url, SandboxID: "sbx-b", Slug: "primary", Commit: commit, Branch: "main"}, nil, nil)
 	}()
 	for running := true; running; {
 		select {
@@ -347,7 +347,7 @@ func (r *slowRemote) cutPull(t *testing.T, store *Store, request sourcecache.Pul
 	defer cancel()
 	pulled := make(chan error, 1)
 	go func() {
-		_, err := store.Pull(ctx, request, nil)
+		_, err := store.Pull(ctx, request, nil, nil)
 		pulled <- err
 	}()
 	select {
@@ -371,7 +371,7 @@ func (r *slowRemote) retryCutPull(t *testing.T, store *Store, path string, reque
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		result, err = store.Pull(t.Context(), request, nil)
+		result, err = store.Pull(t.Context(), request, nil, nil)
 	}()
 	// A retry that does not join is held in a fetch of its own, or ends.
 	for !sharedFetchHasPulls(store, path, 1) {
@@ -496,7 +496,7 @@ func TestStopFetchesStopsASharedFetchAndRefusesMore(t *testing.T) {
 	if dirs, _ := filepath.Glob(filepath.Join(path, "pull-*")); len(dirs) != 0 {
 		t.Errorf("a stopped fetch left its scratch directories: %v", dirs)
 	}
-	if _, err := store.Pull(t.Context(), request, nil); !errors.Is(err, ErrStopped) {
+	if _, err := store.Pull(t.Context(), request, nil, nil); !errors.Is(err, ErrStopped) {
 		t.Errorf("a pull after StopFetches = %v, want ErrStopped", err)
 	}
 }
@@ -637,7 +637,7 @@ func TestDrainFetchesStopsAFetchOnceItsLastPullLeaves(t *testing.T) {
 	defer cancel()
 	pulled := make(chan error, 1)
 	go func() {
-		_, err := store.Pull(cut, sourcecache.PullRequest{Key: sourcecache.RemoteKey(r.url), Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: commit, Branch: "main"}, nil)
+		_, err := store.Pull(cut, sourcecache.PullRequest{Key: sourcecache.RemoteKey(r.url), Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: commit, Branch: "main"}, nil, nil)
 		pulled <- err
 	}()
 	select {

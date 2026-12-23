@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -401,6 +402,14 @@ type Runtime interface {
 	// GitCache is this pool's cache of Git, which clients deliver sources
 	// into (ADR 26-10-10-545 §2).
 	GitCache() *gitcache.Store
+	// BindSourcePull decides how a source of the sandbox is pulled from
+	// remote, the URL the pull fetches (ADR 26-12-21-520 §§2–3), from the
+	// sandbox's bindings as the pool's proxy holds them: through the proxy
+	// with the one git route binding for it, not at all when more than one
+	// is, and anonymously, as before, when none is. Within a create's source
+	// pull it first waits for the create to stage that policy. The caller
+	// closes what it returns once the pull has ended.
+	BindSourcePull(ctx context.Context, sandboxID string, remote *url.URL) (SourcePullBinding, error)
 	// SandboxDialer resolves how to reach port inside the sandbox — its agent
 	// on SandboxAgentPort, or a port something in it listens on — and returns
 	// the dial for it (ADR 0126 §5). A sandbox that cannot be reached at all
@@ -1137,6 +1146,9 @@ func (r *sandboxCore) stageSandbox(ctx context.Context, sandboxID string, req *w
 	}); err != nil {
 		return nil, err
 	}
+	// The sandbox's sentinels, their routes and its client certificate are
+	// written: a bound pull of its source may decide from them now.
+	markStaged(ctx)
 	return proxyMaterial.Env, nil
 }
 
@@ -1958,6 +1970,12 @@ func sentinelRoute(in workerapimodel.SentinelRoute) secretroute.Route {
 				}
 			}
 			route.WebSocket.Places = append(route.WebSocket.Places, next)
+		}
+	}
+	if git, ok := in.Git.Get(); ok {
+		route.Git = &secretroute.Git{Operations: make([]string, 0, len(git.Operations))}
+		for _, operation := range git.Operations {
+			route.Git.Operations = append(route.Git.Operations, string(operation))
 		}
 	}
 	return route
@@ -3178,6 +3196,82 @@ func (r *sandboxCore) GitCache() *gitcache.Store {
 	return r.gitCache
 }
 
+// SourcePullBinding is how one pull of a source goes (Runtime.BindSourcePull).
+// No Bindings is an anonymous pull. One is a bound pull: Credential is the
+// box's sentinel, and Via its route through the pool's proxy. More than one
+// is a conflict, and the source is not pulled.
+type SourcePullBinding struct {
+	Bindings   []sourcecache.Binding
+	Credential *sourcecache.Credential
+	Via        *gitcache.ProxyRoute
+	close      func()
+}
+
+// Conflict reports whether more than one git route binding covers the
+// remote (ADR 26-12-21-520 §3).
+func (b SourcePullBinding) Conflict() bool {
+	return len(b.Bindings) > 1
+}
+
+// Close ends a bound pull's way through the pool's proxy.
+func (b SourcePullBinding) Close() {
+	if b.close != nil {
+		b.close()
+	}
+}
+
+// gitPullUsername is the username a bound pull's Git sends with the box's
+// sentinel to host. GitHub and Gitea take any username with a token. GitLab
+// takes `oauth2` with an OAuth token and with any access token, and Bitbucket
+// Cloud takes `x-token-auth` with an access token. A self-hosted GitLab is
+// sent the default, which its access tokens take and its OAuth tokens do not.
+// A Bitbucket app password needs its account's name, which a binding does not
+// carry.
+func gitPullUsername(host string) string {
+	switch strings.ToLower(host) {
+	case "gitlab.com":
+		return "oauth2"
+	case "bitbucket.org":
+		return "x-token-auth"
+	}
+	return "x-access-token"
+}
+
+// BindSourcePull is Runtime.BindSourcePull.
+func (r *sandboxCore) BindSourcePull(ctx context.Context, sandboxID string, remote *url.URL) (SourcePullBinding, error) {
+	if err := AwaitStaged(ctx); err != nil {
+		return SourcePullBinding{}, err
+	}
+	found, err := proxyagent.GitRouteBindings(r.root, r.projectID, r.poolID, sandboxID, remote)
+	if err != nil {
+		return SourcePullBinding{}, fmt.Errorf("read sandbox %s's bindings for its source pull: %w", sandboxID, err)
+	}
+	switch len(found) {
+	case 0:
+		return SourcePullBinding{}, nil
+	case 1:
+	default:
+		out := SourcePullBinding{}
+		for _, binding := range found {
+			out.Bindings = append(out.Bindings, binding.Binding)
+		}
+		return out, nil
+	}
+	if err := proxyagent.AwaitSecretsApplied(ctx, r.root, r.projectID, r.poolID); err != nil {
+		return SourcePullBinding{}, err
+	}
+	through, err := proxyagent.OpenGitProxy(ctx, r.root, r.projectID, r.poolID, sandboxID, remote)
+	if err != nil {
+		return SourcePullBinding{}, fmt.Errorf("open sandbox %s's way through the pool's proxy for its source pull: %w", sandboxID, err)
+	}
+	return SourcePullBinding{
+		Bindings:   []sourcecache.Binding{found[0].Binding},
+		Credential: &sourcecache.Credential{Username: gitPullUsername(remote.Hostname()), Password: found[0].Sentinel},
+		Via:        &through.Route,
+		close:      through.Close,
+	}, nil
+}
+
 // sandboxUserFromEnv recovers the sandbox's resolved user from the
 // DISCOBOX_USER_UID/DISCOBOX_USER_GID env vars envWithSandboxUser stamped onto
 // the container, defaulting to root (uid/gid 0) to match resolveSandboxUser.
@@ -3998,6 +4092,11 @@ func (r *MemorySandboxRuntime) SetSourceCache(sandboxID, slug, key string) {
 		r.sourceCaches[sandboxID] = map[string]string{}
 	}
 	r.sourceCaches[sandboxID][slug] = key
+}
+
+// BindSourcePull finds no git route binding: a memory runtime has no proxy.
+func (r *MemorySandboxRuntime) BindSourcePull(context.Context, string, *url.URL) (SourcePullBinding, error) {
+	return SourcePullBinding{}, nil
 }
 
 // GitCache is this runtime's Git cache, under a temporary directory unless

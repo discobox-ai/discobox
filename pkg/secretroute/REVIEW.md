@@ -74,6 +74,11 @@
   surrogate as ASCII, so a pair IIS decodes to U+1D41F, which NFKC folds to
   the `f` ending a `%2f`, escaped the outside-ASCII refusal. A pair
   decodes to its character, any other surrogate to U+FFFD.
+- A route whose protocol block matches on the path counts as naming a path,
+  whatever its `Paths` say. A Git route with no paths, or with `/**`,
+  skipped the refusal of an ambiguous path, so
+  `/api/v4/user%3F/info/refs?service=git-upload-pack` carried its
+  credential to a forge's API. Hold such a route to the refusal.
 - Match a segment's other trailing dots and spaces exactly; never read
   them away. A reading that dropped them held every route to it, so a
   route naming `zones/example.org./**` refused every request under it.
@@ -81,3 +86,8 @@
   (`pathLimit`) and its readings' bytes (`readingBytes`): every ambiguity
   adds readings, and the proxy decides once for each sentinel and each
   WebSocket message. `TestRequestPathsAreBounded` pins both.
+- When a route's description or error says which blocks it cannot carry,
+  write "no other block" rather than listing them. A list goes stale when
+  the next block lands: the Git block's descriptions in both OpenAPI
+  documents listed GraphQL, MCP, body and WebSocket, and missed SSH when
+  SSH routes merged beside it.
