@@ -25,11 +25,13 @@
   `.Keys` on a driver with an in-machine setting before its `Check` has passed
   (`poolKeys.checked`), and nothing that creates, moves or removes a pool's
   machine skips `poolKeys.settle`. A record says how its machine is set up from
-  the moment the machine exists. Why: an unchecked boxd
-  driver answers as a member key, which would move an org pool to in-machine
-  auth, and an org key cannot see a member pool's private machines, which
-  would then read as gone while they run and hold sandbox credentials (ADR
-  26-12-23-322).
+  the moment the machine exists, and keeps it while the pool exists: a path
+  that clears the record keeps `Way`, also when the server removed the machine
+  itself. Why: the sandboxes' machines outlive the pool's machine. An unchecked
+  boxd driver answers as a member key, which would move an org pool to
+  in-machine auth, and an org key cannot see a member pool's private machines,
+  which would then read as gone while they run and hold sandbox credentials
+  (ADR 26-12-23-322).
 - A sentinel is answered for (`poolKeys.resolve`) only against the record's
   sentinel, compared in constant time, and only for a host the driver's
   declaration names; what is answered is the key as the driver would send it

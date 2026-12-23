@@ -36,6 +36,10 @@ func TestFormatPoolHostCredential(t *testing.T) {
 			"a sentinel for the provider's key, which the pool's proxy swaps for the key only where the provider's driver sends it; the key is never on the host's disk",
 		},
 		{
+			apimodel.PoolHostCredential{Key: apiclientgen.NewOptPoolHostCredentialKey(apiclientgen.PoolHostCredentialKeySentinel), MachineToken: apiclientgen.NewOptBool(true)},
+			"a sentinel for the provider's key, which the pool's proxy swaps for the key only where the provider's driver sends it; the key is never on the host's disk; and the driver's machine token, which reaches every shared machine of the org",
+		},
+		{
 			apimodel.PoolHostCredential{MachineToken: apiclientgen.NewOptBool(true)},
 			"the driver's machine token, which reaches the org",
 		},

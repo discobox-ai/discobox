@@ -519,7 +519,9 @@ driver's machine limit, and its ingress URL where that needs no credential), nev
   server runs on request (ADR 26-11-15-089), and the running pool's
   machine-limit check below, so all say the same thing, except that the
   provider check marks a service that does not answer
-  `sandbox.ErrProviderNotReachable`: it has no pool, so no pool agent to name;
+  `sandbox.ErrProviderNotReachable`: it has no pool, so no pool agent to name.
+  It also refuses an account no pool could authenticate with (`checkKeys`, as
+  `keyable` does a pool), such as a boxd `org` token;
 - a machine under the pool's name that is not the one the record names (a
   pass made it and stopped before its record was saved): it is taken as made —
   the pool's keys revoked, the record reset, the agent placed and keyed — but
@@ -685,7 +687,9 @@ with the provider's key (`poolkey.go`, ADR 26-11-11-080 §9, ADR
   timer. Until it passes, a pass keeps the way the pool's record says, a pool
   with no record is not placed on, `resolve-driver-key` answers an error the
   proxy retries (503), and nothing is removed or made again for a sentinel
-  record, or for an in-machine record whose machine is not found.
+  record, or for an in-machine record whose machine is not found. A found
+  machine set up in-machine, by any of what says so (`Way`, a record with no
+  sentinel, an older server's issued key), is handled as before.
 - **A pool keeps the kind of key it was made with** (`poolKeys.settle`). A
   pool is blocked, with nothing created, moved or removed and its key refused,
   when its record holds a sentinel and the key allows in-machine auth, or when
@@ -693,8 +697,10 @@ with the provider's key (`poolkey.go`, ADR 26-11-11-080 §9, ADR
   found. The record keeps how a machine is set up (`Way`) from the moment it
   is made. A record from before `Way` with a machine and no sentinel is a
   `member` key's, even with nothing placed on it. An in-machine record whose
-  machine is found (an older server's) is given the sentinel. A repair that removes a machine clears its record, and
-  a removal of such a pool records it as the sentinel's first, so the server's
+  machine is found (an older server's) is given the sentinel. A repair that removes a machine clears what the
+  record says of that machine and keeps `Way`: the sandboxes' machines made
+  with that kind of key are still there, so the pool is judged by it though it
+  records no machine. A removal of a pool moving to the sentinel records it as the sentinel's first, so the server's
   own removal does not read as a machine the key cannot see. `PoolReconciler`
   saves the record of a removal that fails.
 - **None of these**: the pool is blocked, saying why. A driver that issues

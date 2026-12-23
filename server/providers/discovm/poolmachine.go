@@ -344,7 +344,8 @@ func (h *poolMachine) repairPoolHost(ctx context.Context, pool *model.Pool, make
 	record := decodeRuntimeState(pool)
 	recreate := record.Repair != nil && !repairHeld(pool, record.Repair.At, now)
 	found := record.Instance == "" || record.Instance == inst.ID
-	if _, err := h.settleRecord(ctx, pool, &record, found, recreate); err != nil {
+	way, err := h.settleRecord(ctx, pool, &record, found, recreate)
+	if err != nil {
 		return err
 	}
 	if err := gate(ctx); err != nil {
@@ -382,10 +383,11 @@ func (h *poolMachine) repairPoolHost(ctx context.Context, pool *model.Pool, make
 		}
 		steps.Step(ctx, "removed the pool's machine to make it again from its base: its last repair did not hold", "machine", inst.ID, "repairs", count)
 		if h.keys.inMachineField != "" {
-			// The server removed this machine itself, so its absence says
-			// nothing of the key's kind: nothing recorded of it stands.
+			// Nothing recorded of the removed machine stands but the kind
+			// of key the pool was made with: the sandboxes' machines made
+			// with it are still there (ADR 26-12-23-322 §5).
 			h.endpoints.forget(inst.ID)
-			record.Instance, record.Key, record.Way, record.Box = "", nil, "", poolruntime.BoxRecord{}
+			record.Instance, record.Key, record.Way, record.Box = "", nil, h.keys.recordedWay(way), poolruntime.BoxRecord{}
 			if err := h.writeState(pool, record); err != nil {
 				return err
 			}
@@ -1028,6 +1030,15 @@ func (h *poolMachine) acquireChannelClient(ctx context.Context, pool *model.Pool
 	return transport.NewHTTPClientLeaseWithBaseURL(http.DefaultClient, url, nil), nil
 }
 
+// checkKeys reports a provider none of whose pools could authenticate, as
+// keyable does a pool. It reads the capabilities a passed Check has read.
+func (h *poolMachine) checkKeys() error {
+	if h.keys.way() != wayIssued || h.engine.Driver.Capabilities().Keys.Mode != machine.KeysNone {
+		return nil
+	}
+	return h.keys.noWay(machine.ErrNoKey)
+}
+
 // removePoolHost removes the pool's machine, then the pool's keys, then
 // everything in the pool's own scope. The machine and the keys go first, so
 // neither its agent nor anything holding a copy of its key is left to make
@@ -1039,7 +1050,7 @@ func (h *poolMachine) removePoolHost(ctx context.Context, pool *model.Pool) erro
 	}
 	// A record that says nothing was made or placed has nothing a key of
 	// another kind could fail to see.
-	if record := decodeRuntimeState(pool); record.Instance != "" || record.Key != nil {
+	if record := decodeRuntimeState(pool); record.Instance != "" || record.Key != nil || record.Way != "" {
 		found := err == nil && (record.Instance == "" || record.Instance == inst.ID)
 		before := record.Key
 		if _, err := h.settleRecord(ctx, pool, &record, found, true); err != nil {

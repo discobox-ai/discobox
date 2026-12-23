@@ -69,6 +69,9 @@ type poolTestDriver struct {
 	slotProbes int
 	// slotProbeFails makes every `systemctl show` in the box fail.
 	slotProbeFails bool
+	// createErr, when set, is what Create answers: the provider making no
+	// machine.
+	createErr error
 	// issueErr, when set, is what IssueKey answers.
 	issueErr error
 	// checkErr, when set, is what Check answers: an account the driver
@@ -211,6 +214,10 @@ func (d *poolTestDriver) Check(ctx context.Context) error {
 
 func (d *poolTestDriver) Create(ctx context.Context, spec machine.InstanceSpec) (machine.Instance, error) {
 	d.mu.Lock()
+	if err := d.createErr; err != nil {
+		d.mu.Unlock()
+		return machine.Instance{}, err
+	}
 	d.created = append(d.created, spec)
 	if spec.Start != nil {
 		d.startedCreates++

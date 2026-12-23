@@ -233,10 +233,12 @@ A key of the other kind blocks the provider's pools. Discobox creates, moves
 and removes nothing in a blocked pool, and the pool shows an error that says
 to restore a key of the kind it was made with. To change kinds, delete the
 pools while the provider still has a key of their kind, change the key, and
-create new pools. A key of another org, or of another member, cannot see the
-pools' machines. With another member's key the server makes new ones, and the
-old ones keep running in the old account, where Discobox can no longer delete
-them.
+create new pools.
+
+A key of the same kind from another org, or from another member, does not
+block the pools, but it cannot see their machines. The server makes new
+machines, and the old ones keep running in the old account, where Discobox can
+no longer delete them. Before you change to such a key, delete the pools.
 
 A server older than the release that added org keys moves a pool on an org key
 back to the machine's own token, which cannot run the pool. The pool makes no

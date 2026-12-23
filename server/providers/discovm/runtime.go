@@ -45,6 +45,9 @@ type poolHost interface {
 	// provider's key where the driver sends it to host; a host that holds
 	// none refuses (sandbox.ErrDriverKeyRefused).
 	resolveDriverKey(ctx context.Context, pool *model.Pool, sentinel, host string) (string, error)
+	// checkKeys is why no pool could be given what its host authenticates
+	// with, or nil, once the driver's check has passed.
+	checkKeys() error
 }
 
 // newPoolHost places a pool's agent where the driver's machines are (ADR
@@ -228,10 +231,14 @@ func remotePool(providerID string) (string, error) {
 func (r *Runtime) Close() error { return nil }
 
 // Check is the driver's check, the one a pool's machine is created after
-// (checkDriver). It makes nothing. A service that does not answer is the
+// (checkDriver), and then whether a pool could authenticate with what it read
+// (checkKeys). It makes nothing. A service that does not answer is the
 // provider not reachable: there is no pool, so no pool agent, to name.
 func (r *Runtime) Check(ctx context.Context) error {
-	return checkDriver(ctx, r.engine.Driver, sandbox.ErrProviderNotReachable)
+	if err := checkDriver(ctx, r.engine.Driver, sandbox.ErrProviderNotReachable); err != nil {
+		return err
+	}
+	return r.host.checkKeys()
 }
 
 // EnsurePool brings up the pool's host, and makes it the pool's box.
