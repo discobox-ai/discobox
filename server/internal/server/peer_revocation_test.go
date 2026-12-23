@@ -15,6 +15,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/endpoint"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/irohd"
+	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
 // Revoking a peer ends what it already holds open, not only its next request:
@@ -25,12 +26,14 @@ func TestRevokingAPeerEndsItsOpenEventStream(t *testing.T) {
 	ctx := context.Background()
 	db := newAppTestDB(ctx, t)
 
-	admission := irohd.NewAdmission(t.TempDir())
+	// The store the server builds the gate with: the identity's, on the
+	// current-read handle (ADR 26-12-23-131).
+	admission := irohd.NewAdmission(t.TempDir(), store.New(db.Write, db.CurrentRead()))
 	opts := DefaultAppOptions()
 	opts.AssetDir = t.TempDir()
 	opts.DataDir = t.TempDir()
 	opts.IrohAdmission = admission
-	router, _, appStore, stop, err := NewApp(ctx, db.Write, db.Read, db.CurrentRead(), opts)
+	router, _, _, stop, err := NewApp(ctx, db.Write, db.Read, db.CurrentRead(), opts)
 	if err != nil {
 		t.Fatalf("new app: %v", err)
 	}
@@ -41,7 +44,6 @@ func TestRevokingAPeerEndsItsOpenEventStream(t *testing.T) {
 			t.Errorf("stop services: %v", err)
 		}
 	})
-	admission.SetStore(appStore)
 
 	var key [32]byte
 	key[0] = 0xbb

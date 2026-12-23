@@ -25,7 +25,7 @@ import (
 //
 // It runs once the database and keyring are open and before the iroh
 // endpoints bind, because binding them needs the identity.
-func configureIroh(ctx context.Context, keys irohd.KeyStore, keyring *encryption.Keyring, dataDir string, irohEndpoints []string, settings config.IrohSettings) (*irohd.Admission, endpoint.IrohID, *irohd.ListenerWatch, error) {
+func configureIroh(ctx context.Context, keys irohd.KeyStore, peers irohd.PeerStore, keyring *encryption.Keyring, dataDir string, irohEndpoints []string, settings config.IrohSettings) (*irohd.Admission, endpoint.IrohID, *irohd.ListenerWatch, error) {
 	key, err := irohd.LoadOrCreateEndpointKey(ctx, keys, keyring, dataDir)
 	if err != nil {
 		return nil, endpoint.IrohID{}, nil, fmt.Errorf("server identity key: %w", err)
@@ -58,15 +58,13 @@ func configureIroh(ctx context.Context, keys irohd.KeyStore, keyring *encryption
 	if err != nil {
 		return nil, endpoint.IrohID{}, nil, err
 	}
-	// Built here and handed its store once NewApp returns, where ADR 0095 §4
-	// (enrolled iroh IDs) puts the managed layer's arrival; the store it is
-	// handed is the one the server's identity is read through, on the
-	// current-read handle. Both layers are consulted per connection, and
-	// again per request by auth.IrohPeerAuthenticator, rather than cached, so
-	// enrolling or revoking takes effect without a
-	// restart — the contract sshd's authorized_keys has. Revoking also ends
-	// what the peer holds open (auth.HoldIrohPeerRequests).
-	admission := irohd.NewAdmission(dataDir)
+	// Built with its store, so an enrolled peer is admitted from the moment
+	// the endpoint binds (ADR 26-12-23-131). Both layers are consulted per
+	// connection, and again per request by auth.IrohPeerAuthenticator, rather
+	// than cached, so enrolling or revoking takes effect without a restart —
+	// the contract sshd's authorized_keys has. Revoking also ends what the
+	// peer holds open (auth.HoldIrohPeerRequests).
+	admission := irohd.NewAdmission(dataDir, peers)
 	// Once, here, where somebody who has just upgraded is reading.
 	irohd.LogAuthorizedIDProblems(dataDir)
 	if err := endpoint.ConfigureIroh(endpoint.IrohConfig{
