@@ -21,6 +21,10 @@ func (b *runningBox) GetSandbox(_ context.Context, sandboxID string) (*Sandbox, 
 	return &Sandbox{ID: "ctr-1", SandboxID: sandboxID, Status: StatusRunning}, nil
 }
 
+func (b *runningBox) recordedSandbox(ctx context.Context, sandboxID string) (*Sandbox, error) {
+	return b.GetSandbox(ctx, sandboxID)
+}
+
 func (b *runningBox) takesRuntimeConfig(context.Context, string) (bool, error) { return true, nil }
 
 func (b *runningBox) SandboxDialer(context.Context, string, int) (*Dialer, error) {

@@ -144,6 +144,11 @@ type boxes interface {
 	ListSandboxes(ctx context.Context) ([]*Sandbox, error)
 	GetSandbox(ctx context.Context, sandboxID string) (*Sandbox, error)
 	SandboxDialer(ctx context.Context, sandboxID string, port int) (*Dialer, error)
+	// recordedSandbox is the sandbox's box as a push and the material reaper
+	// read it, and ErrNotFound when it has none, without waiting on anything a
+	// power operation can hold up: a push is answered while a start is under
+	// way. Its status may not be the one now, so nothing acts on it.
+	recordedSandbox(ctx context.Context, sandboxID string) (*Sandbox, error)
 	// takesRuntimeConfig reports whether the sandbox's box was made from a
 	// bootstrap that names this pool's key, so its agent takes the pool's
 	// runtime-config documents.

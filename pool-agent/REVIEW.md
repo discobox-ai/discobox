@@ -512,7 +512,8 @@ Docker then shows.
 
 - **Remove a sandbox's proxy record only under its power lock and then its
   proxy-record lock, after a look taken under them finds no container**
-  (`reapSandboxMaterial`, `removeProxyRecord`). The
+  (`reapSandboxMaterial`, `removeProxyRecord`; on a machine pool the look is
+  for the machine record). The
   record — sentinels, routes, egress, passthrough, gateways and the credential
   environment in the secrets file — is removed whole, and its loss fails open:
   a sandbox with no egress entry is unrestricted. (A lost passthrough entry
@@ -530,6 +531,17 @@ Docker then shows.
   lock order (power, then proxy record) breaks. Why: a wedged start held a
   box's power lock for 20 minutes, and every credential push to it timed out
   meanwhile (#2319, ADR 26-12-10-861).
+- **A push looks for the box with `boxes.recordedSandbox`, never
+  `GetSandbox`**, and so does `reapSandboxMaterial`, which holds the same
+  proxy-record lock. A machine pool's `GetSandbox` asks the driver, which may
+  not answer while it starts, thaws or freezes a machine, and pushes to the box
+  then timed out (#2881). A removal of a machine therefore drops the machine
+  record before the proxy record, or a push would write an entry for a machine
+  that is gone.
+- **Bound everything else a push waits on** (`pushDeliveryTimeout`), and read
+  the box's state from the box before delivering to it. The state last seen
+  can say a box its provider paused is running, and a request to it may resume
+  it.
 - **A push writes `runtime-config.json` only by deciding it under the power
   lock, and never waits for that lock.** What it sends that the document
   carries (the secret environment, its metadata, raw sentinels) is a record of

@@ -647,8 +647,11 @@ flowchart LR
   secret environment and metadata beside it (`secret-env.json`, `secret-metadata.json`), which
   deciding reads, and leaves a sandbox with no container to the create that
   gives it one, which sends its whole secret set. It then delivers only if it
-  can take the power lock at once; a holder's boot, or the next poll's
-  convergence, decides again otherwise (ADR 26-12-10-861).
+  can take the power lock at once and no boot of the sandbox is under way, and
+  waits 10 seconds at most for the delivery. Otherwise, or past that, the boot,
+  the lock holder's work, or the next poll's convergence delivers (ADR
+  26-12-10-861). A boot can hold no lock, once the request that began it has
+  left, and its agent does not answer yet.
 - A sandbox that holds a newer revision than the record (the record lost, or the
   sandbox moved here), or that answers a conflict, moves the record past its
   revision and is delivered again, once.
@@ -1271,9 +1274,19 @@ holds, and only when a look taken under it still finds no container
 (`reapSandboxMaterial`). A held lock is skipped until the next pass, never
 waited on. Every push that writes the record (`UpdateSandbox`) takes the
 sandbox's proxy-record lock, never its power lock, so a slow start does not
-hold up a credential or policy change; every removal of the record (a delete,
+hold up a credential or policy change. On a machine pool, a push and this
+sweep decide whether the sandbox has a box from the pool's machine record. They
+do not ask the driver, which may not answer while it starts, resumes or freezes
+a machine. A push answers the control plane with the state last seen. A push
+that can take the power lock still reads the box and delivers the runtime-config
+document, for 10 seconds at most (`pushDeliveryTimeout`), after which
+convergence delivers it. A removal drops the machine record after the machine
+is gone and before the proxy record. A machine lost without a removal keeps its
+machine record, so its proxy record stays until the sandbox is deleted or
+archived. Every removal of the record (a delete,
 an archive, this sweep) takes that lock too, inside the power lock, once the
-container is gone. A push writes nothing for a sandbox with no container, so
+container is gone. A push writes nothing for a sandbox with no container (on a
+machine pool, no machine record), so
 no entry outlives the material that lets the sweep find it (ADR
 26-12-10-861). A record lost anyway is delivered
 again by the control plane each time the sandbox comes up

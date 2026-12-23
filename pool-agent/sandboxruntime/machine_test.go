@@ -1730,6 +1730,14 @@ type agentDriver struct {
 	stateHangs atomic.Bool
 	// stateHangsFor does the same for the machines whose names it holds.
 	stateHangsFor sync.Map
+	// instanceHangs has every look up of a machine wait until its caller
+	// gives up, as stateHangs does its state reads.
+	instanceHangs atomic.Bool
+	// startHeld, when set, has every start wait until it is closed, having
+	// sent on startReached: a start the provider has not finished.
+	startHeld, startReached chan struct{}
+	// pauseHeld does the same for every pause.
+	pauseHeld, pauseReached chan struct{}
 	// hungReads is how many state reads are waiting now, and hungReadsPeak
 	// the most that waited at once.
 	hungReads, hungReadsPeak atomic.Int32
@@ -1853,6 +1861,10 @@ func (d *agentDriver) Listen(ctx context.Context, inst machine.Instance) (string
 func (d *agentDriver) Start(ctx context.Context, inst machine.Instance, opts machine.BootOptions) (machine.Machine, error) {
 	if d.startRefused.Load() {
 		return nil, fmt.Errorf("start %s: refused: %w", inst.Name, machine.ErrUnavailable)
+	}
+	if d.startHeld != nil {
+		d.startReached <- struct{}{}
+		<-d.startHeld
 	}
 	if d.initMissing.Load() {
 		d.record(inst.Name, "start without an init service")
@@ -2120,6 +2132,10 @@ func (m *agentMachine) CopyTo(ctx context.Context, dst string, tree io.Reader) e
 }
 
 func (m *agentMachine) Pause(ctx context.Context) error {
+	if m.driver.pauseHeld != nil {
+		m.driver.pauseReached <- struct{}{}
+		<-m.driver.pauseHeld
+	}
 	if m.driver.pausePending.Load() {
 		m.driver.pending.Store(true)
 		return fmt.Errorf("pause %s: still pending: %w", m.inst.Name, context.DeadlineExceeded)
@@ -2134,6 +2150,14 @@ func (m *agentMachine) Pause(ctx context.Context) error {
 		return fmt.Errorf("pause %s: %w", m.inst.Name, context.DeadlineExceeded)
 	}
 	return nil
+}
+
+func (d *agentDriver) Instance(ctx context.Context, name string) (machine.Instance, error) {
+	if d.instanceHangs.Load() {
+		<-ctx.Done()
+		return machine.Instance{}, ctx.Err()
+	}
+	return d.Driver.Instance(ctx, name)
 }
 
 func (d *agentDriver) Instances(ctx context.Context) ([]machine.Instance, error) {
