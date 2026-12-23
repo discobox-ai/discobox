@@ -828,7 +828,12 @@ func formatPoolHostCredential(credential apimodel.PoolHostCredential, now time.T
 		}
 	}
 	if credential.MachineToken.Or(false) {
-		parts = append(parts, "the driver's machine token, which reaches the org")
+		reach := "the org"
+		// A sentinel's machine is shared, and so is its token's reach.
+		if credential.Key.Or("") == apiclientgen.PoolHostCredentialKeySentinel {
+			reach = "every shared machine of the org"
+		}
+		parts = append(parts, "the driver's machine token, which reaches "+reach)
 	}
 	return strings.Join(parts, "; and ")
 }

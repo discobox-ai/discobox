@@ -21,6 +21,21 @@
   renewal never revokes the key it replaces. Why: a transient error must not
   hand a pool a wider key that nothing expires (551 §4), and a revoked key
   fails the calls already in flight on it.
+- Nothing decides how a pool authenticates from `Capabilities.InMachine` or
+  `.Keys` on a driver with an in-machine setting before its `Check` has passed
+  (`poolKeys.checked`), and nothing that creates, moves or removes a pool's
+  machine skips `poolKeys.settle`. A record says how its machine is set up from
+  the moment the machine exists, and keeps it while the pool exists: a path
+  that clears the record keeps `Way`, also when the server removed the machine
+  itself. Why: the sandboxes' machines outlive the pool's machine. An unchecked
+  boxd driver answers as a member key, which would move an org pool to
+  in-machine auth, and an org key cannot see a member pool's private machines,
+  which would then read as gone while they run and hold sandbox credentials
+  (ADR 26-12-23-322).
+- A pass that removes the pool's machine to make it again asks
+  `poolKeys.checked` first, whatever `settle` would answer from the record.
+  Why: the record an older server left can name in-machine auth for an org
+  pool, and the removal keeps that `Way`, which blocks the pool for good.
 - A sentinel is answered for (`poolKeys.resolve`) only against the record's
   sentinel, compared in constant time, and only for a host the driver's
   declaration names; what is answered is the key as the driver would send it
@@ -110,10 +125,10 @@
 - When the disco-vm pin moves, compare what each linked driver's `Check`
   refused at the old pin and accepts at the new one. An account that newly
   passes must be able to carry a pool, or `checkDriver` must refuse it. Why:
-  the move to ecc9d48 made boxd's `Check` accept an org key. Discobox would
-  have made a pool machine that every member of the org can open a shell on
-  and that could not fence a box, and a pool whose provider's key was changed
-  to an org key would have been given a second machine.
+  the move to ecc9d48 made boxd's `Check` accept an org key before a pool
+  could run on one. Without a refusal, discobox would have made a pool machine
+  that could not fence a box, and given a pool whose provider's key was
+  changed to an org key a second machine.
 - When the disco-vm pin moves, also compare what a driver's `Start` waits
   for. Since be1c6f74 boxd's returns once boxd says the machine runs, and
   since b940c6d6 archil's once systemd is launched, neither once systemd has

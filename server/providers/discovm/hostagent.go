@@ -62,8 +62,12 @@ func (h *hostAgent) openLogs(ctx context.Context, pool *model.Pool, opts sandbox
 	return &sandbox.PoolLogStream{Source: "host pool agent log", ReadCloser: reader}, nil
 }
 
+// checkKeys is nil: a host pool agent runs the local driver as this host, so
+// there is no key it could lack.
+func (h *hostAgent) checkKeys() error { return nil }
+
 // resolveDriverKey refuses: a host pool agent's engine is this host's, and
 // calls no service with a key (ADR 26-11-11-080 §9).
-func (h *hostAgent) resolveDriverKey(*model.Pool, string, string) (string, error) {
+func (h *hostAgent) resolveDriverKey(context.Context, *model.Pool, string, string) (string, error) {
 	return "", fmt.Errorf("%w: a pool agent on this host holds no sentinel for a key", sandbox.ErrDriverKeyRefused)
 }

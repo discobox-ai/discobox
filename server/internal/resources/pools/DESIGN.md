@@ -79,7 +79,9 @@ flowchart LR
   field, which only the resolved provider runtime holds; the method, path
   and place a sentinel may go are the grant the pool agent writes from the
   same declaration (`proxyagent.DriverKeySends`), as a sandbox's routes are
-  checked by its pool.
+  checked by its pool. An answer the provider does not have yet,
+  such as a driver check that has not passed, is a 503 that does not say why,
+  which the proxy asks again on; the reason is logged.
   `OpenPoolConsole`, `OpenPoolLogs`, and `BuildPoolGuestImage` also live here
   and check nothing beyond the pool and its provider-instance rows existing:
   they resolve the provider's `sandbox.PoolRuntime` directly, without

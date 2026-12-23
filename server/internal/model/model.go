@@ -994,9 +994,10 @@ type PoolHostCredential struct {
 	KeyID     string     `json:"keyId,omitempty"`
 	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
 	// MachineToken is the host also carrying a credential its driver gives
-	// every machine that is not isolated (boxd's in-VM token, which acts on
-	// the org as the provider's user). discobox sets no expiry on it and
-	// never renews or revokes it.
+	// every machine that is not isolated (boxd's in-VM token: on a member
+	// key's machine it acts on the org as the key's owner, and on an org
+	// key's shared machine it reaches every shared machine of the org). discobox
+	// sets no expiry on it and never renews or revokes it.
 	MachineToken bool `json:"machineToken,omitempty"`
 }
 
@@ -1009,8 +1010,9 @@ const (
 	// with ADR 26-11-11-080 §9): the pool's next reconcile takes it off.
 	PoolHostKeyProvider = "provider"
 	// PoolHostKeyInMachine is a host that authenticates as itself with a
-	// credential its driver gives the machine (boxd's in-machine token,
-	// ADR 26-11-11-080 §9): nothing of the provider's is placed on it.
+	// credential its driver gives the machine (boxd's in-machine token on a
+	// member key, ADR 26-11-11-080 §9, ADR 26-12-23-322 §1): nothing of the
+	// provider's is placed on it.
 	PoolHostKeyInMachine = "in-machine"
 	// PoolHostKeySentinel is a host that holds a sentinel for the provider's
 	// key, which the pool's proxy swaps for the key where the driver sends

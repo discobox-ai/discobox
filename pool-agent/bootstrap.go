@@ -120,8 +120,9 @@ type Bootstrap struct {
 	DriverConfig json.RawMessage `json:"driverConfig,omitempty"`
 	// KeySentinel says the provisioning key file holds a sentinel for the
 	// driver's key, not a key: a driver that neither authenticates as its
-	// machine nor issues keys (archil). The engine then calls the hosts its
-	// driver sends the key to through the pool's proxy, as its own client,
+	// machine with the provider's key nor issues keys (archil, and boxd with
+	// an org key). The engine then calls the hosts its driver sends a key of
+	// that form to through the pool's proxy, as its own client,
 	// which swaps the provider's key in at the place the driver declares
 	// (ADR 26-11-11-080 §9; proxyagent.EngineSentinel).
 	KeySentinel bool `json:"keySentinel,omitempty"`

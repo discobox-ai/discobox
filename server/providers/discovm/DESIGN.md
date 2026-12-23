@@ -250,6 +250,8 @@ as ADR 26-10-09-106 §1 places it:
   lost outside discobox: keys revoked, record reset but for the count, a
   new agent with no state
   ([ADR 26-12-01-848](../../../docs/adr/26-12-01-848-a-pool-repair-that-did-not-hold-recreates-the-machine.md)).
+  On a driver with an in-machine setting, that repair removes nothing until the
+  driver's check passes (How a Pool's Machine Authenticates, below).
   Remove deletes it, revokes the pool's keys, then force-removes every
   machine the driver lists in the pool's own scope (`emptyPoolScope`: its
   committed snapshots, a snapshot build's machine, any sandbox machine
@@ -511,22 +513,17 @@ driver's machine limit, and its ingress URL where that needs no credential), nev
   discobox, or a record lost), and one is made, keyed and provisioned; it
   registers anew. The driver's `Check` runs first, against its provider's
   API, so an account that cannot carry a pool makes no machine and the pool's
-  error names why (boxd's: its key, its region, and a host-bound secret in
-  its org or its key owner's scope, which boxd lets every machine reach
-  whatever its fence). `checkDriver` then refuses a key the driver accepts
-  but whose machines cannot run the driver on their own token
-  (`Capabilities.InMachine`), when the driver's pools authenticate
-  in-machine. That is boxd's org key: its machines are shared with the whole
-  org, and a shared machine's token cannot fence a box. An org key also does
-  not find the private machine a member key made, so a pool whose provider's
-  key becomes an org key reports this error, and no second machine is made.
-  A check the service does not answer is
+  error names why (boxd's: its key, its region, and, for a member key, a
+  host-bound secret in its org or its key owner's scope, which boxd lets every
+  machine reach whatever its fence). A check the service does not answer is
   `sandbox.ErrPoolNotReachable`, as `notReachable` marks, and waited on. The
   same check (`checkDriver`) is `Runtime.Check`, the provider check the
   server runs on request (ADR 26-11-15-089), and the running pool's
   machine-limit check below, so all say the same thing, except that the
   provider check marks a service that does not answer
-  `sandbox.ErrProviderNotReachable`: it has no pool, so no pool agent to name;
+  `sandbox.ErrProviderNotReachable`: it has no pool, so no pool agent to name.
+  It also refuses an account no pool could authenticate with (`checkKeys`, as
+  `keyable` does a pool), such as a boxd `org` token;
 - a machine under the pool's name that is not the one the record names (a
   pass made it and stopped before its record was saved): it is taken as made —
   the pool's keys revoked, the record reset, the agent placed and keyed — but
@@ -626,15 +623,14 @@ nothing yet (#64).
 ## How a Pool's Machine Authenticates
 
 A pool's engine authenticates in the first of these ways its driver offers
-(`poolkey.go`, ADR 26-11-11-080 §9). The provider's own key is never placed
-on a pool's machine: the server alone uses it, to make, repair and remove
-the machine.
+with the provider's key (`poolkey.go`, ADR 26-11-11-080 §9, ADR
+26-12-23-322). The provider's own key is never placed on a pool's machine.
 
-- **In-machine** (`inMachineField`): a driver whose definition declares
-  in-machine auth (disco-vm's `Definition.InMachine`, vm#140; boxd's
-  `inMachine`) authenticates a machine as itself, with the credential the
-  driver gives it. discobox reads the field from the declaration, never by
-  its name. Nothing is placed: no key, issued or the provider's, and no key
+- **In-machine** (`wayInMachine`): a driver whose definition declares an
+  in-machine setting (disco-vm's `Definition.InMachine`, vm#140; boxd's
+  `inMachine`) and whose `Capabilities().InMachine` is true authenticates a
+  machine as itself, with the credential the driver gives it. discobox reads
+  the field from the declaration, never by its name. Nothing is placed: no key, issued or the provider's, and no key
   file. The pool's bootstrap turns that field on in its `DriverConfig`, the
   one place it says so, and the agent's engine is made with no key. The
   agent keeps the declaration's endpoints from every other process on the
@@ -658,10 +654,13 @@ the machine.
   renewal that fails in any way — not issued, not issuable, not placed —
   leaves the pool on its key until it expires, so a working pool is never
   failed, and repaired, over a key it does not need yet.
-- **Sentinel** (`poolKeys.sends`): a driver that neither authenticates
-  in-machine nor issues keys (`KeysNone`: archil), and declares where it
-  sends its one key (disco-vm's `SecretSends`, under the provider's
-  configuration: a host, path and header or JSON field, none `Listed`), has
+- **Sentinel** (`waySentinel`, `poolKeys.sends`): a driver that neither
+  authenticates in-machine with this key nor issues keys (`KeysNone`: archil,
+  and boxd with an org key), and declares where it sends a key of this form
+  (disco-vm's `SecretSends`, under the provider's configuration, matched by
+  `SecretSend.Prefix`: a host, path and header or JSON field, none `Listed`;
+  boxd sends a `bxd_` API key to its token exchange alone, and a token to
+  hosts it lists, so an org pool on a token is blocked), has
   its pool's key file hold a sentinel shaped as its key (its placeholder's
   prefix, where that survives the driver's own rewriting of the key at every
   place it sends it), in a key file named `discobox-sentinel`, recorded on the pool (`poolKeyRecord.Sentinel`, no
@@ -683,6 +682,37 @@ the machine.
   any other key there is replaced. The
   key's reach is the provider's: the sentinel keeps it off the machine's
   disk, not narrower (ADR 26-11-11-080 §9, "The sentinel's cost").
+- **The driver is read only after its check** (`poolKeys.checked`), on a
+  driver with an in-machine setting: its `Capabilities` depend on the key, and
+  answer for a member key until a check has read it. The server runs one
+  `Check` per driver when it needs the answer, apart from the machine-limit
+  timer. Until it passes, a pass keeps the way the pool's record says, a pool
+  with no record is not placed on, `resolve-driver-key` answers an error the
+  proxy retries (503), and nothing is removed or made again for a sentinel
+  record, or for an in-machine record whose machine is not found. A found
+  machine set up in-machine, by any of what says so (`Way`, a record with no
+  sentinel, an older server's issued key), is restarted or deleted as before.
+  A repair that would remove it to make it again waits for the check too.
+- **A pool keeps the kind of key it was made with** (`poolKeys.settle`). A
+  pool is blocked, with nothing created, moved or removed and its key refused,
+  when its record holds a sentinel and the key allows in-machine auth, or when
+  it was set up in-machine, the key does not allow it, and its machine is not
+  found. The record keeps how a machine is set up (`Way`) from the moment it
+  is made. A record from before `Way` with a machine and no sentinel is a
+  `member` key's, even with nothing placed on it. An in-machine record whose
+  machine is found (an older server's) is given the sentinel. A repair that removes a machine clears what the
+  record says of that machine and keeps `Way`: the sandboxes' machines made
+  with that kind of key are still there, so the pool is judged by it though it
+  records no machine. A removal of a pool moving to the sentinel records it as the sentinel's first, so the server's
+  own removal does not read as a machine the key cannot see. `PoolReconciler`
+  saves the record of a removal that fails.
+  One case is left: an older server moved an `org` pool to in-machine auth, the
+  pool is deleted while the check fails, and a step after the machine's removal
+  fails. The next try reads the record as a `member` pool's and is blocked. A
+  `member` key lets the deletion finish, but may not list the machines and
+  snapshots the `org` key made, so whoever deletes the pool then checks the boxd
+  org and removes what is left of it by hand. Deleting does not wait for the
+  check, so that a `member` pool can be deleted while it fails.
 - **None of these**: the pool is blocked, saying why. A driver that issues
   no keys at all and declares no place its key could be swapped is blocked
   before its machine is made (`keyable`), so no machine is billed that no
@@ -703,10 +733,13 @@ the machine.
   the machine carries the driver's own token (`MachineToken`: a driver whose
   `Bare` is strip gives a machine it does not strip what stripping takes; one
   that gives a machine nothing of the account, archil, gives none). On
-  boxd that token is the owner's member credential for the whole org, which
-  can delete the owner's other machines, other pools' included (ADR
-  26-11-11-080 §9, #1090). `admin pool get` prints it. Neither the record
-  nor the credential holds a secret.
+  boxd with a member key that token is the owner's member credential for the
+  whole org, which can delete the owner's other machines, other pools'
+  included (ADR 26-11-11-080 §9). On the shared machine an org key makes,
+  the machine's own token is limited to the org's shared machines, other
+  pools' included, as the org key is (disco-vm ADR 26-12-22-440).
+  `admin pool get` prints it. Neither the record nor the credential holds a
+  secret.
 
 ## Images
 

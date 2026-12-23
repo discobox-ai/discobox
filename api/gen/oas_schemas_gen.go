@@ -22258,12 +22258,12 @@ func (*PoolHeldSandboxesBody) listPoolHeldSandboxesRes() {}
 // Ref: #/components/schemas/PoolHostCredential
 type PoolHostCredential struct {
 	// How the host authenticates its engine: in-machine, as its own machine, with the credential its
-	// driver gives it (boxd), nothing of the provider's placed on it; issued, a key the provider's
-	// driver issued for this pool, which expires and is renewed and revoked by discobox; sentinel, a
-	// stand-in for the provider's key, which the pool's proxy swaps for the key only where the
-	// provider's driver sends it, so the key is never on the host's disk (archil); or provider, the
-	// provider's own key an older server delivered, which the pool's next reconcile takes off. Absent
-	// when it holds none.
+	// driver gives it (boxd with a member key), nothing of the provider's placed on it; issued, a key
+	// the provider's driver issued for this pool, which expires and is renewed and revoked by discobox;
+	// sentinel, a stand-in for the provider's key, which the pool's proxy swaps for the key only where
+	// the provider's driver sends it, so the key is never on the host's disk (archil, and boxd with an
+	// org key); or provider, the provider's own key an older server delivered, which the pool's next
+	// reconcile takes off. Absent when it holds none.
 	Key OptPoolHostCredentialKey `json:"key"`
 	// What the key reaches, as the driver says (account, org, project). Absent where it cannot tell.
 	Scope OptString `json:"scope"`
@@ -22272,7 +22272,8 @@ type PoolHostCredential struct {
 	// When an issued key expires. discobox places a new one by half its life.
 	ExpiresAt OptDateTime `json:"expiresAt"`
 	// The host also carries a credential its driver gives every machine that is not isolated (boxd's
-	// in-VM token, which acts on the org as the provider's user). discobox sets no expiry on it and
+	// in-VM token: on a member key's machine it acts on the org as the key's owner, and on an org key's
+	// shared machine it reaches every shared machine of the org). discobox sets no expiry on it and
 	// never renews or revokes it.
 	MachineToken OptBool `json:"machineToken"`
 }
@@ -22328,12 +22329,12 @@ func (s *PoolHostCredential) SetMachineToken(val OptBool) {
 }
 
 // How the host authenticates its engine: in-machine, as its own machine, with the credential its
-// driver gives it (boxd), nothing of the provider's placed on it; issued, a key the provider's
-// driver issued for this pool, which expires and is renewed and revoked by discobox; sentinel, a
-// stand-in for the provider's key, which the pool's proxy swaps for the key only where the
-// provider's driver sends it, so the key is never on the host's disk (archil); or provider, the
-// provider's own key an older server delivered, which the pool's next reconcile takes off. Absent
-// when it holds none.
+// driver gives it (boxd with a member key), nothing of the provider's placed on it; issued, a key
+// the provider's driver issued for this pool, which expires and is renewed and revoked by discobox;
+// sentinel, a stand-in for the provider's key, which the pool's proxy swaps for the key only where
+// the provider's driver sends it, so the key is never on the host's disk (archil, and boxd with an
+// org key); or provider, the provider's own key an older server delivered, which the pool's next
+// reconcile takes off. Absent when it holds none.
 type PoolHostCredentialKey string
 
 const (

@@ -795,7 +795,8 @@ pools' first create needs, and makes nothing ([ADR
 It is required at every layer: `poolruntime.Provider` delegates to
 `RuntimeProvider.Check`; `discovm.Runtime` asks its disco-vm driver's `Check`,
 the call `poolMachine.create` makes first (`checkDriver`, so both say the same
-thing); `dockerworker.Engine` asks `Driver.Check`. The server calls it only on
+thing), and then refuses an account none of its pools could authenticate with
+(see [discovm](discovm/DESIGN.md)); `dockerworker.Engine` asks `Driver.Check`. The server calls it only on
 request (see [providers](../internal/resources/providers/DESIGN.md)).
 
 An error wrapping `sandbox.ErrPoolNotReachable` or
@@ -811,7 +812,7 @@ same driver check (`checkDriver`) and marks its unanswered service
 
 | Driver | Checks | Unreachable when |
 | --- | --- | --- |
-| `vm` (disco-vm) | the driver's `Check`: boxd's account and region, a held driver's hypervisor | `unreachable`: a dial or gRPC unavailability; `ErrProviderNotReachable` |
+| `vm` (disco-vm) | the driver's `Check`: boxd's account and region, a held driver's hypervisor; then that a pool could authenticate | `unreachable`: a dial or gRPC unavailability; `ErrProviderNotReachable` |
 | `docker` | a ping of the daemon it is pointed at, the same one its build makes | the client cannot connect (not a socket it may not open); `ErrProviderNotReachable` |
 | `libkrun` | `CheckHost` with KVM: libkrun, passt, `/dev/kvm` | never: no service |
 | `vz` | `vzvm.Supported` | never: no service |

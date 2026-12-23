@@ -15,9 +15,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/discobox-ai/vm/pkg/machine"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/discobox-ai/discobox/pool-agent/bundle"
 	"github.com/discobox-ai/discobox/pool-agent/proxyagent"
@@ -32,26 +34,32 @@ import (
 const poolKeyTTL = 7 * 24 * time.Hour
 
 // poolKeys is how a pool's machine authenticates its engine (ADR
-// 26-11-11-080 §9), in the first of these ways its driver offers: in-machine,
+// 26-11-11-080 §9, ADR 26-12-23-322), in the first of these ways its driver
+// offers with the provider's key: in-machine,
 // where the driver gives the machine a credential of its own, and nothing is
 // placed; a key the driver issues for the pool, which expires and cannot
 // itself issue keys (ADR 26-10-23-551 §4); or else a sentinel shaped as the
 // driver's key, which the pool's proxy swaps for the provider's key only where
-// the driver declares it sends it (archil). The provider's own key is never
+// the driver declares it sends it. The provider's own key is never
 // placed on a pool's machine: a driver that offers none of these has its
 // pools blocked.
 type poolKeys struct {
 	driver machine.Driver
 	// inMachineField is the field of the driver's configuration that has
 	// its machine authenticate as itself (inMachineField), or empty for a
-	// driver that cannot: a pool's machine on one that can is given nothing.
+	// driver that has none. Whether a key lets a machine do so is the
+	// driver's Capabilities().InMachine, read after its check (checked).
 	inMachineField string
-	// sends are where the driver sends its key under the provider's
-	// configuration, on a driver whose pools hold a sentinel for it: one
-	// that neither authenticates in-machine nor issues keys, and declares
-	// where it sends its one key (proxyagent.DriverKeySends, which the pool
-	// agent holds its sentinel to as well). Empty is no sentinel.
-	sends []machine.SecretSend
+	// check is whether the driver has passed its check, which the copies of
+	// this value share.
+	check *driverCheck
+	// sends are where the driver sends a key of the provider's key's form,
+	// under its configuration, on a driver whose pools may hold a sentinel
+	// for it: one that issues no keys, or has an in-machine setting a key
+	// may not allow (proxyagent.DriverKeySends, which the pool agent holds
+	// its sentinel to as well). Empty is no sentinel, and noSends says why.
+	sends   []machine.SecretSend
+	noSends error
 	// providerKey is the provider's own key, what a pool's proxy is handed
 	// in a sentinel's place (resolve); never placed on a machine.
 	providerKey string
@@ -64,23 +72,134 @@ func newPoolKeys(driver machine.Driver, cfg settings) poolKeys {
 	k := poolKeys{
 		driver:         driver,
 		inMachineField: field,
+		check:          &driverCheck{},
 		providerKey:    cfg.key,
 		ttl:            poolKeyTTL,
 		now:            time.Now,
 	}
-	if !k.inMachine() && driver.Capabilities().Keys.Mode == machine.KeysNone {
+	if field != "" || driver.Capabilities().Keys.Mode == machine.KeysNone {
 		// A driver that declares no place a proxy could swap its key in
-		// has its pools blocked, as before (keyable).
-		k.sends, _ = proxyagent.DriverKeySends(driver.Name(), cfg.driverConfig)
+		// has its pools blocked (keyable).
+		k.sends, k.noSends = proxyagent.DriverKeySends(driver.Name(), cfg.driverConfig, cfg.key)
 	}
 	return k
 }
 
-// inMachine reports whether the driver's pools authenticate in-machine.
-func (k poolKeys) inMachine() bool { return k.inMachineField != "" }
+// keyWay is how one pool's machine authenticates.
+type keyWay int
 
-// sentinel reports whether the driver's pools hold a sentinel for its key.
-func (k poolKeys) sentinel() bool { return len(k.sends) > 0 }
+const (
+	// wayInMachine is a machine that authenticates as itself.
+	wayInMachine keyWay = iota + 1
+	// waySentinel is a machine that holds a sentinel for the provider's key.
+	waySentinel
+	// wayIssued is a machine that holds a key the driver issued, or, on a
+	// driver that issues none and has nowhere to swap its key, a pool that
+	// is blocked (keyable, ensure).
+	wayIssued
+)
+
+// way is how the driver's pools authenticate with the provider's key. On a
+// driver with an in-machine setting it is true only after the driver's check
+// has passed (checked): before that, the driver answers for a key it has not
+// read.
+func (k poolKeys) way() keyWay {
+	caps := k.driver.Capabilities()
+	switch {
+	case k.inMachineField != "" && caps.InMachine:
+		return wayInMachine
+	case caps.Keys.Mode == machine.KeysNone && len(k.sends) > 0:
+		return waySentinel
+	default:
+		return wayIssued
+	}
+}
+
+// recordedWay is what a pool's record keeps of way (poolRuntimeState.Way): on
+// a driver with an in-machine setting, in-machine or sentinel.
+func (k poolKeys) recordedWay(way keyWay) string {
+	switch {
+	case k.inMachineField == "":
+		return ""
+	case way == wayInMachine:
+		return model.PoolHostKeyInMachine
+	case way == waySentinel:
+		return model.PoolHostKeySentinel
+	default:
+		return ""
+	}
+}
+
+// driverCheck is a driver's check having passed. A server keeps one driver per
+// provider until the provider's row changes, so one pass stands for its key.
+type driverCheck struct {
+	passed atomic.Bool
+	group  singleflight.Group
+}
+
+// checked runs the driver's check if it has not passed one, on a driver with
+// an in-machine setting, whose capabilities depend on its key (ADR
+// 26-12-23-322 §2). Callers that ask at once share one run.
+func (k poolKeys) checked(ctx context.Context) error {
+	if k.inMachineField == "" || k.check.passed.Load() {
+		return nil
+	}
+	result := k.check.group.DoChan("", func() (any, error) {
+		checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), machineLimitCheckTimeout)
+		defer cancel()
+		err := checkDriver(checkCtx, k.driver, sandbox.ErrPoolNotReachable)
+		if err == nil {
+			k.check.passed.Store(true)
+		}
+		return nil, err
+	})
+	select {
+	case r := <-result:
+		return r.Err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// settle is how the pool's machine authenticates on this pass, by what its
+// record says it was set up with and what its driver, checked, offers (ADR
+// 26-12-23-322 §§1, 2, 5). found is whether the machine the record names is
+// still there, and removing whether the caller is about to remove it. On an
+// error the caller creates, moves and removes nothing: the pool is blocked, or
+// only the check could say, and it has not passed.
+func (k poolKeys) settle(ctx context.Context, pool *model.Pool, record poolRuntimeState, found, removing bool) (keyWay, error) {
+	if k.inMachineField == "" {
+		return k.way(), nil
+	}
+	placed := record.Key != nil && record.Key.Sentinel != ""
+	sentinel := placed || (record.Key == nil && record.Way == model.PoolHostKeySentinel)
+	inMachine := record.Key != nil && record.Key.InMachine
+	// own is a pool set up to call as itself, or keyed by an older server
+	// with a key only a member's session issues: any recorded machine that is
+	// not a sentinel's, or a record that says in-machine. A machine with
+	// nothing placed on it counts too, since a record from before Way was kept
+	// says nothing else of it, and a sentinel is recorded from the moment its
+	// machine is.
+	own := !sentinel && (record.Instance != "" || record.Way == model.PoolHostKeyInMachine)
+	if err := k.checked(ctx); err != nil {
+		switch {
+		case found && own:
+			return wayInMachine, nil
+		case found && placed && !removing:
+			return waySentinel, nil
+		}
+		return 0, fmt.Errorf("pool %s: how its machine authenticates is not known until the provider's account passes its check: %w", pool.ID, err)
+	}
+	way := k.way()
+	switch {
+	case sentinel && way == wayInMachine, own && !found && way != wayInMachine:
+		return 0, fmt.Errorf("pool %s is blocked: the %s provider's key is not of the kind the pool was made with: restore a key of that kind, or, to use this one, make a new pool", pool.ID, k.driver.Name())
+	case (sentinel || inMachine) && way == wayIssued && k.driver.Capabilities().Keys.Mode == machine.KeysNone:
+		// Its key file and record are left as they are.
+		return 0, k.blocked(pool, machine.ErrNoKey)
+	}
+	return way, nil
+}
 
 // keyable refuses, before any machine is made for it, a pool whose machine
 // no key could ever reach: the driver authenticates no machine in-machine,
@@ -88,8 +207,8 @@ func (k poolKeys) sentinel() bool { return len(k.sends) > 0 }
 // could be swapped for its key. Such a machine would be made and billed, then
 // blocked at its first key (ensure), and started again at every pass. A
 // driver that issues keys but refuses one is found by ensure.
-func (k poolKeys) keyable(pool *model.Pool) error {
-	if k.inMachine() || k.sentinel() || k.driver.Capabilities().Keys.Mode != machine.KeysNone {
+func (k poolKeys) keyable(pool *model.Pool, way keyWay) error {
+	if way != wayIssued || k.driver.Capabilities().Keys.Mode != machine.KeysNone {
 		return nil
 	}
 	return k.blocked(pool, machine.ErrNoKey)
@@ -98,7 +217,15 @@ func (k poolKeys) keyable(pool *model.Pool) error {
 // blocked is the error of a pool whose machine its driver gives no key: the
 // provider's own key is never placed there (ADR 26-11-11-080 §9).
 func (k poolKeys) blocked(pool *model.Pool, err error) error {
-	return fmt.Errorf("pool %s is blocked: the %s driver neither authenticates its machines in-machine, nor can issue one a key (%w), nor declares where it sends its key for the pool's proxy to swap a sentinel for it, and the provider's own key is never placed on a pool's machine", pool.ID, k.driver.Name(), err)
+	return fmt.Errorf("pool %s is blocked: %w", pool.ID, k.noWay(err))
+}
+
+// noWay is why no pool's machine can be given a key on this driver, for err.
+func (k poolKeys) noWay(err error) error {
+	if k.noSends != nil {
+		err = fmt.Errorf("%w; %w", err, k.noSends)
+	}
+	return fmt.Errorf("the %s driver neither authenticates its machines in-machine, nor can issue one a key (%w), nor declares where it sends its key for the pool's proxy to swap a sentinel for it, and the provider's own key is never placed on a pool's machine", k.driver.Name(), err)
 }
 
 // poolKeyRecord is how a pool's machine authenticates, as the provider's
@@ -145,7 +272,7 @@ func keyPrefix(pool *model.Pool) (string, error) {
 // through guest, and returns the record of it, beside any error: current
 // when nothing changed, and nil when it holds nothing.
 //
-// On a driver that authenticates in-machine nothing is placed. A key an older
+// On a pool that authenticates in-machine nothing is placed. A key an older
 // server placed (the provider's own, or one issued) is left where it is, and
 // its record with it, for the agent still running on it: retire takes it off
 // once the in-machine placement has applied. Until then an issued key is
@@ -162,8 +289,9 @@ func keyPrefix(pool *model.Pool) (string, error) {
 // a pool that works is never failed, and so repaired, over a key it does not
 // need yet. A driver that cannot issue at all blocks the pool, saying why,
 // and the provider's key an older server placed is taken off.
-func (k poolKeys) ensure(ctx context.Context, pool *model.Pool, guest machine.Guest, current *poolKeyRecord) (*poolKeyRecord, error) {
-	if k.inMachine() {
+func (k poolKeys) ensure(ctx context.Context, pool *model.Pool, guest machine.Guest, current *poolKeyRecord, way keyWay) (*poolKeyRecord, error) {
+	switch way {
+	case wayInMachine:
 		if current == nil || current.InMachine || !current.Issued {
 			return current, nil
 		}
@@ -173,14 +301,14 @@ func (k poolKeys) ensure(ctx context.Context, pool *model.Pool, guest machine.Gu
 			return current, nil
 		}
 		return renewed, nil
-	}
-	if k.sentinel() {
+	case waySentinel:
 		return k.ensureSentinel(ctx, pool, guest, current)
+	default:
+		return k.ensureIssued(ctx, pool, guest, current)
 	}
-	return k.ensureIssued(ctx, pool, guest, current)
 }
 
-// ensureSentinel is ensure on a driver whose pools hold a sentinel for its
+// ensureSentinel is ensure on a pool that holds a sentinel for the driver's
 // key: one placed is kept, for the pool's life. With none recorded, the
 // sentinel the machine's key file already holds is taken as the record (a
 // record lost: the running agent keeps the sentinel it registered with its
@@ -314,9 +442,13 @@ func sentAs(send machine.SecretSend, key string) string {
 // 26-11-11-080 §9): the provider's key, as the driver would put it there in
 // place of the sentinel, so the request the proxy sends is the one the driver
 // would send with the key itself. It is answered only for the sentinel the
-// pool's record holds, and for a host the driver sends its key to.
-func (k poolKeys) resolve(record *poolKeyRecord, sentinel, host string) (string, error) {
-	if !k.sentinel() {
+// pool's record holds, and for a host the driver sends its key to. On a driver
+// with an in-machine setting it is answered only once the driver has passed
+// its check and says the key lets no machine call as itself, so a key that
+// does never reaches a pool machine. A check that fails is an error the proxy
+// asks again on, never a refusal (ADR 26-12-23-322 §2).
+func (k poolKeys) resolve(ctx context.Context, record *poolKeyRecord, sentinel, host string) (string, error) {
+	if len(k.sends) == 0 || (k.inMachineField == "" && k.way() != waySentinel) {
 		return "", fmt.Errorf("%w: the %s driver's pools hold no sentinel", sandbox.ErrDriverKeyRefused, k.driver.Name())
 	}
 	if record == nil || record.Sentinel == "" || subtle.ConstantTimeCompare([]byte(record.Sentinel), []byte(sentinel)) != 1 {
@@ -324,6 +456,12 @@ func (k poolKeys) resolve(record *poolKeyRecord, sentinel, host string) (string,
 	}
 	if k.providerKey == "" {
 		return "", fmt.Errorf("the %s provider has %w", k.driver.Name(), errNoKey)
+	}
+	if err := k.checked(ctx); err != nil {
+		return "", err
+	}
+	if k.way() != waySentinel {
+		return "", fmt.Errorf("%w: the %s provider's key is not one a pool holds a sentinel for", sandbox.ErrDriverKeyRefused, k.driver.Name())
 	}
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	value, found := "", false
@@ -427,8 +565,8 @@ func (k poolKeys) ensureIssued(ctx context.Context, pool *model.Pool, guest mach
 // working now rather than when it expires. With no record, both are done all
 // the same: a record lost says nothing of what an older server placed. A step
 // that fails keeps the record as it was, and the next reconcile does it again.
-func (k poolKeys) retire(ctx context.Context, pool *model.Pool, guest machine.Guest, current *poolKeyRecord) (*poolKeyRecord, error) {
-	if !k.inMachine() || (current != nil && current.InMachine) {
+func (k poolKeys) retire(ctx context.Context, pool *model.Pool, guest machine.Guest, current *poolKeyRecord, way keyWay) (*poolKeyRecord, error) {
+	if way != wayInMachine || (current != nil && current.InMachine) {
 		return current, nil
 	}
 	if err := removeProvisioningKey(ctx, guest); err != nil {
