@@ -50,4 +50,6 @@ entries:
   agent's install and restore loop both use it (ADR 26-12-23-117 §1). An entry
   that is an element of a list is written with its whole list.
 - A `Declaration` also names the bundle's `credentialRestoreCommand`, and each
-  setting's `competing` and `derived` fields.
+  setting's `competing` and `derived` fields. A command needs a credential file beside it,
+  because a layer's declaration replaces the one beneath it only when it names
+  a credential document.
