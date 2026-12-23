@@ -2071,11 +2071,12 @@ than as something not found (`server/providers/DESIGN.md`).
 
 ## Reading the Proxy's Audit
 
-`audit/http` and `audit/dns` (scope `audit:read`, `server/audit_handlers.go`)
-relay the pool proxy's HTTP audit and the DNS queries the pool answered to the
-control plane
+`audit/http`, `audit/socks` and `audit/dns` (scope `audit:read`,
+`server/audit_handlers.go`) relay the pool proxy's HTTP audit, its SOCKS and SSH
+audit, and the DNS queries the pool answered to the control plane
 ([ADR 0130](../docs/adr/0130-an-audit-record-is-read-where-it-was-written-and-names-its-attestor.md)
-§4). The control plane never reaches the proxy: this agent does, over the
+§4). A SOCKS row is relayed without the ID of the secret a key came from. The
+binding ID names the grant. The control plane never reaches the proxy: this agent does, over the
 proxy's loopback control API, with a token it signs itself.
 
 - **The key stays on the pool.** `proxyagent.PrepareControlKey` creates the

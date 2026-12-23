@@ -795,6 +795,10 @@ func (s *routerTestServices) ResolveDriverKey(context.Context, string, string, s
 	return "", apperrors.NewStatusError(http.StatusNotImplemented, "not implemented")
 }
 
+func (s *routerTestServices) ListSOCKSAudit(context.Context, string, services.SOCKSAuditFilter) (*services.SOCKSAuditResult, error) {
+	return nil, apperrors.NewStatusError(http.StatusNotImplemented, "not implemented")
+}
+
 func (s *routerTestServices) ListDNSAudit(context.Context, string, services.DNSAuditFilter) (*services.DNSAuditResult, error) {
 	return nil, apperrors.NewStatusError(http.StatusNotImplemented, "not implemented")
 }

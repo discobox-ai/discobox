@@ -266,6 +266,70 @@ func (p *poolAgentClient) ListDNSAudit(ctx context.Context, projectID string, fi
 	return out, nil
 }
 
+// ListSOCKSAudit asks the pool agent for its proxy's SOCKS and SSH audit, with
+// the sandbox in the token as well as the filter, as ListHTTPAudit does.
+func (p *poolAgentClient) ListSOCKSAudit(ctx context.Context, projectID string, filter sandbox.SOCKSAuditFilter) ([]sandbox.SOCKSAuditEvent, error) {
+	client, release, err := p.poolClient(sandbox.SandboxRef{ProjectID: projectID, SandboxID: filter.SandboxID}, poolagentauth.ScopeAuditRead)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	params := poolclient.PoolListSocksAuditParams{ProjectId: projectID, PoolId: p.poolID}
+	if filter.SandboxID != "" {
+		params.SandboxId = poolclient.NewOptString(filter.SandboxID)
+	}
+	if filter.Host != "" {
+		params.Host = poolclient.NewOptString(filter.Host)
+	}
+	if filter.Blocked != nil {
+		params.Blocked = poolclient.NewOptBool(*filter.Blocked)
+	}
+	if filter.ID > 0 {
+		params.ID = poolclient.NewOptString(filter.ID.String())
+	}
+	if !filter.Since.IsZero() {
+		params.Since = poolclient.NewOptDateTime(filter.Since)
+	}
+	if !filter.Until.IsZero() {
+		params.Until = poolclient.NewOptDateTime(filter.Until)
+	}
+	if filter.Limit > 0 {
+		params.Limit = poolclient.NewOptInt(filter.Limit)
+	}
+	if filter.Ascending {
+		params.Order = poolclient.NewOptPoolListSocksAuditOrder(poolclient.PoolListSocksAuditOrderAsc)
+	}
+	if filter.AfterID > 0 {
+		params.AfterId = poolclient.NewOptString(filter.AfterID.String())
+	}
+	res, err := client.PoolListSocksAudit(ctx, params)
+	if err != nil {
+		return nil, mapPoolClientError(err)
+	}
+	out := make([]sandbox.SOCKSAuditEvent, 0, len(res.Events))
+	for _, event := range res.Events {
+		id, err := auditid.ParseSOCKSEvent(event.ID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, sandbox.SOCKSAuditEvent{
+			ID:                 id,
+			CreatedAt:          event.CreatedAt,
+			SandboxID:          event.SandboxId,
+			Operation:          event.Operation,
+			Host:               event.Host,
+			Port:               event.Port,
+			Allowed:            event.Allowed,
+			BlockedReason:      event.BlockedReason.Or(""),
+			Detail:             event.Detail.Or(""),
+			HostKeyFingerprint: event.HostKeyFingerprint.Or(""),
+			BindingID:          event.BindingId.Or(""),
+			ConnectionID:       event.ConnectionId.Or(""),
+		})
+	}
+	return out, nil
+}
+
 // ListHTTPAudit asks the pool agent for its proxy's HTTP audit. The sandbox a
 // query names goes into the token as well as the filter: the agent narrows to
 // the token's sandbox, so a scoped read cannot come back wider than it asked.

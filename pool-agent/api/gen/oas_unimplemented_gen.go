@@ -134,6 +134,18 @@ func (UnimplementedHandler) PoolListSandboxes(ctx context.Context, params PoolLi
 	return r, ht.ErrNotImplemented
 }
 
+// PoolListSocksAudit implements pool-list-socks-audit operation.
+//
+// The SOCKS connects the pool proxy audited, and what happened on the SSH
+// sessions it terminated, newest first, relayed from the proxy's loopback
+// control API with a token the agent signs. A request token that names a
+// sandbox narrows the read to it, whatever sandboxId says.
+//
+// GET /api/project/{projectId}/pool/{poolId}/audit/socks
+func (UnimplementedHandler) PoolListSocksAudit(ctx context.Context, params PoolListSocksAuditParams) (r *PoolSOCKSAuditResponse, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
 // PoolPowerDownSandbox implements pool-power-down-sandbox operation.
 //
 // Powers a sandbox down on its own request (ADR 26-10-16-337 §5).

@@ -674,7 +674,7 @@ func (s *Server) ClientHTTPAudit(ctx context.Context, clientID string, query Aud
 }
 
 // ClientSOCKSAudit reads the authenticated client's SOCKS and SSH audit.
-func (s *Server) ClientSOCKSAudit(ctx context.Context, clientID string, query AuditQuery) ([]audit.SOCKSConnect, error) {
+func (s *Server) ClientSOCKSAudit(ctx context.Context, clientID string, query AuditSOCKSQueryOptions) ([]audit.SOCKSConnect, error) {
 	if clientID == "" {
 		return nil, errors.New("an audit read for a client names the client")
 	}

@@ -278,7 +278,9 @@ type HTTPExchange struct {
 
 // SOCKSConnect is the GORM model for audited SOCKS connections.
 type SOCKSConnect struct {
-	ID                 uint `gorm:"primaryKey"`
+	// ID is the row number, written as socks_<number> (auditid.SOCKSEventID)
+	// on every API above the database.
+	ID                 auditid.SOCKSEventID `gorm:"primaryKey"`
 	CreatedAt          time.Time
 	EnqueuedAt         time.Time
 	WrittenAt          time.Time
@@ -451,6 +453,25 @@ type QueryOptions struct {
 	// definition.
 	AfterID auditid.ExchangeID
 	Limit   int
+}
+
+// SOCKSQueryOptions filters SOCKS audit reads. Its fields mean what
+// QueryOptions' do, AfterID included.
+type SOCKSQueryOptions struct {
+	// ID reads the one row with this ID, which is how a reader handed one
+	// record reads it: the list is the only read this trail has.
+	ID       auditid.SOCKSEventID
+	ClientID string
+	// Host keeps one destination host, at any port unless written host:port.
+	Host  string
+	Since time.Time
+	Until time.Time
+	// Blocked selects events that were refused or failed when true and the
+	// rest when false; nil is both.
+	Blocked   *bool
+	Ascending bool
+	AfterID   auditid.SOCKSEventID
+	Limit     int
 }
 
 // DNSQueryOptions filters DNS audit reads. Its fields mean what QueryOptions'
@@ -785,9 +806,9 @@ func (r *Recorder) ListHTTP(ctx context.Context, opts QueryOptions) ([]HTTPExcha
 	return rows, nil
 }
 
-// ListSOCKS returns recent SOCKS connect audit rows, newest first unless opts
+// ListSOCKS returns recent SOCKS and SSH audit rows, newest first unless opts
 // say otherwise.
-func (r *Recorder) ListSOCKS(ctx context.Context, opts QueryOptions) ([]SOCKSConnect, error) {
+func (r *Recorder) ListSOCKS(ctx context.Context, opts SOCKSQueryOptions) ([]SOCKSConnect, error) {
 	if r == nil || !r.enabled {
 		return nil, nil
 	}
@@ -1410,13 +1431,22 @@ func escapeLike(value string) string {
 	return replacer.Replace(value)
 }
 
-func applySOCKSQueryOptions(query *gorm.DB, opts QueryOptions) *gorm.DB {
+func applySOCKSQueryOptions(query *gorm.DB, opts SOCKSQueryOptions) *gorm.DB {
 	query = applyCursor(query, uint64(opts.AfterID), opts.Since, opts.Until)
+	if opts.ID > 0 {
+		query = query.Where("id = ?", uint64(opts.ID))
+	}
 	if opts.ClientID != "" {
 		query = query.Where("client_id = ?", opts.ClientID)
 	}
 	if opts.Host != "" {
-		query = query.Where("destination = ?", opts.Host)
+		// A row keeps the destination and port apart, so host:port is split,
+		// as it is written wherever the two are shown together.
+		if host, port, err := net.SplitHostPort(opts.Host); err == nil {
+			query = query.Where("destination = ? AND port = ?", host, port)
+		} else {
+			query = query.Where("destination = ?", opts.Host)
+		}
 	}
 	if opts.Blocked != nil {
 		query = query.Where("allowed = ?", !*opts.Blocked)

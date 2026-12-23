@@ -26,6 +26,7 @@ type AuditReader interface {
 	GetHTTP(ctx context.Context, sandboxID string, id auditid.ExchangeID) (*proxy.AuditHTTPExchangeDetail, error)
 	OpenHTTPArtifact(ctx context.Context, sandboxID string, id auditid.ExchangeID, artifact string) (*proxy.AuditArtifact, error)
 	ListDNS(ctx context.Context, sandboxID string, query proxy.AuditDNSQueryOptions) ([]proxy.AuditDNSQuery, error)
+	ListSOCKS(ctx context.Context, sandboxID string, query proxy.AuditSOCKSQueryOptions) ([]proxy.AuditSOCKSEvent, error)
 	// Usage reads a sandbox's model tokens, and those since taskSince when
 	// it is set (ADR 26-12-01-953 §§5–6), which the resource report carries.
 	Usage(ctx context.Context, sandboxID string, taskSince time.Time) (proxy.AuditUsage, error)
@@ -98,15 +99,21 @@ func (s *sandboxService) PoolListDNSAudit(ctx context.Context, params workerapi.
 		Ascending: params.Order.Or(workerapi.PoolListDNSAuditOrderDesc) == workerapi.PoolListDNSAuditOrderAsc,
 		Limit:     params.Limit.Or(100),
 	}
-	for value, field := range map[string]*auditid.DNSQueryID{params.AfterId.Or(""): &query.AfterID, params.ID.Or(""): &query.ID} {
-		if value == "" {
+	for _, param := range []struct {
+		value string
+		into  *auditid.DNSQueryID
+	}{
+		{params.AfterId.Or(""), &query.AfterID},
+		{params.ID.Or(""), &query.ID},
+	} {
+		if param.value == "" {
 			continue
 		}
-		id, err := auditid.ParseDNSQuery(value)
+		id, err := auditid.ParseDNSQuery(param.value)
 		if err != nil {
 			return nil, newStatusError(http.StatusBadRequest, err.Error())
 		}
-		*field = id
+		*param.into = id
 	}
 	rows, err := s.audit.ListDNS(ctx, sandboxID, query)
 	if err != nil {
@@ -130,6 +137,89 @@ func (s *sandboxService) PoolListDNSAudit(ctx context.Context, params workerapi.
 		out.Queries = append(out.Queries, query)
 	}
 	return out, nil
+}
+
+// PoolListSocksAudit relays the SOCKS and SSH events the pool's proxy audited,
+// narrowed to a sandbox exactly as the HTTP audit is.
+func (s *sandboxService) PoolListSocksAudit(ctx context.Context, params workerapi.PoolListSocksAuditParams) (*workerapimodel.PoolSOCKSAuditResponse, error) {
+	if err := s.authorize(params.ProjectId, params.PoolId); err != nil {
+		return nil, err
+	}
+	if s.audit == nil {
+		return nil, newStatusError(http.StatusServiceUnavailable, "the pool proxy's audit is not configured")
+	}
+	sandboxID, err := auditSandbox(ctx, params.SandboxId.Or(""))
+	if err != nil {
+		return nil, err
+	}
+	query := proxy.AuditSOCKSQueryOptions{
+		Host:      params.Host.Or(""),
+		Since:     params.Since.Or(time.Time{}),
+		Until:     params.Until.Or(time.Time{}),
+		Ascending: params.Order.Or(workerapi.PoolListSocksAuditOrderDesc) == workerapi.PoolListSocksAuditOrderAsc,
+		Limit:     params.Limit.Or(100),
+	}
+	if blocked, ok := params.Blocked.Get(); ok {
+		query.Blocked = &blocked
+	}
+	for _, param := range []struct {
+		value string
+		into  *auditid.SOCKSEventID
+	}{
+		{params.AfterId.Or(""), &query.AfterID},
+		{params.ID.Or(""), &query.ID},
+	} {
+		if param.value == "" {
+			continue
+		}
+		id, err := auditid.ParseSOCKSEvent(param.value)
+		if err != nil {
+			return nil, newStatusError(http.StatusBadRequest, err.Error())
+		}
+		*param.into = id
+	}
+	rows, err := s.audit.ListSOCKS(ctx, sandboxID, query)
+	if err != nil {
+		return nil, newStatusError(http.StatusServiceUnavailable, "read the pool proxy's audit: "+err.Error())
+	}
+	out := &workerapimodel.PoolSOCKSAuditResponse{Events: make([]workerapimodel.PoolSOCKSAuditEvent, 0, len(rows))}
+	for _, row := range rows {
+		out.Events = append(out.Events, poolSOCKSAuditEvent(row))
+	}
+	return out, nil
+}
+
+// poolSOCKSAuditEvent is one row of the proxy's SOCKS trail. The secret a key
+// came from is not carried; the binding ID says which grant it was.
+func poolSOCKSAuditEvent(row proxy.AuditSOCKSEvent) workerapimodel.PoolSOCKSAuditEvent {
+	event := workerapimodel.PoolSOCKSAuditEvent{
+		ID:        row.ID.String(),
+		CreatedAt: row.CreatedAt,
+		SandboxId: row.ClientID,
+		Operation: row.Operation,
+		Host:      row.Destination,
+		Port:      row.Port,
+		Allowed:   row.Allowed,
+	}
+	// A row written before operations were recorded is a connect.
+	if event.Operation == "" {
+		event.Operation = "connect"
+	}
+	for _, field := range []struct {
+		value string
+		into  *workerapi.OptString
+	}{
+		{row.BlockedReason, &event.BlockedReason},
+		{row.Detail, &event.Detail},
+		{row.HostKeyFingerprint, &event.HostKeyFingerprint},
+		{row.BindingID, &event.BindingId},
+		{row.ConnectionID, &event.ConnectionId},
+	} {
+		if field.value != "" {
+			*field.into = workerapi.NewOptString(field.value)
+		}
+	}
+	return event
 }
 
 // PoolGetHTTPAudit relays one audited exchange in full (ADR 0130 §5): every

@@ -798,6 +798,15 @@ type Handler interface {
 	//
 	// GET /api/projects/{projectId}/secrets
 	ListSecrets(ctx context.Context, params ListSecretsParams) (ListSecretsRes, error)
+	// ListSocksAudit implements list-socks-audit operation.
+	//
+	// The SOCKS connects the project's pool proxies audited, and on those whose SSH the pool terminated,
+	// the host-key check, the keys offered, the commands run and each refusal. Newest first, read from
+	// each pool through its agent and merged the way the HTTP audit is. A pool that does not answer is
+	// listed in unavailablePools rather than dropped.
+	//
+	// GET /api/projects/{projectId}/audit/socks
+	ListSocksAudit(ctx context.Context, params ListSocksAuditParams) (ListSocksAuditRes, error)
 	// ListTrustRequests implements list-trust-requests operation.
 	//
 	// List host trust requests.

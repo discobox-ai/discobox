@@ -1,14 +1,14 @@
 // Package auditid owns how an audit record's ID is written on an API.
 //
 // Most audit trails (ADR 0130) number their records with an `x/id` value,
-// which carries its own prefix and is unique everywhere. The pool proxy's two
+// which carries its own prefix and is unique everywhere. The pool proxy's three
 // trails do not: their IDs are the audit database's row numbers, because that
 // number is the write order, which is what a follower reads along (ADR 0130
 // §5). A bare integer beside `cvd_…` and `evt_…` reads as a different kind of
 // thing and cannot be routed by a command given one ID, so each proxy trail
 // writes its row number with its own prefix on every API above the database
-// that holds it: `http_<number>` for an exchange, `dns_<number>` for a DNS
-// query (ADR 0148).
+// that holds it: `http_<number>` for an exchange, `socks_<number>` for a SOCKS
+// or SSH event, `dns_<number>` for a DNS query (ADR 0148).
 //
 // The package is deliberately tiny and dependency-free: the component that owns
 // the row, the two that relay it, and the CLI that prints it all have to agree
@@ -60,6 +60,39 @@ func ParseExchange(value string) (ExchangeID, error) {
 // prefixes `x/id` writes for the other trails.
 func IsExchange(value string) bool {
 	return strings.HasPrefix(strings.TrimSpace(value), ExchangePrefix)
+}
+
+// SOCKSPrefix marks an ID as an audited SOCKS or SSH event's.
+const SOCKSPrefix = "socks_"
+
+// SOCKSEventID is an audited SOCKS or SSH event's ID: the pool-local row number
+// of the proxy's audit database, written as socks_<number>. It is spelled and
+// parsed exactly as ExchangeID is, with its own prefix.
+type SOCKSEventID uint64
+
+// String is the ID as an API writes it; the zero ID is the empty string.
+func (id SOCKSEventID) String() string { return format(SOCKSPrefix, uint64(id)) }
+
+func (id SOCKSEventID) MarshalJSON() ([]byte, error) {
+	return json.Marshal(id.String())
+}
+
+func (id *SOCKSEventID) UnmarshalJSON(data []byte) error {
+	number, err := unmarshal(data, SOCKSPrefix, "audit SOCKS event ID")
+	*id = SOCKSEventID(number)
+	return err
+}
+
+// ParseSOCKSEvent reads the form SOCKSEventID.String writes; the prefix is
+// required.
+func ParseSOCKSEvent(value string) (SOCKSEventID, error) {
+	number, err := parse(value, SOCKSPrefix, "audit SOCKS event ID")
+	return SOCKSEventID(number), err
+}
+
+// IsSOCKSEvent reports whether value is spelled as an audited SOCKS event's ID.
+func IsSOCKSEvent(value string) bool {
+	return strings.HasPrefix(strings.TrimSpace(value), SOCKSPrefix)
 }
 
 // DNSPrefix marks an ID as an audited DNS query's.

@@ -35,6 +35,11 @@
   exists for this — it rewrites one row and takes it back down — so narrate on
   it and clear before the stream changes hands.
 
+- **In a one-line audit summary, the pool's verdict comes before any text the
+  box chose** (`socksAuditRecord`). The timeline has no result column and cuts
+  a long row at its end. A verdict written after a destination or command can be
+  imitated by that text, or pushed off the row by it.
+
 - **Text a discobox wrote is escaped before it is printed.** A refusal's
   reason, a request's justification, an argv, a hook payload, a prompt, and every ID or name that arrived beside
   them: anything composed inside a discobox goes through `terminalSafe`

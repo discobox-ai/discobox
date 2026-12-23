@@ -497,6 +497,10 @@ type ListSecretsRes interface {
 	listSecretsRes()
 }
 
+type ListSocksAuditRes interface {
+	listSocksAuditRes()
+}
+
 type ListTrustRequestsRes interface {
 	listTrustRequestsRes()
 }

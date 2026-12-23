@@ -130,6 +130,7 @@ const (
 	ListSecretRejectionsOperation           OperationName = "ListSecretRejections"
 	ListSecretRequestsOperation             OperationName = "ListSecretRequests"
 	ListSecretsOperation                    OperationName = "ListSecrets"
+	ListSocksAuditOperation                 OperationName = "ListSocksAudit"
 	ListTrustRequestsOperation              OperationName = "ListTrustRequests"
 	MakeSandboxDirectoryOperation           OperationName = "MakeSandboxDirectory"
 	MintSandboxAgentStatusTokensOperation   OperationName = "MintSandboxAgentStatusTokens"

@@ -173,6 +173,44 @@ func (h *Handler) ListDNSAudit(ctx context.Context, params serverapi.ListDNSAudi
 	return &body, nil
 }
 
+// ListSocksAudit reads the SOCKS and SSH events the project's pool proxies
+// audited.
+func (h *Handler) ListSocksAudit(ctx context.Context, params serverapi.ListSocksAuditParams) (serverapi.ListSocksAuditRes, error) {
+	after, err := parsePoolCursors(params.After, auditid.SOCKSPrefix, auditid.ParseSOCKSEvent)
+	if err != nil {
+		return apiError(err), nil
+	}
+	var id auditid.SOCKSEventID
+	if raw := params.ID.Or(""); raw != "" {
+		if id, err = auditid.ParseSOCKSEvent(raw); err != nil {
+			return apiError(apperrors.NewStatusError(http.StatusBadRequest, err.Error())), nil
+		}
+	}
+	filter := services.SOCKSAuditFilter{
+		ID:        id,
+		SandboxID: params.SandboxId.Or(""),
+		PoolID:    params.PoolId.Or(""),
+		Host:      params.Host.Or(""),
+		Since:     params.Since.Or(time.Time{}),
+		Until:     params.Until.Or(time.Time{}),
+		Ascending: params.Order.Or(serverapi.ListSocksAuditOrderDesc) == serverapi.ListSocksAuditOrderAsc,
+		After:     after,
+		Limit:     params.Limit.Or(100),
+	}
+	if blocked, ok := params.Blocked.Get(); ok {
+		filter.Blocked = &blocked
+	}
+	result, err := h.services.Pools.ListSOCKSAudit(ctx, params.ProjectId, filter)
+	if err != nil {
+		return apiError(err), nil
+	}
+	body, err := services.Convert[apimodel.ListSOCKSAuditBody](result)
+	if err != nil {
+		return nil, err
+	}
+	return &body, nil
+}
+
 // GetHTTPAudit reads one audited exchange in full (ADR 0130 §5).
 func (h *Handler) GetHTTPAudit(ctx context.Context, params serverapi.GetHTTPAuditParams) (serverapi.GetHTTPAuditRes, error) {
 	id, err := auditid.ParseExchange(params.ExchangeId)

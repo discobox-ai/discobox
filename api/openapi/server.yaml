@@ -6051,6 +6051,90 @@ components:
                 - exchanges
                 - unavailablePools
             type: object
+        ListSOCKSAuditBody:
+            additionalProperties: false
+            properties:
+                $schema:
+                    description: A URL to the JSON Schema for this object.
+                    example: https://example.com/schemas/ListSOCKSAuditBody.json
+                    format: uri
+                    readOnly: true
+                    type: string
+                events:
+                    description: 'Matching events from every pool that answered, newest first'
+                    items:
+                        $ref: '#/components/schemas/SOCKSAuditEvent'
+                    type: array
+                unavailablePools:
+                    description: Pools that were asked and did not answer. Non-empty means events may be missing.
+                    items:
+                        $ref: '#/components/schemas/UnavailableAuditPool'
+                    type: array
+            required:
+                - events
+                - unavailablePools
+            type: object
+        SOCKSAuditEvent:
+            additionalProperties: false
+            description: 'One thing a sandbox''s SOCKS connection did through its pool: the connect, or on SSH the pool terminated, the host-key check, a key offered, a command run or a refusal. Recorded by the pool, so the sandbox cannot alter the row.'
+            properties:
+                $schema:
+                    description: A URL to the JSON Schema for this object.
+                    example: https://example.com/schemas/SOCKSAuditEvent.json
+                    format: uri
+                    readOnly: true
+                    type: string
+                allowed:
+                    description: 'False when it did not succeed: the pool blocked it, the remote did not accept the key, or the connection failed. blockedReason says which'
+                    type: boolean
+                bindingId:
+                    description: 'The SSH key binding used, when a key was involved'
+                    type: string
+                blockedReason:
+                    description: 'Why it was refused'
+                    type: string
+                connectionId:
+                    description: 'Shared by every event of one SOCKS connection'
+                    type: string
+                createdAt:
+                    description: 'When it happened'
+                    format: date-time
+                    type: string
+                detail:
+                    description: 'The operation''s own word: the host-key check''s verdict, the user a key was offered as, the command run, or what a refused forward named. Written by the sandbox or the remote, so display data.'
+                    type: string
+                host:
+                    description: 'Destination host the sandbox asked for'
+                    type: string
+                hostKeyFingerprint:
+                    description: 'The remote''s host key fingerprint'
+                    type: string
+                id:
+                    description: 'Audit record ID, written socks_<row>, unique within its pool and ordered by write'
+                    pattern: ^socks_[0-9]+$
+                    type: string
+                operation:
+                    description: 'What is recorded: connect for the SOCKS connect, and on a connection whose SSH the pool terminated, ssh-session, ssh-host-key, ssh-auth, ssh-exec, ssh-subsystem, ssh-agent-forwarding, ssh-port-forwarding or ssh-request'
+                    type: string
+                poolId:
+                    description: 'Pool that recorded it'
+                    type: string
+                port:
+                    description: 'Destination port'
+                    type: integer
+                sandboxId:
+                    description: 'Sandbox whose client certificate connected'
+                    type: string
+            required:
+                - poolId
+                - id
+                - createdAt
+                - sandboxId
+                - operation
+                - host
+                - port
+                - allowed
+            type: object
         DNSAuditQuery:
             additionalProperties: false
             description: One DNS query a sandbox asked of its pool, which answered it over the sandbox's mTLS channel and audited it beside the sandbox's HTTP (ADR 0148). Recorded by the pool, so the sandbox cannot alter the row; the name is what the sandbox asked and is display data.
@@ -16057,6 +16141,110 @@ paths:
                                 $ref: '#/components/schemas/ErrorModel'
                     description: Error
             summary: List audited HTTP exchanges
+            tags:
+                - Pools
+    /api/projects/{projectId}/audit/socks:
+        get:
+            description: 'The SOCKS connects the project''s pool proxies audited, and on those whose SSH the pool terminated, the host-key check, the keys offered, the commands run and each refusal. Newest first, read from each pool through its agent and merged the way the HTTP audit is. A pool that does not answer is listed in unavailablePools rather than dropped.'
+            operationId: list-socks-audit
+            parameters:
+                - description: Project ID
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    default: default
+                    description: Project ID
+                    type: string
+                - description: 'Only events of this sandbox, which need not still exist'
+                  in: query
+                  name: sandboxId
+                  schema:
+                      description: 'Only events of this sandbox, which need not still exist'
+                      type: string
+                - description: 'Only events recorded by this pool'
+                  in: query
+                  name: poolId
+                  schema:
+                      description: 'Only events recorded by this pool'
+                      type: string
+                - description: 'Only events for this destination host, at any port unless written host:port'
+                  in: query
+                  name: host
+                  schema:
+                      description: 'Only events for this destination host, at any port unless written host:port'
+                      type: string
+                - description: 'true for only what was refused or failed, false for only what was not'
+                  in: query
+                  name: blocked
+                  schema:
+                      description: 'true for only what was refused or failed, false for only what was not'
+                      type: boolean
+                - description: 'Only the event with this record ID, which is only unique within a pool'
+                  in: query
+                  name: id
+                  schema:
+                      description: 'Only the event with this record ID, which is only unique within a pool'
+                      pattern: ^socks_[0-9]+$
+                      type: string
+                - description: 'Only events at or after this time'
+                  in: query
+                  name: since
+                  schema:
+                      description: 'Only events at or after this time'
+                      format: date-time
+                      x-ogen-time-format: 2006-01-02T15:04:05.999999999Z07:00
+                      type: string
+                - description: 'Only events at or before this time, for paging back newest first'
+                  in: query
+                  name: until
+                  schema:
+                      description: 'Only events at or before this time, for paging back newest first'
+                      format: date-time
+                      x-ogen-time-format: 2006-01-02T15:04:05.999999999Z07:00
+                      type: string
+                - description: 'Maximum number of events to return'
+                  in: query
+                  name: limit
+                  schema:
+                      default: 100
+                      maximum: 1000
+                      minimum: 1
+                      type: integer
+                - description: 'Read forward from a cursor instead of a time, one per pool, as poolId:socks_<row>. A pool named here is read in write order after that record; a pool not named is read by since.'
+                  explode: true
+                  in: query
+                  name: after
+                  schema:
+                    items:
+                      pattern: ^[A-Za-z0-9_-]+:socks_[0-9]+$
+                      type: string
+                    maxItems: 100
+                    type: array
+                  style: form
+                - description: asc returns the oldest matches first, for reading forward from a since bound; desc, the default, the newest first
+                  in: query
+                  name: order
+                  schema:
+                    default: desc
+                    enum:
+                        - asc
+                        - desc
+                    type: string
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListSOCKSAuditBody'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: List audited SOCKS and SSH events
             tags:
                 - Pools
     /api/projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}:

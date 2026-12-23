@@ -217,7 +217,7 @@ func TestRecorderListsAuditRows(t *testing.T) {
 		}
 	}
 
-	socksRows, err := reader.ListSOCKS(context.Background(), QueryOptions{Host: "api.example.com", Limit: 1})
+	socksRows, err := reader.ListSOCKS(context.Background(), SOCKSQueryOptions{Host: "api.example.com", Limit: 1})
 	if err != nil {
 		t.Fatalf("ListSOCKS() error = %v", err)
 	}
