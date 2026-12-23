@@ -331,6 +331,14 @@ a dirty row no other reconcile returns over.
   row says the sandbox is doing: the row lags the power-down this reconcile
   just sent, so a sandbox reported running may be on its way down, and a start
   on one that really is running is a no-op at the pool.
+- **The wake is published as the server will run it.** The API's
+  `runtime.wake` is `WakeAt` and `inSeconds`, the distance to it by the
+  server's clock when it answers (`sandboxWakeToAPI`), present from the
+  power-down until the pool takes the start and 0 while it is due and unsent.
+  The sandbox's own account of when it asked to wake (its clock, its time zone)
+  is never what is shown, so a wake set hours off reads as hours when a person
+  looks. It reaches clients only: nothing carries it into a running sandbox,
+  whose `discobox-power` prints its own estimate and says where the server's is.
 - **The wake is kept until its pool takes the start**
   ([ADR 26-11-15-829](../../../../docs/adr/26-11-15-829-a-scheduled-wake-is-kept-until-its-pool-takes-the-start.md)).
   - *Not sent to a pool that is not active and ready* (`poolTakesWakes`):

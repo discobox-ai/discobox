@@ -109,7 +109,8 @@ func sleep(d powerDirs, args []string, now time.Time, out io.Writer) error {
 		if err := put(d.wake, "sleep", *note, when); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "wake at %s\n", when.Local().Format(time.RFC3339))
+		fmt.Fprintf(out, "wake at %s by this box's clock\n", when.Local().Format(time.RFC3339))
+		fmt.Fprintln(out, serverWakeHint)
 		warnUnwoken(d, out)
 	} else if *note != "" {
 		if err := put(filepath.Join(d.wake, autostop.WakeNextDir), "sleep", *note, now); err != nil {
@@ -156,10 +157,18 @@ func wake(d powerDirs, args []string, now time.Time, out io.Writer) error {
 	if err := put(d.wake, name, *note, when); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "wake %s at %s\n", name, when.Local().Format(time.RFC3339))
+	fmt.Fprintf(out, "wake %s at %s by this box's clock\n", name, when.Local().Format(time.RFC3339))
+	fmt.Fprintln(out, serverWakeHint)
 	warnUnwoken(d, out)
 	return nil
 }
+
+// serverWakeHint is said after a wake is set, because the time above is this
+// box's own reckoning. The server records the wake when the box powers down
+// and starts it by its own clock, which only it can say: its "wakes in" is on
+// the sandbox's runtime (`discobox get`, the console), where a wake that is
+// hours off shows as such.
+const serverWakeHint = "this is this box's own estimate; once the box is down, `discobox get` on it shows when the server will start it (wakes in ...)"
 
 // warnUnwoken says so when nothing will act on a wake: the pool has not handed
 // the sandbox's power to the control plane, so a stopped sandbox stays

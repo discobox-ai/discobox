@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -531,6 +532,24 @@ func sandboxConfigToAPI(sandbox *model.Sandbox) (serverapi.SandboxConfig, error)
 	return config, nil
 }
 
+// sandboxWakeToAPI is the start the server holds for the sandbox, as the
+// server will run it: the time it set its timer for, and how long from now
+// that is by the server's own clock. Both come from the recorded WakeAt, not
+// from the sandbox's file or clock, so a wake the sandbox named wrongly reads
+// as the distance it will really be. Absent when the sandbox is not present
+// or holds no wake.
+func sandboxWakeToAPI(sandbox *model.Sandbox, now time.Time) serverapi.OptSandboxWake {
+	if sandbox.WakeAt == nil || sandbox.DesiredState != model.DesiredStatePresent {
+		return serverapi.OptSandboxWake{}
+	}
+	// Rounded up: a wake still ahead is never 0, which means it has passed.
+	in := max(sandbox.WakeAt.Sub(now), 0)
+	return serverapi.NewOptSandboxWake(serverapi.SandboxWake{
+		At:        sandbox.WakeAt.UTC(),
+		InSeconds: int64((in + time.Second - 1) / time.Second),
+	})
+}
+
 func sandboxRuntimeToAPI(sandbox *model.Sandbox, basis SandboxUpgradeBasis) (serverapi.SandboxRuntime, error) {
 	runtime := serverapi.SandboxRuntime{
 		DesiredState:       serverapi.SandboxRuntimeDesiredState(sandbox.DesiredState),
@@ -601,6 +620,7 @@ func sandboxRuntimeToAPI(sandbox *model.Sandbox, basis SandboxUpgradeBasis) (ser
 		}
 		runtime.PowerDown = converted
 	}
+	runtime.Wake = sandboxWakeToAPI(sandbox, time.Now())
 	if restart := sandbox.CurrentPoolRestart(); restart != nil {
 		runtime.PoolRestart = serverapi.NewOptSandboxPoolRestart(serverapi.SandboxPoolRestart{
 			At:     restart.At,

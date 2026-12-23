@@ -481,19 +481,58 @@ func sandboxDisplayState(sandbox apimodel.Sandbox) string {
 	word := stateWord(state)
 	switch state {
 	case "stopping", "stopped", "suspended":
+		var notes []string
 		if powerDown, ok := sandbox.Runtime.PowerDown.Get(); ok {
 			if why := powerDownWord(powerDown.Reason); why != "" {
-				word += " (" + why + ")"
+				notes = append(notes, why)
 			}
+		}
+		if wake := sandboxWakeSentence(sandbox); wake != "" {
+			notes = append(notes, wake)
+		}
+		if len(notes) > 0 {
+			word += " (" + strings.Join(notes, ", ") + ")"
 		}
 	}
 	return word
+}
+
+// sandboxWakeSentence is when the server will start a sandbox again, in the
+// server's own reckoning (the API's wake.inSeconds, never the wake's time
+// against this machine's clock, which can differ from the server's): "wakes
+// in 1h59m". "" when the server holds no wake.
+func sandboxWakeSentence(sandbox apimodel.Sandbox) string {
+	wake, ok := sandbox.Runtime.Wake.Get()
+	if !ok {
+		return ""
+	}
+	if wake.InSeconds <= 0 {
+		return "wake due"
+	}
+	in := time.Duration(wake.InSeconds) * time.Second
+	switch {
+	case in < time.Minute:
+		return fmt.Sprintf("wakes in %ds", wake.InSeconds)
+	case in < time.Hour:
+		return fmt.Sprintf("wakes in %dm", int(in.Minutes()))
+	case in%time.Hour == 0:
+		return fmt.Sprintf("wakes in %dh", int(in.Hours()))
+	}
+	return fmt.Sprintf("wakes in %dh%dm", int(in.Hours()), int(in.Minutes())%60)
 }
 
 // powerDownSentence is why a sandbox powered itself down, for the console's
 // row under the cursor, where it takes the name's place and so is kept as
 // short as a name: "" when it did not, or for a reason this CLI does not know.
 func powerDownSentence(sandbox apimodel.Sandbox) string {
+	sentence := powerDownReasonSentence(sandbox)
+	if wake := sandboxWakeSentence(sandbox); sentence != "" && wake != "" {
+		sentence += ", " + wake
+	}
+	return sentence
+}
+
+func powerDownReasonSentence(sandbox apimodel.Sandbox) string {
 	powerDown, ok := sandbox.Runtime.PowerDown.Get()
 	if !ok {
 		return ""

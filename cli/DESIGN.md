@@ -1313,6 +1313,13 @@ sentence in place of the name under the console's cursor
 unsaid. `discobox events` keeps the API's word, `why=idle|sleep|exit` after
 `power=`, as it does for the state.
 
+A box the server will start again says when, in the same places (`runtime.wake`,
+`sandboxWakeSentence`): `paused (asleep, wakes in 2m)`, and `put to sleep,
+wakes in 2m` under the console's cursor. The count is the API's `inSeconds`,
+the server's own reckoning from the time it holds and its own clock, never the
+wake's time against this machine's clock, so a wake set hours off reads as
+hours.
+
 A box a restart of its pool's VM stopped (`runtime.poolRestart`,
 [ADR 26-12-02-200](../docs/adr/26-12-02-200-a-pool-restart-that-stops-boxes-is-recorded-and-each-box-says-why-it-stopped.md)
 §5) says so until it runs again: `stopped: its pool's VM was restarted at

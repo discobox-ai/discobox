@@ -177,3 +177,17 @@ func TestStatusShowsADotNamedLease(t *testing.T) {
 		t.Fatalf("status = %q, want the dot-named lease", out.String())
 	}
 }
+
+// The time sleep prints is the box's own, and it says so and where the
+// server's is, since the server alone knows when it will start the box.
+func TestSleepWithAWakeSaysTheTimeIsTheBoxsOwn(t *testing.T) {
+	var out strings.Builder
+	if err := power(testDirs(t), []string{"sleep", "--wake-in", "2m"}, now, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"by this box's clock", "discobox get", "wakes in"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("sleep printed %q, want it to contain %q", out.String(), want)
+		}
+	}
+}
