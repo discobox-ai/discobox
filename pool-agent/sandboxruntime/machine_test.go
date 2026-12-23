@@ -1673,6 +1673,10 @@ type agentDriver struct {
 	// awaitGuestInit) fail with machine.ErrUnreachable, as a guest that has
 	// stopped answering does.
 	guestSilent atomic.Bool
+	// report, when set, is what the driver reports of a machine
+	// (machine.Driver.Report), as archil reports its supervisor's view of
+	// the service that runs systemd.
+	report atomic.Pointer[func(machine.Instance) (machine.Report, error)]
 	// applyHangs has every apply in place run without ever answering, as a
 	// guest exec archil's process API never ends does.
 	applyHangs atomic.Bool
@@ -1787,6 +1791,13 @@ func (d *agentDriver) Create(ctx context.Context, spec machine.InstanceSpec) (ma
 		return machine.Instance{}, errors.Join(err, d.Destroy(context.WithoutCancel(ctx), inst))
 	}
 	return inst, nil
+}
+
+func (d *agentDriver) Report(ctx context.Context, inst machine.Instance) (machine.Report, error) {
+	if report := d.report.Load(); report != nil {
+		return (*report)(inst)
+	}
+	return d.Driver.Report(ctx, inst)
 }
 
 func (d *agentDriver) setPathStopped(name string, stopped bool) {
