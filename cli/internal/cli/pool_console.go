@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/discobox-ai/discobox/pkg/execstream/client"
+	"github.com/discobox-ai/discobox/pkg/execstream/inputwindow"
 )
 
 // newPoolConsoleCommand implements `discobox admin pool console`: a root shell,
@@ -160,6 +161,7 @@ func (a *App) attachPoolExec(ctx context.Context, route poolExecRoute, argv []st
 		Stdout:      stdout,
 		Stderr:      stderr,
 		Console:     console,
+		InputWindow: frames.window,
 		Kind:        route.kind,
 		Action:      "open " + route.kind,
 		RequireExit: true,
@@ -229,7 +231,14 @@ func (a *App) openPoolExecAttach(ctx context.Context, route poolExecRoute, argv 
 		query.Set("cols", strconv.Itoa(cols))
 	}
 	u.RawQuery = query.Encode()
-	conn, resp, err := websocket.Dial(ctx, u.String(), &websocket.DialOptions{HTTPClient: httpClient})
+	options := &websocket.DialOptions{HTTPClient: httpClient}
+	// A command with no terminal takes Ctrl-C as a frame, which must not wait
+	// behind stdin the command is not reading. A server or route that agrees
+	// no window is sent stdin as it comes.
+	if !tty && len(argv) > 0 {
+		options.Subprotocols = []string{inputwindow.Subprotocol}
+	}
+	conn, resp, err := websocket.Dial(ctx, u.String(), options)
 	if err != nil {
 		if resp != nil && resp.Body != nil {
 			defer resp.Body.Close()
@@ -240,5 +249,9 @@ func (a *App) openPoolExecAttach(ctx context.Context, route poolExecRoute, argv 
 		}
 		return nil, fmt.Errorf("open %s: %w", route.kind, err)
 	}
-	return &directAttachFrames{conn: websocket.NetConn(ctx, conn, websocket.MessageBinary)}, nil
+	frames := &directAttachFrames{conn: websocket.NetConn(ctx, conn, websocket.MessageBinary)}
+	if conn.Subprotocol() == inputwindow.Subprotocol {
+		frames.window = inputwindow.New()
+	}
+	return frames, nil
 }

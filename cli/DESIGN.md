@@ -2461,7 +2461,16 @@ the command as a Signal frame, which the route delivers. A terminal is raw,
 sends its size in the query (`rows`, `cols`, and `tty=true` for a command) and
 then as Resize frames, and leaves on the detach chord or a hangup
 (`DetachOnHangup`), exiting 0; Ctrl-C is a byte the remote terminal turns into
-a signal. The shell ends with the session: there is no exec to create first, no
+a signal.
+
+A command with no terminal offers the `pkg/execstream/inputwindow` subprotocol.
+When the server agrees it, `directAttachFrames` reads the InputAck frames, and
+the session waits for room in the window before it takes its write lock, so a
+Signal frame never waits behind stdin the command is not reading (ADR
+26-12-21-918). The pool snapshot build exec agrees none and is sent stdin as it
+comes.
+
+The shell ends with the session: there is no exec to create first, no
 reconnecting transport and nothing to reattach to, and no resume is reported.
 
 ## Pool Host Logs

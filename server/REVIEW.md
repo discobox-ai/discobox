@@ -71,12 +71,18 @@
   (`pumpPoolConsole`), and a failed one drops later input rather than ending
   the reads: otherwise a write that blocks behind a command not reading its
   stdin, or fails, leaves Signal frames and the client's departure unread, and
-  a quiet command runs on as root on the host. Reads wait only once the
-  bounded stdin queue is full: dropping input there would cut a large piped
-  stdin short. That wait must still end on the command ending and on the
-  request's context ending (`ctx.Done`, closing the console): a revoked peer's
-  streams are canceled through the context, and a quiet command with nothing
-  reading its frames would otherwise keep running as root.
+  a quiet command runs on as root on the host. With a client that agreed
+  `pkg/execstream/inputwindow`, reading frames never waits: every byte taken
+  off the queue, written or dropped, is acknowledged, and nothing on the
+  reader's path may block on the command or on output the client is not
+  reading. Dropping input to keep reading would cut a large piped stdin short,
+  so only a client that agreed no window is held: its reads wait while the
+  queue is full, and that wait must still end on the command ending and on the
+  request's context ending.
+- A pool console command's stdin acknowledgements last until the command
+  exits, not until its output ends. A command can close its output and go on
+  reading, and a client that hears no more acknowledgements waits on its
+  window for ever.
 - A pool console terminal (`relayPoolConsoleTerminal`) reads its client apart
   from its writes to the helper, never waiting on one, and closes the console
   on the client leaving, the request's context ending, the helper's output
@@ -85,8 +91,7 @@
   writing to the helper, so a helper not reading its stdin hid the client
   leaving and left a root shell running: the third time a console's stdin
   path held up its reads, after the pipe pump's stdin write and its full input
-  queue (whose wait, above, is deliberate and bounded by the context and the
-  command's end instead). The helper, for its part, queues typed input apart
+  queue (which now waits only for a client that agreed no window, above). The helper, for its part, queues typed input apart
   from reading frames, so the bound is reached only by a transport that stopped
   taking writes, never by a program that paused. Neither end ever drops typed
   input to keep reading: a paste into a root shell that silently loses its

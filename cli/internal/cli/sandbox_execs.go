@@ -21,6 +21,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/execstream"
 	"github.com/discobox-ai/discobox/pkg/execstream/client"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
+	"github.com/discobox-ai/discobox/pkg/execstream/inputwindow"
 	"github.com/discobox-ai/discobox/pkg/execstream/keepalive"
 	"github.com/discobox-ai/discobox/pkg/execstream/resume"
 	"github.com/discobox-ai/discobox/pkg/wskeepalive"
@@ -1405,9 +1406,32 @@ func writeSandboxExecLogs(stdout, stderr io.Writer, entries []apimodel.SandboxEx
 type directAttachFrames struct {
 	conn io.ReadWriteCloser
 	mu   sync.Mutex
+	// window is the flow control for stdin the server agreed, or nil. The
+	// connection feeds it the server's acknowledgements, which the session
+	// never sees, and closes it when it ends.
+	window *inputwindow.Window
 }
 
-func (c *directAttachFrames) ReadFrame() (frame.Frame, error) { return frame.Read(c.conn) }
+func (c *directAttachFrames) ReadFrame() (frame.Frame, error) {
+	for {
+		next, err := frame.Read(c.conn)
+		if c.window == nil {
+			return next, err
+		}
+		if err == nil && next.Type != frame.InputAck {
+			return next, nil
+		}
+		var total uint64
+		if err == nil {
+			total, err = inputwindow.DecodeAck(next.Payload)
+		}
+		if err != nil {
+			c.window.Close()
+			return frame.Frame{}, err
+		}
+		c.window.Acknowledge(total)
+	}
+}
 
 func (c *directAttachFrames) WriteFrame(typ byte, payload []byte) error {
 	c.mu.Lock()
@@ -1415,7 +1439,12 @@ func (c *directAttachFrames) WriteFrame(typ byte, payload []byte) error {
 	return frame.Write(c.conn, typ, payload)
 }
 
-func (c *directAttachFrames) Close() error { return c.conn.Close() }
+func (c *directAttachFrames) Close() error {
+	if c.window != nil {
+		c.window.Close()
+	}
+	return c.conn.Close()
+}
 
 // websocketAttachFrames adds the websocket's native control ping/pong to the
 // framed stream, marking its reads and input writes on the keepalive's watch

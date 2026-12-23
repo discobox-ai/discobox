@@ -80,6 +80,11 @@ const (
 	// reads one, and the resumable stream never positions or replays them.
 	KeepalivePing byte = 15
 	KeepalivePong byte = 16
+	// InputAck says how many bytes of Input payload the server has taken, on
+	// an attach whose websocket agreed flow control for its stdin
+	// (pkg/execstream/inputwindow). The client's connection reads it, and
+	// nothing above the connection sees it.
+	InputAck byte = 17
 )
 
 // MaxPayload is the largest payload a frame may carry.

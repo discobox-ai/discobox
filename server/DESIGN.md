@@ -258,15 +258,36 @@ give, over pipes (ADR 26-12-04-307). The provider returns
 `sandbox.Stream`; the handler drains stdout and stderr concurrently into
 serialized frames, forwards stdin EOF and signals (with no terminal, a
 client's Ctrl-C arrives as a Signal frame), and waits for the command's actual
-exit status. Stdin is written on its own goroutine behind a short queue, so a
-write that blocks or fails holds up no Signal frame until that queue is full;
-after a failed write, later input is dropped. A client that leaves closes the
-stream, which ends the command, except while that queue is full: frames are
-not read again until the command takes its stdin, since dropping input would
-cut a large piped stdin short, so a command that neither reads its stdin nor
-prints runs on until it ends. Two things still end the session in that state:
-the command's output ending, and the request's context ending (a revoked
-peer's streams are canceled that way), which closes the console.
+exit status. A client that leaves closes the stream, which ends the command,
+and so does the request's context ending (a revoked peer's streams are
+canceled that way).
+
+Stdin is written on its own goroutine from a queue bounded in bytes
+(`pkg/execstream/inputqueue`), so a write that blocks or fails holds up no
+Signal frame; after a failed write, later input is dropped. The CLI asks for
+flow control with the `pkg/execstream/inputwindow` subprotocol (ADR
+26-12-21-918):
+
+```mermaid
+sequenceDiagram
+    participant C as CLI
+    participant S as Server
+    participant P as Command
+    C->>S: Input, up to 8 MiB unacknowledged
+    S->>P: stdin, as the command takes it
+    S-->>C: InputAck, total bytes taken
+    C->>S: Signal, never behind waiting input
+    S->>P: signal
+```
+
+- The server reads an agreed client without ever waiting. Dropped bytes are
+  acknowledged too. A client that sends past the window has its command ended,
+  with an Error frame saying why.
+- A client that agreed no window (an older CLI) is bounded by the server not
+  reading it while the queue is full. A command that neither reads its stdin
+  nor prints then gets no Signal frame and outlives that client, until it ends
+  or the request's context does.
+- A terminal's route agrees no window: its frames are the helper's.
 
 `get-http-audit` reads one exchange in full from the pool that recorded it; the
 pool is in the path because a record ID is only unique within it.
