@@ -283,6 +283,11 @@ func TestTitle(t *testing.T) {
 		{"Daily check", "", "brave-otter", "\x07", "Daily check"},
 		{"", "Reaper\x1b]0;x\x07 \u202ecleanup", "brave-otter", "", "Reaper]0;x cleanup"},
 		{"", "\x07", "brave-otter", "Running the tests", "brave-otter: Running the tests"},
+		// A title spelled as a discobox ID is no title: a command given that
+		// ID acts on the discobox it names, not on this one.
+		{"", "sbx_01hqzhp60emtc2nx", "brave-otter", "", "brave-otter"},
+		{"", " sbx-01hqzhp60emtc2nx ", "brave-otter", "Running the tests", "brave-otter: Running the tests"},
+		{"", "redo sbx_01hqzhp60emtc2nx", "brave-otter", "", "redo sbx_01hqzhp60emtc2nx"},
 	}
 	for _, tc := range cases {
 		if got := Title(tc.name, tc.title, tc.fallback, tc.msg); got != tc.want {
@@ -301,6 +306,9 @@ func TestName(t *testing.T) {
 		{"", " Reaper cleanup ", "brave-otter", "Reaper cleanup"},
 		{"", "\x07", "brave-otter", "brave-otter"},
 		{"", "Reaper\x1b]0;x\x07 \u202ecleanup", "brave-otter", "Reaper]0;x cleanup"},
+		// A title spelled as a discobox ID is no title (IsDiscoboxID).
+		{"", "sbx_01hqzhp60emtc2nx", "brave-otter", "brave-otter"},
+		{"", "redo sbx_01hqzhp60emtc2nx", "brave-otter", "redo sbx_01hqzhp60emtc2nx"},
 	}
 	for _, tc := range cases {
 		if got := Name(tc.name, tc.title, tc.fallback); got != tc.want {
@@ -308,6 +316,27 @@ func TestName(t *testing.T) {
 		}
 		if got, title := Name(tc.name, tc.title, tc.fallback), Title(tc.name, tc.title, tc.fallback, ""); got != title {
 			t.Errorf("Name(%q, %q, %q) = %q, but Title with no msg = %q", tc.name, tc.title, tc.fallback, got, title)
+		}
+	}
+}
+
+// A command given a full discobox ID acts on the discobox with that ID without
+// looking at names, so a name spelled as one would show in the listing beside a
+// box the ID does not reach: `discobox rm <that name>` archives the other box.
+// Such a name is refused when it is set, and when the box writes it itself.
+func TestNameCannotBeADiscoboxID(t *testing.T) {
+	for _, name := range []string{"sbx_01hqzhp60emtc2nx", "sbx-01hqzhp60emtc2nx"} {
+		if err := ValidateName(name); err == nil {
+			t.Errorf("ValidateName(%q) = nil, want a discobox ID refused as a name", name)
+		}
+		if _, err := Parse([]byte(`{"name": "` + name + `"}`)); err == nil {
+			t.Errorf("Parse(name %q) = nil error, want a discobox ID refused as a name", name)
+		}
+	}
+	// A name that only mentions an ID, or a short one, is still a name.
+	for _, name := range []string{"sbx_01hq", "redo sbx_01hqzhp60emtc2nx", "sbx_a_01hqzhp60emtc2nx", "pool_01hqzhp60emtc2nx"} {
+		if err := ValidateName(name); err != nil {
+			t.Errorf("ValidateName(%q) = %v, want it allowed", name, err)
 		}
 	}
 }
