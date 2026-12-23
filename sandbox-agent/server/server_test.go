@@ -634,6 +634,7 @@ func (r *sandboxAgentFakeRunner) List(context.Context) ([]execs.UnitStatus, erro
 // than through the watcher.
 func (r *sandboxAgentFakeRunner) Keep(context.Context, execs.KeepRequest) error       { return nil }
 func (r *sandboxAgentFakeRunner) Adopt(context.Context, execs.AdoptRequest) error     { return nil }
+func (r *sandboxAgentFakeRunner) Release(context.Context, string) error               { return nil }
 func (r *sandboxAgentFakeRunner) Contain(context.Context, execs.ContainRequest) error { return nil }
 
 func (r *sandboxAgentFakeRunner) Watch(ctx context.Context) (<-chan string, error) {

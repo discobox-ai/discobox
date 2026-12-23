@@ -218,6 +218,26 @@ flowchart LR
 - Both run the same `exec-shim` (`shimArgv`/`ParseShimArgs` are its one argv
   contract), and both answer only whether a run is still there. The exit
   status is always the shim's own runtime write (ADR 0115).
+- A shim can die before it listens, for instance when it starts while a
+  package install is replacing glibc and the loader and `libc` don't match.
+  It then writes nothing, so the agent asks the unit how it ended and records
+  the result and exit status in the exec record and the agent's log.
+  `Manager.Start` does this when the shim does not answer. The reconcile does
+  it for a `starting` record over a failed unit, because an attach that cannot
+  reach the shim never asks for a start.
+  `SystemdRunner` starts each service unit with `AddRef=true`, which stops
+  systemd unloading a failed unit before the agent has read it.
+  The agent calls `UnitManager.Release` once the shim has answered or the
+  status is recorded. `Supervisor` learns nothing from its lock about how a shim
+  ended, so its `Release` does nothing.
+- An exec whose launch ran nothing is `failed` with no `startedAt`
+  (`Exec.NeverRan`), so launching it again repeats nothing. When a start's
+  answer is lost but the shim's record says the command started, the record
+  stands. The boot launches a primary terminal that never ran again, after 2
+  seconds and once more when the whole provisioning run is over. Declared
+  services are not launched again
+  ([ADR 0070](../docs/adr/0070-services-are-declared-execs-the-sandbox-starts-for-you.md)
+  §5).
 - `Supervisor` starts each shim in a session of its own, so it outlives the
   agent, and passes it a descriptor holding an exclusive **flock** on
   `<runtime>/units/<unit>.lock`. The kernel releases that lock when the shim
@@ -1205,7 +1225,11 @@ absent.
   no longer runs. Per-run history stays in the append-only event log and
   transcript store. Plain execs are never revived. `EnsurePrimary` revives the
   newest dead primary record on later boots instead of creating a sibling, so
-  the session list holds one entry per terminal identity.
+  the session list holds one entry per terminal identity. A primary whose
+  launch ran nothing is launched again by the same boot
+  (`Exec.NeverRan`, [Supervision](#supervision)), and keeps any wake it had
+  been handed. A primary that never ran and was never recorded as launched types the
+  harness's run command, not its relaunch command.
 - A harness terminal never execs the harness binary directly. `execs.Manager`
   resolves `Shell: true` to the run user's login shell (as for a plain `shell:
   true` exec) and reports that shell as the exec's `Command` — what is literally

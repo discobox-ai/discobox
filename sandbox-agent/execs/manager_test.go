@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -710,6 +712,7 @@ func (m *fakeUnitManager) List(context.Context) ([]UnitStatus, error) {
 
 func (m *fakeUnitManager) Keep(context.Context, KeepRequest) error       { return nil }
 func (m *fakeUnitManager) Adopt(context.Context, AdoptRequest) error     { return nil }
+func (m *fakeUnitManager) Release(context.Context, string) error         { return nil }
 func (m *fakeUnitManager) Contain(context.Context, ContainRequest) error { return nil }
 
 func (m *fakeUnitManager) Watch(ctx context.Context) (<-chan string, error) {
@@ -1315,9 +1318,10 @@ func (u *inProcessShimUnits) Stop(context.Context, string) error { return nil }
 func (u *inProcessShimUnits) Status(_ context.Context, unit string) (UnitStatus, error) {
 	return UnitStatus{Unit: unit, Loaded: true, Active: true}, nil
 }
-func (u *inProcessShimUnits) List(context.Context) ([]UnitStatus, error)    { return nil, nil }
 func (u *inProcessShimUnits) Keep(context.Context, KeepRequest) error       { return nil }
+func (u *inProcessShimUnits) List(context.Context) ([]UnitStatus, error)    { return nil, nil }
 func (u *inProcessShimUnits) Adopt(context.Context, AdoptRequest) error     { return nil }
+func (u *inProcessShimUnits) Release(context.Context, string) error         { return nil }
 func (u *inProcessShimUnits) Contain(context.Context, ContainRequest) error { return nil }
 func (u *inProcessShimUnits) Watch(ctx context.Context) (<-chan string, error) {
 	ch := make(chan string)
@@ -1488,5 +1492,286 @@ func TestRefreshAbandonedMidQuestionRecordsNothing(t *testing.T) {
 	}
 	if n := audit.observed[exec.ID]; n != 0 {
 		t.Errorf("abandoned refresh observed the exec %d times", n)
+	}
+}
+
+// deadShimUnits is a unit manager whose unit is gone before its shim listens,
+// and says how until it is released.
+type deadShimUnits struct {
+	fakeUnitManager
+	released []string
+}
+
+func (u *deadShimUnits) Status(_ context.Context, unit string) (UnitStatus, error) {
+	if len(u.released) > 0 {
+		return UnitStatus{Unit: unit, Status: StatusLost}, nil
+	}
+	code := int64(127)
+	return UnitStatus{Unit: unit, Loaded: true, Status: StatusFailed, ExitCode: &code, Error: "exit-code"}, nil
+}
+
+func (u *deadShimUnits) Release(_ context.Context, unit string) error {
+	u.released = append(u.released, unit)
+	return nil
+}
+
+// A shim that dies before it listens can record nothing, so the failed start
+// records what became of its unit.
+func TestManagerStartRecordsHowAShimThatNeverListenedEnded(t *testing.T) {
+	units := &deadShimUnits{}
+	manager, err := NewManagerWithConfig(ManagerConfig{
+		WorkingRoot: "/workspace",
+		RuntimeDir:  shimDir(t),
+		Units:       units,
+	})
+	if err != nil {
+		t.Fatalf("new manager: %v", err)
+	}
+	created, err := manager.Create(t.Context(), testCaller, CreateRequest{Command: []string{"codex"}})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	started, err := manager.Start(t.Context(), testCaller, created.ID)
+	const want = "the exec's shim ended before it answered (result exit-code, status 127): "
+	if err == nil || !strings.HasPrefix(started.Error, want) || started.Status != StatusFailed {
+		t.Fatalf("start = %+v, %v; want a failed exec saying %q", started, err, want)
+	}
+	if !slices.Equal(units.released, []string{created.Unit}) {
+		t.Fatalf("released = %q, want the run's unit once", units.released)
+	}
+}
+
+// lostAnswerUnits is a shim that records the command as started and drops the
+// connection instead of answering.
+type lostAnswerUnits struct {
+	fakeUnitManager
+	t *testing.T
+}
+
+func (u *lostAnswerUnits) Start(ctx context.Context, req StartRequest) (StartResult, error) {
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "unix", req.SocketPath)
+	if err != nil {
+		return StartResult{}, err
+	}
+	server := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		record, err := readRuntime(req.RuntimePath)
+		if err != nil {
+			u.t.Error(err)
+		}
+		now := time.Now().UTC()
+		record.Status, record.StartedAt = StatusRunning, &now
+		if err := writeRuntime(req.RuntimePath, record); err != nil {
+			u.t.Error(err)
+		}
+		panic(http.ErrAbortHandler)
+	})}
+	go func() { _ = server.Serve(listener) }()
+	u.t.Cleanup(func() { _ = server.Close() })
+	return StartResult{Unit: req.Unit}, nil
+}
+
+// A start whose answer is lost is not recorded over a run that says it
+// started: that would read as one that never ran, and be launched again.
+func TestManagerStartKeepsARunWhoseAnswerWasLost(t *testing.T) {
+	manager, err := NewManagerWithConfig(ManagerConfig{
+		WorkingRoot: "/workspace",
+		RuntimeDir:  shimDir(t),
+		Units:       &lostAnswerUnits{t: t},
+	})
+	if err != nil {
+		t.Fatalf("new manager: %v", err)
+	}
+	created, err := manager.Create(t.Context(), testCaller, CreateRequest{Command: []string{"codex"}})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	started, err := manager.Start(t.Context(), testCaller, created.ID)
+	if err != nil || started.Status != StatusRunning || started.NeverRan() {
+		t.Fatalf("start = %+v, %v; want the running run", started, err)
+	}
+}
+
+// An attach that cannot reach a dead shim never asks for it to start, so the
+// failed unit under a starting record is what says the run is over.
+func TestManagerGetRecordsAShimThatDiedBeforeItWasAskedToStart(t *testing.T) {
+	units := &deadShimUnits{}
+	manager, err := NewManagerWithConfig(ManagerConfig{
+		WorkingRoot: "/workspace",
+		RuntimeDir:  shimDir(t),
+		Units:       units,
+	})
+	if err != nil {
+		t.Fatalf("new manager: %v", err)
+	}
+	created, err := manager.Create(t.Context(), testCaller, CreateRequest{Command: []string{"codex"}})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	got, ok := manager.Get(t.Context(), created.ID)
+	const want = "the exec's shim ended before it answered (result exit-code, status 127)"
+	if !ok || got.Status != StatusFailed || got.Error != want || !got.NeverRan() {
+		t.Fatalf("get = %+v, %v; want a failed run that never ran saying %q", got, ok, want)
+	}
+	if !slices.Equal(units.released, []string{created.Unit}) {
+		t.Fatalf("released = %q, want the run's unit once", units.released)
+	}
+}
+
+// The reconcile can record a dead shim before the start that was waiting on it
+// gives up. The start's error still says why.
+func TestManagerStartFailureSaysWhatTheReconcileRecorded(t *testing.T) {
+	manager, err := NewManagerWithConfig(ManagerConfig{
+		WorkingRoot: "/workspace",
+		RuntimeDir:  shimDir(t),
+		Units:       &deadShimUnits{},
+	})
+	if err != nil {
+		t.Fatalf("new manager: %v", err)
+	}
+	created, err := manager.Create(t.Context(), testCaller, CreateRequest{Command: []string{"codex"}})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	recorded, _ := manager.Get(t.Context(), created.ID)
+	err = manager.startFailure(t.Context(), created, errors.New("no socket"))
+	if recorded.Error == "" || err == nil || err.Error() != recorded.Error+": no socket" {
+		t.Fatalf("start failure = %v after the reconcile recorded %q", err, recorded.Error)
+	}
+}
+
+// deadInStartUnits reconciles the exec while the manager is still launching its
+// unit, or still waiting for its shim, as the watcher does when a shim dies.
+type deadInStartUnits struct {
+	deadShimUnits
+	t            *testing.T
+	manager      *Manager
+	whileWaiting bool
+}
+
+func (u *deadInStartUnits) Start(ctx context.Context, req StartRequest) (StartResult, error) {
+	if !u.whileWaiting {
+		u.manager.Get(ctx, req.ID)
+		return StartResult{Unit: req.Unit}, nil
+	}
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "unix", req.SocketPath)
+	if err != nil {
+		return StartResult{}, err
+	}
+	server := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start" {
+			// The socket is gone before the reconcile asks, as a dead shim's is.
+			_ = os.Remove(req.SocketPath)
+			u.manager.Get(context.WithoutCancel(r.Context()), req.ID)
+		}
+		panic(http.ErrAbortHandler)
+	})}
+	go func() { _ = server.Serve(listener) }()
+	u.t.Cleanup(func() { _ = server.Close() })
+	return StartResult{Unit: req.Unit}, nil
+}
+
+// An end the reconcile records while a create or a start is still under way
+// stands, and is recorded once.
+func TestManagerKeepsWhatTheReconcileRecordedMidLaunch(t *testing.T) {
+	for name, whileWaiting := range map[string]bool{"create": false, "start": true} {
+		t.Run(name, func(t *testing.T) {
+			units := &deadInStartUnits{t: t, whileWaiting: whileWaiting}
+			audit := &eventAudit{recordingAudit: newRecordingAudit()}
+			manager, err := NewManagerWithConfig(ManagerConfig{
+				WorkingRoot: "/workspace",
+				RuntimeDir:  shimDir(t),
+				Units:       units,
+				Audit:       audit,
+			})
+			if err != nil {
+				t.Fatalf("new manager: %v", err)
+			}
+			units.manager = manager
+			created, err := manager.Create(t.Context(), testCaller, CreateRequest{Command: []string{"codex"}})
+			if err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			// Its error is the start's; what matters is the record.
+			_, _ = manager.Start(t.Context(), testCaller, created.ID)
+			got, ok := manager.Get(t.Context(), created.ID)
+			if !ok || got.Status != StatusFailed || !strings.Contains(got.Error, "status 127") {
+				t.Fatalf("get = %+v, %v; want the reconcile's failure kept", got, ok)
+			}
+			audit.mu.Lock()
+			events := slices.Clone(audit.events)
+			audit.mu.Unlock()
+			failed := 0
+			for _, event := range events {
+				if strings.HasPrefix(event, "exec.start.failed") {
+					failed++
+				}
+			}
+			if failed != 1 {
+				t.Fatalf("events = %q, want one exec.start.failed", events)
+			}
+		})
+	}
+}
+
+// refusingShimUnits is a shim that cannot start the command: it records why and
+// answers with an error.
+type refusingShimUnits struct {
+	fakeUnitManager
+	t *testing.T
+}
+
+func (u *refusingShimUnits) Start(ctx context.Context, req StartRequest) (StartResult, error) {
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "unix", req.SocketPath)
+	if err != nil {
+		return StartResult{}, err
+	}
+	server := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		record, err := readRuntime(req.RuntimePath)
+		if err != nil {
+			u.t.Error(err)
+		}
+		record.Status, record.Error = StatusFailed, "no such directory"
+		if err := writeRuntime(req.RuntimePath, record); err != nil {
+			u.t.Error(err)
+		}
+		http.Error(w, "no such directory", http.StatusInternalServerError)
+	})}
+	go func() { _ = server.Serve(listener) }()
+	u.t.Cleanup(func() { _ = server.Close() })
+	return StartResult{Unit: req.Unit}, nil
+}
+
+// A shim records its own failed start in the runtime file alone, so the start
+// still records it in the exec's trail.
+func TestManagerStartRecordsAFailureTheShimWrote(t *testing.T) {
+	audit := &eventAudit{recordingAudit: newRecordingAudit()}
+	manager, err := NewManagerWithConfig(ManagerConfig{
+		WorkingRoot: "/workspace",
+		RuntimeDir:  shimDir(t),
+		Units:       &refusingShimUnits{t: t},
+		Audit:       audit,
+	})
+	if err != nil {
+		t.Fatalf("new manager: %v", err)
+	}
+	created, err := manager.Create(t.Context(), testCaller, CreateRequest{Command: []string{"codex"}})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	started, err := manager.Start(t.Context(), testCaller, created.ID)
+	if err == nil || started.Error != "no such directory" || strings.Count(err.Error(), "no such directory") != 1 {
+		t.Fatalf("start = %+v, %v; want the shim's reason, once", started, err)
+	}
+	audit.mu.Lock()
+	events := slices.Clone(audit.events)
+	audit.mu.Unlock()
+	failed := 0
+	for _, event := range events {
+		if strings.HasPrefix(event, "exec.start.failed") {
+			failed++
+		}
+	}
+	if failed != 1 {
+		t.Fatalf("events = %q, want one exec.start.failed", events)
 	}
 }

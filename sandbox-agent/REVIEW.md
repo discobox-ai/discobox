@@ -682,6 +682,14 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   meanwhile, and a stop that a relaunch outlasted marked the new unit's run
   stopped without stopping it; each now yields to, or stops, what the other
   made.
+- **A record that is `failed` with no `startedAt` is launched again.**
+  `Exec.NeverRan` reads it as a run in which nothing happened, and the boot
+  relaunches the primary on it, stopping the unit first. Write that
+  combination only when nothing the run was asked to do has run. A failed rex
+  launch closes its block before the startup command is typed, so at most a
+  login shell ran there. A start whose answer was lost after the
+  shim ran the command recorded itself that way, and the retry would have run
+  the command twice.
 - **A rex run's startup command failing to be typed never fails the run.**
   The shim fails such a start, but a rex run's start is already recorded by
   then: ending it reads as the program's own end, which powers a primary's
