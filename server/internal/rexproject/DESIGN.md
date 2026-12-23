@@ -105,14 +105,15 @@ flowchart LR
   the frame is sent. It is dialed under it too, as well as read and written
   under it: cancelling a read or write closes a connection, and the sandbox
   lease and pool tunnel a dial takes end with its context, so a connection
-  dialed or used under the client's life would be cut before its frame.
-  The client's own connection is likewise read under its request and
-  written to under `writeWait` alone. A box connection still being made
-  when its client ends is `connect`'s to end: a dial still running is
-  abandoned before the box's rex has a client, and a connection past its
-  hello is closed with its frame, `close` waiting for `connect` before it
-  ends the connection's life. `connect`'s calls wait on that life, not the
-  client's, and a stopped upstream's connection is never discarded.
+  dialed or used under the client's life would be cut before its frame. The
+  client's own connection is likewise read under its request and written to
+  under `writeWait` alone. A box connection still being made when its client
+  ends is `connect`'s to end: a dial still running is abandoned before the
+  box's rex has a client (a connection the abandoned dial returns anyway gets
+  no hello), and a connection past its hello is closed with its frame,
+  `close` waiting for `connect` before it ends the connection's life.
+  `connect`'s calls wait on that life, not the client's, and a stopped
+  upstream's connection is never discarded.
 - **Reconnection.** A client dropped without a close frame is kept for 60
   seconds, with its upstreams, and resumes by its reconnect token, as rex
   keeps one. A reconnect that comes before the old connection is found gone,
