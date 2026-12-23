@@ -96,7 +96,20 @@ func (m *Model) consoleCommands(box *Sandbox) []consoleCommand {
 		}
 		return m.openHarnesses()
 	})
-	add("pools", "pool snapshots", "show what each pool holds, builds and failed to build", "", []string{"pools", "snapshots"}, false, func(m *Model, _ Sandbox) tea.Cmd { return m.openPoolSnapshots() })
+	// The Pools page's command is "poolpage", not "pools": that id was the
+	// pool snapshots card's before the page existed, and a palette's use
+	// counts are kept by id. Typing "pools" finds the page, which is what the
+	// word now names (ADR 26-12-15-029 §3); the card answers to "snapshots".
+	add(poolPageCommand, "pools", "manage the project's pools", poolsKey, []string{"pool page"}, false, func(m *Model, _ Sandbox) tea.Cmd {
+		if m.inPanes() {
+			if cmd, ok := m.treeEntry(treePools); ok {
+				return cmd
+			}
+			return status("the pages open beside the list; this window has no tree")
+		}
+		return m.openPools()
+	})
+	add("pools", "pool snapshots", "show what each pool holds, builds and failed to build", "", []string{"snapshots"}, false, func(m *Model, _ Sandbox) tea.Cmd { return m.openPoolSnapshots() })
 	add("startedfrom", "started from", "show which snapshot the box was made from", "", []string{"snapshot"}, true, func(m *Model, s Sandbox) tea.Cmd { return m.openStartedFrom(s) })
 	// A stopped or archived discobox was made from something all the same.
 	if out[len(out)-1].enabled = box != nil; box != nil {
@@ -151,6 +164,7 @@ func (m *Model) consoleCommands(box *Sandbox) []consoleCommand {
 		m.optionsOpen = true
 		m.harnessesOpen = false
 		m.secretsOpen = false
+		m.poolsOpen = false
 		m.layout()
 		return tea.Batch(m.loadPools(), m.refreshGitCredentialPreview())
 	})
@@ -189,7 +203,7 @@ func (m *Model) consoleCommands(box *Sandbox) []consoleCommand {
 	for i := range out {
 		c := &out[i]
 		c.countsAtEntry = c.action
-		if c.id == "palette" || c.id == "new" || c.id == "tools" || c.id == "audit" || c.id == "harnesses" || c.id == "credentials" || c.id == "services" {
+		if c.id == "palette" || c.id == "new" || c.id == "tools" || c.id == "audit" || c.id == "harnesses" || c.id == "credentials" || c.id == poolPageCommand || c.id == "services" {
 			c.countsAtEntry = true
 		}
 		switch c.id {
@@ -243,12 +257,12 @@ func (m *Model) consoleCommands(box *Sandbox) []consoleCommand {
 			if !m.oneShot() || m.screenWidth < treeMinScreen {
 				c.contextWhy = "available in a wide attach window"
 			}
-		case "new", "credentials", "harnesses":
+		case "new", "credentials", "harnesses", poolPageCommand:
 			if m.hasWorkspace() && !m.treeAvailable() {
 				c.contextWhy = "the pages open beside the list; this window has no tree"
 			}
 		}
-		if m.oneShot() && (c.id == "new" || c.id == "credentials" || c.id == "harnesses" || c.id == "servers" || c.id == "options") {
+		if m.oneShot() && (c.id == "new" || c.id == "credentials" || c.id == "harnesses" || c.id == poolPageCommand || c.id == "servers" || c.id == "options") {
 			c.contextWhy = "open discobox console for this page"
 		}
 		if box != nil && (c.id == "issue" || c.id == "pr" || c.id == "files") {

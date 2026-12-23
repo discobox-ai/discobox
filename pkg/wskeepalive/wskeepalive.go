@@ -61,11 +61,13 @@ type Watch struct {
 	// It is zero while no read is waiting: this end is handing what it read
 	// to a consumer that has not taken it yet.
 	judgeFrom atomic.Int64
-	// readEndedAt is when the last read returned, zero before the first:
-	// the reader's alone.
+	// readEndedAt is when the last read returned or, before the first, when
+	// the Watch was made: the peer's writes back up from the moment the
+	// connection is open. The reader's alone.
 	readEndedAt atomic.Int64
-	// stopped is how long the reads have been stopped, the time from each
-	// read returning to the next one starting, summed since the peer last
+	// stopped is how long the reads have been stopped, the time from the
+	// Watch being made to the first read starting and from each read
+	// returning to the next one starting, summed since the peer last
 	// answered a ping.
 	stopped atomic.Int64
 	// writing is how many data writes are in progress; moves counts every
@@ -75,8 +77,15 @@ type Watch struct {
 	moves   atomic.Int64
 }
 
-// NewWatch returns a Watch with nothing reading or writing.
-func NewWatch() *Watch { return &Watch{epoch: time.Now(), maxGrace: maxReadStallGrace} }
+// NewWatch returns a Watch with nothing reading or writing. Its reads count
+// as stopped from now until the first one starts. A Watch is made before its
+// websocket, which takes AnswerPing, so that count includes the handshake: a
+// slow one only lengthens the grace until the peer first answers a ping.
+func NewWatch() *Watch {
+	w := &Watch{epoch: time.Now(), maxGrace: maxReadStallGrace}
+	w.readEndedAt.Store(w.now())
+	return w
+}
 
 // now is the time since epoch, never zero.
 func (w *Watch) now() int64 { return int64(time.Since(w.epoch)) + 1 }
@@ -93,10 +102,7 @@ func (w *Watch) now() int64 { return int64(time.Since(w.epoch)) + 1 }
 // after the first bytes drained.
 func (w *Watch) ReadStarted() {
 	now := w.now()
-	stopped := w.stopped.Load()
-	if ended := w.readEndedAt.Load(); ended != 0 {
-		stopped = w.stopped.Add(now - ended)
-	}
+	stopped := w.stopped.Add(now - w.readEndedAt.Load())
 	w.judgeFrom.Store(now + min(stopped, int64(w.maxGrace)))
 }
 

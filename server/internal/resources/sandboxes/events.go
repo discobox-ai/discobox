@@ -19,8 +19,7 @@ import (
 // is kept (ADR 26-10-29-316 §4).
 const sandboxEventRetention = 24 * time.Hour
 
-// slowSandboxEventPrune is how long a prune, with the vacuum after it, runs
-// before it is logged at Info.
+// slowSandboxEventPrune is how long a prune runs before it is logged at Info.
 const slowSandboxEventPrune = 200 * time.Millisecond
 
 // sandboxEventPageSize bounds one read of the events after a cursor.
@@ -226,13 +225,20 @@ func (r *sandboxEventPruneReconciler) Reconcile(ctx context.Context, _ string) (
 	if err != nil {
 		return reconcile.Result{}, err
 	}
-	// The prune holds the write connection for its delete and the vacuum
-	// after it, so a slow one is logged where a stall can be lined up with
-	// it (#2640). It runs as often as events age out, so a quick one is not.
+	// The prune holds the write connection for its delete, so a slow one is
+	// logged where a stall can be lined up with it (#2640). It runs as often
+	// as events age out, so a quick one is not.
 	if took := time.Since(began); took >= slowSandboxEventPrune {
 		slog.InfoContext(ctx, "sandbox events pruned slowly", "removed", removed, "took", took.Round(time.Millisecond))
 	} else if removed > 0 {
 		slog.DebugContext(ctx, "sandbox events pruned", "removed", removed, "took", took.Round(time.Millisecond))
+	}
+	if removed > 0 {
+		// The events are gone either way, so a failure is only logged, and
+		// the next prune tries again (ADR 26-12-21-349 §5).
+		if err := r.store.ReclaimFreePages(ctx); err != nil && ctx.Err() == nil {
+			slog.WarnContext(ctx, "give back the database file's free pages after pruning sandbox events", "error", err)
+		}
 	}
 	oldest, err := r.store.OldestPrunableSandboxEvent(ctx)
 	if err != nil || oldest == nil {

@@ -91,6 +91,10 @@ type AppOptions struct {
 	// database outside its data directory.
 	DatabaseInDataDir bool
 
+	// ReclaimFreePages gives the database file back the pages a bulk delete
+	// freed (database.DB.ReclaimFreePages). Nil leaves them in the file.
+	ReclaimFreePages func(context.Context) error
+
 	// DispatcherPollInterval is how often the reconcile engine looks for
 	// claimable dirty rows beyond in-process wakeups.
 	DispatcherPollInterval time.Duration
@@ -236,7 +240,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	if id := strings.TrimSpace(opts.UserID); strings.HasPrefix(id, auth.WorkloadUserPrefix) || auth.IsPersonID(id) {
 		return nil, services.Services{}, nil, nil, errors.New("default user ID uses the workload or person namespace")
 	}
-	appStore := store.New(writeDB, readDB, store.WithKeyring(opts.Keyring))
+	appStore := store.New(writeDB, readDB, store.WithKeyring(opts.Keyring), store.WithReclaim(opts.ReclaimFreePages))
 	// Before anything the app owns reads a sealed value: every stored one is
 	// brought up to the configured provider (ADR 26-11-02-902 §§4, 5). The
 	// iroh endpoint key, read before the app is built, re-seals itself.

@@ -23,14 +23,7 @@ func (s *Service) watchProviderInstances(ctx context.Context) {
 		// startup pass and this server's own writes resolve every one.
 		return
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	s.stopWatchingProviders = func() {
-		cancel()
-		<-done
-	}
-	go func() {
-		defer close(done)
+	s.stopWatchingProviders = runUntilStopped(ctx, func(ctx context.Context) {
 		ticker := time.NewTicker(s.options.Cluster.TTL() / 3)
 		defer ticker.Stop()
 		for {
@@ -43,7 +36,7 @@ func (s *Service) watchProviderInstances(ctx context.Context) {
 				slog.WarnContext(ctx, "resolve the provider instances created since this server started", "error", err)
 			}
 		}
-	}()
+	})
 }
 
 func (s *Service) enqueueProviderPools(ctx context.Context, projectID, providerID string) error {

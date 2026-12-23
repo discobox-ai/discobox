@@ -137,18 +137,17 @@ reconcilers the service needs. `NewApp` then applies the setters, calls
    The mark (`SchedulePoolStartupPass`) cuts a failure backoff carried over
    from the last run, keeping the failure count (ADR 26-12-08-903); the
    release-move mark of every pool stays drift.
-4. Starts the pool bootstrap-token cleanup owned by `pools.ControlPlane`, and
-   the asset service (`assets.Service.Start`): its hourly removal by
+4. Starts the asset service (`assets.Service.Start`): its hourly removal by
    reference, and resolving the release's bundle references. Then pinning
-   the sandboxes from before bundles (`StartPinningUndelivered`), and the
+   the sandboxes from before bundles (`KeepPinningUndelivered`), and the
    host memory watch (`pools.Service.WatchHostMemory`, ADR 26-12-02-595),
    which keeps every local pool VM's pool carrying whether the server's own
-   machine is critically short of memory. Both end with `ctx`.
+   machine is critically short of memory. Both end with `ctx`, or at `Stop`.
 5. Runs `providers.Service.EnsureExistingSandboxProviderInstances`, resolving
    every enabled provider instance. An instance that does not resolve is
-   logged and its pools marked for retry; only a store error stops the engine
-   and returns. On a database other servers share it then runs again every
-   third of a lease's TTL (`watchProviderInstances`), resolving each instance
+   logged and its pools marked for retry. Only a store error fails the start,
+   which then stops everything it started (`Service.Stop`) before it returns.
+   On a database other servers share it then runs again every third of a lease's TTL (`watchProviderInstances`), resolving each instance
    created or changed since, through another server; on SQLite it does not.
 
 It runs once the server has stopped serving, after the cluster member drains
@@ -156,9 +155,15 @@ It runs once the server has stopped serving, after the cluster member drains
 longer takes, let their leases go as it drains, alongside the stop rather
 than after it. `Service.Stop(ctx)` stops the
 engine first, waiting for in-flight reconciles,
-then the job that moves saved harness data, then the provider instance watch, so it builds no provider after the
-providers close, then the asset service, waiting for every fetch and resolution in flight,
-whoever started it, and the work it runs when the release moves, and the
+then every loop `Start` left running, waiting for each to return: the job that
+moves saved harness data, the check of the other servers' levels, the provider
+instance watch, so it builds no provider after the providers close, and the
+host memory watch. The caller closes the database after `Stop`, so a loop that
+ended only with `ctx` would write to a closed database. Then it stops the asset
+service, waiting for every fetch and resolution in flight,
+whoever started it, and the work it runs when the release moves. Then it waits
+for the last loop, the pinning of sandboxes from before bundles: a pass may be
+inside a resolution that only the asset service's stop ends. Then it stops the
 secret service, waiting for an OAuth token renewal in flight without canceling
 it (a refresh already sent has spent the stored refresh token), then shuts
 down the provider manager so providers release backend resources (for example

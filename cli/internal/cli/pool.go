@@ -51,39 +51,51 @@ func (a *App) newPoolCommand() *cobra.Command {
 	return cmd
 }
 
+// newRootPoolCommand is the top level's pool group (ADR 26-12-15-029 §1). It
+// only lists: run bare, or as `ls`, it is `admin pool ls`'s listing, so that
+// somebody can find the pool to pass to `run --pool`. Making and changing a
+// pool stays under `admin pool` (§2).
+func (a *App) newRootPoolCommand() *cobra.Command {
+	cmd := &cobra.Command{Use: "pool", Aliases: []string{"pools"}, Short: "List the project's pools", Long: `List the project's pools.
+
+A pool is where discoboxes run. Pass a pool's name or ID to run --pool to
+place a discobox on it. "discobox pool" and "discobox pool ls" list the same
+pools; creating and changing them is "discobox admin pool".`, Args: cobra.NoArgs, RunE: a.listPools}
+	a.addQuietFlag(cmd)
+	cmd.AddCommand(a.newPoolListCommand())
+	return cmd
+}
+
 func (a *App) newPoolListCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "ls", Aliases: []string{"list"}, Short: "List pools", RunE: func(cmd *cobra.Command, _ []string) error {
-		projectID, err := a.projectIDValue()
-		if err != nil {
-			return err
-		}
-		client, err := a.apiClient()
-		if err != nil {
-			return err
-		}
-		bodyRes, err := client.ListPools(cmd.Context(), apiclientgen.ListPoolsParams{ProjectId: projectID})
-		if err != nil {
-			return err
-		}
-		body, err := expectResponse[apimodel.ListPoolsBody](bodyRes)
-		if err != nil {
-			return err
-		}
-		// A discobox reads its project's pools but not the project (ADR
-		// 26-11-23-743 §1): refused the project, it lists them with no pool
-		// marked the default rather than failing the listing it may read.
-		defaultPoolID, err := a.defaultPoolID(cmd.Context(), client, projectID)
-		var refused *plainStatusError
-		if errors.As(err, &refused) && refused.code == http.StatusForbidden {
-			defaultPoolID, err = "", nil
-		}
-		if err != nil {
-			return err
-		}
-		return a.writePools(cmd, body.GetPools(), defaultPoolID)
-	}}
+	cmd := &cobra.Command{Use: "ls", Aliases: []string{"list"}, Short: "List pools", Args: cobra.NoArgs, RunE: a.listPools}
 	a.addQuietFlag(cmd)
 	return cmd
+}
+
+// listPools prints the project's pools, with its default marked: the
+// listing of `admin pool ls` and of the top level's `pool`.
+func (a *App) listPools(cmd *cobra.Command, _ []string) error {
+	projectID, err := a.projectIDValue()
+	if err != nil {
+		return err
+	}
+	client, err := a.apiClient()
+	if err != nil {
+		return err
+	}
+	bodyRes, err := client.ListPools(cmd.Context(), apiclientgen.ListPoolsParams{ProjectId: projectID})
+	if err != nil {
+		return err
+	}
+	body, err := expectResponse[apimodel.ListPoolsBody](bodyRes)
+	if err != nil {
+		return err
+	}
+	defaultPoolID, err := a.listedDefaultPoolID(cmd.Context(), client, projectID)
+	if err != nil {
+		return err
+	}
+	return a.writePools(cmd, body.GetPools(), defaultPoolID)
 }
 
 func (a *App) newPoolGetCommand() *cobra.Command {
@@ -322,6 +334,24 @@ deleting that pool. With no default set, it changes nothing.`, Args: cobra.NoArg
 		_, err = cmd.OutOrStdout().Write([]byte("default pool cleared\n"))
 		return err
 	}}
+}
+
+// listedDefaultPoolID is the pool a listing marks the default. A discobox reads
+// its project's pools but not the project (ADR 26-11-23-743 §1): refused the
+// project, it lists them with no pool marked rather than failing the listing it
+// may read.
+func (a *App) listedDefaultPoolID(ctx context.Context, client *apiclientgen.Client, projectID string) (string, error) {
+	id, err := a.defaultPoolID(ctx, client, projectID)
+	if isForbidden(err) {
+		return "", nil
+	}
+	return id, err
+}
+
+// isForbidden reports whether the server refused the caller a request (403).
+func isForbidden(err error) bool {
+	var refused *plainStatusError
+	return errors.As(err, &refused) && refused.code == http.StatusForbidden
 }
 
 // defaultPoolID returns the project's configured default pool ID, or "" when

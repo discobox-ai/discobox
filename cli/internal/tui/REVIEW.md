@@ -80,12 +80,13 @@
 
 - **What draws in front takes the keys.** `View`'s precedence is the contract:
   a modal (`modalUp` — a dialog, the run options), then a
-  pane (`inPanes`), then the harnesses/secrets screens, then the console.
+  pane (`inPanes`), then the harnesses/secrets/pools pages, then the console.
   `updateKey`, `updatePaste` and `hints()` must follow the same order.
-  The harnesses and secrets screens are the trap: they stay open behind a
-  workspace drawn over them, so a check on `harnessesOpen`/`secretsOpen` that
-  is not guarded by `!m.inPanes()` steals every key from the terminal drawn
-  over it — and on those screens the stolen keys are commands.
+  The harnesses, secrets and pools pages are the trap: they stay open behind
+  a workspace drawn over them, so a check on
+  `harnessesOpen`/`secretsOpen`/`poolsOpen` that is not guarded by
+  `!m.inPanes()` steals every key from the terminal drawn over it — and on
+  those pages the stolen keys are commands.
   The list in the workspace tree is the same trap from the other side: while
   it has the keys beside a page (`listHasKeys`), the page's keys, hints and
   paste are not the page's, and every one of the three asks it — a page
@@ -137,7 +138,30 @@
   whether or not the last had answered is how a window open for hours ends up
   holding hundreds of them. It happened twice — the listing (the `poll` type's
   own comment), then the workspace's exec and service listings, which a hung
-  transport grew to some 400 requests in flight (#1275).
+  transport grew to some 400 requests in flight (#1275). The rule has no
+  exceptions. The harnesses page's beat reload (`loadHarnesses` from the
+  `tickMsg` case) still breaks it, and the Pools page's first draft copied
+  it. Don't copy it again: a page that re-reads on the beat copies the Pools
+  page's `loadPools` (`poolPoll`, `poolsTimeout`), and sends it from `reread`,
+  not from the `tickMsg` case: Ctrl-L is `reread` too, and a read left out of it
+  answers "is this current?" with the old rows.
+- **A poll whose rows belong to one server is abandoned when that server
+  changes.** Queued behind the old server's read, the new server's rows wait
+  for a server that may have stopped answering. The Pools page made a healthy
+  server wait up to 15 seconds this way. Cancel the old request, send the new
+  one, and check the answer's number (`abandonPoolsRead`), or the old answer
+  ends the new read.
+- **Nothing but `syncConfigServer` reacts to a change of the header's
+  server.** `Update` runs it after every message. The palette and the saved
+  view once moved `list.server` without it, so the config pages kept one
+  server's rows under another's name, and an action sent one server's ID to
+  the other. Never make a caller of a server change responsible for the
+  reload. The run options' lists follow their own Server row
+  (`optionsServer`), not the header.
+- **A card that promises something is saved whatever the answer needs a
+  request of its own for it.** The server applies an update whole or not at
+  all. The resize card said a rename was saved either way, and a refused size
+  took the rename with it.
 
 - **Bubble Tea's own messages arrive in no order.** The size it opened with,
   the color profile, the environment and every answer to `RequestWindowSize`
@@ -466,6 +490,10 @@
   moved ahead of them, it pushed `C answer request` off at about 100. Moving
   an offer forward is checked against what it pushes out, on a rendered
   frame at the width where they compete.
+- **Measure a new header offer at 80 columns.** The header's row is cut to
+  fit by `fitHeaderHints`, which keeps help and quit and drops the pages from
+  the end. Before it was, one more offer (`F5`) took the whole row off an 80
+  column window, help and quit included, and no test failed.
 - **Nothing unprompted that answers to single letters comes up over
   typing.** A card that opens unasked over a focused terminal or the composer
   takes the letter somebody was typing as its answer. A first-time explainer
@@ -577,3 +605,9 @@
   missing as gone and what comes back as new: the bell rang again for every
   request on a server that missed a beat until it remembered what it had
   seen.
+- **A pool's `State` alone does not say what is happening to it now.** The
+  server leaves `State` as it was when it accepts a delete, and clears the
+  recorded error. Read `State` with `Removing` and `Message`
+  (`Pool.removalFailed`). The Pools page once showed `failed` through the
+  whole removal of a pool that had failed to create, and offered to retry a
+  removal that had not failed.

@@ -1,12 +1,13 @@
 # 26-12-15-029 — Pools get a console page, and the top level lists them
 
-- **Status**: Proposed. Decided by the owner on the Dec 15, 2026 call.
+- **Status**: Accepted. Decided by the owner on the Dec 15, 2026 call.
   Changes current-state rules, no ADR's: `cli/DESIGN.md`'s "`pool` is not a
   root command", and in `cli/internal/tui/DESIGN.md` "the word appears in two
   places only", the machine row's reason for not saying pool, the window's own
   keys (F1, F3, F4 and Ctrl-O) and the header's offer of F3 and F4, and the
   pool cards' reason for being palette-only.
 - **Date**: 2026-12-15
+  Accepted by merging [#2530](https://github.com/discobox-ai/discobox/pull/2530), 2026-12-16
 - **Relates to**: [0112](0112-the-top-level-is-for-people-not-a-transport-diagnosis.md) §1
   (the top level holds what serves somebody using discobox),
   [26-11-04-204](26-11-04-204-help-is-grouped-and-colored-and-a-terminal-is-driven-from-the-top-level.md) §1

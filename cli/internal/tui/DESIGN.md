@@ -32,6 +32,8 @@ flowchart LR
     WS -->|beat| Push["automatic push → PushSources"]
     L -->|C| Cred["credential dialog → Secrets / CreateSecret / ApproveCredentialRequest / DenyCredentialRequest"]
     M --> S["secretList (F4)"]
+    M --> PL["poolList (F5)"]
+    PL -->|n e s c d| PVerb["Pools / ProviderInstances / CreatePool / UpdatePool / SetDefaultPool / UnsetDefaultPool / DeletePool"]
     S -->|n e d enter b| SVerb["Secrets / Bindings / CreateSecret / UpdateSecret / CreateBinding / DeleteBinding / DeleteSecret"]
     S -->|C| Cred
     WS -->|leader g| Cred
@@ -93,7 +95,7 @@ flowchart LR
     Sw -->|parked| Un["unparkWorkspace"]
     Sw -->|not parked| Open["openFromList → attach"]
     Open --> Park["parkWorkspace (the one on screen)"]
-    T -->|F3 F4| Pg["page right of the tree (pageFrame)"]
+    T -->|F3 F4 F5| Pg["page right of the tree (pageFrame)"]
     T -->|n| New["new discobox card (newOpen)"]
     T -->|leader z| Exp["treeExpanded: the whole home screen"]
 ```
@@ -185,14 +187,14 @@ flowchart LR
   of it give them back. While the list has them, the right side's border is
   drawn unfocused, and the right side's keys are neither answered, offered
   nor pasted into: a page's keys line offers the list's.
-- **The harnesses and secrets are pages right of the tree**, not
+- **The harnesses, secrets and pools are pages right of the tree**, not
   screens over the window: entries under the list, on the same F-keys, drawn
   in a box like the workspace's (`pageFrame`) with the quit key above it
   where the workspace header has it. A page covers the live workspace without
   closing it; choosing the live box again puts the page away (`showLive`).
   An entry shows its key only where the key works.
 - **The tree's entries are leader keys too** (`treePageMsg`, `treeEntry`):
-  `leader n`, `leader F3`/`F4` open the card or a page from a pane, the
+  `leader n`, `leader F3`/`F4`/`F5` open the card or a page from a pane, the
   audit screen, a workspace opening, or another page — wherever the window has
   a tree, and the bare key belongs to something else. The bare keys and the
   leader's go through one `treeEntry`: the page already up is left to its own
@@ -1235,11 +1237,82 @@ drawn in the box a tool window would have and takes the keys and the mouse
   drawn at the foot of the box, so a stopped discobox's in-box trails read as
   missing rather than quiet.
 
+## The Pools page
+
+`F5`, beside the harnesses and secrets pages and built the same way (ADR
+26-12-15-029 §3): a list on a function key, one letter per action, and every
+action the API call the matching `discobox admin pool` command makes. It is
+one server's, the server the header names (ADR 0131 §2). See `pools.go`.
+
+- **The rows.** Each pool's name, the default's `★ default`, its state
+  (`ready`, or the server's word for why not; `removing` from the delete until
+  the server has torn it down, or `failed` if the teardown fails), its provider
+  instance, its platform and its sizes, CPUs, memory and storage. The server's
+  listing names the instance by ID only, so its name comes from the project's
+  instance listing
+  (`DataSource.Pools` reads both); a caller refused that one (403) sees the ID, and any other
+  failure fails the read. The listing is `DataSource.Pools`, the one the run
+  options' Pool row reads, so the two never disagree. It is re-read on the
+  beat, and by Ctrl-L, while the page is up, because a pool's readiness changes without
+  anybody acting. Every read of it is one poll (`poolPoll`): one at a time,
+  each on `poolsTimeout`, a read asked for while one is out sent once it
+  lands. A change of server cancels the read that is out and sends the new
+  server's at once (`abandonPoolsRead`), so a server that has stopped answering
+  does not hold up the next one's pools. A late answer to the canceled read is
+  dropped by its number (`poolsLoadedMsg.read`). A failed read is said under the title until a read lands, with the
+  last listing kept below it, never on the status line, which the beat would
+  overwrite every few seconds. Every text in it is escaped by the data source.
+- **Why a pool is not well.** The error the server recorded on a pool
+  (`Pool.Message`) is on the row under the list while the cursor is on that
+  pool, cut to the width. The pool's menu, and the card a refused action opens,
+  have all of it.
+- **A pool being removed** cannot be edited or made the default, and cannot be
+  removed again while it reads `removing`. Once its removal failed
+  (`Pool.removalFailed`), it reads `failed` and `d` is on:
+  a second delete has the server retry at once instead of when its failure
+  backoff ends. `c` stays on for the default in every state, because the
+  server refuses to remove the default.
+- **The letters.** `n` creates, `e` edits, `s` makes the pool the default,
+  `c` clears the default, `d` removes; `.` and Enter open them as a menu, and
+  `r` re-reads. `d` asks first, with No the default answer, and is refused on
+  the default pool with the remedy: the server will not delete the project's
+  default, so it is cleared first. It also refuses to delete a pool that
+  still holds boxes, archived ones included, which the page cannot all see:
+  that refusal is shown as the server gives it, and nothing is removed on the
+  person's behalf.
+- **The create form** asks a name, one of the project's provider instances
+  (`DataSource.ProviderInstances`, read behind a wait card; disabled ones are
+  not offered) and the sandbox OS, linux or darwin. A refusal reopens the form
+  with what was typed. CPUs, memory and storage are optional rows: blank is
+  the provider's default and is not sent. Memory and storage are read by
+  `bytesize.Parse`, the parser behind the CLI's size flags, so `512m`, `8g`
+  and `8GiB` mean the same on both; a size it cannot read keeps the form up
+  with the reason.
+- **The edit form** changes the name and the sizes, prefilled so they read
+  back exactly (`sizeField`); the provider is shown, locked. It sends only what
+  changed, and an edit that changes nothing is said, not written. A new size
+  asks first, with No the default answer (`confirmResizePool`): a provider
+  that cannot resize a machine in place replaces it, which stops the boxes on
+  it. A rename asks nothing, so No to that question (Enter, `n`, `q` or Esc,
+  its default) is no to the resize alone: a rename typed beside it is still
+  saved, and the card says so, naming the new name. Yes sends the rename and
+  the sizes as two requests, the rename first (`savePool`), because the server
+  refuses a whole update over one size it does not take. When the size is
+  refused, the card says the pool was renamed and not resized. When the rename
+  is refused, no size is sent.
+- **After every action** the listing is re-read rather than guessed at, a
+  refusal is shown in a card, and the wait card is replaced only while it is
+  still up.
+
 ## The pool cards
 
 A pool's snapshots and what each box started from (ADR 26-11-17-316 §7) are two
-cards to read, opened from the palette only and bound to no key. They are for
-somebody who already knows there are pools, as `discobox admin pool get` is.
+cards to read, opened from the palette only and bound to no key. They are a
+diagnosis of snapshot builds, not something a person managing pools needs on
+a key (ADR 26-12-15-029 §3), so they stay palette commands beside the Pools
+page; whether they ever move onto it is that ADR's open question. The
+snapshots card keeps the palette id `pools` and answers to "snapshots", and
+the page's command is `poolpage`, titled "pools".
 
 - **pool snapshots** lists every pool of the configured server, oldest first:
   its summary as the command prints it (`2 held, 1 building, 0 failed`), then a
@@ -1490,7 +1563,7 @@ only ever turns its row on (`filterPicker.pick`), so the key that applies the
 card never drops the tag under the cursor. So ↓ Enter changes one filter, as any other list
 in the window takes its highlighted row, narrowing two is one trip rather than
 one dropdown each, and nothing the card shows moves the list under it until
-Enter. Esc applies nothing. Over the harnesses and secrets screens the primary
+Enter. Esc applies nothing. Over the harnesses, secrets and pools screens the primary
 is drawn marked under `all servers` (`filterPicker.shows`) without being
 written into the card's list, and a marked row marks nothing again, so an
 untouched Enter there moves nothing behind the screen. The card is drawn in a
@@ -1512,24 +1585,33 @@ list.
 
 **The server on screen is the server the prompt creates on.** The header filter
 and the run options' Server row are one control in both directions: `applyFilter` (and `cycleServer` on the
-harnesses and secrets screens) → `optionSet.setServer`, and
+harnesses, secrets and pools screens) → `optionSet.setServer`, and
 `Model.followServer` back the other way when the row is cycled in the panel. So
 narrowing the list to a machine is also the way to send the next prompt there.
 `all servers` is no answer to which server, so a create from there goes to the
 primary — `--server` unset, as §5 has it.
 
-**The harnesses and secrets screens are the header's server's**
+**The harnesses, secrets and pools screens are the header's server's**
 ([ADR 0131](../../../docs/adr/0131-the-launcher-answers-every-servers-credential-requests-and-names-the-server-its-config-screens-edit.md) §2,
 `Model.configServer`): the server the filter names, or the primary under `all
 servers`. The filter stays drawn over them as `server <name>`, and its card
 there offers the servers alone, without `all servers`, which nothing can be
-added to; ←→ on either screen moves it (`cycleServer`). It is the same control, so a server chosen there is the list's
+added to; ←→ on any of them moves it (`cycleServer`). It is the same control, so a server chosen there is the list's
 after Esc, and opening one from `all servers` and leaving leaves it there.
-Since the configured server is always where the next create goes, one list of
-harnesses serves the screen, the run options and the questions a run asks
-before it creates. A change of server drops the rows kept for the last one
-(`configServerChanged`) and a load that lands for a server the header has left
-is not drawn (`harnessesLoadedMsg.server`, `secretsLoadedListMsg.server`): a
+The configured server is where the next create goes, so one list of harnesses
+serves the screen, the run options and the questions a run asks before it
+creates. One state parts the two. A palette result outside the filter moves the
+header to every server, and the pages follow it, while the run options keep the
+pools and harnesses of their own Server row (`optionsServer`), so a pool chosen
+there is not lost. Opening the composer or the run options puts the filter back
+first, so nothing is created in that state. A server chosen on purpose in it is
+kept when the filter comes back (`keepServerPastReveal`).
+A change of server drops the rows kept for the last one
+(`syncConfigServer`, which `Update` runs after every message, so a palette
+result outside the filter and a saved view drop them too), and a load that
+lands for a server the header has left is not drawn
+(`harnessesLoadedMsg.server`, `secretsLoadedListMsg.server`,
+`poolsLoadedMsg.server`): a
 secret listed under `server beta` that is alpha's is the mistake this screen
 exists to prevent. The secrets screen's request table is its server's
 (`syncRequestRows`), and a binding's discobox choices are too.
@@ -1616,7 +1698,8 @@ own.
 Beside it the run options carry a **Pool** row (`optPool`, `pools.go`), drawn
 only when there is more than one choice (`optionSet.shown`): the
 configured server's pools (`DataSource.Pools`), read at startup, on a change of
-server and on each Ctrl-O. The project's default pool leads, so an untouched
+server, on each Ctrl-O and whenever the Pools page reads them (The Pools page,
+above). The project's default pool leads, so an untouched
 row sends no `--pool`; anything else is `RunRequest.Pool`, the pool's name in
 the preview (its ID where two share a name). A choice survives a refresh, a
 pool `discobox run --pool` named stays on the row even when unlisted, and a
@@ -2604,21 +2687,22 @@ here.
 The re-read (`rereadNow`) is because a person reaching for a repaint is asking
 whether the screen is current, and a fresh paint of an old listing is half an
 answer. It sends the beat's one-at-a-time reads (`reread`: the listing, the
-machine readout, the credential inbox, the refused credentials) and not the
+machine readout, the credential inbox, the refused credentials, and the pools
+while their page is up) and not the
 harnesses, which are not one at a time. A press while the listing is out asks
 for another when that one lands rather than stacking a second, and once it is
 late (`listingSlowAfter`) the status line says how long it has been out.
 
-**F1, `F3`, `F4` and Ctrl-O are the window's own keys** (`updateKey`), answered
+**F1, `F3`, `F4`, `F5` and Ctrl-O are the window's own keys** (`updateKey`), answered
 ahead of every screen's dispatch *and* ahead of the run options panel. They are
 the way between screens as much as the way into one: the header offers `F3`,
-`F4` from everywhere and the panel's harness row names `F3` in its hint, so a
+`F4`, `F5` from everywhere and the panel's harness row names `F3` in its hint, so a
 surface that swallowed the key to its neighbour would make those offers a lie
 for exactly as long as somebody was reading them. All but F1 are guarded by
 `!m.inPanes()` — inside a pane every key is the sandbox's. Each is a toggle,
-and the three surfaces are peers: the harnesses, the secrets and
+and the four surfaces are peers: the harnesses, the secrets, the pools and
 the run options each put the others away on their way in — `openHarnesses`,
-`openSecrets`, and the `optionsKey` branch of `updateKey` — so Esc from any of
+`openSecrets`, `openPools`, and the `optionsKey` branch of `updateKey` — so Esc from any of
 them goes back to the console rather than to a surface left standing
 underneath. That is not tidiness. A surface left open under another still
 answers its own key from the dispatch above, so the key would close something
@@ -3041,7 +3125,9 @@ console has no independent prepull subscription or reserved setup row.
 left on, whatever directory it is opened in — or, with nothing saved, every
 server, every folder and every tag, the zero `ListView`. What the command line
 named outranks it (`Session.ServerChosen`): `--server` opens on the primary it
-made. The console takes no source from the command line; its own folder is the
+made. A `discobox run` whose source is given opens on the primary too, because
+it creates there without a card, and the harness question it asks has to be
+about that server (`restoreView`). The console takes no source from the command line; its own folder is the
 directory it runs in. That narrowing is taken as what
 the store has, so it is saved only once the filters move off it. They are
 written through `DataSource.SaveView` exactly when a draft is, on the listing's
@@ -3249,16 +3335,16 @@ art), and every style is the identity. `highlight` writes the row background
 escape by hand and re-asserts it after both spellings of the reset, because a
 style cannot paint across content that carries its own colors.
 
-**The machine gets a row of its own, and is never called a pool.** A pool is
-how the system is built — one machine's worth of capacity that discoboxes are
-scheduled into — and the person reading this window has exactly one and has
-never heard of it (`machineText`). The row under the list says what Discobox has
-here and how much of it is in use, which is what somebody about to start another
-discobox wants to know. The word appears in two places only: the run
-options' Pool row, and only for a project with more than one pool to choose
-between (`optionSet.shown`), since somebody who has made a second pool has
-heard of them; and the pool cards (The pool cards, above), which are reached
-only by asking for them by name in the palette.
+**The machine gets a row of its own, and is never called a pool.** The row
+under the list says what Discobox has here and how much of it is in use
+(`machineText`), which is what somebody about to start another discobox wants
+to know; it does not name the pool it measures, because the word adds nothing
+to that answer (ADR 26-12-15-029). Pools are named where somebody goes looking
+for them: the header's `F5` and the Pools page (offered to every project, one
+pool or many, since the page is where a second pool is made), the
+run options' Pool row when there is more than one pool to choose between
+(`optionSet.shown`), and the pool cards in the palette. Do not add the word to
+the machine row or to the list.
 
 It is a row rather than a third fact on the title band. The band was carrying
 the scope, the count and the machine at once and reading as none of them; the
@@ -3671,7 +3757,7 @@ filters leave — and not at all once a key, a paste or a click has got there
 first: that has already said where the keys go, and a listing arriving a
 moment later must not take them out of a half-typed word. Only one that
 reached the prompt or the list counts (`touched`): a dialog's answer, or a key
-on the harnesses or secrets screen or a workspace
+on the harnesses, secrets or pools screen or a workspace
 went to that, and Ctrl-L to nobody. A listing with no rows that is still
 waiting on a server does not decide either — the rows may all be on the slow
 one. A window that opened in the prompt stays there when a discobox turns up
@@ -3851,6 +3937,7 @@ What `discobox provision` lists and follows, the console shows in two places
 | `narration.go` | what a slow operation is doing, on the busy line |
 | `provisioning.go` | a discobox's provisioning items and log: under the waiting dialog, and the box menu's provisioning view |
 | `tui.go` | `Run`: the program the CLI starts against a `DataSource` |
+| `pools.go` | the Pools page (`F5`): the list, its actions and forms; the listing the run options' Pool row shares; the pool cards |
 | `secrets.go` | the secrets screen (`F4`): the three tables' focus and frame, the secrets table, a secret's card and bindings, the secret and binding forms |
 | `requests.go` | the secrets screen's lower table: the credential, refresh and trust requests waiting on a person |
 | `draft.go` | the unsent prompt, saved per machine and restored |

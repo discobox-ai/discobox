@@ -792,9 +792,9 @@ func itoa(n int) string { return fmt.Sprintf("%d", n) }
 
 // machineText says how much of the machine Discobox has and how much of it is
 // in use — never how much a pool has. A pool is how the system is built: one
-// machine's worth of capacity that discoboxes are scheduled into. The person
-// reading this window has exactly one and has never heard of it, and what they
-// want to know before starting another discobox is how much room is left.
+// machine's worth of capacity that discoboxes are scheduled into. What
+// somebody wants to know before starting another discobox is how much room is
+// left, and the word adds nothing to that (ADR 26-12-15-029).
 //
 // Used covers everything Discobox runs, the discoboxes and the machinery beside
 // them both — the shared builder above all, which on a machine mid-build is

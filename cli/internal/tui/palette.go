@@ -733,6 +733,16 @@ func (m *Model) restorePaletteView() {
 	m.list.clamp()
 }
 
+// keepServerPastReveal has the filter come back on server, for a server chosen
+// while a palette result is shown. The choice is the person's and moves the run
+// options too, so putting the old server back would leave the header and the
+// next create on different ones.
+func (m *Model) keepServerPastReveal(server string) {
+	if m.paletteReveal != nil {
+		m.paletteReveal.server = server
+	}
+}
+
 func (m *Model) recordPaletteVisit(box Sandbox) {
 	if m.paletteRecent == nil {
 		m.paletteRecent = map[boxRef]int{}

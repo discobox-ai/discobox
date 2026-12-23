@@ -1,6 +1,6 @@
 # 26-12-21-349 — gormdb reclaims SQLite free pages, and a file's owner says when
 
-- **Status**: Proposed. Once accepted, it supersedes these parts of
+- **Status**: Accepted. It supersedes these parts of
   [26-12-02-624](26-12-02-624-a-sandboxs-skills-live-in-their-own-table-and-sqlite-reclaims-freed-pages.md):
   the rejected alternative "Change the pragma in `discobox-ai/x` `gormdb`",
   and in §3, that the conversion and the vacuum are the server's own code,
@@ -10,6 +10,7 @@
   [26-11-14-896](26-11-14-896-pool-storage-accounts-for-the-whole-disk-and-a-purge-takes-a-boxs-recordings.md)
   on whether `audit.db` is vacuumed.
 - **Date**: 2026-12-21
+- Accepted by merging #2679, 2026-12-21
 - **Issue**: [#2678](https://github.com/discobox-ai/discobox/issues/2678)
 
 ## Context

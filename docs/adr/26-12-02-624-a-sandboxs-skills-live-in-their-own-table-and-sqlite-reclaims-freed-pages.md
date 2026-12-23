@@ -3,7 +3,12 @@
 - **Status**: Accepted with #1963 (amends [26-10-09-395](26-10-09-395-a-sandbox-may-be-created-with-skills.md)
   §2: where the server keeps a sandbox's skills, not what they are or how they
   reach the sandbox; §1’s automatic skill-body reads superseded by
-  [26-12-07-386](26-12-07-386-sandbox-skill-bodies-are-loaded-on-request.md))
+  [26-12-07-386](26-12-07-386-sandbox-skill-bodies-are-loaded-on-request.md);
+  the rejected alternative "Change the pragma in `discobox-ai/x` `gormdb`", and
+  in §3 that the conversion and the vacuum are the server's own code, that
+  `PRAGMA incremental_vacuum` is read to its end in one statement, and that a
+  new database needs a `VACUUM`, superseded by
+  [26-12-21-349](26-12-21-349-gormdb-reclaims-sqlite-free-pages-and-a-files-owner-says-when.md))
 - **Date**: 2026-12-02
 - **Issue**: [#1955](https://github.com/discobox-ai/discobox/issues/1955)
 - **Relates to**: [26-10-09-395](26-10-09-395-a-sandbox-may-be-created-with-skills.md)

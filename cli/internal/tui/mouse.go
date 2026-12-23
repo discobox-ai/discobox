@@ -304,6 +304,9 @@ func (m *Model) press(what hit, clicks int) (tea.Cmd, bool) {
 	case hitSecretRow:
 		return m.pressSecretRow(what.idx, clicks), clicks > 1 && what.idx >= 0
 
+	case hitPoolRow:
+		return m.pressPoolRow(what.idx, clicks), clicks > 1 && what.idx >= 0
+
 	case hitRequestRow:
 		return m.pressRequestRow(what.idx, clicks), clicks > 1 && what.idx >= 0
 
@@ -369,7 +372,7 @@ func (m *Model) press(what hit, clicks int) (tea.Cmd, bool) {
 	case hitFilter:
 		// The filter opens when it is clicked. Reaching it and opening it are
 		// two keys, because a keyboard has to get there first; a pointer is
-		// already there. Over the harnesses and secrets screens the keys stay
+		// already there. Over the harnesses, secrets and pools screens the keys stay
 		// theirs, so the focus does not move to a control those screens do
 		// not route keys to.
 		if !m.onConfigScreen() {
@@ -506,6 +509,12 @@ func (m *Model) menuFor(what hit) tea.Cmd {
 		}
 		m.pressHarnessRow(what.idx, 1)
 		return m.harnessMenu()
+	case hitPoolRow:
+		if what.idx < 0 {
+			return nil
+		}
+		m.pressPoolRow(what.idx, 1)
+		return m.poolMenu()
 	}
 	return nil
 }
@@ -547,6 +556,17 @@ func (m *Model) pressHarnessRow(idx, clicks int) tea.Cmd {
 		return nil
 	}
 	m.harnesses.moveTo(idx)
+	if clicks > 1 {
+		return m.updateKey(keyPress("enter"))
+	}
+	return nil
+}
+
+func (m *Model) pressPoolRow(idx, clicks int) tea.Cmd {
+	if idx < 0 || idx >= len(m.poolRows.all) {
+		return nil
+	}
+	m.poolRows.moveTo(idx)
 	if clicks > 1 {
 		return m.updateKey(keyPress("enter"))
 	}
@@ -762,6 +782,8 @@ func (m *Model) wheelAt(ev tea.MouseWheelMsg) tea.Cmd {
 		m.harnesses.move(-lines)
 	case hitSecretRow:
 		m.secrets.move(-lines)
+	case hitPoolRow:
+		m.poolRows.move(-lines)
 	case hitRequestRow:
 		m.requestRows.move(-lines)
 	case hitAuditRow:

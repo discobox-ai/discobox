@@ -774,7 +774,7 @@ A box pinned to no agent does not count as built before the removal.
   signed-in configs once per project.
 
 `PinUndeliveredSandboxes` runs on every start, each time the platform moves,
-and every ten minutes (`StartPinningUndelivered`), so one that was running
+and every ten minutes (`KeepPinningUndelivered`), so one that was running
 at the start is pinned soon after it stops. A sandbox created before bundles is pinned to the runnable harness image
 it ran and to no platform, and no release builds that image any more (ADR
 26-10-16-423 §10), so every such sandbox settled with no container running
@@ -1032,8 +1032,11 @@ this package owns where a client stands in them (`events.go`):
 - Retention is the `sandboxEventPrune` reconcile resource: it removes what is
   more than 24 hours old and not a sandbox's latest, and arms itself for the
   next event to come due. Nothing else marks it, so once nothing is due its
-  scan is what finds the next event that is. A prune that took 200ms or more
-  with the vacuum after it (`slowSandboxEventPrune`) is logged at Info, so a
+  scan is what finds the next event that is. After a prune that removed
+  events, SQLite's freed pages go back to the file (`store.ReclaimFreePages`),
+  in passes that leave the write connection free between them; a failure is
+  logged and does not fail the prune. A prune that took 200ms or more
+  (`slowSandboxEventPrune`), not counting those passes, is logged at Info, so a
   database stall can be lined up with it. The time includes any wait for the
   write connection. A quicker one that removed events logs at Debug, because a
   prune runs each time an event ages out.

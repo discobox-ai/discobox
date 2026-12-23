@@ -1551,30 +1551,28 @@ func (s *Service) UpgradeReleaseSandboxes(ctx context.Context) error {
 }
 
 // undeliveredPinInterval is how often a sandbox from before bundles that has
-// stopped since the last pass is looked for (StartPinningUndelivered).
+// stopped since the last pass is looked for (KeepPinningUndelivered).
 const undeliveredPinInterval = 10 * time.Minute
 
-// StartPinningUndelivered runs PinUndeliveredSandboxes now and then every
+// KeepPinningUndelivered runs PinUndeliveredSandboxes now and then every
 // undeliveredPinInterval until ctx ends: a sandbox from before bundles that was
 // running at the server's start is pinned once it stops, rather than at the
 // next start, so its next container and an export of it have bundles to be
 // built from. Once every such sandbox is pinned, each pass is one query that
 // finds none.
-func (s *Service) StartPinningUndelivered(ctx context.Context) {
-	go func() {
-		ticker := time.NewTicker(undeliveredPinInterval)
-		defer ticker.Stop()
-		for {
-			if err := s.PinUndeliveredSandboxes(ctx); err != nil && ctx.Err() == nil {
-				slog.WarnContext(ctx, "pin sandboxes from before bundles", "error", err)
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			}
+func (s *Service) KeepPinningUndelivered(ctx context.Context) {
+	ticker := time.NewTicker(undeliveredPinInterval)
+	defer ticker.Stop()
+	for {
+		if err := s.PinUndeliveredSandboxes(ctx); err != nil && ctx.Err() == nil {
+			slog.WarnContext(ctx, "pin sandboxes from before bundles", "error", err)
 		}
-	}()
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 // PinUndeliveredSandboxes moves every sandbox from before bundles onto its
@@ -1583,7 +1581,7 @@ func (s *Service) StartPinningUndelivered(ctx context.Context) {
 // release builds any more, so its pool has nothing to build its next
 // container from until it is pinned to the bundles a box applies. It runs on
 // every start, each time the release's bundles move, and every
-// undeliveredPinInterval (StartPinningUndelivered), and takes every such
+// undeliveredPinInterval (KeepPinningUndelivered), and takes every such
 // sandbox it finds settled with no container running
 // (store.ListUndeliveredSandboxes).
 //

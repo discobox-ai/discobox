@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -59,6 +60,12 @@ type Store struct {
 	execCacheMu sync.RWMutex
 	execRecords map[string]execs.Exec
 	execStates  map[string]ExecState
+	// reclaimWake asks the goroutine KeepReclaimed started for another pass,
+	// and stopReclaim ends it, closing reclaimDone. All three are nil on a
+	// store that does not own the file.
+	reclaimWake chan struct{}
+	stopReclaim context.CancelFunc
+	reclaimDone chan struct{}
 }
 
 type Event struct {
@@ -268,6 +275,54 @@ func (s *Store) purgeDeletedExecRecords(ctx context.Context) error {
 	})
 }
 
+// reclaimStartBound is when KeepReclaimed's first pass, which the agent runs
+// before it serves, is told to stop: its pool gives up on a boot whose agent has
+// not answered within 5 minutes. It ends the freeing of pages. It ends a
+// conversion only early in its VACUUM, which SQLite does not stop once it copies
+// the result back, and which took 1s for 400 MiB.
+const reclaimStartBound = 2 * time.Minute
+
+// KeepReclaimed gives the store's file back the pages it has freed, now and
+// again after each transcript DeleteExecLog removes, until Close (ADR
+// 26-12-21-349 §4). On a file from before gormdb created files in incremental
+// auto-vacuum mode, the first pass runs one VACUUM. If that fails, no pass
+// after it tries again: gormdb tries once for each open, so the VACUUM never
+// runs while the agent serves and shims write, and the next start tries again.
+//
+// Only the sandbox agent calls it, once, as it starts, before anything else
+// uses the store. An exec's shim and a rex launcher open the same file while
+// the agent writes it, so they never do, and Open does not do it for them.
+//
+// The pass after a delete runs in the background, so the delete does not wait
+// for it, and deletes that come during one share the next. A failure is
+// logged: the store works as it did.
+func (s *Store) KeepReclaimed(ctx context.Context) {
+	first, cancel := context.WithTimeout(ctx, reclaimStartBound)
+	s.reclaim(first)
+	cancel()
+
+	background, stop := context.WithCancel(context.WithoutCancel(ctx))
+	wake, done := make(chan struct{}, 1), make(chan struct{})
+	s.reclaimWake, s.stopReclaim, s.reclaimDone = wake, stop, done
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-background.Done():
+				return
+			case <-wake:
+				s.reclaim(background)
+			}
+		}
+	}()
+}
+
+func (s *Store) reclaim(ctx context.Context) {
+	if err := s.pools.Reclaim(ctx); err != nil && !errors.Is(ctx.Err(), context.Canceled) {
+		slog.Default().Warn("give back the sandbox-agent store's free pages", "error", err)
+	}
+}
+
 // Close releases the underlying database connections. The long-lived main
 // sandbox-agent server process does not need to call this, but the
 // short-lived exec-shim process (one per exec, see execs.LogSink) does, to
@@ -275,6 +330,10 @@ func (s *Store) purgeDeletedExecRecords(ctx context.Context) error {
 func (s *Store) Close() error {
 	if s == nil {
 		return nil
+	}
+	if s.stopReclaim != nil {
+		s.stopReclaim()
+		<-s.reclaimDone
 	}
 	return s.pools.Close()
 }
@@ -1146,7 +1205,19 @@ func (s *Store) DeleteExecLog(ctx context.Context, execID string) error {
 	if execID == "" {
 		return nil
 	}
-	return s.write.WithContext(ctx).Where("exec_id = ?", execID).Delete(&ExecLogChunk{}).Error
+	result := s.write.WithContext(ctx).Where("exec_id = ?", execID).Delete(&ExecLogChunk{})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected > 0 {
+		// Never blocks: a wake already waiting covers this delete too, and
+		// on a store that does not own the file the channel is nil.
+		select {
+		case s.reclaimWake <- struct{}{}:
+		default:
+		}
+	}
+	return nil
 }
 
 // createExecEventTx records an event that reports an exec's observed state,

@@ -93,10 +93,14 @@
   through the writer, so it can take the row between the two). Its row's
   tokens are still in the rollup, and recording it again counts them twice.
 - Anything that passes over the audit database or spool trees every proxy on
-  them shares (the sweeper, the budget pass, the usage extractor) stops at
-  `Drain` and starts behind `Config.SweepGate`, and anything it holds
-  in memory that the next proxy needs is derived from the database instead
-  (`pendingUsageBodies`). Two proxies run on one database during a handover.
+  them shares (the sweeper, `Recorder.Reclaim`, the budget pass, the usage
+  extractor) stops at `Drain` and starts behind `Config.SweepGate`,
+  and anything it holds in memory that the next proxy needs is derived from the
+  database instead (`pendingUsageBodies`). Two proxies run on one database during a handover.
+- The sweeper's loop runs again on every `OverBudget` wake, which a sandbox can
+  cause by uploading. Work added to it must be cheap when there is nothing to
+  do, and must not retry something that holds the audit writer off. Missed once:
+  a failed `VACUUM` would have run again on each wake (`Recorder.Reclaim`).
 - Do not spool a response body the cache stores or serves. The cache entry is
   the record (`BodyFormatCache`), and reading it must not touch the cache's LRU.
 - Reclaim one client's audit data only through `Recorder.PurgeClient`, which a

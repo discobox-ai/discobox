@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/url"
 	"os"
@@ -444,11 +445,13 @@ func (s *Server) startRetentionSweeper() {
 		// tried again.
 		s.audit.StartUsage()
 		if !sweeps {
+			s.reclaimAudit(ctx)
 			return
 		}
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		var lastBudgetPass time.Time
+		reclaimed := false
 		for ctx.Err() == nil {
 			// A purge whose run again failed is tried again each pass.
 			if !handedOver {
@@ -460,6 +463,13 @@ func (s *Server) startRetentionSweeper() {
 			if budgeted {
 				s.enforceSpoolBudget(ctx)
 				lastBudgetPass = time.Now()
+			}
+			// Freed pages go back after each age sweep, and once where there
+			// is none. It follows the budget pass, which frees disk that a
+			// first conversion needs.
+			if retention > 0 || !reclaimed {
+				s.reclaimAudit(ctx)
+				reclaimed = true
 			}
 			select {
 			case <-ctx.Done():
@@ -540,9 +550,9 @@ const handshakeTimeout = 10 * time.Second
 // trees before a pass reclaims them.
 const budgetPassSpacing = 10 * time.Second
 
-// sweepAudit runs one retention pass and reports it on a span. The proxy has no
-// logger of its own, and this is where the rest of its background work — cache
-// stores, audit writes — already reports.
+// sweepAudit runs one retention pass and reports it on a span, where the rest of
+// the proxy's background work — cache stores, audit writes — already reports.
+// The one thing this package logs is a failed reclaim (reclaimAudit).
 func (s *Server) sweepAudit(ctx context.Context, retention time.Duration) {
 	ctx, span := proxyTracer().Start(ctx, "proxy.audit.retention.sweep")
 	defer span.End()
@@ -555,6 +565,23 @@ func (s *Server) sweepAudit(ctx context.Context, retention time.Duration) {
 		attribute.Int64("proxy.audit.retention.bytes", result.Bytes),
 	)
 	recordSpanError(span, err)
+}
+
+// reclaimAudit gives the audit database's file back its free pages, and
+// reports it on a span, as sweepAudit does. A failure is logged too, beside the
+// line that says a conversion began (gormdb's Pools.Reclaim). The next call
+// frees pages again, but only the next proxy tries a failed conversion again.
+// One a drain or a close stopped is no failure.
+func (s *Server) reclaimAudit(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	spanCtx, span := proxyTracer().Start(ctx, "proxy.audit.reclaim")
+	defer span.End()
+	if err := s.audit.Reclaim(spanCtx); err != nil && ctx.Err() == nil {
+		recordSpanError(span, err)
+		log.Printf("proxy: give back the audit database's free pages: %v", err)
+	}
 }
 
 // retireColumns drops the audit columns this schema retired, and reports it

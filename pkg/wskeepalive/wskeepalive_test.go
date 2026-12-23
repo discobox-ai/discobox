@@ -342,6 +342,20 @@ func pastGrace(w *Watch) bool {
 	return from != 0 && from <= w.now()
 }
 
+// The peer's writes back up from the moment the connection is open, so a stop
+// before the first read earns the read a grace as any later stop does.
+func TestAStopBeforeTheFirstReadEarnsAGrace(t *testing.T) {
+	const stop = 100 * time.Millisecond
+	watch := NewWatch()
+	time.Sleep(stop)
+	started := watch.now()
+	watch.ReadStarted()
+	defer watch.ReadEnded()
+	if grace := time.Duration(watch.judgeFrom.Load() - started); grace < stop {
+		t.Fatalf("the first read's grace is %s after a %s stop", grace, stop)
+	}
+}
+
 // A peer that answers a ping had nothing backed up behind this end's stopped
 // reads, so the stops are counted again from the answer, and the read
 // waiting needs no grace.

@@ -698,9 +698,9 @@ func (a *App) writePool(cmd *cobra.Command, pool *apimodel.Pool) error {
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "FIELD\tVALUE")
-	fmt.Fprintf(tw, "ID\t%s\n", pool.ID)
+	fmt.Fprintf(tw, "ID\t%s\n", terminalSafe(pool.ID))
 	fmt.Fprintf(tw, "NAME\t%s\n", terminalSafe(pool.Name))
-	fmt.Fprintf(tw, "PROVIDER\t%s\n", pool.ProviderInstanceId)
+	fmt.Fprintf(tw, "PROVIDER\t%s\n", terminalSafe(pool.ProviderInstanceId))
 	fmt.Fprintf(tw, "CPU\t%s\n", formatPoolCPU(pool.CpuVcpus))
 	fmt.Fprintf(tw, "MEMORY\t%s\n", formatPoolBytes(pool.MemoryBytes))
 	fmt.Fprintf(tw, "STORAGE\t%s\n", formatPoolBytes(pool.StorageBytes))
@@ -709,15 +709,15 @@ func (a *App) writePool(cmd *cobra.Command, pool *apimodel.Pool) error {
 	}
 	// A pool made before pools named their OS hosts linux.
 	fmt.Fprintf(tw, "SANDBOX OS\t%s\n", pool.SandboxOs.Or(apiclientgen.PoolSandboxOsLinux))
-	fmt.Fprintf(tw, "STATE\t%s\n", pool.State)
-	fmt.Fprintf(tw, "HEALTH\t%s\n", pool.Health.Or("unknown"))
+	fmt.Fprintf(tw, "STATE\t%s\n", terminalSafe(string(pool.State)))
+	fmt.Fprintf(tw, "HEALTH\t%s\n", terminalSafe(string(pool.Health.Or("unknown"))))
 	fmt.Fprintf(tw, "READY\t%t\n", pool.Ready)
 	fmt.Fprintf(tw, "SCHEDULABLE\t%t\n", pool.Schedulable)
 	fmt.Fprintf(tw, "CAPACITY\t%s\n", formatPoolCapacity(*pool))
 	fmt.Fprintf(tw, "AGENT TLS\t%s\n", formatPoolAgentTLS(*pool))
 	fmt.Fprintf(tw, "PROFILING\t%s\n", formatPoolProfiling(*pool))
 	if credential, ok := pool.HostCredential.Get(); ok {
-		fmt.Fprintf(tw, "HOST CREDENTIAL\t%s\n", formatPoolHostCredential(credential, time.Now()))
+		fmt.Fprintf(tw, "HOST CREDENTIAL\t%s\n", terminalSafe(formatPoolHostCredential(credential, time.Now())))
 	}
 	if restart, ok := pool.LastRestart.Get(); ok {
 		fmt.Fprintf(tw, "LAST RESTART\t%s\n", truncateTableValue(formatPoolRestart(restart, time.Now()), 160))
@@ -730,7 +730,7 @@ func (a *App) writePool(cmd *cobra.Command, pool *apimodel.Pool) error {
 		fmt.Fprintf(tw, "CONDITION\t%s\n", truncateTableValue(formatPoolHealthCondition(condition), 120))
 	}
 	if message := poolStateMessage(*pool); message != "" {
-		fmt.Fprintf(tw, "MESSAGE\t%s\n", truncateTableValue(message, 120))
+		fmt.Fprintf(tw, "MESSAGE\t%s\n", truncateTableValue(sandboxcreate.OneLine(message), 120))
 	}
 	summary, snapshots := poolSnapshotsSummary(*pool)
 	fmt.Fprintf(tw, "SNAPSHOTS\t%s\n", summary)
@@ -760,18 +760,21 @@ func (a *App) writePools(cmd *cobra.Command, pools []apimodel.Pool, defaultPoolI
 	fmt.Fprintln(tw, "ID\tNAME\tPROVIDER\tDEFAULT\tSTATE\tHEALTH\tREADY\tCPU\tMEMORY\tSTORAGE\tUPDATED\tMESSAGE")
 	for _, pool := range pools {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%t\t%s\t%s\t%s\t%s\t%s\n",
-			pool.ID,
+			// A pool's name and message are written by whoever made the pool
+			// or by its agent, so they are escaped before they reach a
+			// terminal (REVIEW.md).
+			terminalSafe(pool.ID),
 			terminalSafe(pool.Name),
-			pool.ProviderInstanceId,
+			terminalSafe(pool.ProviderInstanceId),
 			formatDefaultMarker(pool.ID == defaultID),
-			pool.State,
-			pool.Health.Or("unknown"),
+			terminalSafe(string(pool.State)),
+			terminalSafe(string(pool.Health.Or("unknown"))),
 			pool.Ready,
 			formatPoolCPU(pool.CpuVcpus),
 			formatPoolBytes(pool.MemoryBytes),
 			formatPoolBytes(pool.StorageBytes),
 			formatTime(pool.UpdatedAt),
-			truncateTableValue(poolMessage(pool), 80),
+			truncateTableValue(sandboxcreate.OneLine(poolMessage(pool)), 80),
 		)
 	}
 	return tw.Flush()
