@@ -583,6 +583,15 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   exit the same way; `readRuntimeFile` waits it out. Anything staged in the
   runtime directory must not end in `.json`, or the watcher takes it for an
   exec.
+- **Load the exec records before listing the runtime files.** `Create` writes
+  the runtime file and then saves the record. Code that reads both and treats a
+  record with no file as a run from before a reboot must call `loadRecords`
+  first. In the other order, `Sweep` could mark an exec created between the two
+  reads `lost`, and `Start` then did nothing. When the shim's first write came
+  later, it put `starting` back over `lost` with nothing left to start the
+  command (#2850). The SQLite store's record has no unit until the exec is
+  first observed, so this needs a concurrent list or get on a real box. The test
+  double `contractAudit` keeps the whole exec, unit included.
 - **Every writer of a runtime record holds `lockRuntime` for its write, and
   across its read when it writes back what it read, in whichever process.** A
   write that follows a call to the run's process (a shim's answer to a start)
