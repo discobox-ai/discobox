@@ -177,10 +177,13 @@ type Service struct {
 	// given to one launch only. wakeTaken is whether a launch of the primary
 	// has taken it since this agent started, after which the boot's handover
 	// is over and HandWake adds nothing.
-	wakeMu     sync.Mutex
-	wake       string
-	wakeTaken  bool
-	installing map[string]struct{}
+	wakeMu    sync.Mutex
+	wake      string
+	wakeTaken bool
+	// wakeRecovered is that an earlier agent's wakes have been taken up
+	// (recoverWake).
+	wakeRecovered bool
+	installing    map[string]struct{}
 
 	// launchMu guards launches, the in-flight terminal launches keyed by what
 	// is being launched. See singleFlightLaunch for why bringing a terminal up
@@ -607,6 +610,7 @@ func (s *Service) revive(ctx context.Context, caller execcaller.Caller, id strin
 	var wake string
 	primary := IsPrimary(exec)
 	if primary {
+		s.recoverWake(exec)
 		if wake = s.takeWake(); wake != "" {
 			env[WakeEnv] = wake
 		}
@@ -1048,6 +1052,13 @@ func (s *Service) launchPrimary(ctx context.Context, caller execcaller.Caller, p
 		if !IsPrimary(existing) {
 			continue
 		}
+		if s.execs.LeftStarting(existing) {
+			ended, err := s.endLeftPrimary(ctx, existing)
+			if err != nil {
+				return execs.Exec{}, err
+			}
+			existing = ended
+		}
 		if existing.Status == execs.StatusStarting || existing.Status == execs.StatusRunning {
 			return existing, nil
 		}
@@ -1117,6 +1128,35 @@ func (s *Service) launchPrimary(ctx context.Context, caller execcaller.Caller, p
 		s.returnWake(wake)
 	}
 	return started, nil
+}
+
+// endLeftPrimary ends a primary terminal an earlier agent left starting, so the
+// launch that found it relaunches it. Nothing else would: the start of its
+// command was that agent's to ask for, and a primary that is starting is
+// otherwise taken for one being launched. A revive of it in flight is left to
+// finish, since that is what is launching it now.
+func (s *Service) endLeftPrimary(ctx context.Context, exec execs.Exec) (execs.Exec, error) {
+	if s.launching(exec.ID) {
+		return exec, nil
+	}
+	return s.execs.EndLeftLaunch(ctx, exec.ID)
+}
+
+// recoverWake gives this agent's launch the wakes an earlier agent took into a
+// launch of the primary that ran nothing. It reads them off the failed run,
+// since the status reconcile may have recorded that failure before any launch
+// looked at it.
+func (s *Service) recoverWake(exec execs.Exec) {
+	if !execs.EndedLeft(exec) {
+		return
+	}
+	s.wakeMu.Lock()
+	recovered := s.wakeRecovered
+	s.wakeRecovered = true
+	s.wakeMu.Unlock()
+	if !recovered {
+		s.returnWake(exec.Env[WakeEnv])
+	}
 }
 
 // markPrimaryLaunched records that the primary's harness has run, so a later

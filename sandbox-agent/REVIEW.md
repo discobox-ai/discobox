@@ -537,6 +537,18 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
 
 ## Supervision
 
+- **A write of a new `starting` run claims it first.** `execs.Manager` calls
+  `claimLaunch` before it writes a `starting` record. A run it did not claim is
+  read as one an earlier agent left, and is recorded as failed while its unit is
+  not loaded, which is every run between its record and its unit's start. A
+  restored shell's takeover is told apart by its block instead.
+- **The reconcile can fail a left run before any launch sees it.** Whatever the
+  left run carried, such as the primary's wakes, is read back from the failed
+  record, not only by the code that ends a left run.
+- **`starting` does not mean somebody is launching.** After an agent
+  replacement a `starting` record may be nobody's. Code that treats `starting`
+  as live has to ask `LeftStarting`. `live` in `services` and in `monitors`
+  does not yet (discobox-ai/discobox#2901).
 - **The supervisor's lifetime lock is `flock`, never `fcntl`.** A flock
   belongs to the open file description, so it travels to the shim with the
   descriptor and outlives the supervisor closing its own copy; a POSIX record
