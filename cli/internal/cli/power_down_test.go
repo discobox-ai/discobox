@@ -76,3 +76,35 @@ func TestTheConsoleRowCarriesWhyADiscoboxPoweredItselfDown(t *testing.T) {
 		t.Fatalf("row = %s %q, want stopped and why", row.State, row.Down)
 	}
 }
+
+// A box the server will start again says when, in the server's own count of
+// seconds, in the state a person reads and on the console's row.
+func TestTheStateSaysWhenTheServerWillWakeADiscobox(t *testing.T) {
+	for _, tc := range []struct {
+		inSeconds int64
+		want      string
+	}{
+		{30, "paused (asleep, wakes in 30s)"},
+		{120, "paused (asleep, wakes in 2m)"},
+		{3600, "paused (asleep, wakes in 1h)"},
+		{7*3600 + 120, "paused (asleep, wakes in 7h2m)"},
+		{0, "paused (asleep, wake due)"},
+	} {
+		sb := poweredDownSandbox(apiclientgen.SandboxRuntimeDisplayStateSuspended, apiclientgen.SandboxPowerDownReasonSleep)
+		sb.Runtime.Wake = apiclientgen.NewOptSandboxWake(apiclientgen.SandboxWake{At: time.Now().Add(-time.Hour), InSeconds: tc.inSeconds})
+		if got := sandboxDisplayState(sb); got != tc.want {
+			t.Errorf("wake in %ds reads %q, want %q", tc.inSeconds, got, tc.want)
+		}
+	}
+	sb := poweredDownSandbox(apiclientgen.SandboxRuntimeDisplayStateStopped, apiclientgen.SandboxPowerDownReasonSleep)
+	sb.Runtime.Wake = apiclientgen.NewOptSandboxWake(apiclientgen.SandboxWake{At: time.Now(), InSeconds: 120})
+	if got := toTUISandbox(sb, "").Down; got != "put to sleep, wakes in 2m" {
+		t.Errorf("console row says %q", got)
+	}
+	// A box that is up shows no wake it holds: the sentence is for a box that is down.
+	up := poweredDownSandbox(apiclientgen.SandboxRuntimeDisplayStateRunning, apiclientgen.SandboxPowerDownReasonSleep)
+	up.Runtime.Wake = sb.Runtime.Wake
+	if got := sandboxDisplayState(up); got != "running" {
+		t.Errorf("a running box reads %q", got)
+	}
+}
