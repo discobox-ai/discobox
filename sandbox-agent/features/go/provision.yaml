@@ -6,6 +6,10 @@ adopt:
   commands: [go]
   version: {command: go, args: [version], minimum: "1.24"}
 steps:
+  # The installer unpacks the toolchain's module zip.
+  - name: packages
+    packages:
+      debian: [unzip]
   - name: install
     install: true
     run: install-go.sh
