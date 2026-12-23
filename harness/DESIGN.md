@@ -745,8 +745,11 @@ flowchart LR
   restore command takes the sign-ins from the engine and writes them itself.
   Nothing in the engine knows a provider.
 - **It is the file harnesses' restore command.** Each bundle declares
-  `signin.cjs ... restore` as its `credentialRestoreCommand`, and `launch.sh`
-  runs the same before it starts the CLI, going on if it fails. With
+  `signin.cjs ... restore` as its `credentialRestoreCommand`, and runs the same
+  before its CLI starts, going on if it fails. `launch.sh` runs it, except in
+  a harness whose restart declaration names a `prepare` script, as Claude
+  Code's does: that script runs it, so a session resumed without the launcher
+  gets it too. With
   `restore`, the engine first reads without the credential lock and, only when
   a file differs, runs itself again under `flock` on
   `~/.config/discobox/harness-capture.lock`. A failure prints which file it
