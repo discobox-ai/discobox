@@ -1558,18 +1558,27 @@ mediator, and the result comes back from `registry.discobox.internal` (ADR
 
 # Verifying a pool reached over a control-plane channel (ADR 26-10-30-875)
 
-The only provider that makes a channel pool is `vm` on a remote driver (boxd)
-with no `controlPlaneUrl`: see
-[Verifying a machine pool](#verifying-a-machine-pool-machinesandboxruntime-a-disco-vm-drivers-provider-type)
-for making one, which needs a boxd key. Without one, the channel is driven
-end to end in tests: `server/providers/poolruntime/channel_test.go` and
-`channel_redial_test.go` (the server's side, a dropped channel's redial
-grace included), `pool-agent/cpchannel/cpchannel_test.go` (the agent's) and
-`server/providers/discovm/pooledge_test.go`. Name a change to it that only
-these exercise as unverified at runtime.
+The dev loop's own Docker pool is a channel pool when it has no
+`controlPlaneUrl` (check `controlPlaneChannel` in the pool container's
+`/etc/discobox/pool-agent/bootstrap.json`). A `vm` provider on a remote driver
+(boxd) is one too, and needs a boxd key: see
+[Verifying a machine pool](#verifying-a-machine-pool-machinesandboxruntime-a-disco-vm-drivers-provider-type).
+The channel is also driven end to end in tests:
+`server/providers/poolruntime/channel_test.go` and `channel_redial_test.go`
+(the server's side, a dropped channel's redial grace included),
+`pool-agent/cpchannel/cpchannel_test.go` (the agent's) and
+`server/providers/discovm/pooledge_test.go`.
 
+- Stall the dev pool's channel: `docker pause` the pool container stalls the
+  server's end, and `kill -STOP` of `./build/discobox-server` stalls the
+  agent's. Under 30 seconds the channel survives; over 45 it drops. The server
+  logs to `.tmp/discobox/state/server.log` and dumps into
+  `.tmp/discobox/state/channel-stalls`; the agent logs to
+  `journalctl -u 'discobox-pool-agent@*'` in the container.
+- The pool agent bundle rebuilds a few minutes after an edit. Confirm the new
+  agent is running before reading its side.
 - Evidence on a real channel pool: the server logs `pool control-plane
-  channel open`; the agent's `journalctl -u discobox-pool-agent` logs
+  channel open`; the agent's `journalctl -u 'discobox-pool-agent@*'` logs
   `waiting for the control plane to open its channel` then `control-plane
   channel open`, and `/etc/discobox/pool-agent/bootstrap.json` has
   `controlPlaneChannel: true` and the socket URL. `curl --unix-socket

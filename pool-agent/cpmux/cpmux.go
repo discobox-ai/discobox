@@ -27,8 +27,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hashicorp/yamux"
@@ -39,6 +42,23 @@ import (
 // using the same "tcp:host:port" and "unix:/path" vocabulary as the bridge.
 const TargetControlPlane = "control-plane"
 
+// keepAliveInterval is how often each end pings the other. writeTimeout is how
+// long a ping may go unanswered before the session is given up, how long a
+// stream's write may wait to be sent before that write fails, and how long an
+// accepted stream may take to name its target.
+//
+// The channel crosses a third party's edge, over a link that may be busy, and
+// stalls of many seconds that recover on their own happen there. Giving up on
+// one fails every request on the channel, so the timeout is three times
+// yamux's 10 seconds. A pool whose status has not arrived for 90 seconds is
+// taken to have stopped answering, and a pool sends one every 30 seconds. A
+// dead channel is noticed after up to an interval and a timeout, so the two
+// together stay under 60 seconds.
+const (
+	keepAliveInterval = 15 * time.Second
+	writeTimeout      = 30 * time.Second
+)
+
 // maxTargetLength bounds the per-stream header so a malformed peer cannot make
 // the reader allocate without limit.
 const maxTargetLength = 512
@@ -46,37 +66,108 @@ const maxTargetLength = 512
 // Session is a multiplexed control-plane channel. Both ends may open streams.
 type Session struct {
 	inner *yamux.Session
+	meter *meter
+	// cause is why this end gave the session up, nil when it did not.
+	cause atomic.Pointer[error]
+
+	// targetTimeout is how long an accepted stream may take to name its target.
+	targetTimeout time.Duration
+	// The first Accept starts acceptStreams, which hands each named stream to
+	// accepted. ended is closed, after endErr is set, when the session is over.
+	accepting sync.Once
+	accepted  chan acceptedStream
+	ended     chan struct{}
+	endErr    error
+}
+
+type acceptedStream struct {
+	conn   *streamConn
+	target string
 }
 
 // Client starts the session end that initiates the underlying connection. Use
 // it on the host, which spawns the guest helper and owns its stdio.
-func Client(conn net.Conn) (*Session, error) {
-	inner, err := yamux.Client(conn, sessionConfig())
+func Client(conn net.Conn, monitor Monitor) (*Session, error) {
+	s, err := start(yamux.Client, conn, monitor, keepAliveInterval, writeTimeout, stallAfter)
 	if err != nil {
 		return nil, fmt.Errorf("start control-plane mux client: %w", err)
 	}
-	return &Session{inner: inner}, nil
+	return s, nil
 }
 
 // Server starts the other end. Use it in the guest helper.
-func Server(conn net.Conn) (*Session, error) {
-	inner, err := yamux.Server(conn, sessionConfig())
+func Server(conn net.Conn, monitor Monitor) (*Session, error) {
+	s, err := start(yamux.Server, conn, monitor, keepAliveInterval, writeTimeout, stallAfter)
 	if err != nil {
 		return nil, fmt.Errorf("start control-plane mux server: %w", err)
 	}
-	return &Session{inner: inner}, nil
+	return s, nil
 }
 
-func sessionConfig() *yamux.Config {
+func start(side func(io.ReadWriteCloser, *yamux.Config) (*yamux.Session, error), conn net.Conn, monitor Monitor, interval, timeout, stall time.Duration) (*Session, error) {
+	logger := monitor.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
 	cfg := yamux.DefaultConfig()
-	// The underlying transport is a relayed pipe with no independent liveness
-	// signal, so the session's own keepalive is what detects a dead guest.
-	cfg.EnableKeepAlive = true
-	cfg.KeepAliveInterval = 30 * time.Second
+	// The session pings for itself (keepAlive), to see how long each takes.
+	cfg.EnableKeepAlive = false
+	cfg.ConnectionWriteTimeout = timeout
 	// yamux logs to stderr by default, which would interleave with the guest
 	// helper's own output.
 	cfg.LogOutput = io.Discard
-	return cfg
+	metered := newMeter(conn, logger, monitor.Dumps, stall)
+	inner, err := side(metered, cfg)
+	if err != nil {
+		return nil, err
+	}
+	s := &Session{
+		inner:         inner,
+		meter:         metered,
+		targetTimeout: timeout,
+		accepted:      make(chan acceptedStream),
+		ended:         make(chan struct{}),
+	}
+	// The underlying transport is a relayed pipe with no independent liveness
+	// signal, so the session's own keepalive is what detects a dead peer.
+	go s.keepAlive(interval)
+	return s, nil
+}
+
+// keepAlive pings the peer every interval until the session ends, ending it
+// when a ping goes unanswered. A ping that takes long enough to be a stall is
+// logged, and the goroutines are dumped while it is still unanswered.
+func (s *Session) keepAlive(interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	logger := s.meter.logger
+	for {
+		select {
+		case <-s.inner.CloseChan():
+			return
+		case <-ticker.C:
+		}
+		sent := time.Now()
+		slow := time.AfterFunc(s.meter.stallAfter, func() {
+			logger.Warn("control-plane channel ping is unanswered", "after", time.Since(sent), "state", s.meter.state().String())
+			s.meter.dump("A control-plane channel ping was unanswered for " + s.meter.stallAfter.String())
+		})
+		_, err := s.inner.Ping()
+		answered := slow.Stop()
+		if err != nil {
+			if s.inner.IsClosed() {
+				return
+			}
+			cause := fmt.Errorf("keepalive timeout: ping failed after %s: %w", time.Since(sent).Round(time.Millisecond), err)
+			s.meter.fail()
+			s.cause.Store(&cause)
+			_ = s.inner.Close()
+			return
+		}
+		if !answered {
+			logger.Warn("control-plane channel ping answered late", "rtt", time.Since(sent))
+		}
+	}
 }
 
 // Dial opens a stream and asks the far side to connect it to target.
@@ -91,28 +182,80 @@ func (s *Session) Dial(ctx context.Context, target string) (net.Conn, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open control-plane stream: %w", err)
 	}
-	conn := &streamConn{Stream: raw}
-	if err := writeTarget(conn, target); err != nil {
-		_ = raw.Close()
+	conn := &streamConn{Stream: raw, meter: s.meter, dialed: true}
+	s.meter.opened(conn)
+	if err := writeTarget(raw, target); err != nil {
+		_ = conn.Close()
 		return nil, err
 	}
 	return conn, nil
 }
 
 // Accept returns the next stream the far side opened, together with the target
-// it named.
+// it named. It returns an error only when the session has ended: a stream that
+// names no target is closed alone.
 func (s *Session) Accept() (net.Conn, string, error) {
-	raw, err := s.inner.AcceptStream()
-	if err != nil {
-		return nil, "", err
+	s.accepting.Do(func() { go s.acceptStreams() })
+	select {
+	case next := <-s.accepted:
+		s.meter.opened(next.conn)
+		return next.conn, next.target, nil
+	case <-s.ended:
+		return nil, "", s.lost(s.endErr)
 	}
-	conn := &streamConn{Stream: raw}
-	target, err := readTarget(conn)
+}
+
+// acceptStreams takes each stream the far side opens until the session ends.
+func (s *Session) acceptStreams() {
+	for {
+		raw, err := s.inner.AcceptStream()
+		if err != nil {
+			if !s.inner.IsClosed() {
+				// The acknowledgement was not sent in time. yamux returns no
+				// stream to reset, and the acknowledgement may still arrive, so
+				// the far side would wait on the request with nothing to end the
+				// wait. Ending the session fails it.
+				cause := fmt.Errorf("a stream could not be acknowledged: %w", err)
+				s.meter.fail()
+				s.cause.CompareAndSwap(nil, &cause)
+				_ = s.inner.Close()
+			}
+			s.endErr = err
+			close(s.ended)
+			return
+		}
+		go s.readStream(raw)
+	}
+}
+
+// readStream reads the target a stream names and hands the stream to Accept.
+// Each stream has its own, because a stream can stay silent: the far side's
+// open can fail after its frame was queued, and then no target ever follows.
+func (s *Session) readStream(raw *yamux.Stream) {
+	_ = raw.SetReadDeadline(time.Now().Add(s.targetTimeout))
+	target, err := readTarget(raw)
 	if err != nil {
+		if !s.inner.IsClosed() {
+			s.meter.logger.Warn("control-plane channel dropped a stream with no target", "error", err)
+		}
 		_ = raw.Close()
-		return nil, "", err
+		return
 	}
-	return conn, target, nil
+	_ = raw.SetReadDeadline(time.Time{})
+	select {
+	case s.accepted <- acceptedStream{conn: &streamConn{Stream: raw, meter: s.meter}, target: target}:
+	case <-s.ended:
+	case <-s.inner.CloseChan():
+	}
+}
+
+// lost is the error for a session that has ended: the cause when this end gave
+// it up, else err.
+func (s *Session) lost(err error) error {
+	if cause := s.cause.Load(); cause != nil {
+		err = *cause
+	}
+	return &LostError{Cause: err, State: s.meter.fail()}
 }
 
 // Close tears down the session and every stream on it.
@@ -222,10 +365,42 @@ func readTarget(r io.Reader) (string, error) {
 // net/http treat these streams like any other connection.
 type streamConn struct {
 	*yamux.Stream
+	meter *meter
+	// dialed says this end opened the stream, so the answer is what it reads;
+	// on the end that accepted it, the answer is what it writes.
+	dialed   bool
+	answered atomic.Bool
+}
+
+func (c *streamConn) Read(p []byte) (int, error) {
+	n, err := c.Stream.Read(p)
+	if n > 0 && c.dialed {
+		c.answer()
+	}
+	return n, err
+}
+
+func (c *streamConn) Write(p []byte) (int, error) {
+	n, err := c.Stream.Write(p)
+	if n > 0 && !c.dialed {
+		c.answer()
+	}
+	return n, err
+}
+
+func (c *streamConn) answer() {
+	if c.answered.CompareAndSwap(false, true) {
+		c.meter.done(c)
+	}
+}
+
+// Close gives the stream up, so nothing is waiting for its answer any more.
+func (c *streamConn) Close() error {
+	c.meter.done(c)
+	return c.Stream.Close()
 }
 
 func (c *streamConn) CloseWrite() error {
-	// The explicit selector is deliberate: c.Close() would resolve to the same
-	// promoted method but read like recursion into CloseWrite.
-	return c.Stream.Close() //nolint:staticcheck // QF1008: see above.
+	// The stream's own Close half-closes it, leaving the answer to come.
+	return c.Stream.Close()
 }

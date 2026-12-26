@@ -223,7 +223,7 @@ func TestRegisterRefusesATakenName(t *testing.T) {
 			t.Fatal("Register over a taken name did not panic")
 		}
 	}()
-	Register(manager, nil, nil, nil)
+	Register(manager, nil, nil, nil, nil)
 }
 
 // Every connection the engine makes to the driver's service goes through

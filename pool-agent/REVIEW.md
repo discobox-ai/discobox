@@ -1323,6 +1323,24 @@ is #2285 again.
 
 ## The control-plane channel
 
+- yamux's `ConnectionWriteTimeout` ends the session for a ping
+  (`cpmux.keepAlive`) and for a stream's acknowledgement
+  (`cpmux.acceptStreams`). A stream's write that exceeds it fails alone. Why: a
+  comment once said a blocked write closed the channel, and reasoning about how
+  soon a dead channel is noticed rested on it.
+- `cpmux.Session.Accept` returns an error only when the session has ended. A
+  stream that names no target is closed on its own, and each target is read off
+  the accept loop with a deadline. Why: a
+  stream the far side gave up on during a write stall stayed silent and held up
+  every stream behind it, and one bad stream closed the channel.
+- A stream that cannot be acknowledged ends the session, and yamux's
+  `StreamOpenTimeout` stays on. Why: the pool agent's standing loops call the
+  control plane with no deadline, so a request nobody will answer stops its
+  loop while pings still succeed. Keeping the session up for such a stream was
+  tried and did exactly that.
+- The time to notice a dead channel (ping interval plus timeout) plus the
+  status interval stays under `model.PoolHeartbeatTimeout`. Why: otherwise one
+  dead channel marks a healthy pool as stopped answering.
 - The channel is a standard binary WebSocket, never an upgrade to a protocol
   of its own, and keeps its pinned TLS inside. Why: a hosted edge forwards
   WebSockets and need not forward anything else — a custom upgrade answered

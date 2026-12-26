@@ -1118,14 +1118,32 @@ sequenceDiagram
   ([ADR 26-10-31-152](../../docs/adr/26-10-31-152-the-control-plane-channel-is-a-websocket.md)):
   a hosted edge (boxd's) forwards WebSockets, not an upgrade to a protocol of
   its own.
-- **What keeps it live.** The `cpmux` session sends a keepalive every 30
-  seconds, even with no open streams. It travels inside the pinned TLS as
-  WebSocket data, so intermediaries see traffic without a second WebSocket
-  heartbeat. A missed reply closes the session and lets the holder redial.
+- **What keeps it live.** Each end of the `cpmux` session pings the other every
+  15 seconds, even with no open streams. The ping travels inside the pinned TLS
+  as WebSocket data, so intermediaries see traffic without a second WebSocket
+  heartbeat. A ping unanswered for 30 seconds closes the session and lets the
+  holder redial. A stream's write that can't be sent for 30 seconds fails, and
+  leaves the session open. The timeout is that long because the path through a
+  provider's edge stalls for many seconds and recovers. It is no longer because
+  a pool whose status has not arrived for 90 seconds is taken to have stopped
+  answering: a dead channel is noticed after up to 45 seconds, and the next
+  status follows within 30.
+  Some failures of a single stream are handled apart from that timeout. A
+  stream that names no target within 30 seconds is closed alone. A stream that
+  can't be acknowledged within 30 seconds closes the session, because nothing
+  else would end the request waiting on it. A stream that is not acknowledged
+  within 75 seconds closes the session too, which is yamux's limit.
   A dropped channel closes its streams; new pool connections wait for the
   replacement channel. The separate create stream recovers an unanswered
   request through fresh protocol discovery and a retry of the same sandbox
   ID (`poolruntime.createOnPool`), rather than replaying bytes on a new channel.
+- **What a stall leaves behind.** Each end logs a ping still unanswered after 5
+  seconds, a late reply, and a write blocked for 5 seconds. The error that ends
+  a channel says how long the peer had been silent, how long a write had been
+  blocked, and how many streams were unanswered and for how long. During a
+  stall each end also writes a goroutine dump, at most one a minute and keeping
+  20: the server into `channel-stalls` under its state directory, the pool
+  agent into `/var/lib/discobox/channel-stalls`.
 - **What it trusts.** The TLS is the channel's own whatever the front is (an
   edge that terminates HTTPS sees cleartext): the agent presents the pool's enrolled
   key, which the server checks against the pool row, and the server presents

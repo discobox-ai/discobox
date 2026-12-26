@@ -99,7 +99,7 @@ func run(socket string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	session, err := cpmux.Server(newStdioConn())
+	session, err := cpmux.Server(newStdioConn(), cpmux.Monitor{})
 	if err != nil {
 		return err
 	}

@@ -61,6 +61,7 @@ COPY pkg/fsdurable ./pkg/fsdurable
 COPY pkg/genfile ./pkg/genfile
 COPY pkg/gitbackend ./pkg/gitbackend
 COPY pkg/gitprogress ./pkg/gitprogress
+COPY pkg/goroutinedump ./pkg/goroutinedump
 COPY harness ./harness
 COPY pkg/harnesscred ./pkg/harnesscred
 COPY pkg/hostport ./pkg/hostport

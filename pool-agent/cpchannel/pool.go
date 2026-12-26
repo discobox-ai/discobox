@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/goroutinedump"
 	"github.com/discobox-ai/discobox/pool-agent/cpmux"
 	"github.com/discobox-ai/discobox/pool-agent/handover"
 )
@@ -29,6 +30,7 @@ const streamWait = 30 * time.Second
 type Channel struct {
 	tls    *tls.Config
 	logger *slog.Logger
+	dumps  *goroutinedump.Writer
 
 	mu      sync.Mutex
 	session *cpmux.Session
@@ -46,8 +48,9 @@ type Channel struct {
 }
 
 // New is the pool end of a channel for the pool whose key is poolKey, which
-// accepts only the control plane whose issuer key is controlPlane.
-func New(logger *slog.Logger, poolKey ed25519.PrivateKey, controlPlane ed25519.PublicKey) (*Channel, error) {
+// accepts only the control plane whose issuer key is controlPlane. dumps, when
+// not nil, takes the goroutine dumps of a stalled channel.
+func New(logger *slog.Logger, poolKey ed25519.PrivateKey, controlPlane ed25519.PublicKey, dumps *goroutinedump.Writer) (*Channel, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -58,6 +61,7 @@ func New(logger *slog.Logger, poolKey ed25519.PrivateKey, controlPlane ed25519.P
 	return &Channel{
 		tls:     config,
 		logger:  logger,
+		dumps:   dumps,
 		arrived: make(chan struct{}),
 	}, nil
 }
@@ -72,7 +76,7 @@ func (c *Channel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.logger.Warn("control-plane channel refused", "error", err)
 		return
 	}
-	session, err := cpmux.Server(conn)
+	session, err := cpmux.Server(conn, cpmux.Monitor{Logger: c.logger, Dumps: c.dumps})
 	if err != nil {
 		_ = conn.Close()
 		c.logger.Warn("control-plane channel refused", "error", err)

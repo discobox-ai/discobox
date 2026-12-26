@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/endpoint"
+	"github.com/discobox-ai/discobox/pkg/goroutinedump"
 	"github.com/discobox-ai/discobox/pkg/health"
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 	"github.com/discobox-ai/discobox/server/internal/auth"
@@ -110,6 +111,9 @@ type Options struct {
 	// each its pool's: for backends that cannot be dialed inward, and remote
 	// pools reached over a control-plane channel (ADR 26-10-30-875).
 	ControlPlaneStreams *carrierhub.Hub
+	// ChannelStallDumps takes a goroutine dump while a pool's control-plane
+	// channel is stalled. Nil takes none.
+	ChannelStallDumps *goroutinedump.Writer
 	// ListenEndpoints are the endpoints the server listens on; the default
 	// libkrun pool is seeded with the server's socket from them. Empty means
 	// the local IPC endpoint an unconfigured server binds, which is the same
@@ -183,6 +187,7 @@ func New(store, oidcStore *store.Store, engine *reconcile.Engine, options Option
 	providerregistry.RegisterBuiltInSandboxProviderFactories(manager, poolControlPlane, providerregistry.FactoryOptions{
 		DevelopmentImageSync: options.DevelopmentImageSync,
 		ControlPlaneStreams:  options.ControlPlaneStreams,
+		StallDumps:           options.ChannelStallDumps,
 		Cluster:              options.Cluster,
 		ServerDefaults:       options.ServerDefaults,
 		WSLCCommand:          options.WSLCCommand,

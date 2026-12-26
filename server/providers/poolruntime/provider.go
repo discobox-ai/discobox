@@ -13,6 +13,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/callbudget"
 	"github.com/discobox-ai/discobox/pkg/execcaller"
+	"github.com/discobox-ai/discobox/pkg/goroutinedump"
 	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pool-agent/createprotocol"
 	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
@@ -191,8 +192,9 @@ type Provider struct {
 // each one's bootstrap says the control plane opens a channel to it, the
 // provider holds that channel open, and every stream the pool opens on it is
 // pushed to streams as that pool's. members leases each pool's channel to one
-// of the servers sharing the database, and is required with streams.
-func New(runtimeProvider RuntimeProvider, definition sandbox.ProviderDefinition, manager PoolManager, streams StreamSink, members *cluster.Member) *Provider {
+// of the servers sharing the database, and is required with streams. stallDumps
+// takes a goroutine dump while a channel is stalled; nil takes none.
+func New(runtimeProvider RuntimeProvider, definition sandbox.ProviderDefinition, manager PoolManager, streams StreamSink, members *cluster.Member, stallDumps *goroutinedump.Writer) *Provider {
 	p := &Provider{
 		runtimeProvider: runtimeProvider,
 		definition:      definition,
@@ -200,7 +202,7 @@ func New(runtimeProvider RuntimeProvider, definition sandbox.ProviderDefinition,
 		reconcileMarks:  map[string]time.Time{},
 	}
 	if streams != nil {
-		p.channels = newControlPlaneChannels(runtimeProvider, manager, streams, members)
+		p.channels = newControlPlaneChannels(runtimeProvider, manager, streams, members, stallDumps)
 	}
 	return p
 }
