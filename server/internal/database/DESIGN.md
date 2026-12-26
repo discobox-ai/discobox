@@ -123,7 +123,8 @@ were slow (#2640). Three things say more:
   covers every write transaction, whether the store, a migration or a sweep
   began it.
 - With `Config.StallDumpDir` set, a statement on either pool that has run for
-  a second writes a goroutine dump there (`stallDumps`), while it is still
+  a second writes a goroutine dump there (`stallDumps`, through
+  [`pkg/goroutinedump`](../../../pkg/goroutinedump)), while it is still
   running, at most once a minute. The directory keeps the newest 20 dumps.
   GORM callbacks time each statement from before its first callback to after
   its last, so the time includes a wait for a connection. The server sets the

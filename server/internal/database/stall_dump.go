@@ -2,14 +2,12 @@ package database
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
-	"runtime/pprof"
-	"slices"
-	"sync/atomic"
+	"log"
 	"time"
 
 	"gorm.io/gorm"
+
+	"github.com/discobox-ai/discobox/pkg/goroutinedump"
 )
 
 // Goroutine dumps on a stalled statement. When every query slows together
@@ -29,17 +27,19 @@ const (
 // instance settings.
 const stallDumpKey = "discobox:stall_dump"
 
-// stallDumps writes a goroutine dump into dir when a statement has run for
-// after, at most once every every.
+// stallDumps writes a goroutine dump when a statement has run for after.
 type stallDumps struct {
-	dir   string
-	after time.Duration
-	every time.Duration
-	keep  int
-	logf  func(format string, args ...any)
+	writer *goroutinedump.Writer
+	after  time.Duration
+	logf   func(format string, args ...any)
+}
 
-	// last is when the last dump was taken, in Unix nanoseconds.
-	last atomic.Int64
+func newStallDumps(dir string) *stallDumps {
+	return &stallDumps{
+		writer: &goroutinedump.Writer{Dir: dir, Every: stallDumpEvery, Keep: stallDumpsKept},
+		after:  stallAfter,
+		logf:   log.Printf,
+	}
 }
 
 // watch starts a timer on every statement db runs (aroundStatements).
@@ -58,53 +58,14 @@ func (d *stallDumps) watch(db *gorm.DB) error {
 		func(string) func(*gorm.DB) { return stop })
 }
 
-// dump writes a goroutine dump unless one was taken less than every ago. It
-// runs on the timer's goroutine, while the statement is still running.
+// dump writes a goroutine dump unless one was taken lately. It runs on the
+// timer's goroutine, while the statement is still running.
 func (d *stallDumps) dump() {
-	now := time.Now()
-	last := d.last.Load()
-	if last != 0 && now.Sub(time.Unix(0, last)) < d.every {
-		return
-	}
-	if !d.last.CompareAndSwap(last, now.UnixNano()) {
-		return
-	}
-	path, err := d.write(now)
-	if err != nil {
+	path, err := d.writer.Dump(fmt.Sprintf("A database statement had run for %s", d.after))
+	switch {
+	case err != nil:
 		d.logf("database: a statement has run for %s; write a goroutine dump: %v", d.after, err)
-		return
-	}
-	d.logf("database: a statement has run for %s; wrote a goroutine dump to %s", d.after, path)
-	d.prune()
-}
-
-func (d *stallDumps) write(now time.Time) (string, error) {
-	if err := os.MkdirAll(d.dir, 0o700); err != nil {
-		return "", err
-	}
-	path := filepath.Join(d.dir, "goroutines-"+now.UTC().Format("20060102T150405.000Z")+".txt")
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return "", err
-	}
-	_, err = fmt.Fprintf(f, "A database statement had run for %s at %s.\n\n", d.after, now.UTC().Format(time.RFC3339Nano))
-	if err == nil {
-		err = pprof.Lookup("goroutine").WriteTo(f, 2)
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	return path, err
-}
-
-// prune removes all but the newest keep dumps. Their names sort by time.
-func (d *stallDumps) prune() {
-	paths, err := filepath.Glob(filepath.Join(d.dir, "goroutines-*.txt"))
-	if err != nil || len(paths) <= d.keep {
-		return
-	}
-	slices.Sort(paths)
-	for _, path := range paths[:len(paths)-d.keep] {
-		_ = os.Remove(path)
+	case path != "":
+		d.logf("database: a statement has run for %s; wrote a goroutine dump to %s", d.after, path)
 	}
 }

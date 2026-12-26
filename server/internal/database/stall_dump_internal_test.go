@@ -3,7 +3,6 @@ package database
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -25,7 +24,8 @@ func TestStallDumpWrittenWhileStatementRuns(t *testing.T) {
 	t.Cleanup(func() { _ = pools.Close() })
 	dir := filepath.Join(t.TempDir(), "stalls")
 	logged := &logLines{}
-	dumps := &stallDumps{dir: dir, after: 20 * time.Millisecond, every: time.Hour, keep: 5, logf: logged.logf}
+	dumps := newStallDumps(dir)
+	dumps.after, dumps.logf = 20*time.Millisecond, logged.logf
 	if err := dumps.watch(pools.Read); err != nil {
 		t.Fatalf("watch: %v", err)
 	}
@@ -52,17 +52,6 @@ func TestStallDumpWrittenWhileStatementRuns(t *testing.T) {
 	}
 	if !strings.Contains(string(dump), "database.TestStallDumpWrittenWhileStatementRuns") {
 		t.Fatal("the dump does not show the stalled statement's goroutine")
-	}
-	// Windows keeps no POSIX permission bits: a file there reads back as
-	// 0666 whatever it was created with.
-	if runtime.GOOS != "windows" {
-		info, err := os.Stat(paths[0])
-		if err != nil {
-			t.Fatalf("stat dump: %v", err)
-		}
-		if info.Mode().Perm() != 0o600 {
-			t.Fatalf("dump mode = %v, want 0600", info.Mode().Perm())
-		}
 	}
 	if lines := logged.all(); len(lines) != 1 || !strings.Contains(lines[0], paths[0]) {
 		t.Fatalf("logged %q, want one line naming the dump", lines)
@@ -92,27 +81,5 @@ func TestStallDumpQuickStatementTakesNone(t *testing.T) {
 	time.Sleep(stallAfter + 200*time.Millisecond)
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("stall directory exists (%v), want no dump", err)
-	}
-}
-
-// TestStallDumpsKeepsTheNewest checks the directory keeps only the newest
-// dumps.
-func TestStallDumpsKeepsTheNewest(t *testing.T) {
-	dir := t.TempDir()
-	dumps := &stallDumps{dir: dir, after: time.Second, every: 0, keep: 2, logf: (&logLines{}).logf}
-	base := time.Date(2026, 12, 19, 4, 0, 0, 0, time.UTC)
-	for i := range 4 {
-		if _, err := dumps.write(base.Add(time.Duration(i) * time.Second)); err != nil {
-			t.Fatalf("write dump: %v", err)
-		}
-	}
-	dumps.prune()
-	paths, _ := filepath.Glob(filepath.Join(dir, "goroutines-*.txt"))
-	want := []string{
-		filepath.Join(dir, "goroutines-20261219T040002.000Z.txt"),
-		filepath.Join(dir, "goroutines-20261219T040003.000Z.txt"),
-	}
-	if strings.Join(paths, ",") != strings.Join(want, ",") {
-		t.Fatalf("kept %q, want %q", paths, want)
 	}
 }
