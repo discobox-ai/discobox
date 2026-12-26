@@ -94,7 +94,7 @@ func watchPools(pools *gormdb.Pools, stallDumpDir string) error {
 	}
 	watches := []func(*gorm.DB) error{metrics.watch}
 	if stallDumpDir != "" {
-		dumps := &stallDumps{dir: stallDumpDir, after: stallAfter, every: stallDumpEvery, keep: stallDumpsKept, logf: log.Printf}
+		dumps := newStallDumps(stallDumpDir)
 		watches = append(watches, dumps.watch)
 	}
 	for _, watch := range watches {
