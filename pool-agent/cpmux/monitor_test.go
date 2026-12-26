@@ -220,3 +220,115 @@ func TestASessionLostDuringAStreamsHeaderEndsWithItsState(t *testing.T) {
 		t.Fatalf("Accept = %v, want a LostError", err)
 	}
 }
+
+// A stream that never names its target, as one whose open failed on the far
+// side, holds up no other stream and is dropped on its own.
+func TestASilentStreamHoldsUpNoOtherAndIsDropped(t *testing.T) {
+	t.Parallel()
+	p := newStallPair(t, time.Hour, time.Second, time.Minute)
+	silent, err := p.guest.inner.OpenStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		if _, err := p.guest.Dial(context.Background(), TargetControlPlane); err != nil {
+			t.Errorf("dial: %v", err)
+		}
+	}()
+	started := time.Now()
+	_, target, err := p.host.Accept()
+	if err != nil || target != TargetControlPlane {
+		t.Fatalf("Accept = %q, %v", target, err)
+	}
+	if waited := time.Since(started); waited >= time.Second {
+		t.Fatalf("the next stream waited %s behind the silent one", waited)
+	}
+	_ = silent.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if _, err := silent.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("read of the silent stream = %v, want EOF", err)
+	}
+	if p.host.Closed() {
+		t.Fatal("the session ended with the silent stream")
+	}
+}
+
+// A stream closed before it names a target is dropped on its own.
+func TestAStreamClosedWithoutATargetLeavesTheSessionUp(t *testing.T) {
+	t.Parallel()
+	p := newStallPair(t, time.Hour, time.Minute, time.Minute)
+	bad, err := p.guest.inner.OpenStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bad.Close(); err != nil {
+		t.Fatal(err)
+	}
+	accepted := make(chan error, 1)
+	go func() {
+		_, _, err := p.host.Accept()
+		accepted <- err
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(p.logged.String(), "dropped a stream with no target") {
+		if time.Now().After(deadline) {
+			t.Fatalf("the drop was not logged: %s", p.logged.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := p.guest.Dial(context.Background(), TargetControlPlane); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-accepted; err != nil {
+		t.Fatalf("Accept = %v", err)
+	}
+}
+
+// A stream whose acknowledgement cannot be sent in time is left unserved, and
+// the session goes on to serve the next one.
+func TestAStreamThatCannotBeAcknowledgedLeavesTheSessionUp(t *testing.T) {
+	t.Parallel()
+	a, b := net.Pipe()
+	peer := &stallingConn{Conn: b}
+	logged := &syncBuffer{}
+	host, err := start(yamux.Client, a, Monitor{Logger: slog.New(slog.NewTextHandler(logged, nil))}, time.Hour, 300*time.Millisecond, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guest, err := start(yamux.Server, peer, Monitor{Logger: slog.New(slog.DiscardHandler)}, time.Hour, time.Minute, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = host.Close(); _ = guest.Close() })
+	// Two streams, because the read the guest already has pending takes the
+	// first acknowledgement.
+	for range 2 {
+		if _, err := guest.inner.OpenStream(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resume := peer.stall()
+	defer resume()
+	type result struct {
+		target string
+		err    error
+	}
+	accepted := make(chan result, 1)
+	go func() {
+		_, target, err := host.Accept()
+		accepted <- result{target, err}
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(logged.String(), "could not acknowledge a stream") {
+		if time.Now().After(deadline) {
+			t.Fatalf("the failed acknowledgement was not logged: %s", logged.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	resume()
+	if _, err := guest.Dial(context.Background(), TargetControlPlane); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-accepted; got.err != nil || got.target != TargetControlPlane {
+		t.Fatalf("Accept = %q, %v", got.target, got.err)
+	}
+}
