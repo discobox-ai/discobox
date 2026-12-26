@@ -1,7 +1,7 @@
 #!/bin/sh
-# Run the image reaper's Docker integration tests (pool-agent/imagereap) against
-# a throwaway daemon of each image store, the classic store (overlay2) and the
-# containerd store.
+# Run the Docker integration tests of the image reaper (pool-agent/imagereap) and
+# the box volume sweep (pool-agent/boxvolumes) against a throwaway daemon of each
+# image store, the classic store (overlay2) and the containerd store.
 #
 # Usage: scripts/image-reclaim-integration.sh [go test flags...]
 #
@@ -65,10 +65,10 @@ start_daemon containerd --feature containerd-snapshotter=true
 
 status=0
 for store in classic containerd; do
-	echo "--- image reaper integration tests, $store image store"
+	echo "--- image reaper and volume sweep integration tests, $store image store"
 	if ! (cd "$root/pool-agent" &&
 		DOCKER_HOST="unix://$sockets/$store/docker.sock" DISCOBOX_DOCKER_INTEGRATION=1 \
-			go test ./imagereap -run Integration -count=1 -v "$@"); then
+			go test ./imagereap ./boxvolumes -run Integration -count=1 -v "$@"); then
 		status=1
 	fi
 done

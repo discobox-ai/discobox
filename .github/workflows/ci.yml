@@ -232,9 +232,9 @@ jobs:
             build/ux-smoke/*/*.json
           retention-days: 7
 
-  # The image reaper on both Docker image stores. Every shipped VM pool runs the
-  # classic one, which records no arrival for a load or a pull, and no other job
-  # has a daemon of that store (ADR 26-11-13-655).
+  # The image reaper and the box volume sweep on both Docker image stores. Every
+  # shipped VM pool runs the classic one, which records no arrival for a load or
+  # a pull, and no other job has a daemon of that store (ADR 26-11-13-655).
   image-reclaim:
     needs: changes
     if: *code-check
