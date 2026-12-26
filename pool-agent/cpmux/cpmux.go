@@ -67,7 +67,7 @@ const maxTargetLength = 512
 type Session struct {
 	inner *yamux.Session
 	meter *meter
-	// cause is why keepalive gave the session up, nil when it did not.
+	// cause is why this end gave the session up, nil when it did not.
 	cause atomic.Pointer[error]
 
 	// targetTimeout is how long an accepted stream may take to name its target.
@@ -113,11 +113,6 @@ func start(side func(io.ReadWriteCloser, *yamux.Config) (*yamux.Session, error),
 	// The session pings for itself (keepAlive), to see how long each takes.
 	cfg.EnableKeepAlive = false
 	cfg.ConnectionWriteTimeout = timeout
-	// yamux closes the session when a stream it opened is not acknowledged in
-	// time. A stream whose open frame could not be sent within the write timeout
-	// is never acknowledged, so one stream's failure would end the channel. The
-	// keepalive is what finds a dead peer.
-	cfg.StreamOpenTimeout = 0
 	// yamux logs to stderr by default, which would interleave with the guest
 	// helper's own output.
 	cfg.LogOutput = io.Discard
@@ -198,7 +193,7 @@ func (s *Session) Dial(ctx context.Context, target string) (net.Conn, error) {
 
 // Accept returns the next stream the far side opened, together with the target
 // it named. It returns an error only when the session has ended: a stream that
-// fails costs only its own request.
+// names no target is closed alone.
 func (s *Session) Accept() (net.Conn, string, error) {
 	s.accepting.Do(func() { go s.acceptStreams() })
 	select {
@@ -215,17 +210,19 @@ func (s *Session) acceptStreams() {
 	for {
 		raw, err := s.inner.AcceptStream()
 		if err != nil {
-			if s.inner.IsClosed() {
-				s.endErr = err
-				close(s.ended)
-				return
+			if !s.inner.IsClosed() {
+				// The acknowledgement was not sent in time. yamux returns no
+				// stream to reset, and the acknowledgement may still arrive, so
+				// the far side would wait on the request with nothing to end the
+				// wait. Ending the session fails it.
+				cause := fmt.Errorf("a stream could not be acknowledged: %w", err)
+				s.meter.fail()
+				s.cause.CompareAndSwap(nil, &cause)
+				_ = s.inner.Close()
 			}
-			// Acknowledging this one stream failed. yamux returns no stream to
-			// close, so the far side's request on it is not reset: it waits until
-			// its caller gives up or the session ends. That is one request, where
-			// closing the session to free it would fail all of them.
-			s.meter.logger.Warn("control-plane channel could not acknowledge a stream and left it unserved", "error", err)
-			continue
+			s.endErr = err
+			close(s.ended)
+			return
 		}
 		go s.readStream(raw)
 	}
@@ -252,8 +249,8 @@ func (s *Session) readStream(raw *yamux.Stream) {
 	}
 }
 
-// lost is the error for a session that has ended: the keepalive's cause when it
-// gave the session up, else err.
+// lost is the error for a session that has ended: the cause when this end gave
+// it up, else err.
 func (s *Session) lost(err error) error {
 	if cause := s.cause.Load(); cause != nil {
 		err = *cause

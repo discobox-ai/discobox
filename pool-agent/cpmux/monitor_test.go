@@ -283,14 +283,13 @@ func TestAStreamClosedWithoutATargetLeavesTheSessionUp(t *testing.T) {
 	}
 }
 
-// A stream whose acknowledgement cannot be sent in time is left unserved, and
-// the session goes on to serve the next one.
-func TestAStreamThatCannotBeAcknowledgedLeavesTheSessionUp(t *testing.T) {
+// A stream whose acknowledgement cannot be sent in time ends the session, so
+// the far side's request on it returns instead of waiting for good.
+func TestAStreamThatCannotBeAcknowledgedFailsItsRequest(t *testing.T) {
 	t.Parallel()
 	a, b := net.Pipe()
 	peer := &stallingConn{Conn: b}
-	logged := &syncBuffer{}
-	host, err := start(yamux.Client, a, Monitor{Logger: slog.New(slog.NewTextHandler(logged, nil))}, time.Hour, 300*time.Millisecond, time.Minute)
+	host, err := start(yamux.Client, a, Monitor{Logger: slog.New(slog.DiscardHandler)}, time.Hour, 300*time.Millisecond, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,36 +298,30 @@ func TestAStreamThatCannotBeAcknowledgedLeavesTheSessionUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = host.Close(); _ = guest.Close() })
-	// Two streams, because the read the guest already has pending takes the
+	// Two requests, because the read the guest already has pending takes the
 	// first acknowledgement.
+	var requests []net.Conn
 	for range 2 {
-		if _, err := guest.inner.OpenStream(); err != nil {
+		conn, err := guest.Dial(context.Background(), TargetControlPlane)
+		if err != nil {
 			t.Fatal(err)
 		}
+		requests = append(requests, conn)
 	}
 	resume := peer.stall()
 	defer resume()
-	type result struct {
-		target string
-		err    error
+	for err == nil {
+		_, _, err = host.Accept()
 	}
-	accepted := make(chan result, 1)
-	go func() {
-		_, target, err := host.Accept()
-		accepted <- result{target, err}
-	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for !strings.Contains(logged.String(), "could not acknowledge a stream") {
-		if time.Now().After(deadline) {
-			t.Fatalf("the failed acknowledgement was not logged: %s", logged.String())
-		}
-		time.Sleep(10 * time.Millisecond)
+	var lost *LostError
+	if !errors.As(err, &lost) || !strings.Contains(err.Error(), "could not be acknowledged") {
+		t.Fatalf("Accept = %v, want a LostError naming the acknowledgement", err)
 	}
 	resume()
-	if _, err := guest.Dial(context.Background(), TargetControlPlane); err != nil {
-		t.Fatal(err)
-	}
-	if got := <-accepted; got.err != nil || got.target != TargetControlPlane {
-		t.Fatalf("Accept = %q, %v", got.target, got.err)
+	for _, request := range requests {
+		_ = request.SetReadDeadline(time.Now().Add(10 * time.Second))
+		if _, err := request.Read(make([]byte, 1)); err == nil || errors.Is(err, yamux.ErrTimeout) {
+			t.Fatalf("read of a request = %v, want it failed by the session ending", err)
+		}
 	}
 }
