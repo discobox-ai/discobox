@@ -1327,6 +1327,15 @@ is #2285 again.
   (`cpmux.keepAlive`). A stream's write that exceeds it fails alone. Why: a
   comment once said a blocked write closed the channel, and reasoning about how
   soon a dead channel is noticed rested on it.
+- `cpmux.Session.Accept` returns an error only when the session has ended. A
+  stream that names no target is closed on its own, and each target is read off
+  the accept loop with a deadline. A stream that cannot be acknowledged is left
+  unserved and the session goes on: yamux gives no handle to reset it, so the
+  far side's request waits for its caller to give up. Why: a
+  stream the far side gave up on during a write stall stayed silent and held up
+  every stream behind it, and one bad stream closed the channel.
+- yamux's `StreamOpenTimeout` stays off. Why: it closes the session for one
+  stream whose open frame was never sent.
 - The time to notice a dead channel (ping interval plus timeout) plus the
   status interval stays under `model.PoolHeartbeatTimeout`. Why: otherwise one
   dead channel marks a healthy pool as stopped answering.
