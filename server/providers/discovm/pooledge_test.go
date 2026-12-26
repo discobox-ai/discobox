@@ -595,7 +595,7 @@ func TestTheChannelOpensThroughACredentialedEdge(t *testing.T) {
 		t.Fatal(err)
 	}
 	serverPublic, _ := serverKey.Public().(ed25519.PublicKey)
-	channel, err := cpchannel.New(slog.New(slog.DiscardHandler), poolKey, serverPublic)
+	channel, err := cpchannel.New(slog.New(slog.DiscardHandler), poolKey, serverPublic, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -622,7 +622,7 @@ func TestTheChannelOpensThroughACredentialedEdge(t *testing.T) {
 		t.Fatalf("Dial with the edge's credential: %v", err)
 	}
 	defer func() { _ = conn.Close() }()
-	if _, err := cpmux.Client(conn); err != nil {
+	if _, err := cpmux.Client(conn, cpmux.Monitor{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := channel.Wait(ctx); err != nil {

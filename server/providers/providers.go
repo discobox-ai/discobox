@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 
+	"github.com/discobox-ai/discobox/pkg/goroutinedump"
 	"github.com/discobox-ai/discobox/server/internal/cluster"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/transport/carrierhub"
@@ -26,6 +27,9 @@ type FactoryOptions struct {
 	// that holds a control-plane channel to each pool holds it only while
 	// this server holds the pool's channel lease.
 	Cluster *cluster.Member
+	// StallDumps takes a goroutine dump while a control-plane channel is
+	// stalled. Nil takes none.
+	StallDumps *goroutinedump.Writer
 	// ServerDefaults are the provider settings the server configures rather
 	// than any one provider instance.
 	ServerDefaults dockerworker.ServerDefaults
@@ -39,7 +43,7 @@ func RegisterBuiltInSandboxProviderFactories(manager *sandbox.ProviderManager, p
 		return
 	}
 	manager.RegisterProviderDefinition(docker.ProviderType, docker.Definition())
-	manager.RegisterFactory(docker.ProviderType, docker.FactoryWithPoolManager(poolManager, options.DevelopmentImageSync, options.ControlPlaneStreams, options.Cluster, options.ServerDefaults))
+	manager.RegisterFactory(docker.ProviderType, docker.FactoryWithPoolManager(poolManager, options.DevelopmentImageSync, options.ControlPlaneStreams, options.Cluster, options.StallDumps, options.ServerDefaults))
 	manager.RegisterProviderConfigValidator(docker.ProviderType, docker.Validate)
 	manager.RegisterProviderDefinition(libkrun.ProviderType, libkrun.Definition())
 	manager.RegisterFactory(libkrun.ProviderType, libkrun.FactoryWithPoolManager(poolManager, options.DevelopmentImageSync, options.ServerDefaults))
@@ -47,7 +51,7 @@ func RegisterBuiltInSandboxProviderFactories(manager *sandbox.ProviderManager, p
 	registerPlatformProviderFactories(manager, poolManager, options)
 	// Last, so a disco-vm driver named as a built-in type fails its
 	// registration (ADR 26-11-11-080 §1).
-	discovm.Register(manager, poolManager, options.ControlPlaneStreams, options.Cluster)
+	discovm.Register(manager, poolManager, options.ControlPlaneStreams, options.Cluster, options.StallDumps)
 }
 
 // EnsurePlatformPrerequisites reports whether this host has what the platform's

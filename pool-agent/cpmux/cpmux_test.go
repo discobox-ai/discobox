@@ -19,8 +19,8 @@ func pair(t *testing.T) (host, guest *Session) {
 	var wg sync.WaitGroup
 	var hostErr, guestErr error
 	wg.Add(2)
-	go func() { defer wg.Done(); host, hostErr = Client(hostConn) }()
-	go func() { defer wg.Done(); guest, guestErr = Server(guestConn) }()
+	go func() { defer wg.Done(); host, hostErr = Client(hostConn, Monitor{}) }()
+	go func() { defer wg.Done(); guest, guestErr = Server(guestConn, Monitor{}) }()
 	wg.Wait()
 	if hostErr != nil || guestErr != nil {
 		t.Fatalf("start sessions: host=%v guest=%v", hostErr, guestErr)
