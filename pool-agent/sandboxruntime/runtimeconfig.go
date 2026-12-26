@@ -194,15 +194,21 @@ func (r *sandboxCore) decideRuntimeConfig(sandboxID string, change func(*sandbox
 	// agent's first poll says, the record's own answer stands.
 	takes, known := r.sshIdentitiesTaken.Load(sandboxID)
 	takesSSH := takes == true || (!known && (recorded.SSHIdentities != nil || (recorded.Proxy != nil && recorded.Proxy.SSHCA != "")))
+	// SecretsFile is pool-wide and large: one read serves both of its parts,
+	// and none is made for an agent that takes neither.
+	secrets := sync.OnceValues(func() (proxyagent.PoolSecrets, error) {
+		return proxyagent.ReadPoolSecrets(r.root, r.projectID, r.poolID)
+	})
 	if takesSSH {
-		next.SSHIdentities, err = proxyagent.SandboxSSHIdentities(r.root, r.projectID, r.poolID, sandboxID)
+		held, err := secrets()
 		if err != nil {
 			return sandboxconfig.RuntimeConfig{}, err
 		}
+		next.SSHIdentities = held.SSHIdentities(sandboxID)
 	} else {
 		next.SSHIdentities = nil
 	}
-	if next.RawSecrets, err = r.rawSecretsOf(sandboxID, recorded); err != nil {
+	if next.RawSecrets, err = r.rawSecretsOf(sandboxID, recorded, secrets); err != nil {
 		return sandboxconfig.RuntimeConfig{}, err
 	}
 	if next.SecretMetadata, err = r.secretMetadataOf(sandboxID, recorded); err != nil {
@@ -297,7 +303,7 @@ type Advertised struct {
 // what its status last advertised, or, before the poll has reached it since
 // this agent started, whether the recorded document already carried them.
 // Never a value; the sandbox asks for those.
-func (r *sandboxCore) rawSecretsOf(sandboxID string, recorded sandboxconfig.RuntimeConfig) (map[string]string, error) {
+func (r *sandboxCore) rawSecretsOf(sandboxID string, recorded sandboxconfig.RuntimeConfig, secrets func() (proxyagent.PoolSecrets, error)) (map[string]string, error) {
 	takes := recorded.RawSecrets != nil
 	if advertised, ok := r.rawSecretsTaken.Load(sandboxID); ok {
 		takes, _ = advertised.(bool)
@@ -305,10 +311,11 @@ func (r *sandboxCore) rawSecretsOf(sandboxID string, recorded sandboxconfig.Runt
 	if !takes {
 		return nil, nil
 	}
-	raw, err := proxyagent.SandboxRawSentinels(r.root, r.projectID, r.poolID, sandboxID)
+	held, err := secrets()
 	if err != nil {
 		return nil, err
 	}
+	raw := held.RawSentinels(sandboxID)
 	if len(raw) == 0 {
 		return nil, nil
 	}

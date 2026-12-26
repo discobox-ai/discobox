@@ -5,12 +5,12 @@
   read by the next pool agent before anything rewrites it: when a route's `useId`
   went (ADR 26-10-27-880), decoding the old file into the new `secretroute.Route`
   silently dropped it and turned a route a judge read into an allow on every
-  running sandbox. `readSecretsDoc` reads such a route as blocked
+  running sandbox. `parseSecretsDoc` reads such a route as blocked
   (`persistedRoute`). Convert to what the old file's writer enforced, never to
   anything wider, and toward refusing where the old meaning is unclear; test
   the conversion with a file of the old shape.
 - A field whose shape changes in SecretsFile bumps `secretsDocVersion`, and
-  `readSecretsDoc` reads each version as its writer meant it. When sentinel
+  `parseSecretsDoc` reads each version as its writer meant it. When sentinel
   routes became route lists, "no routes" turned from "held to none" into "sent
   nowhere": without a version an old file's unrouted sentinel would have read
   as refused on every running sandbox until the control plane pushed again,
@@ -18,6 +18,12 @@
   it was enforced (ADR 26-10-27-939). When route lists became grants (version
   4, ADR 26-11-03-329), a version 3 sentinel's lists became one grant with no
   expiry: what they meant, never a grant that lapses or allows more.
+- Read SecretsFile with `loadSecretsDoc`: parsing the
+  pool's whole document for one sandbox on a polled path pinned a pool host
+  (#2891). Never change what it returns, or a map or slice the document holds.
+  Every caller in the process shares it. An `updateSecretsDoc` update gets
+  maps of its own (`forUpdate`), and it replaces a sandbox's entry rather than
+  editing it. A new map field in `secretsDoc` is added to `forUpdate`.
 - Decide each grant independently and check expiry at each request.
 - Read legacy blocked or judged routes as an explicit refusal of their
   entire required list, including routes stored outside the main lists.

@@ -119,7 +119,7 @@ var secretsFileMu sync.Mutex
 // lists of one host covering the hosts beneath it and one path prefix, and a
 // sentinel with no lists was sent nowhere. A document with no version was
 // written before that: one route list a sentinel, and a sentinel with none
-// held to no route at all. readSecretsDoc reads each as its writer meant it.
+// held to no route at all. parseSecretsDoc reads each as its writer meant it.
 const secretsDocVersion = 5
 
 // UpgradeStoredPolicies commits the effective policy before the proxy starts.
@@ -218,7 +218,19 @@ func UpsertSandboxSentinels(root layout.Root, projectID, poolID string, sandboxI
 	})
 }
 
-// SandboxSSHIdentities reads the public identities and the SSH routes the
+// PoolSecrets is SecretsFile as one read found it, for a caller that wants
+// more than one of a sandbox's entries. What it returns for a sandbox may be
+// shared with every other reader, so a caller changes none of it.
+type PoolSecrets struct{ doc secretsDoc }
+
+// ReadPoolSecrets reads the pool's SecretsFile.
+func ReadPoolSecrets(root layout.Root, projectID, poolID string) (PoolSecrets, error) {
+	// Route notes are left to the writer.
+	doc, _, err := loadSecretsDoc(root.ProxySecretsFile(projectID, poolID))
+	return PoolSecrets{doc: doc}, err
+}
+
+// SSHIdentities are the public identities and the SSH routes the
 // sandbox uses to explain missing keys, keyed by binding: the box is never
 // told an identity's handle, which the pool alone authenticates with, so no
 // reader that took a handle for an HTTP sentinel (a server or pool of an
@@ -229,11 +241,8 @@ func UpsertSandboxSentinels(root layout.Root, projectID, poolID string, sandboxI
 // the pool terminates SSH to any other host and never spends a raw key, so
 // those are the only hosts the box's own key reaches (ADR 26-12-12-398 §§7,
 // 8), and the box says so for the rest.
-func SandboxSSHIdentities(root layout.Root, projectID, poolID, sandboxID string) (map[string]sandboxconfig.SSHIdentity, error) {
-	doc, _, err := readSecretsDoc(root.ProxySecretsFile(projectID, poolID))
-	if err != nil {
-		return nil, err
-	}
+func (s PoolSecrets) SSHIdentities(sandboxID string) map[string]sandboxconfig.SSHIdentity {
+	doc := s.doc
 	passthrough := egress.NewMatcher(doc.Passthrough[sandboxID])
 	identities := make(map[string]sandboxconfig.SSHIdentity, len(doc.SSH[sandboxID]))
 	for handle, identity := range doc.SSH[sandboxID] {
@@ -259,23 +268,19 @@ func SandboxSSHIdentities(root layout.Root, projectID, poolID, sandboxID string)
 				}
 				hint.Lists = append(hint.Lists, routes)
 			}
-			identity.Grants = append(identity.Grants, hint)
+			// Clipped: the array behind it belongs to the shared document.
+			identity.Grants = append(slices.Clip(identity.Grants), hint)
 		}
 		identities[identity.BindingID] = identity
 	}
-	return identities, nil
+	return identities
 }
 
-// SandboxRawSentinels are the raw sentinels SecretsFile holds for a sandbox
+// RawSentinels are the raw sentinels SecretsFile holds for a sandbox
 // (ADR 26-10-27-840): how each raw binding is delivered there, never its
 // value.
-func SandboxRawSentinels(root layout.Root, projectID, poolID, sandboxID string) (map[string]RawSentinel, error) {
-	// Routes are not read here, so their notes are left to the writer.
-	doc, _, err := readSecretsDoc(root.ProxySecretsFile(projectID, poolID))
-	if err != nil {
-		return nil, err
-	}
-	return maps.Clone(doc.Raw[sandboxID]), nil
+func (s PoolSecrets) RawSentinels(sandboxID string) map[string]RawSentinel {
+	return maps.Clone(s.doc.Raw[sandboxID])
 }
 
 // SetSandboxEgress records a sandbox's effective egress policy for the proxy by
@@ -330,7 +335,7 @@ func fence(ctx context.Context, root layout.Root, projectID, poolID string, inBu
 	return destfence.Apply(ctx, func() (egress.Destinations, error) {
 		secretsFileMu.Lock()
 		defer secretsFileMu.Unlock()
-		doc, _, err := readSecretsDoc(root.ProxySecretsFile(projectID, poolID))
+		doc, _, err := loadSecretsDoc(root.ProxySecretsFile(projectID, poolID))
 		if err != nil {
 			return egress.Destinations{}, err
 		}
@@ -420,10 +425,11 @@ func updateSecretsDoc(root layout.Root, projectID, poolID string, update func(*s
 	path := root.ProxySecretsFile(projectID, poolID)
 	secretsFileMu.Lock()
 	defer secretsFileMu.Unlock()
-	doc, notes, err := readSecretsDoc(path)
+	held, notes, err := loadSecretsDoc(path)
 	if err != nil {
 		return err
 	}
+	doc := held.forUpdate()
 	// The write below stores each list noted as it is now held, so the
 	// pool agent logs a note once.
 	logSecretsDocNotes(path, notes)
@@ -750,7 +756,7 @@ var anyHost = []secretroute.Grant{{Lists: [][]secretroute.Route{{{Hosts: []strin
 // was written.
 const narrowerReadNote = "a stored route list of a sentinel was read narrower than it was written"
 
-// secretsDocNote is a stored route list readSecretsDoc read narrower than it
+// secretsDocNote is a stored route list parseSecretsDoc read narrower than it
 // was written. It returns its notes rather than logging them: the pool agent
 // logs them where it writes the file, which stores the narrower list and so
 // stops the note, and the proxy where it loads the file, once per change.
@@ -767,14 +773,8 @@ func logSecretsDocNotes(path string, notes []secretsDocNote) {
 	}
 }
 
-func readSecretsDoc(path string) (secretsDoc, []secretsDocNote, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return secretsDoc{Clients: map[string][]string{}}, nil, nil
-		}
-		return secretsDoc{}, nil, err
-	}
+// parseSecretsDoc reads data, the content of the SecretsFile at path.
+func parseSecretsDoc(path string, data []byte) (secretsDoc, []secretsDocNote, error) {
 	var onDisk secretsDocOnDisk
 	if err := json.Unmarshal(data, &onDisk); err != nil {
 		return secretsDoc{}, nil, fmt.Errorf("parse %s: %w", path, err)
@@ -1392,7 +1392,7 @@ func (p *policyPublisher) publish() {
 // the watcher keeps (watchSecretsFile), so no sentinel is ever swappable
 // without the routes it was written with (ADR 26-10-02-924).
 func (p *policyPublisher) loadFile(path string, resolver *secretResolver) error {
-	doc, notes, err := readSecretsDoc(path)
+	doc, notes, err := loadSecretsDoc(path)
 	if err != nil {
 		return fmt.Errorf("read proxy policy file: %w", err)
 	}
@@ -1524,7 +1524,7 @@ func watchSecretsFile(ctx context.Context, publisher *policyPublisher, resolver 
 		if !info.ModTime().After(lastMod) {
 			return
 		}
-		doc, notes, err := readSecretsDoc(path)
+		doc, notes, err := loadSecretsDoc(path)
 		if err != nil {
 			// Keep egress enforcement and stop resolving cached sentinels until
 			// a valid snapshot is published.
