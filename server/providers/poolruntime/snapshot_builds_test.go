@@ -69,7 +69,7 @@ func newSnapshotBuildProvider(t *testing.T) *Provider {
 	agent := httptest.NewServer(router)
 	t.Cleanup(agent.Close)
 	runtimeProvider := &testRuntimeProvider{baseURL: agent.URL, client: agent.Client(), token: poolToken}
-	return New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: activePool("pool-1"), schedulable: true}, nil, nil)
+	return New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: activePool("pool-1"), schedulable: true}, nil, nil, nil)
 }
 
 // A build's logs are read through its pool agent, and a key that names no
@@ -119,7 +119,7 @@ func TestPoolProviderSeparatesAMissingSnapshotBuildRouteFromAMissingBuild(t *tes
 	runtimeProvider := newTestRuntimeProvider(t, "project-1", "pool-1")
 	runtimeProvider.baseURL = agent.URL
 	runtimeProvider.client = agent.Client()
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: activePool("pool-1"), schedulable: true}, nil, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: activePool("pool-1"), schedulable: true}, nil, nil, nil)
 	if _, err := provider.OpenSnapshotBuildLogs(context.Background(), activePool("pool-1"), "k1", sandbox.SnapshotBuildLogOptions{}); !errors.Is(err, sandbox.ErrPoolAgentUnsupported) {
 		t.Fatalf("logs from an old agent = %v, want unsupported", err)
 	}

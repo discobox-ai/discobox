@@ -19,6 +19,7 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/discobox-ai/discobox/pkg/endpoint"
+	"github.com/discobox-ai/discobox/pkg/goroutinedump"
 	"github.com/discobox-ai/discobox/pkg/imagecache"
 	"github.com/discobox-ai/discobox/pkg/pprofserve"
 	"github.com/discobox-ai/discobox/server/internal/auth"
@@ -293,12 +294,15 @@ func Run(ctx context.Context) error {
 		imageCache = imagecache.Open(dir)
 	}
 	router, appServices, appStore, shutdownApp, err := NewApp(ctx, db.Write, db.Read, db.CurrentRead(), AppOptions{
-		StartupWarning:                      startup.addWarning,
-		DataDir:                             cfg.DataDir,
-		ServerPeer:                          serverPeer(irohPeerID),
-		ServerInfo:                          services.ServerInfo{Name: cfg.Name},
-		IrohListener:                        irohListenerService(irohWatch),
-		ControlPlaneStreams:                 controlPlaneStreams,
+		StartupWarning:      startup.addWarning,
+		DataDir:             cfg.DataDir,
+		ServerPeer:          serverPeer(irohPeerID),
+		ServerInfo:          services.ServerInfo{Name: cfg.Name},
+		IrohListener:        irohListenerService(irohWatch),
+		ControlPlaneStreams: controlPlaneStreams,
+		ChannelStallDumps: &goroutinedump.Writer{
+			Dir: filepath.Join(cfg.StateDir, "channel-stalls"), Every: time.Minute, Keep: 20,
+		},
 		UserID:                              service.DefaultUserID,
 		DiscobotPublicKey:                   discobotKey,
 		AuthRequired:                        cfg.AuthRequired,

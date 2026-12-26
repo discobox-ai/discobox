@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/goroutinedump"
 	"github.com/discobox-ai/discobox/pool-agent/cpchannel"
 )
 
@@ -19,6 +20,10 @@ import (
 // then is a control plane that cannot reach this pool, which fails the boot
 // as an unreachable control plane does, and systemd tries it again.
 const firstChannelWait = 3 * time.Minute
+
+// channelStallDir is where the agent writes a goroutine dump while its
+// control-plane channel is stalled.
+const channelStallDir = "/var/lib/discobox/channel-stalls"
 
 // prepareControlPlaneChannel is the pool end of the control-plane channel of
 // a pool whose bootstrap says the server opens one (ADR 26-10-30-875 §§1–2),
@@ -35,7 +40,8 @@ func prepareControlPlaneChannel(logger *slog.Logger, bootstrap Bootstrap, identi
 	if err != nil {
 		return nil, nil, err
 	}
-	channel, err := cpchannel.New(logger, identity.PrivateKey, controlPlane)
+	channel, err := cpchannel.New(logger, identity.PrivateKey, controlPlane,
+		&goroutinedump.Writer{Dir: channelStallDir, Every: time.Minute, Keep: 20})
 	if err != nil {
 		return nil, nil, err
 	}

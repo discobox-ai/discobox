@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/goroutinedump"
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 
 	"github.com/discobox-ai/discobox/pkg/requestprogress"
@@ -116,6 +117,9 @@ type AppOptions struct {
 	// it must also be served (see Serve); when nil such backends still start but
 	// their agents cannot register.
 	ControlPlaneStreams *carrierhub.Hub
+	// ChannelStallDumps takes a goroutine dump while a pool's control-plane
+	// channel is stalled. Nil takes none.
+	ChannelStallDumps *goroutinedump.Writer
 
 	// ListenEndpoints are the endpoints this server is listening on, in
 	// config.Config.Listen form. A pool backend that dials the control plane
@@ -355,6 +359,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		DevelopmentBundles:                  developmentBundles,
 		Harnesses:                           opts.Harnesses,
 		ControlPlaneStreams:                 controlPlaneStreams,
+		ChannelStallDumps:                   opts.ChannelStallDumps,
 		ListenEndpoints:                     opts.ListenEndpoints,
 		Cluster:                             member,
 		ArchiveRetention:                    opts.ArchiveRetention,

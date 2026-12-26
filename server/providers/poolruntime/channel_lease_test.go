@@ -69,7 +69,7 @@ func TestOneOfTheServersSharingADatabaseHoldsAPoolsChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	serverPublic, _ := serverKey.Public().(ed25519.PublicKey)
-	channel, err := cpchannel.New(slog.New(slog.DiscardHandler), poolKey, serverPublic)
+	channel, err := cpchannel.New(slog.New(slog.DiscardHandler), poolKey, serverPublic, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,9 +98,9 @@ func TestOneOfTheServersSharingADatabaseHoldsAPoolsChannel(t *testing.T) {
 	sinkA := recordingSink{pushed: make(chan string, 4)}
 	sinkB := recordingSink{pushed: make(chan string, 4)}
 	memberA := joinTestMember(t, db, ttl)
-	a := New(channelRuntime{url: agentAPI.URL}, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: pool, issuerKey: serverKey}, sinkA, memberA)
+	a := New(channelRuntime{url: agentAPI.URL}, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: pool, issuerKey: serverKey}, sinkA, memberA, nil)
 	managerB := &fakePoolManager{issuerKey: serverKey}
-	b := New(channelRuntime{url: agentAPI.URL}, sandbox.ProviderDefinition{Name: "test"}, managerB, sinkB, joinTestMember(t, db, ttl))
+	b := New(channelRuntime{url: agentAPI.URL}, sandbox.ProviderDefinition{Name: "test"}, managerB, sinkB, joinTestMember(t, db, ttl), nil)
 	t.Cleanup(func() { _ = b.Close() })
 	// b starts before the pool is made, and never reconciles it: its
 	// provider's watch alone, finding the pool on a later listing, has it
@@ -189,7 +189,7 @@ func TestAServerWaitingForAChannelForgetsAPoolAnotherRemoved(t *testing.T) {
 	}
 	pool := activePool("pool-1")
 	manager := &fakePoolManager{pool: pool}
-	p := New(channelRuntime{url: "http://127.0.0.1:1"}, sandbox.ProviderDefinition{Name: "test"}, manager, recordingSink{pushed: make(chan string, 4)}, joinTestMember(t, db, ttl))
+	p := New(channelRuntime{url: "http://127.0.0.1:1"}, sandbox.ProviderDefinition{Name: "test"}, manager, recordingSink{pushed: make(chan string, 4)}, joinTestMember(t, db, ttl), nil)
 	t.Cleanup(func() { _ = p.Close() })
 	p.holdChannel(pool)
 	held := func() bool {
@@ -220,7 +220,7 @@ func TestAServerThatLosesAChannelsLeaseClosesTheChannel(t *testing.T) {
 	agent := newChannelAgent(t)
 	pool, open := agent.pool, agent.open
 	db := leaseDatabase(t)
-	p := New(channelRuntime{url: agent.url}, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: pool, issuerKey: agent.serverKey}, recordingSink{pushed: make(chan string, 4)}, joinTestMember(t, db, 600*time.Millisecond))
+	p := New(channelRuntime{url: agent.url}, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: pool, issuerKey: agent.serverKey}, recordingSink{pushed: make(chan string, 4)}, joinTestMember(t, db, 600*time.Millisecond), nil)
 	t.Cleanup(func() { _ = p.Close() })
 	p.holdChannel(pool)
 	waitUntil(t, "the server never opened the pool's channel", func() bool { return open.open.Load() == 1 })
@@ -253,7 +253,7 @@ func newChannelAgent(t *testing.T) channelAgent {
 		t.Fatal(err)
 	}
 	serverPublic, _ := serverKey.Public().(ed25519.PublicKey)
-	channel, err := cpchannel.New(slog.New(slog.DiscardHandler), poolKey, serverPublic)
+	channel, err := cpchannel.New(slog.New(slog.DiscardHandler), poolKey, serverPublic, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +319,7 @@ func TestAServerWaitingForAChannelDoesNotTakeOneWhosePoolIsBeingRemoved(t *testi
 	pool := activePool("pool-1")
 	manager := &fakePoolManager{pool: pool}
 	waiter := joinTestMember(t, db, ttl)
-	p := New(channelRuntime{url: "http://127.0.0.1:1"}, sandbox.ProviderDefinition{Name: "test"}, manager, recordingSink{pushed: make(chan string, 4)}, waiter)
+	p := New(channelRuntime{url: "http://127.0.0.1:1"}, sandbox.ProviderDefinition{Name: "test"}, manager, recordingSink{pushed: make(chan string, 4)}, waiter, nil)
 	t.Cleanup(func() { _ = p.Close() })
 	p.holdChannel(pool)
 	waiting := func() bool {
@@ -362,7 +362,7 @@ func TestADrainingServerHandsItsChannelsOverBeforeItsServicesStop(t *testing.T) 
 	db := leaseDatabase(t)
 	// A TTL far longer than the test: only a release lets another server in.
 	member := joinTestMember(t, db, time.Hour)
-	p := New(channelRuntime{url: agent.url}, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: agent.pool, issuerKey: agent.serverKey}, recordingSink{pushed: make(chan string, 4)}, member)
+	p := New(channelRuntime{url: agent.url}, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: agent.pool, issuerKey: agent.serverKey}, recordingSink{pushed: make(chan string, 4)}, member, nil)
 	t.Cleanup(func() { _ = p.Close() })
 	p.holdChannel(agent.pool)
 	waitUntil(t, "the server never opened the pool's channel", func() bool { return agent.open.open.Load() == 1 })

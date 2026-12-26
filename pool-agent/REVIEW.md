@@ -1323,6 +1323,13 @@ is #2285 again.
 
 ## The control-plane channel
 
+- yamux's `ConnectionWriteTimeout` ends the session only for a ping
+  (`cpmux.keepAlive`). A stream's write that exceeds it fails alone. Why: a
+  comment once said a blocked write closed the channel, and reasoning about how
+  soon a dead channel is noticed rested on it.
+- The time to notice a dead channel (ping interval plus timeout) plus the
+  status interval stays under `model.PoolHeartbeatTimeout`. Why: otherwise one
+  dead channel marks a healthy pool as stopped answering.
 - The channel is a standard binary WebSocket, never an upgrade to a protocol
   of its own, and keeps its pinned TLS inside. Why: a hosted edge forwards
   WebSockets and need not forward anything else — a custom upgrade answered

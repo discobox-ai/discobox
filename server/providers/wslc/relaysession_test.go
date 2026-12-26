@@ -254,14 +254,14 @@ func liveRelaySession(t *testing.T) (*relaySession, func()) {
 	t.Helper()
 	host, guest := net.Pipe()
 	go func() {
-		server, err := cpmux.Server(guest)
+		server, err := cpmux.Server(guest, cpmux.Monitor{})
 		if err != nil {
 			return
 		}
 		<-t.Context().Done()
 		_ = server.Close()
 	}()
-	session, err := cpmux.Client(host)
+	session, err := cpmux.Client(host, cpmux.Monitor{})
 	if err != nil {
 		t.Fatalf("cpmux.Client: %v", err)
 	}

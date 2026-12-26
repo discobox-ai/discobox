@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/goroutinedump"
 	"github.com/discobox-ai/discobox/pool-agent/cpchannel"
 	"github.com/discobox-ai/discobox/pool-agent/cpmux"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
@@ -41,7 +42,7 @@ const (
 	// backoff is for.
 	channelSettled = time.Minute
 	// channelWarnEvery is how often a channel that keeps failing is logged
-	// as a warning.
+	// as a warning. The drop of a settled one is always logged.
 	channelWarnEvery = time.Minute
 	// channelRedialGrace is how long after a settled channel drops the holder
 	// keeps redialing every channelRedial before it starts backing off. Such
@@ -66,6 +67,9 @@ type controlPlaneChannels struct {
 	manager PoolManager
 	streams StreamSink
 	members *cluster.Member
+	// dumps takes a goroutine dump while a channel is stalled; nil takes
+	// none.
+	dumps *goroutinedump.Writer
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -79,7 +83,7 @@ type controlPlaneChannels struct {
 	loops sync.WaitGroup
 }
 
-func newControlPlaneChannels(runtime RuntimeProvider, manager PoolManager, streams StreamSink, members *cluster.Member) *controlPlaneChannels {
+func newControlPlaneChannels(runtime RuntimeProvider, manager PoolManager, streams StreamSink, members *cluster.Member, dumps *goroutinedump.Writer) *controlPlaneChannels {
 	if members == nil {
 		panic("poolruntime: a provider that holds control-plane channels needs the cluster member that leases them")
 	}
@@ -100,6 +104,7 @@ func newControlPlaneChannels(runtime RuntimeProvider, manager PoolManager, strea
 		manager: manager,
 		streams: streams,
 		members: members,
+		dumps:   dumps,
 		ctx:     ctx,
 		cancel:  cancel,
 		held:    map[string]context.CancelFunc{},
@@ -275,14 +280,16 @@ func (c *controlPlaneChannels) keep(ctx context.Context, projectID, poolID strin
 		if c.gone(ctx, projectID, poolID) {
 			return true
 		}
-		if time.Since(opened) > channelSettled {
+		settled := time.Since(opened) > channelSettled
+		if settled {
 			wait = channelRedial
 			dropped = time.Now()
 		}
 		// A pool whose channel will not open cannot report, and nothing else
 		// says why: its agent only sees no channel arrive. So the cause is a
-		// warning here, once a minute rather than once a redial.
-		if time.Since(warned) >= channelWarnEvery {
+		// warning here, once a minute rather than once a redial. The drop of a
+		// settled channel is always one: its error says where it stalled.
+		if settled || time.Since(warned) >= channelWarnEvery {
 			slog.WarnContext(ctx, "pool control-plane channel down; redialing", "pool_id", poolID, "error", err, "redial_in", wait)
 			warned = time.Now()
 		} else {
@@ -316,7 +323,7 @@ func (c *controlPlaneChannels) serve(ctx context.Context, projectID, poolID stri
 	if err != nil {
 		return err
 	}
-	session, err := cpmux.Client(conn)
+	session, err := cpmux.Client(conn, cpmux.Monitor{Logger: slog.With("pool_id", poolID), Dumps: c.dumps})
 	if err != nil {
 		_ = conn.Close()
 		return err

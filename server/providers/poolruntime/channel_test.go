@@ -119,7 +119,7 @@ func TestAProviderHoldsAChannelToItsPoolAndPushesItsStreams(t *testing.T) {
 
 	// The pool's agent: the channel's pool end at its route, and the socket
 	// the pool's processes reach the control plane at.
-	channel, err := cpchannel.New(slog.New(slog.DiscardHandler), poolKey, serverPublic)
+	channel, err := cpchannel.New(slog.New(slog.DiscardHandler), poolKey, serverPublic, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestAProviderHoldsAChannelToItsPoolAndPushesItsStreams(t *testing.T) {
 	pool.PublicKey = base64.StdEncoding.EncodeToString(poolPublic)
 	manager := &fakePoolManager{pool: pool, issuerKey: serverKey}
 	sink := recordingSink{pushed: make(chan string, 1)}
-	provider := New(startingAgentRuntime{channelRuntime{url: agentAPI.URL}}, sandbox.ProviderDefinition{Name: "test"}, manager, sink, testMember(t))
+	provider := New(startingAgentRuntime{channelRuntime{url: agentAPI.URL}}, sandbox.ProviderDefinition{Name: "test"}, manager, sink, testMember(t), nil)
 	t.Cleanup(func() { _ = provider.Close() })
 
 	provider.holdChannel(pool)
