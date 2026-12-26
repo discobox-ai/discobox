@@ -477,6 +477,13 @@ so each such container has anonymous volumes, and a removal without it leaks
 them. Never carry them to a replacement: runtime state is a cache, and a
 replaced container starts with none.
 
+A sandbox's container and a snapshot build's, both configured by `boxConfig`,
+mount them with `boxvolumes.WithRuntimeState`, so one a removal leaks is swept.
+The export, pool, console, and one-shot containers don't: nothing writes to
+their volumes, so a leaked one holds no data. Never widen
+`boxvolumes.Sweep` to volumes without its label: on a shared daemon they may be
+a person's own.
+
 ## A dead container is not a container with no layer
 
 Never read Docker's `dead` (or `removing`) as "its layer is gone". A removal

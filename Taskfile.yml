@@ -982,7 +982,7 @@ tasks:
         go test ./internal/resources/assets -run TestTheBuiltDarwinBundlesAreServed -count=1 -v
 
   test:image-reclaim:
-    desc: Run the image reaper's Docker integration tests against a throwaway daemon of each image store (classic and containerd)
+    desc: Run the image reaper's and box volume sweep's Docker integration tests against a throwaway daemon of each image store (classic and containerd)
     platforms: [linux]
     cmds:
       - scripts/image-reclaim-integration.sh {{.CLI_ARGS}}

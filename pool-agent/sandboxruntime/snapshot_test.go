@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pool-agent/agentcontainers"
+	"github.com/discobox-ai/discobox/pool-agent/boxvolumes"
 	"github.com/discobox-ai/discobox/pool-agent/proxyagent"
 
 	workerclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
@@ -336,8 +338,9 @@ func TestASnapshotBuildCommitsTheBoxItProvisioned(t *testing.T) {
 	if len(created.Labels) != 2 || created.Labels[agentcontainers.LabelProject] != "proj_1" || created.Labels[agentcontainers.LabelPool] != "pool_1" {
 		t.Errorf("build container labels = %v, want its project's and pool's alone", created.Labels)
 	}
-	if mounts := created.HostConfig.Mounts; len(mounts) != 1 || mounts[0].Target != agentlayer.SnapshotDir {
-		t.Errorf("build container mounts = %+v, want the plan's directory alone", mounts)
+	// The plan's directory, and the runtime-state volumes every box has.
+	if mounts := created.HostConfig.Mounts; mounts[0].Target != agentlayer.SnapshotDir || !reflect.DeepEqual(mounts, boxvolumes.WithRuntimeState(mounts[:1])) {
+		t.Errorf("build container mounts = %+v, want the plan's directory and no other bind", mounts)
 	}
 	if len(daemon.bound) != 0 {
 		t.Errorf("the build's bound directory held %v as it ran; the plan goes on stdin, never on a disk", daemon.bound)
