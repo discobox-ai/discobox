@@ -39,6 +39,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 	"github.com/discobox-ai/discobox/pkg/tarsums"
 	"github.com/discobox-ai/discobox/pool-agent/agentcontainers"
+	"github.com/discobox-ai/discobox/pool-agent/boxvolumes"
 	"github.com/discobox-ai/discobox/proxy/egress"
 	"github.com/discobox-ai/discobox/proxy/gateway"
 	"github.com/discobox-ai/vm/pkg/machine"
@@ -1151,8 +1152,10 @@ func (r *DockerSandboxRuntime) boxConfig(mounts []mount.Mount, size boxSize) (*c
 		// VM's daemon, never a slice nested in the pool's (ADR 26-11-23-445
 		// §4). An unset size sets no limit, so nothing is restricted by
 		// default. The /dev/shm tmpfs counts against a memory limit.
-		Resources:  size.dockerResources(),
-		Mounts:     mounts,
+		Resources: size.dockerResources(),
+		// Its container-runtime state is in labeled anonymous volumes, so one
+		// left behind can be swept (WatchImages).
+		Mounts:     boxvolumes.WithRuntimeState(mounts),
 		Privileged: true,
 		// Docker's 64 MiB /dev/shm is too small for what a sandbox runs:
 		// Chromium and Electron put their shared pixel buffers there, and on
@@ -2617,8 +2620,8 @@ func (r *DockerSandboxRuntime) WatchSandboxVolumes(ctx context.Context, logger *
 	}
 }
 
-// WatchImages reclaims unused Discobox images from this pool's Docker daemon on
-// a slow interval (ADR 0040).
+// WatchImages reclaims unused Discobox images, and orphaned box volumes, from
+// this pool's Docker daemon on a slow interval (ADR 0040).
 //
 // The pool agent owns this daemon, so it is the thing that reclaims it: images
 // land here by sync and by pull, they persist on this daemon across pool
@@ -2678,6 +2681,10 @@ func (r *DockerSandboxRuntime) reclaimImages(ctx context.Context, logger *slog.L
 	}
 	if err != nil {
 		logger.Warn("remove unused sandbox agents", "error", err)
+	}
+	// And the runtime-state volumes of containers that are gone.
+	if err := boxvolumes.Sweep(ctx, r.client, logger); err != nil {
+		logger.Warn("remove orphaned box volumes", "error", err)
 	}
 	// And whatever a snapshot build left when its pool agent stopped.
 	if err := r.sweepSnapshotBuilds(ctx); err != nil {

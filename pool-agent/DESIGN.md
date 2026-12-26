@@ -41,6 +41,7 @@ from the in-sandbox `sandbox-agent` API.
 | `childproc` | This process's children: every subprocess start in the agent, and the reaper for the ones nothing is waiting for. See [Child Processes](#child-processes). |
 | `provisioner` | The box provisioner ([ADR 26-10-23-551](../docs/adr/26-10-23-551-a-vm-pool-bootstraps-its-own-agent-from-a-bundle-and-provisions-its-machines.md) §3, [ADR 26-10-24-953](../docs/adr/26-10-24-953-every-box-is-provisioned-from-an-ordered-list-of-bundles-and-a-pool-is-a-box.md) §3): given a box's guest operations (`machine.Guest`: a disco-vm machine's, or a container's as `ContainerGuest`, with the daemon's platform from `ContainerPlatform`), a tar tree, a command and its stdin, it places the tree with the guest's copy and runs the command with its exec, returning its exit code and the tail of its output; a caller that judges a command still running by what it says (a placement's apply, by its heartbeat) is also written that output as it arrives (`Run`'s watch). A caller that judges a long placement by what the guest takes of it (an imported tree) passes `Place` a progress writer, which is written every byte `Place` gives the guest, the tree and each restore's paths, as the guest takes it; the archil and boxd guests stage a tree larger than a part (8 MiB) and unpack it in one run, which writes nothing to it. Every tree placed in a machine goes through `Place`, which after the copy adds back, as root, the read and search bits each directory entry of the tree states to that directory: root's tar with `--no-overwrite-dir`, the archil and boxd guests' copy before disco-vm's copy over exec, left a directory it found `0700` when it was cut short, and every later copy keeps it (#1990), so the next placement heals what an earlier one left. Plus `RequireSystemd`, which refuses a box or machine whose base carries no systemd, naming the requirement (ADR 26-11-16-619 §4), since every unit placed in one runs under it. No per-driver code beyond that container's guest, and no state: it is as idempotent as its command. A tree may hold secrets (a key, a credential), so no error carries its contents; a command's argv is named in errors, so secrets go in the tree — or on `Plan.Stdin` where they must never touch the box's disk, as a snapshot build's plan (ADR 26-11-03-986 §1). It is in this module rather than the root's so that the server can import it and the root module takes no dependency on disco-vm, which this module imports by commit, as the server does. |
 | `vmtest` | Test support for code that drives disco-vm machines: `RunFakeGuestIfInvoked` lets a test binary be the guest agent of disco-vm's fake driver and the shim that holds a fake machine, and `FakeDriver` is that driver, with one base, any key source and the driver configuration the test gives it and its shims (the driver reads none from the environment), so a test boots fake machines through the engine. Only tests import it, here and in the server's `vm` provider. |
+| `boxvolumes` | The label on a box's container-runtime volumes, and the sweep of the ones no container has; see [Orphaned box volumes](#orphaned-box-volumes-boxvolumes). |
 | `imagereap` | Rules for reclaiming unused Discobox images from a Docker daemon (ADR 0040, ADR 26-11-13-655), and `Stamp`, which starts a just-arrived image's age on a daemon that records none. Shared with the server, which applies them to the daemon pool containers run on; see [Image Reclamation](#image-reclamation). |
 | `agentcontainers` | The identity of the containers the agent makes on its daemon (the sandbox and pool labels, the snapshot build name prefix) and `RemovePool`, which removes one pool's sandboxes and snapshot builds by that identity. The agent labels and names its containers with it, and the server's engine imports it to remove a deleted pool's from a daemon it shares with other pools ([ADR 26-11-19-441](../docs/adr/26-11-19-441-explicit-pool-deletion-cleans-up-its-shared-daemon-containers.md)). |
 
@@ -4218,6 +4219,26 @@ covered by retention, and simply re-fetched if it does age out.
 A snapshot carries the reclaim label and is an image like any other here: one
 no container runs goes after the retention window ([Snapshots](#snapshots)).
 The same loop sweeps what an interrupted snapshot build left.
+
+### Orphaned box volumes (`boxvolumes`)
+
+The same loop removes box volumes that no container has any more. Each box
+container, a snapshot build's included, mounts every path in
+`harness.ContainerRuntimeStatePaths` as an anonymous volume labeled
+`discobox.runtime_state` (`boxvolumes.WithRuntimeState`). Each mount takes the
+place of the image's `VOLUME` at that path. Removing the container with
+`RemoveVolumes` removes the volumes. A removal that doesn't pass it leaves them
+dangling, and `boxvolumes.Sweep` removes them on the next pass, whichever pool
+made them.
+
+The export container and the Docker pool's own containers (the pool, its
+console, and the one-shot that removes its state) don't mount labeled volumes.
+Nothing writes to their volumes, so one that leaks holds no data.
+
+The sweep never removes a volume without the label. Docker labels an image's
+`VOLUME` with nothing that names Discobox, so the agent can't tell such a volume
+from one a person left on a shared daemon. That includes the volumes of
+containers made before the label.
 
 ## Destinations past the proxy (`destfence`)
 
