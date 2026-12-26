@@ -218,7 +218,19 @@ func UpsertSandboxSentinels(root layout.Root, projectID, poolID string, sandboxI
 	})
 }
 
-// SandboxSSHIdentities reads the public identities and the SSH routes the
+// PoolSecrets is SecretsFile as one read found it, for a caller that wants
+// more than one of a sandbox's entries. What it returns for a sandbox may be
+// shared with every other reader, so a caller changes none of it.
+type PoolSecrets struct{ doc secretsDoc }
+
+// ReadPoolSecrets reads the pool's SecretsFile.
+func ReadPoolSecrets(root layout.Root, projectID, poolID string) (PoolSecrets, error) {
+	// Route notes are left to the writer.
+	doc, _, err := loadSecretsDoc(root.ProxySecretsFile(projectID, poolID))
+	return PoolSecrets{doc: doc}, err
+}
+
+// SSHIdentities are the public identities and the SSH routes the
 // sandbox uses to explain missing keys, keyed by binding: the box is never
 // told an identity's handle, which the pool alone authenticates with, so no
 // reader that took a handle for an HTTP sentinel (a server or pool of an
@@ -229,11 +241,8 @@ func UpsertSandboxSentinels(root layout.Root, projectID, poolID string, sandboxI
 // the pool terminates SSH to any other host and never spends a raw key, so
 // those are the only hosts the box's own key reaches (ADR 26-12-12-398 §§7,
 // 8), and the box says so for the rest.
-func SandboxSSHIdentities(root layout.Root, projectID, poolID, sandboxID string) (map[string]sandboxconfig.SSHIdentity, error) {
-	doc, _, err := loadSecretsDoc(root.ProxySecretsFile(projectID, poolID))
-	if err != nil {
-		return nil, err
-	}
+func (s PoolSecrets) SSHIdentities(sandboxID string) map[string]sandboxconfig.SSHIdentity {
+	doc := s.doc
 	passthrough := egress.NewMatcher(doc.Passthrough[sandboxID])
 	identities := make(map[string]sandboxconfig.SSHIdentity, len(doc.SSH[sandboxID]))
 	for handle, identity := range doc.SSH[sandboxID] {
@@ -264,19 +273,14 @@ func SandboxSSHIdentities(root layout.Root, projectID, poolID, sandboxID string)
 		}
 		identities[identity.BindingID] = identity
 	}
-	return identities, nil
+	return identities
 }
 
-// SandboxRawSentinels are the raw sentinels SecretsFile holds for a sandbox
+// RawSentinels are the raw sentinels SecretsFile holds for a sandbox
 // (ADR 26-10-27-840): how each raw binding is delivered there, never its
 // value.
-func SandboxRawSentinels(root layout.Root, projectID, poolID, sandboxID string) (map[string]RawSentinel, error) {
-	// Routes are not read here, so their notes are left to the writer.
-	doc, _, err := loadSecretsDoc(root.ProxySecretsFile(projectID, poolID))
-	if err != nil {
-		return nil, err
-	}
-	return maps.Clone(doc.Raw[sandboxID]), nil
+func (s PoolSecrets) RawSentinels(sandboxID string) map[string]RawSentinel {
+	return maps.Clone(s.doc.Raw[sandboxID])
 }
 
 // SetSandboxEgress records a sandbox's effective egress policy for the proxy by

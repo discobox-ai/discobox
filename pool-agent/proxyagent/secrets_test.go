@@ -1108,10 +1108,11 @@ func TestSecretsFileKeepsSSHRoutesFromAnOlderReader(t *testing.T) {
 		t.Fatalf("read back %+v, want the SSH route in its grant and list", got)
 	}
 
-	identities, err := SandboxSSHIdentities(root, testProjectID, testPoolID, "sb-1")
+	pool, err := ReadPoolSecrets(root, testProjectID, testPoolID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	identities := pool.SSHIdentities("sb-1")
 	identity, ok := identities["sbd_ssh"]
 	if len(identities) != 1 || !ok || identity.PublicKey != "ssh-ed25519 AAAA" || len(identity.Grants) != 1 || identity.Grants[0].Lists[0][0].SSH == nil {
 		t.Fatalf("the box is told %+v, want the identity by its binding, with its SSH route", identities)
@@ -1255,7 +1256,7 @@ func TestUpgradeStoredPoliciesPreservesRefusalForVersionFourReaders(t *testing.T
 // but a passthrough one, so the box is given its routes on the sandbox's
 // passthrough hosts alone, where its own key reaches the remote; a key the
 // pool holds keeps every route.
-func TestSandboxSSHIdentitiesGiveARawKeysRoutesOnPassthroughHostsAlone(t *testing.T) {
+func TestSSHIdentitiesGiveARawKeysRoutesOnPassthroughHostsAlone(t *testing.T) {
 	root := withTestRoot(t)
 	grants := map[string][]secretroute.Grant{
 		"HELD": {{Lists: [][]secretroute.Route{parsedRoutes(t, "pass.example,term.example ssh=auth")}}},
@@ -1271,10 +1272,11 @@ func TestSandboxSSHIdentitiesGiveARawKeysRoutesOnPassthroughHostsAlone(t *testin
 	if err := SetSandboxEgress(root, testProjectID, testPoolID, "sb-1", egress.Policy{Passthrough: []string{"pass.example"}}); err != nil {
 		t.Fatal(err)
 	}
-	identities, err := SandboxSSHIdentities(root, testProjectID, testPoolID, "sb-1")
+	pool, err := ReadPoolSecrets(root, testProjectID, testPoolID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	identities := pool.SSHIdentities("sb-1")
 	hosts := func(identity sandboxconfig.SSHIdentity) []string {
 		var out []string
 		for _, grant := range identity.Grants {

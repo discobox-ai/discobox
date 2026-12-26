@@ -35,7 +35,7 @@ import (
 	"github.com/discobox-ai/discobox/pool-agent/proxyagent"
 )
 
-func runtimeConfigTestRuntime(t *testing.T) *DockerSandboxRuntime {
+func runtimeConfigTestRuntime(t testing.TB) *DockerSandboxRuntime {
 	t.Helper()
 	_, key, err := ed25519.GenerateKey(nil)
 	if err != nil {

@@ -3759,7 +3759,8 @@ flowchart LR
   still read each time and compared byte for byte, so a write by the other
   process is seen on the next read. `updateSecretsDoc` uses the same parse. It
   changes a copy of it that has maps of its own, replacing a sandbox's entry
-  and never editing one.
+  and never editing one. Deciding a runtime-config document reads the file once
+  (`ReadPoolSecrets`), for the SSH identities and the raw secrets together.
 - **Removing a sandbox SecretsFile no longer holds writes nothing.** Every
   update reads, edits and writes it whole under one lock (`updateSecretsDoc`),
   and the update says whether it changed anything. `RemoveSandboxPolicy` of a
