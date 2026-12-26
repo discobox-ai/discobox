@@ -1123,13 +1123,16 @@ sequenceDiagram
   as WebSocket data, so intermediaries see traffic without a second WebSocket
   heartbeat. A ping unanswered for 30 seconds closes the session and lets the
   holder redial. A stream's write that can't be sent for 30 seconds fails, and
-  leaves the session open. A stream that names no target within 30 seconds is
-  closed alone. A stream that can't be acknowledged in that time is never
-  served, and its request waits until its caller gives up. The timeout is that long because the path through a
+  leaves the session open. The timeout is that long because the path through a
   provider's edge stalls for many seconds and recovers. It is no longer because
   a pool whose status has not arrived for 90 seconds is taken to have stopped
   answering: a dead channel is noticed after up to 45 seconds, and the next
   status follows within 30.
+  Some failures of a single stream are handled apart from that timeout. A
+  stream that names no target within 30 seconds is closed alone. A stream that
+  can't be acknowledged within 30 seconds closes the session, because nothing
+  else would end the request waiting on it. A stream that is not acknowledged
+  within 75 seconds closes the session too, which is yamux's limit.
   A dropped channel closes its streams; new pool connections wait for the
   replacement channel. The separate create stream recovers an unanswered
   request through fresh protocol discovery and a retry of the same sandbox
