@@ -25,17 +25,17 @@ func (c idleCutConn) Read(p []byte) (int, error) {
 func TestHeartbeatsKeepAnIdleChannelOpen(t *testing.T) {
 	t.Parallel()
 	a, b := net.Pipe()
-	host, err := Client(idleCutConn{a, 45 * time.Second})
+	host, err := Client(idleCutConn{a, 45 * time.Second}, Monitor{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer host.Close()
-	guest, err := Server(idleCutConn{b, 45 * time.Second})
+	guest, err := Server(idleCutConn{b, 45 * time.Second}, Monitor{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer guest.Close()
-	// Production's 30-second heartbeat must beat the intermediary's 45-second
+	// Production's 15-second heartbeat must beat the intermediary's 45-second
 	// cutoff repeatedly, without application traffic to keep it alive.
 	time.Sleep(65 * time.Second)
 	if host.Closed() || guest.Closed() {

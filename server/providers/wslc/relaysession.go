@@ -75,7 +75,7 @@ func startRelay(ctx context.Context, vm *wslcsession.Session, poolID string, sin
 		return nil, err
 	}
 
-	session, err := cpmux.Client(conn)
+	session, err := cpmux.Client(conn, cpmux.Monitor{Logger: slog.With("pool_id", poolID)})
 	if err != nil {
 		_ = conn.Close()
 		return nil, err

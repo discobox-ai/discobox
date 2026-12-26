@@ -41,7 +41,7 @@ func public(key ed25519.PrivateKey) ed25519.PublicKey {
 // its processes reach the control plane at.
 func agent(t *testing.T, poolKey ed25519.PrivateKey, controlPlane ed25519.PublicKey) (*Channel, *httptest.Server, string) {
 	t.Helper()
-	channel, err := New(slog.New(slog.DiscardHandler), poolKey, controlPlane)
+	channel, err := New(slog.New(slog.DiscardHandler), poolKey, controlPlane, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestARequestThatIsNotAWebSocketIsRefused(t *testing.T) {
 // opens a channel: its WebSocket is asked for over HTTP/1.1, which alone has an Upgrade.
 func TestTheChannelOpensThroughAnHTTP2Front(t *testing.T) {
 	serverKey, poolKey := newKey(t), newKey(t)
-	channel, err := New(slog.New(slog.DiscardHandler), poolKey, public(serverKey))
+	channel, err := New(slog.New(slog.DiscardHandler), poolKey, public(serverKey), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestTheChannelOpensThroughAnHTTP2Front(t *testing.T) {
 		t.Fatalf("Dial through an HTTP/2 front: %v", err)
 	}
 	defer func() { _ = conn.Close() }()
-	if _, err := cpmux.Client(conn); err != nil {
+	if _, err := cpmux.Client(conn, cpmux.Monitor{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := channel.Wait(ctx); err != nil {
@@ -193,7 +193,7 @@ func TestTheChannelOpensThroughAnEdgeThatForwardsOnlyWebSockets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Dial through the edge: %v", err)
 	}
-	session, err := cpmux.Client(conn)
+	session, err := cpmux.Client(conn, cpmux.Monitor{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestANewChannelReplacesADroppedOne(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
-	if _, err := cpmux.Client(first); err != nil {
+	if _, err := cpmux.Client(first, cpmux.Monitor{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := channel.Wait(ctx); err != nil {
@@ -243,7 +243,7 @@ func TestANewChannelReplacesADroppedOne(t *testing.T) {
 	if err != nil {
 		t.Fatalf("redial: %v", err)
 	}
-	session, err := cpmux.Client(second)
+	session, err := cpmux.Client(second, cpmux.Monitor{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +363,7 @@ func openChannel(ctx context.Context, t *testing.T, channel *Channel, agentAPI s
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
-	session, err := cpmux.Client(conn)
+	session, err := cpmux.Client(conn, cpmux.Monitor{})
 	if err != nil {
 		t.Fatal(err)
 	}
