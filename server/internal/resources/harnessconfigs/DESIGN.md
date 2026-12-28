@@ -409,6 +409,11 @@ flowchart LR
 - **A raw binding counts only where the box may hold a raw value**
   (`services.DeliveredVariables`). A box made by a person who is not a project
   admin is never handed one, so for that person it delivers no login.
+- **The listing makes the same reads for any number of harnesses.** The
+  console's harnesses screen asks for it every 5 seconds. The bindings, their
+  parents, and the sign-in secrets are each read once
+  (`store.ResolveHarnessConfigBindings`), and only for the harnesses that need
+  a login that the client's variables do not meet.
 - **Whoever lists harness configs may read the states**, a workload included.
   A discobox may not: its creates are never asked about, and the answer to
   each carries the warning. `maySignIn` in each state is what the sign-in route

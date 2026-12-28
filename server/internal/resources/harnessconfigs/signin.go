@@ -121,14 +121,27 @@ func (s *Service) ListHarnessSignInStates(ctx context.Context, projectID string,
 	principal, _ := auth.PrincipalFromContext(ctx)
 	mayHoldRaw := !principal.Lacks(model.ProjectRoleAdmin)
 	now := time.Now()
+	// Bindings are read only for the configs that still need one, and once for
+	// all of them: the console polls this.
 	states := make([]services.HarnessSignIn, 0, len(configs))
+	var unmet []model.HarnessConfig
 	for i := range configs {
-		bindings, err := primary.ResolveBindings(ctx, projectID, store.BindingTargetsAt(projectID, model.SecretBindingTargetHarnessConfig, configs[i].ID), now)
-		if err != nil {
-			return nil, false, err
+		state := services.JudgeHarnessSignIn(&configs[i], query.Variables)
+		states = append(states, state)
+		if state.SignedOut() {
+			unmet = append(unmet, configs[i])
 		}
-		delivered := append(services.DeliveredVariables(bindings, mayHoldRaw), query.Variables...)
-		states = append(states, services.JudgeHarnessSignIn(&configs[i], delivered))
+	}
+	resolved, err := primary.ResolveHarnessConfigBindings(ctx, projectID, unmet, now)
+	if err != nil {
+		return nil, false, err
+	}
+	for i := range states {
+		if !states[i].SignedOut() {
+			continue
+		}
+		delivered := append(services.DeliveredVariables(resolved[0], mayHoldRaw), query.Variables...)
+		states[i], resolved = services.JudgeHarnessSignIn(&configs[i], delivered), resolved[1:]
 	}
 	return states, maySignIn(ctx), nil
 }
