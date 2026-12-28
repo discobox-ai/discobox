@@ -205,3 +205,20 @@ func TestPostgresPlanMakesAPasswordOnlyWithANewVolume(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyTheFirstServerListensOnIroh(t *testing.T) {
+	first, second := newServer(1, "/ha/server-1"), newServer(2, "/ha/server-2")
+	for _, c := range []struct {
+		s    *server
+		iroh bool
+		want string
+	}{
+		{first, true, "unix:///ha/server-1/server.sock,iroh://"},
+		{second, true, "unix:///ha/server-2/server.sock"},
+		{first, false, "unix:///ha/server-1/server.sock"},
+	} {
+		if got := listen(c.s, c.iroh); got != c.want {
+			t.Errorf("listen(%s, %t) = %q, want %q", c.s.name(), c.iroh, got, c.want)
+		}
+	}
+}
