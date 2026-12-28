@@ -1659,6 +1659,10 @@ One spelling per meaning across the tree ([ADR 26-10-23-600](../docs/adr/26-10-2
 - **Short help is a sentence** starting with a capital letter. A declared
   tool's description is a lowercase fragment, written for the console's menu,
   so `newToolRunCommand` capitalizes it for help.
+- **Short help tells commands apart.** A visible command has a `Short`, and it
+  differs from its siblings' and its parent's. `command_descriptions_test.go`
+  checks this. Its allow-list names each known repeat with the issue that
+  tracks it, and the test fails on an entry that no longer repeats.
 - **A discobox is a `DISCOBOX` argument**, resolved by `selectSandbox`, never
   `--discobox-id`; a filter over many keeps a flag, `--discobox`. A command
   that runs a command takes it after `--` ([Choosing a Sandbox
