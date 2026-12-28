@@ -56,7 +56,7 @@ func TestASizedMachineBoxAndItsSnapshotAreMadeAtItsSize(t *testing.T) {
 	ctx := context.Background()
 	r := f.runtime
 	first := sizedMachineSnapshotCreate("sbx_1", 1.5, 3*gib)
-	if _, err := r.CreateSandbox(ctx, first); err != nil {
+	if _, err := r.CreateSandbox(ctx, first, false); err != nil {
 		t.Fatal(err)
 	}
 	inst, err := f.owner.Instance(ctx, "sbx-1")
@@ -90,7 +90,7 @@ func TestASizedMachineBoxAndItsSnapshotAreMadeAtItsSize(t *testing.T) {
 		t.Fatalf("snapshot machine = %d CPUs, %d bytes, %v; want built at the box's size", snap.CPUs, snap.Memory, err)
 	}
 
-	if _, err := r.CreateSandbox(ctx, sizedMachineSnapshotCreate("sbx_2", 2, 3*gib)); err != nil {
+	if _, err := r.CreateSandbox(ctx, sizedMachineSnapshotCreate("sbx_2", 2, 3*gib), false); err != nil {
 		t.Fatal(err)
 	}
 	second, _, err := r.readMachineRecord("sbx_2")
@@ -103,7 +103,7 @@ func TestASizedMachineBoxAndItsSnapshotAreMadeAtItsSize(t *testing.T) {
 	}
 
 	unlock := holdPower(t, r, "sbx_1")
-	err = r.remakeMachine(ctx, "sbx_1")
+	err = r.remakeMachine(ctx, "sbx_1", "", StartedFrom{})
 	unlock()
 	if err != nil {
 		t.Fatal(err)
@@ -122,13 +122,13 @@ func TestACopyTheDriverRefusesIsMadeFreshAtTheBoxsSize(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, sizedMachineSnapshotCreate("sbx_1", 4, 8*gib)); err != nil {
+	if _, err := r.CreateSandbox(ctx, sizedMachineSnapshotCreate("sbx_1", 4, 8*gib), false); err != nil {
 		t.Fatal(err)
 	}
 	waitForSnapshotBuilds(t, r)
 	f.driver.copyRefused.Store(true)
 
-	if _, err := r.CreateSandbox(ctx, sizedMachineSnapshotCreate("sbx_2", 4, 8*gib)); err != nil {
+	if _, err := r.CreateSandbox(ctx, sizedMachineSnapshotCreate("sbx_2", 4, 8*gib), false); err != nil {
 		t.Fatalf("CreateSandbox = %v, want the box made fresh", err)
 	}
 	record, _, err := r.readMachineRecord("sbx_2")

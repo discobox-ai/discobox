@@ -19,7 +19,7 @@ import (
 // settles the row archived while the container keeps running on the pool.
 func TestPoolProviderArchiveWithoutProviderStateArchivesOnThePool(t *testing.T) {
 	runtimeProvider := newClearCacheRuntimeProvider(t, poolagentserver.ScopeSandboxRead, poolagentserver.ScopeSandboxWrite)
-	if _, err := runtimeProvider.runtime.CreateSandbox(context.Background(), &workerapimodel.PoolSandboxCreateRequest{SandboxId: "sandbox-1"}); err != nil {
+	if _, err := runtimeProvider.runtime.CreateSandbox(context.Background(), &workerapimodel.PoolSandboxCreateRequest{SandboxId: "sandbox-1"}, false); err != nil {
 		t.Fatal(err)
 	}
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}

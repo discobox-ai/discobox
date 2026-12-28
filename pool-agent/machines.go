@@ -30,7 +30,10 @@ import (
 // maker placed, read again on every call: a key, or a sentinel for one, which
 // the pool's proxy swaps (Bootstrap.KeySentinel), through sentinel, which is
 // nil for a key.
-func openMachineEngine(root layout.Root, bootstrap Bootstrap, keyFile string, sentinel *proxyagent.EngineSentinel) (*engine.Engine, error) {
+//
+// With host, it is opened in the disco-vm pool of the pool's own machine
+// instead, for a warm build's listener credential (sandboxruntime.WarmEdge).
+func openMachineEngine(root layout.Root, bootstrap Bootstrap, keyFile string, sentinel *proxyagent.EngineSentinel, host *bundle.MachineHost) (*engine.Engine, error) {
 	auth, inMachine, err := inMachineAuth(bootstrap)
 	if err != nil {
 		return nil, err
@@ -41,6 +44,9 @@ func openMachineEngine(root layout.Root, bootstrap Bootstrap, keyFile string, se
 		Dir:          root.PoolMachines(bootstrap.ProjectID, bootstrap.PoolID),
 		Keys:         provisioningKeys(keyFile, bootstrap.Driver),
 		DriverConfig: bootstrap.DriverConfig,
+	}
+	if host != nil {
+		config.Pool = host.Pool
 	}
 	if inMachine {
 		// A machine that authenticates as itself is given no key: its
@@ -67,7 +73,7 @@ func openMachineEngine(root layout.Root, bootstrap Bootstrap, keyFile string, se
 	if err != nil {
 		return nil, fmt.Errorf("the %s driver of this machine pool: %w", bootstrap.Driver, err)
 	}
-	return engine.Open(driver, bootstrap.MachinePool)
+	return engine.Open(driver, config.Pool)
 }
 
 // provisioningKeys is the provisioning key at path, read on every call: a key
@@ -104,7 +110,7 @@ func provisioningKeys(path, driver string) machine.KeySource {
 //
 // poolEdge is the edge its sandboxes are handed (sandboxPoolEdge), nil where
 // they dial theirs by name.
-func newMachineSandboxRuntime(root layout.Root, bootstrap Bootstrap, hop poolHop, e *engine.Engine, poolEdge *poolEdge, identityKey ed25519.PrivateKey, assets *assetcache.Cache, client *HTTPClient, audit sandboxruntime.AuditPurger, gitCache *gitcache.Store) (*sandboxruntime.MachineSandboxRuntime, error) {
+func newMachineSandboxRuntime(root layout.Root, bootstrap Bootstrap, hop poolHop, e *engine.Engine, warmEdge *sandboxruntime.WarmEdge, poolEdge *poolEdge, identityKey ed25519.PrivateKey, assets *assetcache.Cache, client *HTTPClient, audit sandboxruntime.AuditPurger, gitCache *gitcache.Store) (*sandboxruntime.MachineSandboxRuntime, error) {
 	idleTimeout, err := sandboxruntime.ConfiguredSandboxIdleTimeout()
 	if err != nil {
 		return nil, err
@@ -135,6 +141,7 @@ func newMachineSandboxRuntime(root layout.Root, bootstrap Bootstrap, hop poolHop
 		SandboxIdleTimeout:    idleTimeout,
 		PoolEndpoints:         hop.endpoints,
 		PoolEdge:              edge,
+		WarmEdge:              warmEdge,
 		AgentTLS:              hop.agentTLS,
 		IdentityKey:           identityKey,
 		Platform:              bootstrap.HostedPlatform(),

@@ -14,6 +14,9 @@
 //     tags as a project member last delivered them. They keep a remote's
 //     history after its last sandbox is gone, and are what a client fetches
 //     before it fetches the remote.
+//   - refs/cache/HEAD — the remote's default tip, as a project member's
+//     delivery, a pull (anonymous or with a member's lent credential) or a
+//     refresh of every branch last saw it.
 //
 // Everything else is unreachable, and Sweep prunes it.
 package gitcache
@@ -40,6 +43,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
 	"github.com/discobox-ai/discobox/pkg/gitbackend"
+	"github.com/discobox-ai/discobox/pkg/sourcecache"
 	"github.com/discobox-ai/discobox/pool-agent/childproc"
 )
 
@@ -49,6 +53,9 @@ const (
 	RemoteRefPrefix = "refs/cache/"
 	remoteHeads     = RemoteRefPrefix + "heads/"
 	remoteTags      = RemoteRefPrefix + "tags/"
+	// The default tip is a peer of heads/, so a branch such as HEAD/tools
+	// can still be recorded independently of the default tip.
+	remoteHead = RemoteRefPrefix + "HEAD"
 
 	// namespacesDir, inside a cache, holds one file per namespace, named for
 	// it and holding its sandbox's id. It is the index Sweep reads: listing a
@@ -91,6 +98,8 @@ type Store struct {
 	// (lockForSweep), each with when it was first left, which SweepIfDue
 	// retries until each is swept: guarded by mu.
 	skipped map[string]time.Time
+	warmMu  sync.RWMutex
+	warm    map[string]warmPin
 }
 
 // cacheLocks are what one cache is held by, in process: only one pool agent
@@ -650,15 +659,27 @@ func (s *Store) Receiving(ctx context.Context, path, sandboxID, slug string) (Re
 	return remoteView(ctx, path, namespace)
 }
 
-// RemoteView is what a namespace holds of its remote's branches and tags at
-// one moment.
+// RemoteView is what a namespace holds of its remote's branches, tags and
+// HEAD at one moment.
 type RemoteView string
+
+// viewHead is the remote's HEAD as view records it for namespace, or "".
+func viewHead(view RemoteView, namespace string) string {
+	ref := namespaceRef(namespace, sourcecache.DefaultHeadRef)
+	for _, line := range strings.Split(string(view), "\n") {
+		if object, name, ok := strings.Cut(line, " "); ok && name == ref {
+			return object
+		}
+	}
+	return ""
+}
 
 func remoteView(ctx context.Context, path, namespace string) (RemoteView, error) {
 	// Tags too: a delivery from a checkout with no remote-tracking branch
 	// still says which tags there are, and a later push never carries one.
 	out, err := git(ctx, path, nil, nil, "for-each-ref", "--format=%(objectname) %(refname)",
-		namespaceRef(namespace, "refs/remotes/origin/"), namespaceRef(namespace, "refs/tags/"))
+		namespaceRef(namespace, "refs/remotes/origin/"), namespaceRef(namespace, "refs/tags/"),
+		namespaceRef(namespace, sourcecache.DefaultHeadRef))
 	if err != nil {
 		return "", fmt.Errorf("read the remote's branches and tags in git cache namespace %s: %w", namespace, err)
 	}
@@ -691,7 +712,7 @@ func (s *Store) Delivered(ctx context.Context, path, sandboxID, slug string, mem
 	if err != nil || after == before {
 		return err
 	}
-	return s.writeShared(path, nil, func() error { return recordRemote(ctx, path, namespace) })
+	return s.writeShared(path, nil, func() error { return recordRemote(ctx, path, namespace, before) })
 }
 
 // packRefs packs the cache's loose refs into packed-refs (#2275). A delivery
@@ -759,16 +780,19 @@ func isUsage(err error) bool {
 // recordRemote makes the cache's record of its remote what namespace was
 // just delivered: the remote's branches exactly — one the remote no longer
 // has is dropped, which is also what lets a branch be replaced by branches
-// beneath its name — and every tag delivered, added to those it has. It reads
-// the record and rewrites it, so it runs under writeShared.
-func recordRemote(ctx context.Context, path, namespace string) error {
+// beneath its name — and every tag delivered, added to those it has — and the
+// remote's HEAD, if this delivery moved the namespace's (before is what the
+// namespace held when it began). It reads the record and rewrites it, so it
+// runs under writeShared.
+func recordRemote(ctx context.Context, path, namespace string, before RemoteView) error {
 	prefix := "refs/namespaces/" + namespace + "/"
 	out, err := git(ctx, path, nil, nil, "for-each-ref", "--format=%(objectname) %(refname)",
-		prefix+"refs/remotes/origin/", prefix+"refs/tags/")
+		prefix+"refs/remotes/origin/", prefix+"refs/tags/", prefix+sourcecache.DefaultHeadRef)
 	if err != nil {
 		return fmt.Errorf("read delivered remote refs: %w", err)
 	}
 	heads := map[string]string{}
+	var head string
 	var updates bytes.Buffer
 	for _, line := range strings.Split(out, "\n") {
 		object, ref, ok := strings.Cut(line, " ")
@@ -776,7 +800,11 @@ func recordRemote(ctx context.Context, path, namespace string) error {
 			continue
 		}
 		ref = strings.TrimPrefix(ref, prefix)
-		if branch, ok := strings.CutPrefix(ref, "refs/remotes/origin/"); ok && branch != "HEAD" {
+		if ref == sourcecache.DefaultHeadRef {
+			head = object
+		} else if ref == "refs/remotes/origin/HEAD" {
+			continue
+		} else if branch, ok := strings.CutPrefix(ref, "refs/remotes/origin/"); ok {
 			heads[remoteHeads+branch] = object
 		} else if tag, ok := strings.CutPrefix(ref, "refs/tags/"); ok {
 			fmt.Fprintf(&updates, "update %s%s %s\n", remoteTags, tag, object)
@@ -804,6 +832,28 @@ func recordRemote(ctx context.Context, path, namespace string) error {
 		}
 		for ref, object := range heads {
 			fmt.Fprintf(&updates, "update %s %s\n", ref, object)
+		}
+	}
+	// Only a delivery that names the remote's HEAD moves the record of it.
+	// One that does not (a CLI from before it was delivered, a checkout with
+	// no origin/HEAD) says nothing about it, so what was recorded stands; a
+	// pull, which asks the remote itself, is what clears it. The namespace's
+	// copy is read, not the delivery's, so one it held before this delivery
+	// (an earlier pull's or delivery's) is not what this one named: replayed,
+	// it would move the record back over a newer pull's or refresh's.
+	if head != "" && head != viewHead(before, namespace) {
+		// Nor does a delivery move it back to an ancestor of what is
+		// recorded: a client names the HEAD it last fetched (its own cache's,
+		// or a checkout's origin/HEAD), which a pull or refresh, asking the
+		// remote itself, may since have moved past. A remote whose HEAD really
+		// went back is recorded by the next pull or refresh, which move the
+		// record either way (ADR 26-11-23-564 §3).
+		recorded, err := git(ctx, path, nil, nil, "for-each-ref", "--format=%(objectname)", remoteHead)
+		if err != nil {
+			return fmt.Errorf("read the recorded remote HEAD: %w", err)
+		}
+		if recorded == "" || recorded == head || !isAncestor(ctx, path, head, recorded) {
+			fmt.Fprintf(&updates, "update %s %s\n", remoteHead, head)
 		}
 	}
 	if updates.Len() == 0 {
@@ -969,6 +1019,11 @@ func packImported(ctx context.Context, path, objects string, tips []byte) error 
 // git runs git in dir — a cache, or nowhere — in the environment every git
 // beside a backend runs in, and returns what it printed.
 func git(ctx context.Context, dir string, stdin []byte, env []string, args ...string) (string, error) {
+	out, err := gitOutput(ctx, dir, stdin, env, args...)
+	return strings.TrimSpace(string(out)), err
+}
+
+func gitOutput(ctx context.Context, dir string, stdin []byte, env []string, args ...string) ([]byte, error) {
 	//nolint:gosec // The executable is fixed; refs and object ids are validated, paths are this pool's own.
 	cmd := exec.CommandContext(ctx, "git", args...)
 	stopGently(cmd)
@@ -982,7 +1037,7 @@ func git(ctx context.Context, dir string, stdin []byte, env []string, args ...st
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := childproc.Run(cmd); err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
 	}
-	return strings.TrimSpace(stdout.String()), nil
+	return stdout.Bytes(), nil
 }

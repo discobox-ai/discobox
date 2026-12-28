@@ -300,9 +300,10 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 	// it, and every report says whether it keeps its refs packed.
 	gitCache := gitcache.New(root.PoolGitCache(bootstrap.ProjectID, bootstrap.PoolID))
 	var machines *engine.Engine
+	var warmEdge *sandboxruntime.WarmEdge
 	var sandboxEdge *poolEdge
 	if runtimeKind == RuntimeMachine {
-		if machines, err = openMachineEngine(root, bootstrap, poolbundle.ProvisioningKeyFile, sentinel); err != nil {
+		if machines, err = openMachineEngine(root, bootstrap, poolbundle.ProvisioningKeyFile, sentinel, nil); err != nil {
 			return err
 		}
 		// Refused before the first report: a pool whose sandboxes could
@@ -319,6 +320,19 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 		status = machinePoolStatus(bootstrap.Driver, capabilities, fencing, hop.form, bootstrap.HostedMaxMachines())
 		if sandboxEdge = sandboxPoolEdge(hop, capabilities); sandboxEdge != nil {
 			status.sandboxEdge = sandboxEdge
+			// The pool's own machine comes in the agent's environment,
+			// not its bootstrap (poolbundle.MachineHostEnv).
+			if value := os.Getenv(poolbundle.MachineHostEnv); value != "" {
+				host, err := poolbundle.ParseMachineHost(value)
+				if err != nil {
+					return fmt.Errorf("%s: %w", poolbundle.MachineHostEnv, err)
+				}
+				hostEngine, err := openMachineEngine(root, bootstrap, poolbundle.ProvisioningKeyFile, sentinel, &host)
+				if err != nil {
+					return err
+				}
+				warmEdge = &sandboxruntime.WarmEdge{Engine: hostEngine, Host: host.Name, Address: sandboxEdge.resolve}
+			}
 			go sandboxEdge.watch(loops)
 		}
 	}
@@ -378,7 +392,7 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 	}
 	var runtime sandboxruntime.Runtime
 	if machines != nil {
-		if runtime, err = newMachineSandboxRuntime(root, bootstrap, hop, machines, sandboxEdge, identity.PrivateKey, assets, client, audit, gitCache); err != nil {
+		if runtime, err = newMachineSandboxRuntime(root, bootstrap, hop, machines, warmEdge, sandboxEdge, identity.PrivateKey, assets, client, audit, gitCache); err != nil {
 			return err
 		}
 	} else {
@@ -1138,6 +1152,8 @@ func sandboxStartedFrom(from *sandboxruntime.StartedFrom) *SandboxStartedFrom {
 	switch {
 	case from == nil:
 		return nil
+	case from.Warm != "":
+		return &SandboxStartedFrom{From: "warm", Warm: from.Warm, Commit: from.Commit}
 	case from.Snapshot == "":
 		return &SandboxStartedFrom{From: "base", Reason: from.Reason}
 	default:

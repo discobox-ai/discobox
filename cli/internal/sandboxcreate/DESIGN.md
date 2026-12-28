@@ -253,7 +253,16 @@ sandbox create requests.
   a pin naming every ref of the delivery, then one `git push --atomic` of what
   the pool could not create. A local checkout is delivered out of the
   `LocalSources` the create returned — its branch at the pinned commit, its
-  snapshot, and its remote's branches (as `refs/remotes/origin/*`) and tags.
+  snapshot, and its remote's branches (as `refs/remotes/origin/*`) and tags,
+  and the remote's HEAD as `sourcecache.DefaultHeadRef`
+  (`refs/discobox/default-head`), apart from the branches so a branch named
+  `HEAD/…` still delivers. A remote URL's delivery fetches and pushes it the
+  same way. The pool records a member delivery's default head as the
+  remote's default tip, which a warm image is built at
+  ([pool-agent DESIGN.md](../../../pool-agent/DESIGN.md#repository-warm-images));
+  a delivery without it (a CLI from before it was delivered, a checkout with
+  no `origin/HEAD`) leaves the recorded tip as it was, and the pool never
+  moves the tip back to an ancestor on a delivery's word.
   Its checked-out submodules go first (`submodules.go`,
   [ADR 26-12-01-215](../../../docs/adr/26-12-01-215-a-local-sources-checked-out-submodules-are-delivered-with-it-and-the-rest-are-named.md)):
   each gitlink of the delivered tree (the snapshot's when dirty) whose path here
@@ -306,8 +315,10 @@ sandbox create requests.
   (`chooseCredentialDelivery`, the create's own), with `fillCredential`
   shared with the create's lend. Its local form fetches into the same client
   cache `deliverRemote` uses, pruned so no tag the remote dropped is pushed
-  back, and pushes `refs/remotes/origin/*` and `refs/tags/*`; what moved is
-  git's porcelain report. It drops no branch: a pool takes no delete in a
+  back, and with the remote's HEAD into that cache alone, so a later create
+  from it does not deliver a stale default head; it pushes
+  `refs/remotes/origin/*` and `refs/tags/*`, never the default head. What
+  moved is git's porcelain report. It drops no branch: a pool takes no delete in a
   push, so only the pool's own refresh drops what the remote dropped.
 - A non-Git directory is captured in a temporary repository after copy consent.
   Before create, `pending.go` publishes a self-contained bare repository and

@@ -108,7 +108,7 @@ func shortenApplySilence(t *testing.T, d time.Duration) {
 // place.
 func placedNotRecorded(t *testing.T, f *machineFixture, sandboxID string) {
 	t.Helper()
-	if _, err := f.runtime.CreateSandbox(context.Background(), machineCreate(sandboxID)); err != nil {
+	if _, err := f.runtime.CreateSandbox(context.Background(), machineCreate(sandboxID), false); err != nil {
 		t.Fatal(err)
 	}
 	f.agents.stop(strings.ReplaceAll(sandboxID, "_", "-"))
@@ -188,7 +188,7 @@ func TestAStartFromStoppedWhoseApplyNeverAnswersFails(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	r := f.runtime
 	ctx := context.Background()
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_49")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_49"), false); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.StopSandbox(ctx, "sbx_49", nil); err != nil {
@@ -229,7 +229,7 @@ func TestACopyOfAnImportedTreeTheGuestStopsTakingFailsTheCreate(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := r.CreateSandbox(ctx, machineImportCreate(sandboxID))
+		_, err := r.CreateSandbox(ctx, machineImportCreate(sandboxID), false)
 		done <- err
 	}()
 	select {
@@ -244,7 +244,7 @@ func TestACopyOfAnImportedTreeTheGuestStopsTakingFailsTheCreate(t *testing.T) {
 		t.Fatalf("staged after a cut copy = %v, %v; want it kept", staged, err)
 	}
 	f.driver.copyToRootHangs.Store(false)
-	if _, err := r.CreateSandbox(ctx, machineImportCreate(sandboxID)); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineImportCreate(sandboxID), false); err != nil {
 		t.Fatalf("the next create: %v", err)
 	}
 }

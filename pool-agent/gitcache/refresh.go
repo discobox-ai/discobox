@@ -85,8 +85,13 @@ func (s *Store) Refresh(ctx context.Context, request sourcecache.RefreshRequest,
 	if branch != "" {
 		heads = "+refs/heads/" + branch + ":" + prefix + "heads/" + branch
 	}
+	args = append(args, heads, "+refs/tags/*:"+prefix+"tags/*")
+	recordHead := branch == ""
+	if recordHead {
+		args = append(args, "+HEAD*:"+prefix+"head*")
+	}
 	trace.step("scratch")
-	challenged, err := fetch(ctx, path, env, trace.progress(report), append(args, heads, "+refs/tags/*:"+prefix+"tags/*")...)
+	challenged, err := fetch(ctx, path, env, trace.progress(report), args...)
 	trace.step("fetch")
 	if err != nil {
 		trace.fetchFailed(err)
@@ -98,7 +103,7 @@ func (s *Store) Refresh(ctx context.Context, request sourcecache.RefreshRequest,
 		}
 		return result, nil
 	}
-	if err := s.recordFetched(ctx, path, prefix, trace); err != nil {
+	if err := s.recordFetched(ctx, path, prefix, recordHead, trace); err != nil {
 		return result, err
 	}
 	trace.step("recordRemote")

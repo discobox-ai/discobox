@@ -1,12 +1,15 @@
 package agentlayer
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+	"github.com/discobox-ai/discobox/pkg/sandboxuser"
 )
 
 // A snapshot is a box provisioned for no sandbox, kept so a box wanting the
@@ -78,9 +81,45 @@ type SnapshotPlan struct {
 	// Features turns features off by name, as a sandbox's bootstrap does; it
 	// is part of what the snapshot is keyed by.
 	Features map[string]sandboxconfig.Feature `json:"features,omitempty"`
+	// Warm is set for a second imaging pass over a published plan snapshot.
+	Warm *WarmSnapshotPlan `json:"warm,omitempty"`
 }
 
-// Validate refuses a plan that is not anonymous or names no pool to reach.
+// WarmSnapshotPlan names the account and the single pinned source a build
+// may use. The pool origin is addressed by the enclosing plan's identity,
+// using the warm source slug. OriginToken is passed only on stdin.
+type WarmSnapshotPlan struct {
+	Account     sandboxuser.User `json:"account"`
+	Target      string           `json:"target"`
+	Commit      string           `json:"commit"`
+	OriginToken string           `json:"originToken"`
+}
+
+const WarmSourceSlug = "warm"
+
+// ValidateWarmPlacement refuses an account or a source target a warm build
+// cannot use: an account with no name, numeric ids or absolute home, a target
+// outside /workspace, or a home and target that overlap. A pool checks it
+// before it asks for a build, so a create it refuses goes the plan
+// snapshot's way instead of failing a build per retry.
+func ValidateWarmPlacement(account sandboxuser.User, target string) error {
+	if account.Name == "" || account.UID == nil || account.GID == nil || !path.IsAbs(account.HomeDirectory) ||
+		account.HomeDirectory == "/" || path.Clean(account.HomeDirectory) != account.HomeDirectory ||
+		*account.UID < 0 || *account.GID < 0 || account.GroupName != "" {
+		return errors.New("snapshot plan: a warm build requires an account name, numeric uid and gid, and an absolute home directory")
+	}
+	if path.Clean(target) != target || (target != "/workspace" && !strings.HasPrefix(target, "/workspace/")) {
+		return errors.New("snapshot plan: a warm build requires a source target in /workspace")
+	}
+	home := account.HomeDirectory
+	if home == target || strings.HasPrefix(home, target+"/") || strings.HasPrefix(target, home+"/") {
+		return errors.New("snapshot plan: the warm source target and account home overlap")
+	}
+	return nil
+}
+
+// Validate checks the build's isolation and the single source a warm plan
+// can name.
 func (p SnapshotPlan) Validate() error {
 	switch {
 	case strings.TrimSpace(p.ID) == "" || strings.TrimSpace(p.ProjectID) == "" || strings.TrimSpace(p.PoolID) == "":
@@ -93,8 +132,26 @@ func (p SnapshotPlan) Validate() error {
 		return errors.New("snapshot plan: names the pool's builder, and a snapshot builds nothing through it")
 	case p.RuntimeConfig.Proxy == nil:
 		return errors.New("snapshot plan: carries no proxy material")
-	case len(p.RuntimeConfig.SecretEnv) > 0 || len(p.RuntimeConfig.Sources) > 0:
-		return errors.New("snapshot plan: its runtime config carries secrets or sources, and a snapshot is built for no sandbox")
+	case len(p.RuntimeConfig.SecretEnv) > 0 || len(p.RuntimeConfig.RawSecrets) > 0 || len(p.RuntimeConfig.SecretMetadata) > 0 || len(p.RuntimeConfig.Sources) > 0:
+		return errors.New("snapshot plan: its runtime config carries secrets or sources")
+	case p.RuntimeConfig.Agent != (sandboxconfig.RuntimeAgent{}):
+		return errors.New("snapshot plan: its runtime config carries sandbox agent settings")
+	}
+	if p.Warm != nil {
+		return p.Warm.validate()
+	}
+	return nil
+}
+
+func (w WarmSnapshotPlan) validate() error {
+	if err := ValidateWarmPlacement(w.Account, w.Target); err != nil {
+		return err
+	}
+	if _, err := hex.DecodeString(w.Commit); err != nil || (len(w.Commit) != 40 && len(w.Commit) != 64) {
+		return errors.New("snapshot plan: a warm build requires a pinned Git commit")
+	}
+	if strings.TrimSpace(w.OriginToken) == "" {
+		return errors.New("snapshot plan: a warm build requires an origin token")
 	}
 	return nil
 }

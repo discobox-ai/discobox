@@ -682,3 +682,20 @@ func installFile(path string, mode os.FileMode, content string) error {
 	}
 	return os.WriteFile(path, []byte(content), mode)
 }
+
+// PrepareSnapshotAccount creates the same account and home as a sandbox boot,
+// before any volumes are wired into the snapshot.
+func PrepareSnapshotAccount(user sandboxuser.User) error {
+	id, err := resolveIdentity(&user)
+	if err != nil {
+		return err
+	}
+	b := newBooter()
+	if err := b.ensureUser(id); err != nil {
+		return err
+	}
+	if _, err := b.ensureAdditionalGroups(id, user.AdditionalGroups); err != nil {
+		return err
+	}
+	return b.seedHome(id)
+}

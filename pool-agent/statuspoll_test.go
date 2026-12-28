@@ -129,7 +129,7 @@ func TestSandboxAgentStatusPollerIsolatesPerSandboxErrors(t *testing.T) {
 	}
 	ctx := context.Background()
 	for _, id := range []string{"sandbox-good-1", "sandbox-bad", "sandbox-good-2"} {
-		if _, err := runtime.CreateSandbox(ctx, &workerapimodel.PoolSandboxCreateRequest{SandboxId: id}); err != nil {
+		if _, err := runtime.CreateSandbox(ctx, &workerapimodel.PoolSandboxCreateRequest{SandboxId: id}, false); err != nil {
 			t.Fatalf("seed sandbox %s: %v", id, err)
 		}
 	}
@@ -248,7 +248,7 @@ func TestSandboxAgentStatusPollerCachesTokensAcrossTicks(t *testing.T) {
 		servers:              map[string]*httptest.Server{"sandbox-1": good},
 	}
 	ctx := context.Background()
-	if _, err := runtime.CreateSandbox(ctx, &workerapimodel.PoolSandboxCreateRequest{SandboxId: "sandbox-1"}); err != nil {
+	if _, err := runtime.CreateSandbox(ctx, &workerapimodel.PoolSandboxCreateRequest{SandboxId: "sandbox-1"}, false); err != nil {
 		t.Fatalf("seed sandbox: %v", err)
 	}
 
@@ -338,7 +338,7 @@ func TestSandboxAgentStatusPollerRefreshesExpiringToken(t *testing.T) {
 		servers:              map[string]*httptest.Server{"sandbox-1": good},
 	}
 	ctx := context.Background()
-	if _, err := runtime.CreateSandbox(ctx, &workerapimodel.PoolSandboxCreateRequest{SandboxId: "sandbox-1"}); err != nil {
+	if _, err := runtime.CreateSandbox(ctx, &workerapimodel.PoolSandboxCreateRequest{SandboxId: "sandbox-1"}, false); err != nil {
 		t.Fatalf("seed sandbox: %v", err)
 	}
 

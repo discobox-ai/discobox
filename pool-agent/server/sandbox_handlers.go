@@ -83,7 +83,8 @@ func (s *sandboxService) PoolCreateSandbox(ctx context.Context, req *workerapimo
 	ctx = sandboxruntime.WithSourcePull(ctx, func(ctx context.Context) (map[string]sourcecache.Delivery, error) {
 		return s.pullSources(ctx, &converted)
 	})
-	sb, err := s.runtime.CreateSandbox(ctx, &converted)
+	claims, _ := SignedTokenClaimsFromContext(ctx)
+	sb, err := s.runtime.CreateSandbox(ctx, &converted, claims.HasScope(ScopeWarmCreate))
 	err = sandboxruntime.PowerOutcome(err)
 	var deliveries map[string]sourcecache.Delivery
 	if sb != nil {

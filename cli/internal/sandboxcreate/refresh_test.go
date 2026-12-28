@@ -10,6 +10,7 @@ import (
 
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
+	"github.com/discobox-ai/discobox/pkg/sourcecache"
 )
 
 // refreshPool is the fake pool, with the control plane's answers to a pull of
@@ -155,6 +156,49 @@ func TestARefreshThePoolCannotReachIsMadeHere(t *testing.T) {
 	pool.answers = append(pool.answers, refreshAnswer(apiclientgen.SourceRefreshStatusUnreachable))
 	if _, err = RefreshSource(t.Context(), pool, pool.server.URL, "token", "p", "sbx-one", source, RefreshOptions{Branch: "absent"}); err == nil || !strings.Contains(err.Error(), `no branch "absent"`) {
 		t.Fatalf("refresh of a missing branch = %v", err)
+	}
+}
+
+// A refresh made here brings the remote's HEAD into this client's cache, so
+// a later create from that cache delivers the HEAD the remote has now, not
+// the one an earlier fetch left, whether it refreshed every branch or one. It
+// sends the remote's branches and tags alone: never the default head.
+func TestARefreshMadeHereKeepsTheRemotesHeadCurrent(t *testing.T) {
+	pool, remoteWork, source := refreshFixture(t)
+	delivered := pool.refs("sbx-one", "primary")
+	if delivered[sourcecache.DefaultHeadRef] == "" {
+		t.Fatalf("the create delivered no default head: %v", delivered)
+	}
+	second := deliverCommit(t, remoteWork, "b")
+	cache, err := clientCachePath(source.URL.Value.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.answers = append(pool.answers, refreshAnswer(apiclientgen.SourceRefreshStatusUnreachable))
+	result, err := RefreshSource(t.Context(), pool, pool.server.URL, "token", "p", "sbx-one", source, RefreshOptions{})
+	if err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if want := "refs/remotes/origin/main " + shortID(delivered["refs/heads/main"]) + " " + shortID(second); updateList(result) != want {
+		t.Fatalf("updates = %s, want %s", updateList(result), want)
+	}
+	if got := strings.TrimSpace(deliverGit(t, cache, "--git-dir=.", "rev-parse", sourcecache.DefaultHeadRef)); got != second {
+		t.Fatalf("this client's cache holds default head %s, want the remote's %s", got, second)
+	}
+	if got := pool.refs("sbx-one", "primary")[sourcecache.DefaultHeadRef]; got != delivered[sourcecache.DefaultHeadRef] {
+		t.Fatalf("a refresh made here moved the namespace's default head to %s, want it left at %s", got, delivered[sourcecache.DefaultHeadRef])
+	}
+
+	third := deliverCommit(t, remoteWork, "c")
+	pool.answers = append(pool.answers, refreshAnswer(apiclientgen.SourceRefreshStatusUnreachable))
+	if _, err := RefreshSource(t.Context(), pool, pool.server.URL, "token", "p", "sbx-one", source, RefreshOptions{Branch: "main"}); err != nil {
+		t.Fatalf("refresh of main: %v", err)
+	}
+	if got := strings.TrimSpace(deliverGit(t, cache, "--git-dir=.", "rev-parse", sourcecache.DefaultHeadRef)); got != third {
+		t.Fatalf("this client's cache holds default head %s after a refresh of one branch, want the remote's %s", got, third)
+	}
+	if got := pool.refs("sbx-one", "primary")[sourcecache.DefaultHeadRef]; got != delivered[sourcecache.DefaultHeadRef] {
+		t.Fatalf("a refresh of one branch moved the namespace's default head to %s, want it left at %s", got, delivered[sourcecache.DefaultHeadRef])
 	}
 }
 

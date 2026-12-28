@@ -66,3 +66,8 @@
   words (the cause a provider passes `sandbox.HostStopped`), never an error, a pool's message or
   anything else that could carry another box's or the host's details; the
   pool's own record may say more (ADR 26-12-02-200 §3).
+- A field added to `PoolSandboxStartedFrom` is copied by name into the
+  `SandboxStartedFrom` `ReportPoolSandboxStates` stores, and
+  `TestStateIngestCarriesWhatABoxStartedFrom` checks it arrives. Why: the two
+  are separate schemas, and the warm key and commit were added to both and
+  dropped between them, so a warm start was stored as a bare `from`.

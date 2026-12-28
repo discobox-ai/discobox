@@ -24,7 +24,7 @@ func (p *pendingRuntime) FenceDestinations(context.Context, *workerapimodel.Pool
 	return nil
 }
 
-func (p *pendingRuntime) CreateSandbox(context.Context, *workerapimodel.PoolSandboxCreateRequest) (*sandboxruntime.Sandbox, error) {
+func (p *pendingRuntime) CreateSandbox(context.Context, *workerapimodel.PoolSandboxCreateRequest, bool) (*sandboxruntime.Sandbox, error) {
 	p.asked++
 	return nil, &sandboxruntime.SnapshotPendingError{Reason: "its plan's snapshot is being built"}
 }
