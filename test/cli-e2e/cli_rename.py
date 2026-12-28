@@ -46,10 +46,14 @@ def step5(t):
     e2e.check("?" not in result.err, f"rename prompted\n{result}")
     fallback = result.out.strip()
     e2e.check(fallback and fallback != before, f"want the fallback name, not {fallback!r}\n{result}")
-    t.until("ls NAME the fallback name", lambda: listed_name(t, t.shared) != before)
-    # The table cuts a long name with an ellipsis.
-    shown = listed_name(t, t.shared)
-    e2e.check(fallback.startswith(shown.removesuffix("…")), f"ls NAME {shown!r}, rename printed {fallback!r}")
+
+    def shows_fallback():
+        shown = listed_name(t, t.shared)
+        # The table cuts a long name with an ellipsis.
+        cut = shown.endswith("…") and len(shown) > 1 and fallback.startswith(shown[:-1])
+        return shown == fallback or cut
+
+    t.until(f"ls NAME {fallback!r}", shows_fallback)
 
 
 def step6(t):

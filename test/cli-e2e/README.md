@@ -45,6 +45,7 @@ Two steps can be skipped:
 - `cli_exec` step 8 is always skipped
   ([#2931](https://github.com/discobox-ai/discobox/issues/2931)).
 - `cli_pause` steps are skipped on a box whose pool cannot pause.
+  `ci:cli-e2e` fails them instead, because its Docker pool can pause.
 
 ## Write a test
 

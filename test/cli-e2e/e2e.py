@@ -74,10 +74,6 @@ class Result:
         check(self.code == code, f"want exit {code}\n{self}")
         return self
 
-    def failed(self):
-        check(self.code != 0, f"want a non-zero exit\n{self}")
-        return self
-
     def stdout(self, want):
         """Exactly these lines on stdout."""
         check(self.out.splitlines() == want, f"want stdout lines {want!r}\n{self}")
@@ -113,7 +109,9 @@ class Result:
 class Target:
     """The server under test and the CLI that reaches it."""
 
-    def __init__(self, cli, server, project, run_id, logs):
+    def __init__(self, cli, server, project, run_id, logs, require_pause):
+        # The server's pool can pause, so a refusal to is a failure.
+        self.require_pause = require_pause
         self.argv = [str(cli), "--project", project, "--auto-start-server=false"]
         if server:
             self.argv += ["--server", server]
@@ -122,6 +120,8 @@ class Target:
         # they are how the CLI finds the local server's socket.
         self.env = {k: v for k, v in os.environ.items()
                     if not k.startswith("DISCOBOX_") or k.endswith("_DIR")}
+        # A time the CLI prints is then one a step can compute.
+        self.env["TZ"] = "UTC"
         self.run_id = run_id
         self.logs = Path(logs)
         self.logs.mkdir(parents=True, exist_ok=True)
@@ -277,9 +277,9 @@ class File:
 
         self.until(f"{box} running and provisioned", settled)
 
-    def record(self, box, *args):
+    def record(self, box):
         """box's object in `ls -o json`, or None."""
-        listed = self.ls("--archived", "-o", "json", *args).json()["sandboxes"] or []
+        listed = self.ls("--archived", "-o", "json").json()["sandboxes"] or []
         return next((item for item in listed if item["id"] == box), None)
 
     # Removing boxes.

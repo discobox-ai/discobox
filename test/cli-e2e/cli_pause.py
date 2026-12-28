@@ -7,7 +7,7 @@ SHARED = True
 def pause(t):
     result = t.cli("pause", t.shared)
     # An older pool agent, and a runtime that cannot freeze, both say this.
-    if "does not support it" in result.err:
+    if "does not support it" in result.err and not t.target.require_pause:
         raise e2e.Skip("this box's pool cannot pause: " + result.err.strip())
     result.exit(0).stdout([f"{t.shared} paused"])
     t.wait_state(t.shared, "paused")

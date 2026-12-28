@@ -1,4 +1,5 @@
 """`discobox rm`."""
+from datetime import datetime, timedelta, timezone
 import re
 
 import e2e
@@ -22,9 +23,26 @@ def archived_note(result, box):
 FIRST = {}
 
 
+def purge_time(archived, retention):
+    """The UTC time, to the minute, a retention such as 15m or 24h after the
+    API's timestamp archived."""
+    seconds = sum(float(amount) * {"h": 3600, "m": 60, "s": 1}[unit]
+                  for amount, unit in re.findall(r"([\d.]+)([hms])", retention))
+    # Without the fraction and with Z as an offset: older Pythons read neither.
+    stamp = re.sub(r"\.\d+", "", archived).replace("Z", "+00:00")
+    start = datetime.fromisoformat(stamp).astimezone(timezone.utc)
+    return (start + timedelta(seconds=seconds)).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def archived_at(t):
+    record = t.record(t.shared)
+    e2e.check(record, "ls -o json --archived does not list the box")
+    return record["runtime"]["stateChangedAt"]
+
+
 def step1(t):
     result = t.cli("rm", t.shared).exit(0).stdout([f"{t.shared} archived"])
-    FIRST["note"] = archived_note(result, t.shared).group()
+    FIRST["retention"] = archived_note(result, t.shared)["retention"]
 
 
 def step2(t):
@@ -57,10 +75,17 @@ def step4(t):
 
 
 def step5(t):
-    e2e.check("note" in FIRST, "step 1 archived nothing to archive again")
+    e2e.check("retention" in FIRST, "step 1 archived nothing to archive again")
     t.wait_state(t.shared, "archived")
+    # The server counts retention from when the box became archived. The time
+    # step 1 printed was an estimate made before that, so the two lines can
+    # name different minutes.
+    before = archived_at(t)
     result = t.cli("rm", t.shared).exit(0).stdout([f"{t.shared} archived"])
-    e2e.equal(archived_note(result, t.shared).group(), FIRST["note"], "the retention line")
+    printed = archived_note(result, t.shared)
+    e2e.equal(printed["retention"], FIRST["retention"], "the retention")
+    e2e.equal(archived_at(t), before, "stateChangedAt, which the purge time counts from")
+    e2e.equal(printed["until"], purge_time(before, printed["retention"]), "the purge time")
 
 
 def step6(t):

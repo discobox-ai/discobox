@@ -37,7 +37,9 @@ stack.AFTER_BUILDS = 1200
 def suite():
     """Run suite.py against the started server, and say whether it passed."""
     args = [sys.executable, "-B", "-u", str(HERE / "suite.py"), "--server", stack.URL,
-            "--cli", str(stack.ARTIFACTS / "discobox"), "--logs", str(stack.ARTIFACTS / "suite")]
+            "--cli", str(stack.ARTIFACTS / "discobox"), "--logs", str(stack.ARTIFACTS / "suite"),
+            # The stack's pool is a Docker one, which can pause.
+            "--require-pause"]
     left = stack.STARTED + stack.RUN_LIMIT - TEARDOWN - time.monotonic()
     with (stack.ARTIFACTS / "suite.log").open("w") as log, \
             subprocess.Popen(args, cwd=stack.ROOT, env=stack.ENV, stdout=subprocess.PIPE,

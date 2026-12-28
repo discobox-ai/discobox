@@ -2,7 +2,7 @@
 """End-to-end tests of the discobox CLI against a running server.
 
 Usage: suite.py [--server URL] [--cli PATH] [--project NAME] [--logs DIR]
-                [--jobs N] [COMMAND...]
+                [--jobs N] [--require-pause] [COMMAND...]
 
 It starts no server and builds nothing. With no --server the CLI reaches the
 local one, as a person's does. COMMAND picks test files (`suite.py stop rm`);
@@ -82,6 +82,8 @@ def main(argv=None):
     parser.add_argument("--logs", type=Path)
     # Each file has its own boxes, so files can run together.
     parser.add_argument("--jobs", type=int, default=3)
+    parser.add_argument("--require-pause", action="store_true",
+                        help="fail the pause steps, rather than skip them, on a pool that cannot pause")
     parser.add_argument("commands", nargs="*")
     args = parser.parse_args(argv)
 
@@ -95,7 +97,7 @@ def main(argv=None):
 
     run_id = "e2e" + uuid.uuid4().hex[:6]
     logs = args.logs or ROOT / "build/cli-e2e" / run_id
-    target = e2e.Target(args.cli.resolve(), args.server, args.project, run_id, logs)
+    target = e2e.Target(args.cli.resolve(), args.server, args.project, run_id, logs, args.require_pause)
     say(f"run {run_id}, server {args.server or 'local'}, commands logged in {logs}")
 
     # A skip here would read as a pass, so an unreachable server is a failure.
