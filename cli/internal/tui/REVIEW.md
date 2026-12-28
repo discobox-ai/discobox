@@ -216,6 +216,12 @@
   run stopped for, and answering a question put up over the wait, were missed
   the same way. This is the third time: check every path a new modal or
   pane closes by — key, click, detach, failure — for what it uncovers.
+  The sign-in question missed it again: a program that is handed the terminal
+  (`Model.exec`) redraws the window before its result arrives, so the wait
+  screen goes up before the handover (`dialog.back`), not after it.
+  Ctrl-C skips a card's `onCancel`. A card asked before the create goes
+  through `leavesTheRun`, which makes Ctrl-C there fail the command as Esc
+  does.
   A box link pressed in a bare attach was the fourth: `landOn` would have
   parked the attached box and opened another, while `m.attach` and `made()`
   went on naming the first. A path reachable inside such a window that
@@ -464,10 +470,14 @@
 - **Nothing offers to set a harness up.** Every harness runs (ADR
   26-11-02-152). A new action, card, or band must not send somebody to
   configure a harness outside a box, because that setup step was removed.
-  The login picker (`l`) is the one exception. It signs in to a provider the
-  bundle declares, and a harness does not need it to run.
-- **Nothing offers to save what a box changed.** A login made in a box stays
-  in that box (ADR 26-12-18-506). A card, band, or help line must not say
+  Signing in is a login, not setup, and two places offer it: the login picker
+  (`l`), and the question a launch asks when its harness is signed out
+  (`launch_signin.go`, ADR 26-12-22-640). The question always has Launch
+  anyway, because a harness does not need a login to run. A server that can't
+  say whether the harness is signed in must not hold the launch up.
+- **Nothing offers to save what a box changed.** A login made in a box is
+  never saved (ADR 26-12-18-506), and a delivered login is put back over it
+  (ADR 26-12-23-117). A card, band, or help line must not say
   that a box's settings or login can be reviewed, saved, or shared, because
   that feature is gone. To share a login with other boxes, a person signs in
   from here or binds a secret.
@@ -611,3 +621,11 @@
   (`Pool.removalFailed`). The Pools page once showed `failed` through the
   whole removal of a pool that had failed to create, and offered to retry a
   removal that had not failed.
+- **A command the console offers to paste takes only validated words from a
+  request.** A request's hosts, names and variables are the asking box's
+  words, and a route host may hold quotes and shell punctuation (`';|$()`),
+  so one goes into such a command only once checked as what it claims to be
+  (`sshKeyHowTo` takes a host only when `sandboxconfig.SSHHostToken` passes
+  it), and a placeholder stands in otherwise. Shown as text on a card it is
+  only read; in a line to paste it runs on the person's machine (#2158, a
+  second time after an import warning did the same with an archive's words).

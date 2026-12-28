@@ -148,9 +148,9 @@ func (db *DB) Maintain(ctx context.Context) {
 // CurrentRead is a read handle that sees every committed write: the read
 // pool when it reads the primary database itself (SQLite and Turso, or
 // Postgres with no read DSN), and the write handle when it is a Postgres
-// replica that may lag. It is for a read that decides a
-// write but must not queue behind write transactions, as SQLite's single
-// write connection would make it.
+// replica that may lag. It is for a read that must see every committed write,
+// because it decides one or is polled for one, but must not queue behind write
+// transactions, as SQLite's single write connection would make it.
 func (db *DB) CurrentRead() *gorm.DB {
 	if db.replica {
 		return db.Write
@@ -225,6 +225,11 @@ func (db *DB) Migrate(ctx context.Context) error {
 	// Before AutoMigrate: the use index's condition narrowed to plain
 	// bindings, and AutoMigrate leaves an index of a known name as it is.
 	if err := dropRetiredPlainUseIndex(write); err != nil {
+		return err
+	}
+	// Before AutoMigrate for the same reason: the by-variable indexes leave
+	// SSH identities out now, which key a slot by their secret.
+	if err := dropRetiredVariableIndexes(write); err != nil {
 		return err
 	}
 	// Before AutoMigrate, which would leave the column behind a model that no
@@ -346,6 +351,11 @@ func (db *DB) Migrate(ctx context.Context) error {
 		return err
 	}
 	if err := retireCredentialJudge(write); err != nil {
+		return err
+	}
+	// After retireCredentialJudge, whose retireAgentBindings makes the
+	// by-variable successors on a database from the judge's time.
+	if err := keepRetiredVariableIndexNames(write); err != nil {
 		return err
 	}
 	if err := retireSecretGrants(write); err != nil {
@@ -761,7 +771,7 @@ const (
 	vzProviderType               = "vz"
 
 	//nolint:gosec // An index name, not a credential.
-	sandboxSecretEnvIndex = "idx_sandbox_secret_env"
+	sandboxSecretVariableIndex = "idx_sandbox_secret_variable"
 	//nolint:gosec // An index name, not a credential.
 	secretUniquenessIndex = "idx_secret_project_type_host"
 )

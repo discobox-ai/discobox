@@ -41,3 +41,23 @@ func TestWorkloadRoleRequiresOwnership(t *testing.T) {
 		})
 	}
 }
+
+// A workload protects a sandbox it created but never clears protection,
+// which is a person's alone (ADR 26-12-21-993 §3).
+func TestWorkloadRoleCannotClearProtection(t *testing.T) {
+	authorizer := WorkloadRoleAuthorizer{Store: roleStore(t)}
+	for _, tc := range []struct {
+		path    string
+		allowed bool
+	}{
+		{"sandboxes/sbx-persons/protect", true},
+		{"sandboxes/sbx-persons/unprotect", false},
+	} {
+		ctx := WithPrincipal(t.Context(), Principal{Type: PrincipalTypeWorkload, UserID: "user-1", ProjectID: "proj-1"})
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/projects/default/"+tc.path, nil)
+		allowed, err := authorizer.Authorize(req)
+		if allowed != tc.allowed {
+			t.Errorf("%s: allowed = %v (err %v), want %v", tc.path, allowed, err, tc.allowed)
+		}
+	}
+}

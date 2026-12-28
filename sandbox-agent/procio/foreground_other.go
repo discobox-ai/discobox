@@ -2,6 +2,6 @@
 
 package procio
 
-// foregroundGroupOf reports no group: a program is started on a borrowed
-// terminal only by a rex launcher, which is Linux's.
+// foregroundGroupOf reports no group: only a rex run's program is signaled by
+// its PID, and rex is Linux's.
 func foregroundGroupOf(int) int { return 0 }

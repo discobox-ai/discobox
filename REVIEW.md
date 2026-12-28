@@ -46,6 +46,9 @@ Global review expectations:
   comments, not only the Go callers the compiler finds. Renaming
   `agentlayer.AgentLayer` to `ExtractAgent` left five citations of the old
   name, a review note among them, pointing at code that was gone.
+- Removing or renaming a CLI command: grep comments and docs for the bare verb
+  too, `pkg/` included. A grep for the program name and verb together missed
+  "push and apply" and "the apply report", which outlived the `apply` command.
 - A generator `go tool task generate` runs writes its output through
   `pkg/genfile` (`WriteFile`, or `SyncDir` for a tool that writes a whole
   directory, as `api/internal/genogen` does for ogen), never `os.WriteFile`
@@ -531,14 +534,20 @@ Global review expectations:
   `scripts/live-run.sh` does. Under `set -e`, a failed assignment stops the
   script. A loop that reads the listing from a `< <(...)` substitution, or a
   listing that ends in `|| true`, carries on when the listing fails.
-- A Go test that passes a repository script to `bash` or `sh` also reads the
-  script itself, with `os.ReadFile`. Go reuses a cached pass until a file that
-  the test process opened or checked changes, and it does not see the files
-  that the shell opens. `test/liverun` reported `ok (cached)` after an edit
-  that broke `scripts/live-run.sh` (#2783).
+- A Go test that passes a repository script to `bash`, `sh`, or `node` also
+  reads the script itself, and the files the script loads, with `os.ReadFile`.
+  Go reuses a cached pass until a file that the test process opened or checked
+  changes, and it does not see the files that the shell or `node` opens.
+  `test/liverun` reported `ok (cached)` after an edit that broke
+  `scripts/live-run.sh` (#2783). `harness` did the same for its `capture`
+  scripts (#2855).
   Go also ignores files outside the test's own module, even when the test
   reads them. A test that runs a script from the root `scripts` directory
   therefore belongs in the root module.
+- A test that matches paths the `os` package returned or logged converts them
+  with `filepath.ToSlash` first. On Windows, `filepath.Glob` returns
+  backslashes, and the test log records each path as it was passed, so a
+  pattern written with `/` matches nothing there (#2855 review).
 
 - A watcher build deadline stops the whole process tree before cleanup and
   retry. Docker starts buildx as a child, and builder setup is go → task →

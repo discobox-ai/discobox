@@ -28,6 +28,13 @@ const defaultAuditLimit = 1000
 // and a follower pages by it.
 const auditPageLimit = 1000
 
+// auditFollowPageSize is what one of a follower's polls asks a trail for,
+// whatever --limit is. Times reach the CLI in whole seconds, so a trail read by
+// time cannot page past more records in one second than a page holds, and a
+// small page would leave the follower asking for the same ones for good. A
+// variable so tests can page over a handful of records.
+var auditFollowPageSize = auditPageLimit
+
 // How far behind its newest record a follower re-reads a trail that has no
 // write-ordered cursor, because a record does not become readable in the order
 // of its time.
@@ -250,7 +257,6 @@ func readAudit[T any](ctx context.Context, sources []auditSource[T], opts auditR
 	if limit <= 0 {
 		limit = defaultAuditLimit
 	}
-	pageSize := min(limit, auditPageLimit)
 	if len(sources) == 0 {
 		return emit(nil)
 	}
@@ -276,7 +282,11 @@ func readAudit[T any](ctx context.Context, sources []auditSource[T], opts auditR
 		// first. What the cut drops is admitted too but not printed, which is
 		// what leaves each trail a position of its own; admitBacklog has the
 		// argument.
-		pages, exhausted, err := readAuditBack(ctx, sources, opts, limit)
+		// Read at least as much as a poll asks for, and print the last limit
+		// of it. A poll reads again from the whole second the backlog began
+		// in, so a record of that second the backlog did not read would print
+		// after it as new.
+		pages, exhausted, err := readAuditBack(ctx, sources, opts, max(limit, auditFollowPageSize))
 		if err != nil {
 			return err
 		}
@@ -306,6 +316,8 @@ func readAudit[T any](ctx context.Context, sources []auditSource[T], opts auditR
 			return err
 		}
 	}
+	// --limit sizes the backlog alone: see auditFollowPageSize.
+	pageSize := auditFollowPageSize
 	for {
 		started := time.Now()
 		// A trail read by time needs somewhere to page to within one poll: its

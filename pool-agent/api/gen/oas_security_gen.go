@@ -45,6 +45,7 @@ var operationRolesPoolBearerAuth = map[string][]string{
 	PoolListDNSAuditOperation:           []string{},
 	PoolListHTTPAuditOperation:          []string{},
 	PoolListSandboxesOperation:          []string{},
+	PoolListSocksAuditOperation:         []string{},
 	PoolPowerDownSandboxOperation:       []string{},
 	PoolPullSandboxSourceOperation:      []string{},
 	PoolRefreshSandboxSourceOperation:   []string{},

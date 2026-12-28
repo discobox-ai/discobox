@@ -84,6 +84,10 @@ type poolTestDriver struct {
 	// authenticates in-machine, which the fake driver's configuration
 	// cannot ask for.
 	name string
+	// orgKey is a provider key whose machines cannot run the driver on
+	// their own token, as boxd's org key. Capabilities says so only once a
+	// Check has answered, as boxd's does.
+	orgKey bool
 	// applyFails makes apply exit non-zero.
 	applyFails bool
 	// noSystemd makes the machines' base one without systemd.
@@ -155,6 +159,7 @@ func (d *poolTestDriver) Capabilities() machine.Capabilities {
 		caps.Ports = false
 	}
 	d.mu.Lock()
+	caps.InMachine = !d.orgKey || d.checks == 0
 	caps.MaxMachines = maps.Clone(d.read)
 	d.mu.Unlock()
 	return caps
@@ -1876,6 +1881,66 @@ func TestRuntimeCheckIsTheDriversCheckAndMakesNothing(t *testing.T) {
 	if len(driver.created) != 0 {
 		t.Fatalf("a check created %+v", driver.created)
 	}
+}
+
+// A key the driver accepts, but whose machines cannot run the driver on their
+// own token (boxd's org key), is refused where the driver's pools authenticate
+// in-machine: by the provider check, by a new pool, and by a pool whose
+// machine the key no longer finds, and no machine is made for any of them.
+// A driver whose pools hold a key of their own is not asked for it.
+func TestAKeyWhoseMachinesCannotRunTheDriverIsRefused(t *testing.T) {
+	r, driver := newFakePool(t, "")
+	ctx := context.Background()
+	pool := &model.Pool{ID: "pool-org", ProjectID: "project-1"}
+	t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
+	driver.orgKey = true
+	if err := r.Check(ctx); err != nil {
+		t.Fatalf("Check() on a driver with no in-machine auth = %v, want ok", err)
+	}
+
+	host := r.host.(*poolMachine)
+	driver.name = "boxd"
+	host.keys.inMachineField = "inMachine"
+	host.driverConfig = json.RawMessage(`{"region":"fra"}`)
+	refused := func(what string, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "a member key, not an org key") {
+			t.Fatalf("%s = %v, want the key refused", what, err)
+		}
+		if errors.Is(err, sandbox.ErrPoolNotReachable) || errors.Is(err, sandbox.ErrProviderNotReachable) {
+			t.Fatalf("%s = %v, want a refusal, not a wait", what, err)
+		}
+	}
+	refused("Check()", r.Check(ctx))
+	refused("EnsurePool() of a new pool", r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil))
+	if len(driver.created) != 0 {
+		t.Fatalf("created %+v with a key that cannot carry a pool", driver.created)
+	}
+
+	driver.orgKey = false
+	if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); err != nil {
+		t.Fatalf("EnsurePool() with a member key = %v", err)
+	}
+	// The provider's key becomes an org key, which finds no machine of the
+	// member key's.
+	if err := driver.Destroy(ctx, poolInstance(t, driver)); err != nil {
+		t.Fatal(err)
+	}
+	driver.orgKey = true
+	refused("EnsurePool() of a pool whose machine the key does not find", r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil))
+	if len(driver.created) != 1 {
+		t.Fatalf("created %d machines, want the member key's alone", len(driver.created))
+	}
+}
+
+// poolInstance is the driver's one instance.
+func poolInstance(t *testing.T, driver *poolTestDriver) machine.Instance {
+	t.Helper()
+	list, err := driver.Instances(context.Background())
+	if err != nil || len(list) != 1 {
+		t.Fatalf("instances = %+v, %v, want one", list, err)
+	}
+	return list[0]
 }
 
 // A provider check has no pool, so a driver's service that does not answer

@@ -74,6 +74,9 @@ type SandboxEventData struct {
 	// It never changes.
 	CreatedBySandboxID string `json:"createdBySandboxId,omitempty"`
 	ParentSandboxID    string `json:"parentSandboxId,omitempty"`
+	// Protected is that neither an archive nor a purge reaches the sandbox
+	// until a person clears it (Sandbox.Protected, ADR 26-12-21-993 §5).
+	Protected bool `json:"protected,omitempty"`
 	// PowerDownReason is why the sandbox is down when it powered itself down
 	// (Sandbox.CurrentPowerDown): idle, sleep, exit or blocked. Absent while
 	// it is up, and when it was stopped from outside or went down on its own.

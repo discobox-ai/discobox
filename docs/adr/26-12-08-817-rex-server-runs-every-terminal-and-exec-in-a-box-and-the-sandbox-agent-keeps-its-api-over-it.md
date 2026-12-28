@@ -14,6 +14,11 @@
   new one takes nothing away. Its default after phase 3 is superseded by
   [26-12-13-257](26-12-13-257-the-rex-feature-is-off-until-a-box-turns-it-on.md):
   the feature stays off until a box turns it on.
+  Superseded in part by
+  [26-12-12-338](26-12-12-338-a-terminal-comes-back-through-rexs-restore-and-resume-covers-a-harness-that-reports-nothing.md):
+  rex runs as the box's run user with restore on, a terminal of another user
+  or group stays on the shim, the launcher `exec`s the program, and a keeper
+  holds its transcript and exit.
 - **Date**: 2026-12-08
 
   Accepted by the owner by merging #2227, 2026-12-08

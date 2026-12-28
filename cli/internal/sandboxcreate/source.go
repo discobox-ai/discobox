@@ -21,6 +21,7 @@ import (
 	"github.com/discobox-ai/discobox/internal/hostid"
 	"github.com/discobox-ai/discobox/internal/originkey"
 	"github.com/discobox-ai/discobox/pkg/platform"
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/sandboxpath"
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 	"github.com/discobox-ai/discobox/pkg/sourceref"
@@ -132,6 +133,7 @@ type resolvedRunSource struct {
 	// its origin and which names the pool cache the source is delivered into.
 	// Empty when the repository has none a sandbox could reach (localRemote).
 	UpstreamURL string
+	SSH         *sandboxconfig.SourceSSH
 	// DefaultBranch is the branch UpstreamURL's HEAD names, as this client
 	// last knew it: the local checkout's own <remote>/HEAD, or what a remote
 	// source's remote answered. The sandbox's origin/HEAD names it. Empty
@@ -231,8 +233,12 @@ func resolveRunSource(ctx context.Context, sourceArg string, opts runSourceOptio
 		// A remote repository has no working tree, so it has no uncommitted
 		// work for --include-dirty to decide about, whatever its value.
 		resolved, err := resolveRemoteRunSource(ctx, source.Location, source.Ref, explicitRef, opts)
-		if err != nil || source.Path == "" {
+		if err != nil {
 			return resolved, err
+		}
+		resolved.SSH = sourceSSH(ctx, source.Location)
+		if source.Path == "" {
+			return resolved, nil
 		}
 		// //PATH is where the harness starts, beneath where the repository is
 		// placed. Whether the commit holds it is asked where the commit is
@@ -243,7 +249,11 @@ func resolveRunSource(ctx context.Context, sourceArg string, opts runSourceOptio
 	}
 	// DIR//PATH is DIR/PATH: a directory inside the repository the harness
 	// starts in, which a local source has always been able to name.
-	return resolveLocalRunSource(ctx, SourceDirectory(source), source.Ref, explicitRef, opts)
+	resolved, err := resolveLocalRunSource(ctx, SourceDirectory(source), source.Ref, explicitRef, opts)
+	if err == nil {
+		resolved.SSH = sourceSSH(ctx, resolved.UpstreamURL)
+	}
+	return resolved, err
 }
 
 // ParseSource reads a source argument (ADR 26-10-15-664) and settles it
@@ -364,6 +374,13 @@ func (s resolvedRunSource) apiGitSource() (*apimodel.GitSource, error) {
 		source.SetNoLocalGitDirectory(apiclientgen.NewOptBool(true))
 	}
 	source.SetUpstreamUrl(optionalString(s.UpstreamURL))
+	if ssh := s.SSH; ssh != nil {
+		meta := apimodel.GitSourceSSH{Alias: ssh.Alias, Hostname: optionalString(ssh.Hostname), User: optionalString(ssh.User), KnownHosts: ssh.KnownHosts}
+		if ssh.Port != 0 {
+			meta.Port = apiclientgen.NewOptInt(ssh.Port)
+		}
+		source.SetSSH(apiclientgen.NewOptGitSourceSSH(meta))
+	}
 	source.SetDefaultBranch(optionalString(s.DefaultBranch))
 	checkout := apimodel.GitSourceCheckout{}
 	checkout.SetCommit(optionalString(s.Checkout.Commit))

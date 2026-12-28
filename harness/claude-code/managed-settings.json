@@ -1,6 +1,9 @@
 {
   "hooks": {
-    "SessionStart": [{ "hooks": [{ "type": "command", "command": "discobox-hook-publish --provider claude-code --event SessionStart", "timeout": 10 }] }],
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "discobox-hook-publish --provider claude-code --event SessionStart", "timeout": 10 }] },
+      { "hooks": [{ "type": "command", "command": "/bin/sh -c 'rex __internal session-start --agent claude --feature-session-naming=false >/dev/null 2>&1 || true'", "timeout": 5 }] }
+    ],
     "Setup": [{ "hooks": [{ "type": "command", "command": "discobox-hook-publish --provider claude-code --event Setup", "timeout": 10 }] }],
     "InstructionsLoaded": [{ "hooks": [{ "type": "command", "command": "discobox-hook-publish --provider claude-code --event InstructionsLoaded", "timeout": 10 }] }],
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "discobox-hook-publish --provider claude-code --event UserPromptSubmit", "timeout": 10 }] }],

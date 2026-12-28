@@ -284,14 +284,7 @@ func startPoolResourceReporter(
 	// Reading CPU and memory is a handful of small files; walking disk is one
 	// pass over every inode the pool owns, and a schedule that suits one suits
 	// the other only by accident (ADR 0071 resource accounting §7).
-	reporter.storage = newStorageScanner(logger, root, bootstrap, func(ctx context.Context) []string {
-		ids, err := reporter.hostedSandboxIDs(ctx)
-		if err != nil {
-			logger.Warn("list sandboxes for storage scan", "error", err)
-			return nil
-		}
-		return ids
-	}, runtime.DiskUsage)
+	reporter.storage = newStorageScanner(logger, root, bootstrap, reporter.hostedSandboxIDs, runtime.DiskUsage)
 	reporter.storage.start(ctx)
 	go func() {
 		ticker := time.NewTicker(resourceReportInterval)

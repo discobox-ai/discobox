@@ -11,7 +11,8 @@
   [26-10-26-573](26-10-26-573-a-harness-exports-local-configuration-back-to-its-config.md)
   §8's follow-up; §3's reset narrowed by [26-11-04-711](26-11-04-711-a-reset-keeps-a-persons-harness-files-and-a-save-never-writes-them.md): a plain
   reset keeps a person's files; "a refused harness login says to sign in again
-  there and save" narrowed by [26-12-01-379](26-12-01-379-a-harness-declares-the-statuses-that-refuse-its-login-and-the-proxy-reports-them.md): the band warns, with no action)
+  there and save" narrowed by [26-12-01-379](26-12-01-379-a-harness-declares-the-statuses-that-refuse-its-login-and-the-proxy-reports-them.md): the band warns, with no action;
+  §4's removal of the notice for a harness with no credential bound narrowed by [26-12-22-640](26-12-22-640-a-launch-offers-a-sign-in-when-its-harness-needs-one-and-has-none.md): a launch offers a sign-in)
 - **Date**: 2026-11-02
 
 ## Context

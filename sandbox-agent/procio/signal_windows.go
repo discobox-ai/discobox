@@ -3,6 +3,7 @@
 package procio
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -77,4 +78,9 @@ func callNtProcess(procedure string, handle processHandle) error {
 // exit convention to translate, so this is the raw code.
 func exitCodeFromState(state *os.ProcessState) int64 {
 	return int64(state.ExitCode())
+}
+
+// SignalProgram is for a program on a POSIX terminal; Windows has none.
+func SignalProgram(_ int, _ func(int) bool, name string) (Delivery, error) {
+	return Delivery{Requested: name}, errors.New("signalling another process's program is not supported on windows")
 }

@@ -36,9 +36,22 @@ func (d Declaration) WithoutCredentialEntries(file File, drop func(env string) b
 	if len(entries) == 0 {
 		return file.Content, false, nil
 	}
-	// Removed deepest and last first, so an array's later elements go before
-	// the earlier ones whose removal would shift their indices.
-	slices.SortFunc(entries, func(a, b []string) int {
+	sortForRemoval(entries)
+	for _, entry := range entries {
+		tree = removeAt(tree, entry)
+	}
+	b, err := json.MarshalIndent(tree, "", "  ")
+	if err != nil {
+		return "", false, err
+	}
+	return string(b) + "\n", true, nil
+}
+
+// sortForRemoval orders paths deepest and last first, so an array's later
+// elements go before the earlier ones whose removal would shift their
+// indices.
+func sortForRemoval(paths [][]string) {
+	slices.SortFunc(paths, func(a, b []string) int {
 		for i := 0; i < len(a) && i < len(b); i++ {
 			if a[i] == b[i] {
 				continue
@@ -52,14 +65,6 @@ func (d Declaration) WithoutCredentialEntries(file File, drop func(env string) b
 		}
 		return len(b) - len(a)
 	})
-	for _, entry := range entries {
-		tree = removeAt(tree, entry)
-	}
-	b, err := json.MarshalIndent(tree, "", "  ")
-	if err != nil {
-		return "", false, err
-	}
-	return string(b) + "\n", true, nil
 }
 
 // CredentialEntry is one login in a credential document: the subtree at Path,
@@ -113,37 +118,6 @@ func (d Declaration) credentialEntries(file File) (any, []CredentialEntry, error
 		return false
 	})
 	return tree, entries, nil
-}
-
-// SecretValue is a leaf of a credential document its schema types as a
-// secret kind, and what the leaf holds.
-type SecretValue struct {
-	Path  []string
-	Value any
-}
-
-// SecretValues is every leaf of a credential document, as a sandbox has it on
-// disk, that the document's schema types as a secret kind, whatever it holds:
-// where a login sits, whether Discobox delivered it or not. A file that is
-// not a declared credential document has none.
-func (d Declaration) SecretValues(file File) ([]SecretValue, error) {
-	if !d.Credential(file.Path) {
-		return nil, nil
-	}
-	fields := d.fields(file.Path)
-	var tree any
-	if err := json.Unmarshal([]byte(file.Content), &tree); err != nil {
-		return nil, errors.New("invalid credential document")
-	}
-	var values []SecretValue
-	walk(tree, nil, func(path []string, value any) bool {
-		if len(path) > 0 && secretLeaf(fields, path) {
-			values = append(values, SecretValue{Path: path, Value: value})
-			return false
-		}
-		return true
-	})
-	return values, nil
 }
 
 // walk visits every value of a decoded JSON document in document order,

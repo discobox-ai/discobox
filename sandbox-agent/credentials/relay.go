@@ -327,6 +327,10 @@ func (r *Relay) TrustRequestStatus(ctx context.Context, requestID string) (agent
 	return status, err
 }
 
+func (r *Relay) AuditSOCKS(ctx context.Context, query agentcreds.AuditQuery) ([]agentcreds.AuditSOCKSEvent, error) {
+	return r.current().protocol.AuditSOCKS(ctx, query)
+}
+
 func (r *Relay) AuditHTTP(ctx context.Context, query agentcreds.AuditQuery) ([]agentcreds.AuditExchange, error) {
 	return r.current().protocol.AuditHTTP(ctx, query)
 }

@@ -86,6 +86,14 @@ flowchart LR
   and a connection registered just after a re-check.
 - **A re-check that cannot answer ends nothing**: an unreadable
   `authorized_keys`, or a store error. The handshake still fails closed.
+- **A half-written `authorized_keys` is read as it stands.** An editor that
+  saves the file in place empties it before writing the new content. A
+  re-check that reads the file during the save ends the connections of every
+  key it doesn't see. The server can't tell a half-written file from one the
+  operator emptied. It doesn't read the file a second time to confirm, because
+  nothing bounds how long a save takes, so a second read can also land in the
+  middle of one. A client whose key is still in the file can reconnect once the
+  save finishes.
 - **Built before the services.** `internal/server`'s `NewApp` builds `Grants`
   before `service.New`, because the SSH keys service that asks it is built
   before the `Server` that holds the connections. It reads the project layer

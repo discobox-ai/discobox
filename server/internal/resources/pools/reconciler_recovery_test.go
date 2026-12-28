@@ -407,6 +407,10 @@ func (stubPoolProvider) RemovePool(context.Context, sandbox.PoolManager, *model.
 	return nil
 }
 
+func (stubPoolProvider) ListSOCKSAudit(context.Context, *model.Pool, sandbox.SOCKSAuditFilter) ([]sandbox.SOCKSAuditEvent, error) {
+	return nil, nil
+}
+
 func (stubPoolProvider) ListDNSAudit(context.Context, *model.Pool, sandbox.DNSAuditFilter) ([]sandbox.DNSAuditQuery, error) {
 	return nil, nil
 }

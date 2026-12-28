@@ -76,7 +76,8 @@ that sends Alt as Meta (an Escape before the key): on a Mac, set Terminal's
 F3 opens the harnesses — the same screen "discobox configure" opens — where a
 harness is made the project default, has its files edited, is signed in to a
 provider for every discobox on it, or is reset. A login made inside a discobox
-stays in that discobox.
+is not saved or shared. If you sign in here, that login replaces one made
+inside a discobox, except in Copilot.
 
 In a terminal that resumes programs (OSC 7577), the console tells it the
 command that opens it again, with the server, project and leader chosen for
@@ -1233,6 +1234,7 @@ func toTUISandbox(sb apimodel.Sandbox, hostID string) tui.Sandbox {
 		Message:    sandboxReconcileMessage(sb),
 		Down:       downSentence(sb),
 		Created:    sb.CreatedAt,
+		Protected:  sb.Protected.Or(false),
 	}
 	// A box with nothing wrong may still carry a warning that holds while it
 	// runs, such as a sign-in its agent may not honor, and the row says it
@@ -1609,6 +1611,8 @@ func (d *apiDataSource) create(ctx context.Context, req tui.RunRequest, report, 
 		Name:        req.Name,
 		Description: req.Description,
 		Tags:        req.Tags,
+
+		AnsweredWarning: req.AnsweredWarning,
 	}
 	// A Skills or User skills row left alone is nil, so what client.yaml says
 	// stands; one that was set, or `discobox run`'s own flags, replace it.
@@ -1662,6 +1666,7 @@ func (d *apiDataSource) create(ctx context.Context, req tui.RunRequest, report, 
 		return tui.Sandbox{}, err
 	}
 	opts.DiscoboxAPI = req.DiscoboxAPI
+	opts.Protected = req.Protected
 	if req.Egress != nil {
 		level := egressLevel(*req.Egress)
 		opts.Egress = &level
@@ -1777,7 +1782,8 @@ func (d *apiDataSource) DeliverSource(ctx context.Context, sandboxID string, rep
 	if err != nil {
 		return err
 	}
-	return d.app.deliverBeforeAttach(ctx, d.client, d.projectID, sandboxID, report, tuiCredentialDeliveryOptions(ctx, credentials))
+	_, err = d.app.deliverBeforeAttach(ctx, d.client, d.projectID, sandboxID, report, tuiCredentialDeliveryOptions(ctx, credentials))
+	return err
 }
 
 // Do runs a lifecycle verb against one sandbox. These go straight to the API
@@ -1793,7 +1799,7 @@ func (d *apiDataSource) Do(ctx context.Context, verb tui.Verb, sandboxID string,
 		if err != nil {
 			return "", err
 		}
-		delivered, err := d.app.deliverInsteadOfStart(ctx, d.client, d.projectID, sandboxID, nil, tuiCredentialDeliveryOptions(ctx, credentials))
+		delivered, err := d.app.deliverAndStart(ctx, d.client, d.projectID, sandboxID, credentials.Report, tuiCredentialDeliveryOptions(ctx, credentials))
 		if err != nil || delivered {
 			return "", err
 		}
@@ -1871,6 +1877,9 @@ func (d *apiDataSource) Do(ctx context.Context, verb tui.Verb, sandboxID string,
 			return "", err
 		}
 		return "", expectNoContent[apiclientgen.UnarchiveSandboxAccepted](res)
+
+	case tui.VerbProtect, tui.VerbUnprotect:
+		return "", setSandboxProtected(ctx, d.client, d.projectID, sandboxID, verb == tui.VerbProtect)
 
 	case tui.VerbPurge:
 		res, err := d.client.PurgeSandbox(ctx, apiclientgen.PurgeSandboxParams{ProjectId: d.projectID, SandboxId: sandboxID})

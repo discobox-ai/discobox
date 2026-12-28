@@ -181,11 +181,11 @@ func (r *sandboxCore) originLocation(ctx context.Context, sandboxID, slug string
 // slug as a source whose origin is this pool's route: the pool's record of
 // what it told the sandbox to fetch from, and so of what it has to serve.
 func (r *sandboxCore) poolServesSlug(sandboxID, slug string) (bool, error) {
-	doc, ok, err := r.readRuntimeConfig(sandboxID)
+	record, ok, err := r.readRuntimeConfig(sandboxID)
 	if err != nil || !ok {
 		return false, err
 	}
-	for _, source := range doc.Sources {
+	for _, source := range record.Document.Sources {
 		if source.Slug == slug {
 			return source.OriginURL == proxyagent.OriginURL(r.projectID, r.poolID, sandboxID, slug), nil
 		}

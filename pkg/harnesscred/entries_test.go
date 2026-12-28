@@ -116,23 +116,3 @@ func TestCredentialEntriesGroupsReferencesByLogin(t *testing.T) {
 		t.Fatalf("an undeclared file's entries = %+v, %v; want none", got, err)
 	}
 }
-
-// The secret leaves of a document on disk are the leaves its schema types as
-// a secret kind, whatever they hold, and no other.
-func TestSecretValuesAreTheSchemasSecretLeaves(t *testing.T) {
-	d := codexLike()
-	got, err := d.SecretValues(File{Path: "auth.json", Content: `{"OPENAI_API_KEY":null,"tokens":{"access_token":"sk-local","refresh_token":"r"},"last_refresh":"2100"}`})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []SecretValue{
-		{Path: []string{"OPENAI_API_KEY"}, Value: nil},
-		{Path: []string{"tokens", "access_token"}, Value: "sk-local"},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("secret values = %+v, want %+v", got, want)
-	}
-	if _, err := d.SecretValues(File{Path: "auth.json", Content: `{`}); err == nil {
-		t.Fatal("an unreadable document has no secret values to judge, and says so")
-	}
-}

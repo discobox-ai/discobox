@@ -27,6 +27,8 @@ type runJSONRequest struct {
 	Bindings []runJSONBinding `json:"bindings"`
 	// DiscoboxAPI is --discobox-api.
 	DiscoboxAPI bool `json:"discoboxApi"`
+	// Protected is --protect.
+	Protected bool `json:"protected"`
 	// CPUVCPUs and Memory are --cpu-vcpus and --memory, the memory written
 	// as the flag takes it ("8g").
 	CPUVCPUs float64 `json:"cpuVcpus"`
@@ -146,6 +148,7 @@ func (opts *runCommandOptions) readJSONRequest(cmd *cobra.Command, args []string
 	}
 	opts.bindings = bindings
 	opts.discoboxAPI = req.DiscoboxAPI
+	opts.protect = req.Protected
 	opts.cpuVCPUs = req.CPUVCPUs
 	if req.Memory != "" {
 		if err := opts.memory.Set(req.Memory); err != nil {

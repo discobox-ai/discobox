@@ -35,7 +35,7 @@ func TestThePrimaryReadsItsPromptFromAFile(t *testing.T) {
 	if !ok {
 		t.Fatal("no primary")
 	}
-	if got := harnessArgv(units.starts[0].StartupCommand); !slices.Equal(got, []string{"discobox-harness-run"}) {
+	if got := harnessArgv(units.starts[0].StartupCommand, units.envs[0]); !slices.Equal(got, []string{"discobox-harness-run"}) {
 		t.Fatalf("typed %d words, want the run command alone", len(got))
 	}
 	path := units.envs[0][PromptFileEnv]
@@ -54,7 +54,7 @@ func TestThePrimaryReadsItsPromptFromAFile(t *testing.T) {
 	if err := svc.EnsurePrimary(context.Background(), words); err != nil {
 		t.Fatalf("relaunch: %v", err)
 	}
-	if got := harnessArgv(units.starts[1].StartupCommand); !slices.Equal(got, []string{"discobox-harness-run", "--resume"}) {
+	if got := harnessArgv(units.starts[1].StartupCommand, units.envs[1]); !slices.Equal(got, []string{"discobox-harness-run", "--resume"}) {
 		t.Fatalf("relaunch typed %v, want the resume command alone", got)
 	}
 	if got := units.envs[1][PromptFileEnv]; got != path {
@@ -114,7 +114,7 @@ func TestATerminalsPromptIsAFileOfItsOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fx.units.starts[0].StartupCommand; !slices.Equal(got, []string{"discobox-harness-run"}) {
+	if got := harnessArgv(fx.units.starts[0].StartupCommand, fx.units.envs[0]); !slices.Equal(got, []string{"discobox-harness-run"}) {
 		t.Fatalf("typed %q, want the run command alone", got)
 	}
 	path := fx.units.envs[0][PromptFileEnv]

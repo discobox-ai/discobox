@@ -52,6 +52,7 @@ func TestDeclarationValidate(t *testing.T) {
 	}
 	for name, d := range map[string]Declaration{
 		"absolute path":        {CredentialFiles: []string{"/auth.json"}},
+		"command, no file":     {CredentialRestoreCommand: []string{"restore"}},
 		"escaping path":        {CredentialFiles: []string{"../auth.json"}},
 		"repeated path":        {CredentialFiles: []string{"auth.json", "auth.json"}},
 		"undeclared settings":  {CredentialSettings: []Setting{{Path: "auth.json", Format: "json"}}},

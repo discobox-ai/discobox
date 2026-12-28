@@ -26,3 +26,8 @@
 - Code that reads a credential document works on whole entries, where an
   entry is one login (see `DESIGN.md`). A change that writes, removes, or
   repairs a single field of a login can leave a login mixed from two accounts.
+
+- Test a restore against a document that got shorter, not only one whose
+  values changed. An element of a list is found by its index, so writing the
+  delivered entries one at a time left a second copy of the login that moved
+  up (`restore.go`).

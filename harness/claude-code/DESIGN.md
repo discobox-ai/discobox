@@ -39,6 +39,11 @@ The image bakes this file beside the Claude Code binary, making the hook
 definition an image-owned compatibility unit; the Go driver does not
 construct or merge Claude Code's hook format.
 
+A second `SessionStart` group runs rex's hook with its output discarded.
+In a terminal on rex it has Claude Code report how to resume its session, and
+elsewhere it does nothing. It discards the output because rex's hook also
+tells the agent about rex, and the image does not run `rex skill setup`.
+
 Claude Code's hook vocabulary is the canonical one, so `claude-code` is absent
 from `CanonicalHookEvent`'s table and passes through (see
 [Canonical hook event names](../DESIGN.md#canonical-hook-event-names)).
@@ -82,11 +87,14 @@ and `harness.credentialSettings`:
   long-lived managed key, a plain `token` secret (`ANTHROPIC_API_KEY`).
   Startup also sets `primaryApiKey` from the current sentinel context when
   the field is absent or carries a known old alias. Startup keeps a newer
-  local login.
+  local login, until the agent's restore puts a delivered one back over it.
 
-A `/login` inside a box writes a real credential into one of these files. The
-login stays in that box. Nothing reads it out, and the agent's install and
-its restore loop leave a file that holds a real credential alone.
+A `/login` inside a box writes a real credential into one of these files.
+Nothing reads it out. Within 30 seconds the agent puts a delivered login back
+over it, and removes the credential Claude Code would use instead: the
+`competing` fields `claudeAiOauth` and `primaryApiKey`. With no login
+delivered, the box's login stays. A token bound with `secret bind` has no
+credential document, so a newer local login is kept over it.
 
 Neither credential is exported as an environment variable. Both are declared
 `delivery: file` (`harness.SecretDeliveryFile`), so the sentinel is minted and
@@ -128,7 +136,13 @@ entry for a variable a sign-in holds or displaces.
 
 ## Launcher
 
-- The launcher runs `claude-code-capture init`. It merges onboarding, the
+- The launcher runs `claude-code-prepare`, which writes the memory setting,
+  runs the sign-in restore (`signin.cjs ... restore`), and then runs
+  `claude-code-capture init`. `harness-restart.json` declares that Claude Code
+  reports and names the same script as its preparation, so a session rex
+  resumes without the launcher gets all three
+  ([restart declarations](../DESIGN.md#image-contract)).
+- `claude-code-capture init` merges onboarding, the
   auto-mode nudge marker, and trust for the actual current directory into
   `.claude.json`, preserving other projects, preferences and newer local
   credentials. Malformed state is left intact and startup fails. The
@@ -148,7 +162,8 @@ entry for a variable a sign-in holds or displaces.
   file `init` last wrote (its digest in
   `.config/discobox/claude-code-credentials.sha256`), so metadata that
   arrives after the first launch reaches the next one. `init` keeps a
-  delivered document or a newer local login. The file `init` writes is not a
+  delivered document or a newer local login, apart from the agent's restore.
+  The file `init` writes is not a
   delivered document, so the agent's restore loop does not repair it after a
   401.
 - **A resume continues only a conversation there is.** `claude --continue`

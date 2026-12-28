@@ -1,0 +1,4 @@
+{
+  "reports": true,
+  "prepare": ["/usr/local/libexec/discobox/claude-code-prepare"]
+}

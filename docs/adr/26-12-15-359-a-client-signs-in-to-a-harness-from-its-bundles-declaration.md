@@ -27,6 +27,9 @@
   §3 and §4 (a newer local login is protected), with
   [26-11-04-538](26-11-04-538-saving-a-harness-candidate-overwrites-without-a-revision-conflict.md)
   (a save may replace any login).
+
+  §3's rules on when a running box's files change and how long a login made in a box lasts superseded by
+  [26-12-23-117](26-12-23-117-discobox-puts-its-delivered-logins-back-over-a-login-made-in-a-box.md).
 - **Date**: 2026-12-15
 
   Accepted by merging #2522, 2026-12-16

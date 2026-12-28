@@ -40,7 +40,7 @@ func TestRootHelpListsCommandsByGroup(t *testing.T) {
 		title    string
 		commands []string
 	}{
-		{"Basic commands:", []string{"run", "ls", "attach", "exec", "start", "stop", "restart", "pause", "rm", "rename", "tag"}},
+		{"Basic commands:", []string{"run", "ls", "attach", "exec", "start", "stop", "restart", "pause", "rm", "protect", "unprotect", "rename", "tag"}},
 		{"Automation:", []string{"send", "send-key", "capture", "wait", "events", "provision", "adopt", "api-access", "release"}},
 		{"Interface:", []string{"console", "notify"}},
 		{"Files & ports:", []string{"cp", "push", "pull", "skills", "proxy", "tools"}},

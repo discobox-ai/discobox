@@ -137,7 +137,7 @@ var StallArgs = []string{"-c", "http.lowSpeedLimit=1024", "-c", "http.lowSpeedTi
 // worth asking is not "is the origin where I just read it" but "has anything
 // moved it since I last pushed" — which only this client can answer, and only by
 // remembering (ADR 0058 §6). It follows the refs/discobox convention used for
-// dirty-workspace snapshots and applied commits.
+// dirty-workspace snapshots.
 //
 // The branch is part of the ref because the lease protects one ref: a client that
 // also pushes a second branch for the sandbox to rebase onto has said nothing

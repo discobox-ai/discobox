@@ -133,9 +133,11 @@ were slow (#2640). Three things say more:
   same timeline, and so does the event prune's log line
   ([`resources/sandboxes`](../resources/sandboxes/DESIGN.md)).
 
-`CurrentRead` is the read handle for a read that decides a write but must not
-queue on SQLite's one write connection (the store's encryption keys): the read
-pool, unless it is a Postgres replica, which may lag, and then the write pool.
+`CurrentRead` is the read handle for a read that must see every committed write
+but must not queue on SQLite's one write connection. The store's encryption
+keys use it because the read decides a write, and the harness sign-in states
+use it because the console polls them. It is the read pool, unless that is a
+Postgres replica, which may lag, and then it is the write pool.
 
 Offline uninstall resolves the configured SQLite file and opens a
 read-only connection without migrations or write-pool initialization. Its
@@ -288,6 +290,20 @@ file template this server does not recognize fails the start
    whose partial condition cannot change in place, so `AutoMigrate` makes
    `idx_secret_binding_plain_use` over the use bindings that are not
    additions; no row is rewritten, since every binding from before is plain.
+   `dropRetiredVariableIndexes` then drops that index and
+   `idx_sandbox_secret_env`, so `AutoMigrate` makes their successors
+   `idx_secret_binding_variable` and `idx_sandbox_secret_variable`, which
+   leave SSH identities out, beside `idx_secret_binding_ssh_identity` and
+   `idx_sandbox_secret_ssh_identity`, which key one by its secret (ADR
+   26-12-12-398 §4); no row is rewritten, since every row from before is a
+   variable's. A database still flagging the judge's agent bindings has its
+   index renamed to the successor's instead, which `retireAgentBindings`
+   makes again once the flagged rows are gone. After that,
+   `keepRetiredVariableIndexNames` makes both old names again over their
+   successors' columns and condition, so a server of the release before
+   (a rollback, or a rolling upgrade) finds them and leaves them, rather
+   than making the old indexes again over two SSH identities; the drop
+   leaves an index of the old name that already names `ssh_identity`.
    Each step is logged per row and finds nothing once done,
    dropping retired tables and columns (including the pool prepull condition and
    its `poolImages` dirty rows, and the pool bootstrap token table,

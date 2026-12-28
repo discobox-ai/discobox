@@ -1,187 +1,21 @@
+//go:build linux
+
 package execs
 
 import (
-	"bytes"
-	"context"
-	"encoding/base64"
-	"net"
-	"net/http"
-	"path/filepath"
+	"slices"
 	"testing"
-	"time"
-
-	"github.com/coder/websocket"
-
-	"github.com/discobox-ai/discobox/sandbox-agent/rexexec"
-	"github.com/discobox-ai/x/shorttmp"
 )
 
-// The launcher sends a watch the run's end before it returns: its exit takes
-// the watch socket with it, and a watch that heard only that reads the end
-// late, or never when the agent retires the run first. So the end is in the
-// watch's connection by the time finishWatches returns, not a watchSpacing
-// after it.
-func TestTheLauncherSendsAWatchTheEndBeforeItExits(t *testing.T) {
-	dir := shorttmp.Dir(t)
-	listener, err := listenRunSocket(filepath.Join(dir, "run.sock"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = listener.Close() }()
-	// No record at RuntimePath reads as the end recorded (exitRecorded).
-	l := &rexLauncher{
-		spec:     rexexec.LaunchSpec{RuntimePath: filepath.Join(dir, "missing.json")},
-		watchers: map[chan struct{}]struct{}{},
-	}
-	go l.serveWatch(listener)
-	conn, err := (&net.Dialer{}).DialContext(t.Context(), "unix", filepath.Join(dir, "run.sock"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = conn.Close() }()
-	reader := rexexec.NewLineReader(conn)
-	var first rexexec.WatchUpdate
-	if err := reader.Read(&first); err != nil || first.Exited {
-		t.Fatalf("first watch line = %+v, %v", first, err)
-	}
-
-	l.mu.Lock()
-	l.programDone = true
-	l.mu.Unlock()
-	l.finishWatches()
-
-	// Already sent: a read that finds nothing at once means it was not.
-	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Millisecond))
-	var last rexexec.WatchUpdate
-	if err := reader.Read(&last); err != nil || !last.Exited {
-		t.Fatalf("after finishWatches the watch read %+v, %v: the end was not sent before the launcher went on to exit", last, err)
-	}
-}
-
-// fakeRexData serves one data connection as rex does, sending what arrives on
-// output, and returns the launcher's end of it.
-func fakeRexData(t *testing.T, output <-chan []byte) *rexexec.DataStream {
-	t.Helper()
-	socket := filepath.Join(shorttmp.Dir(t), "rex.sock")
-	var config net.ListenConfig
-	listener, err := config.Listen(t.Context(), "unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"rex.data.terminal.v1"}})
-		if err != nil {
-			return
-		}
-		defer func() { _ = conn.CloseNow() }()
-		if _, _, err := conn.Read(r.Context()); err != nil {
-			return
-		}
-		welcome := make([]byte, 32)
-		welcome[0] = 0x81
-		message := welcome
-		for {
-			if err := conn.Write(r.Context(), websocket.MessageBinary, message); err != nil {
-				return
-			}
-			var open bool
-			select {
-			case message, open = <-output:
-				if !open {
-					return
-				}
-			case <-t.Context().Done():
-				return
-			}
-		}
-	})}
-	go func() { _ = server.Serve(listener) }()
-	t.Cleanup(func() { _ = server.Close() })
-	stream, err := rexexec.DialData(t.Context(), socket, base64.RawURLEncoding.EncodeToString([]byte("ticket")))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = stream.Close() })
-	return stream
-}
-
-type writerFunc func([]byte) (int, error)
-
-func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
-
-// The program's last output reaches the launcher through rex some time after
-// the program exits, and a quiet stream says nothing of whether it has: after
-// a command line is typed and then Enter, the last thing seen is old by the
-// time the program is gone. The drain waits for what was written before it,
-// however late rex brings it round.
-func TestDrainOutputWaitsForWhatRexBringsRoundLate(t *testing.T) {
-	sink := newFakeLogSink()
-	logger, err := NewAsyncLogger(sink, "exec_1", func(err error) { t.Error(err) })
-	if err != nil {
-		t.Fatal(err)
-	}
-	output := make(chan []byte, 3)
-	l := &rexLauncher{logger: logger, outputDone: make(chan struct{}), marked: make(chan struct{}), watchers: map[chan struct{}]struct{}{}}
-	// The echo of the typed command line, well before the exit.
-	l.outputAt = time.Now().Add(-time.Second)
-	go l.copyOutput(fakeRexData(t, output))
-
-	// What the launcher writes to the terminal comes round after what the
-	// program wrote there, both late.
-	l.drainOutput(writerFunc(func(p []byte) (int, error) {
-		mark := bytes.Clone(p)
-		go func() {
-			time.Sleep(500 * time.Millisecond)
-			output <- []byte("last words")
-			// Split, as two of rex's messages may carry it.
-			output <- mark[:len(mark)/2]
-			output <- mark[len(mark)/2:]
-		}()
-		return len(p), nil
-	}))
-	logger.Close()
-
-	chunks, err := ReadExecLog(context.Background(), sink, "exec_1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var transcript []byte
-	for _, chunk := range chunks {
-		transcript = append(transcript, chunk.Data...)
-	}
-	if string(transcript) != "last words" {
-		t.Fatalf("the transcript when the drain returned = %q, want %q", transcript, "last words")
-	}
-}
-
-// The launcher writes a run's record from a process of its own: an agent's
-// observation in flight must not write the run back over its exit, which
-// would then read as lost once its scope had gone.
-func TestTheLaunchersExitOutlastsAnObservationInFlight(t *testing.T) {
-	got := recordDuringObservation(t, func(path string, end Exec) {
-		conn, agent := net.Pipe()
-		_ = agent.Close()
-		l := &rexLauncher{conn: conn, spec: rexexec.LaunchSpec{RuntimePath: path, Unit: end.Unit + ".scope"}}
-		l.recordExit(end)
+// A program started through rex-launch keeps the token it reports to rex with
+// (OSC 7577), without which rex would ignore its reports.
+func TestLauncherKeepsTheResumeToken(t *testing.T) {
+	got := launcherBaseEnv([]string{
+		"OSC7577_TOKEN=token", "TERM=xterm-256color", "PATH=/usr/bin",
+		"REX_BLOCK=block", "LISTEN_FDS=1", "INVOCATION_ID=unit", "GODEBUG=", "SHLVL=1",
 	})
-	if got.Status != StatusExited || got.ExitCode == nil || *got.ExitCode != 3 {
-		t.Fatalf("record = %s, code %v", got.Status, got.ExitCode)
-	}
-}
-
-// A mark that never comes round, from a rex that has stopped sending, holds
-// the run's exit no longer than outputDrain.
-func TestDrainOutputGivesUpOnAMarkThatNeverComes(t *testing.T) {
-	l := &rexLauncher{outputDone: make(chan struct{}), marked: make(chan struct{}), watchers: map[chan struct{}]struct{}{}}
-	go l.copyOutput(fakeRexData(t, make(chan []byte)))
-	drained := make(chan struct{})
-	go func() {
-		defer close(drained)
-		l.drainOutput(writerFunc(func(p []byte) (int, error) { return len(p), nil }))
-	}()
-	select {
-	case <-drained:
-	case <-time.After(outputDrain + 5*time.Second):
-		t.Fatalf("still draining %v after its bound of %v", 5*time.Second, outputDrain)
+	want := []string{"OSC7577_TOKEN=token", "TERM=xterm-256color", "PATH=/usr/bin"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("launcher environment %q, want %q", got, want)
 	}
 }

@@ -203,7 +203,7 @@ func (e Endpoint) AutoLaunchable() bool {
 
 // DirectlyDialable reports whether a tool that speaks only URLs can reach this
 // endpoint as configured. git is the case that matters: the CLI shells out to
-// it for source push and apply, and it has no way to dial a socket, a pipe, or
+// it for source push and pull, and it has no way to dial a socket, a pipe, or
 // a peer-to-peer address. Everything else is reached through
 // [StartLoopbackProxy].
 //

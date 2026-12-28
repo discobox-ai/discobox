@@ -425,6 +425,10 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
 - Do not write fixtures where `uid == gid` — boot's passwd and group fakes
   included. That coincidence is what the rules must not rely on, so
   reproducing it hides the bug.
+- **A helper that an untagged test file uses lives in an untagged file.** One
+  in a `//go:build !windows` file, such as `execs/supervision_test.go`, leaves
+  the package's tests uncompilable on Windows, and a Linux run passes. `go
+  tool task check:windows` shows it.
 
 ## Testing a terminal wait
 
@@ -528,8 +532,8 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   its terminal; a `sleep` reads `S` whether it is in front or not.
 - **A process that starts another catches the signals it must outlive,
   never ignores them.** An ignored signal stays ignored across `exec` in the
-  program it starts; a caught one is reset. The rex launcher catches SIGHUP,
-  SIGINT, SIGTERM, SIGQUIT, job control and SIGPIPE for this reason.
+  program it starts; a caught one is reset. The harness runner script traps
+  with handlers that do nothing, never `trap ''`, for this reason.
 
 ## Supervision
 
@@ -564,7 +568,7 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   compared exactly. A wall-clock start within a tolerance is not an identity:
   a process that reused the number within it passes.
 - **An error reaching a run's own process is not its end.** A lock that
-  cannot be waited on is not a shim that ended, and a rex run's launcher
+  cannot be waited on is not a shim that ended, and a rex run's keeper
   whose watch stream cannot be dialed or broke off has not exited: only a
   socket that is gone or refuses (`rexexec.launcherGone`), or the stream's
   own `Exited`, says so. Reading an error as "gone" demotes the exec to lost,
@@ -585,15 +589,15 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   re-reads under the lock and leaves an ended record alone
   (`writeStartAnswer`). The agent takes the lock through `lockRecord`, and
   takes `lockExec`, the mutex alone, where it leaves the file as it is;
-  the shim and the rex launcher take it themselves. An in-process mutex alone
+  the shim and the rex keeper take it themselves. An in-process mutex alone
   let an agent's observation write a run back over the exit its launcher had
   just recorded, which then read `lost`. The lock file is never removed, and
   ends in neither `.json` nor `.lock` (the supervisor's units).
 - **A quiet output stream says nothing of whether the output is all in.** A
-  rex run's launcher reads back a mark it wrote to the program's terminal
+  rex run's keeper reads back a mark it wrote to the program's terminal
   after the program exited; a wait timed from the last output returned before
   output that rex was slow to bring round. An attach's drain
-  (`rexAttach.drain`) is still timed: it starts once the launcher has read the
+  (`rexAttach.drain`) is still timed: it starts once the keeper has read the
   mark, so rex holds all the output, and only its delivery on the attach's own
   connection is left.
 - **Two stops of one systemd unit are one job; only one of them may listen
@@ -608,13 +612,13 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   rex cancels a stream ("data provider canceled") when the control client
   that took its ticket leaves the server, or detaches from the block's
   session. A run's transcript stream is therefore opened on a client the
-  launcher holds itself (`rexexec.OpenRunData`), never on a ticket from the
+  keeper holds itself (`rexexec.OpenRunData`), never on a ticket from the
   agent's client, which leaves with every agent restart; on the agent's, the
   transcript would stop at the restart, leaving a hole. rex keeps a client
   whose connection merely dropped for about a minute, so a test of this has
   to make the client leave with a close frame (`control.close`).
 - **rex refuses a client a second data connection to one block.** Every
-  data connection (a launcher's transcript, each attach) is opened on a rex
+  data connection (a keeper's transcript, each attach) is opened on a rex
   client of its own (`rexexec.OpenRunData`, `Runtime.OpenData`). On the
   agent's one client, the first attach works and the second never does.
 - **A failed write to rex is a transport error, never an acknowledgement.**
@@ -654,10 +658,9 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   the access stamp, the autostop hold and the closed event run from
   `AttachOptions.Ended`; only what `OnFrame` writes into waits for the return.
   A fake `Write` that returns on its context tests the wrong case.
-- **The program's terminal is not the launcher's to read.** The launcher
-  gave it up before starting the program, so `TIOCGPGRP` on it fails there.
-  `procio` reads a borrowed terminal's foreground group from the program's
-  `/proc` stat, without which a client's signal reaches the shell and not
+- **A rex run's signal goes to the terminal's foreground group, read from
+  the program's `/proc` stat** (`procio.SignalProgram`). The agent does not
+  hold the terminal. Signaling the program alone reaches the shell and not
   what it runs.
 - **"No output yet" is not "output has gone quiet".** A rex data connection
   says nothing until it is past its snapshot, which for long scrollback takes
@@ -683,14 +686,25 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   meanwhile, and a stop that a relaunch outlasted marked the new unit's run
   stopped without stopping it; each now yields to, or stops, what the other
   made.
+- **A record that is `failed` with no `startedAt` is launched again.**
+  `Exec.NeverRan` reads it as a run in which nothing happened, and the boot
+  relaunches the primary on it, stopping the unit first. Write that
+  combination only when nothing the run was asked to do has run. A failed rex
+  launch closes its block before the startup command is typed, so at most a
+  login shell ran there. A start whose answer was lost after the
+  shim ran the command recorded itself that way, and the retry would have run
+  the command twice.
+- **Choose between the run and resume commands with `Exec.HasRun`, not
+  `NeverRan`.** A relaunch clears `startedAt`, so after a failed relaunch
+  `NeverRan` is true for a terminal with a session. The run command would send
+  its prompt again.
 - **A rex run's startup command failing to be typed never fails the run.**
   The shim fails such a start, but a rex run's start is already recorded by
   then: ending it reads as the program's own end, which powers a primary's
-  box down, and can overwrite a stop. Typing is bounded and runs after the
-  launcher is released, so a rex that never comes back cannot hold the
-  run's end or its terminal's next launch.
+  box down, and can overwrite a stop. Typing is bounded, so a rex that never
+  comes back cannot hold the run's end or its terminal's next launch.
 - **Whether rex went away is asked of rex, never read from how the program
-  exited or from what happened to be seen.** The launcher, once the program
+  exited or from what happened to be seen.** The keeper, once the program
   has exited, asks rex on its own client (`RunData.Answers`): an exit status
   of 129 misses a shell that exits cleanly on the hangup, recording `exited`
   and powering the box down; a data stream's end is not rex's end; and
@@ -700,7 +714,7 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   Do not make an unanswered call fall back to `exited`.
 - **An end a run's own process wrote is never overwritten by its unit's
   state.** `settled` covers every ended status, `lost` included: a rex run's
-  launcher writes `lost` while it is still in the run's scope, and an
+  keeper writes `lost` while the run's scope may still stand, and an
   observation that then read the live scope rewrote it as `running`, over a
   dead launcher, or as `exited` once the scope went inactive. `lost` is the
   end of the run's keeper, not of its command: anything that ends a command
@@ -1098,9 +1112,49 @@ user waits on every single start.
 - **A rex wait ends on the run's end however the agent hears it, and a lost
   run's never as an exit.** Anything that forgets a rex run's live state
   (`Run.close`, from `CloseBlock`) ends the waits on it, since the
-  launcher's last watch line can be lost; and a wait whose run ended lost is
+  keeper's last watch line can be lost; and a wait whose run ended lost is
   refused as lost (`awaitRex`), as a shim's lost meanwhile fails. A review
   found a rex wait outliving its run's end twice.
+- **A kept rex run is two units, its scope and its keeper.** End it with
+  `Manager.stopRun` and read its state with `observedUnit`, never
+  `units.Stop` or `Status` of `unitName(exec)` alone, except where the keeper
+  is meant to outlive the scope and record the exit.
+- **The run user owns the rex socket's directory, so whatever rex says is the
+  run user speaking.** Take a caller's PID from `SO_PEERCRED` and who it
+  runs as from `/proc`. A root process that opens a path under
+  `/proc/<pid>` of a run-user process checks what it opened before it writes:
+  the keeper once opened any file the program had put on fd 0.
+- **Every hold that waits on rex or its feature ends within a bound.** A
+  stalled rex install, a unit that never starts, and a hung rex after an agent
+  restart each left every start on the box waiting for good. A new way to
+  wait on either gets its own timer, with a `synctest` case
+  (`rexexec/bounds_test.go`). The one unbounded wait under the hold is
+  `Prepare`'s, on the box being ready, which every terminal start waits on
+  anyway.
+- **A kept run's end is classified the way its parent would have read it.**
+  The keeper is not the program's parent, so rex's report is all it has:
+  a non-zero exit or a signal is `failed` with rex's error text
+  (`exit status 7`), as a shim records one, and only a clean exit is
+  `exited`. Keeping the code and dropping the text made `exit 7` read as
+  `exited`, which the `ci:rex` `rexlive` suite caught as root.
+- **A restored shell that fails after it was confirmed is a failed start.**
+  Whoever records it (`failTakeover`, the keeper's exit 119) clears
+  `StartedAt` and `PID`: a failed run that had started reads as the primary
+  exiting, and the idle stop powers the box off. The keeper's last watch line
+  says it was a takeover, and the agent revives the terminal
+  (`Manager.TakeoverFailed`).
+- **A run is not taken up before it has started.** `track` dials the run's
+  launcher socket, and nothing listening there is recorded as the program's
+  exit for good. A shell being taken back has its block ID in the record before
+  its keeper listens, so a read of the record must wait for `StartedAt`, as
+  `rexTerminal` and `rexLive` do.
+- **A block passes from one claim to the next with no gap.** The sweep runs
+  every few seconds and kills what no claim holds. A launch keeps its claim
+  until the run's record holds the block (`Launched.Recorded`).
+- **A takeover that is refused is not one that failed.** A refusal
+  (`rexexec.ErrNotRestorable`) means the run was stopped or relaunched: only
+  the restored block goes. Treating it as a failure revived a terminal the
+  user had stopped.
 
 ## The watch
 
@@ -1138,6 +1192,18 @@ user waits on every single start.
   write goes through the store's own methods.** A new writer of
   `exec_records` or `exec_states`, in this process or another, updates the
   copy too, or reads go stale.
+- **An exec something can run again under its ID is named in `keepExec`**
+  (`server`). The prune deletes every other exec 14 days after it ends. A new
+  layer that finds its exec by metadata and relaunches it, as services and
+  monitors do, adds its key there, or its exec disappears.
+- **What an exec holds outside its record and files is let go of in
+  `Manager.release`.** `Delete` and the prune both remove an exec through
+  `release` and `discard`. A new unit, row or block that a run holds goes in
+  `release`, or one of the two leaves it behind. The prune once kept a kept
+  rex run's keeper and its `rex_runs` row after `Delete` learned to remove
+  them, and nothing failed. The hold a unit's start takes is not let go of
+  there: `Manager.Start` and the reconcile give it back through
+  `UnitManager.Release` once the run answers or its failure is recorded.
 - **Status polls share one computation.** `GetSandboxAgentStatus` runs
   through `sharedrun.Group` (`github.com/discobox-ai/x/pkg/sharedrun`): one
   computation at a time, shared by the polls that overlap it and canceled
@@ -1185,6 +1251,10 @@ user waits on every single start.
   saw it. Prove such a check on Linux with a root reached through a link
   (`adopt_linkedroot_test.go`). It has happened three times: the adoption
   check, the boot test's bootstrap, and the drop's no-link walk.
+- **A test puts a unix socket in `shorttmp.Dir(t)`, never `t.TempDir()`.**
+  macOS rejects a socket path of 104 bytes or more, and `t.TempDir()` there is
+  long enough with a descriptive test name to pass that limit. Linux CI does
+  not catch it, because the Linux path is shorter.
 - **A test that names a uid, a home or another account is Linux's.** Off
   Linux, `runuser` resolves the sandbox's one account by name and refuses a
   manifest naming a uid, a group or a home (`resolveOneAccount`): skip such a
@@ -1350,24 +1420,30 @@ user waits on every single start.
 
 ## Harness credential documents
 
-- **The restore loop never overwrites a login made in the box.** The loop
-  leaves a file alone whole when any of the file's secret leaves holds a
-  value that is neither empty nor a sentinel the box was delivered for that
-  leaf's variable (`FileInstaller.restore`, ADR 26-12-18-506 §5). A CLI that
-  logs in may change other entries of its file too. So a change can undo
-  part of a login if it judges or repairs each entry alone. A change can also
-  undo part of a login if it counts anything as delivered other than the
-  current sentinels and the `SentinelHistory`.
+- **A delivered login wins over the box's, and nothing else is touched**
+  (ADR 26-12-23-117). Only a sentinel the box has now makes a login
+  delivered. A change that reads a file in the home to decide what is
+  delivered puts an unbound login back. A change that removes anything but a
+  delivered entry, a declared competing field, or an entry holding only
+  earlier sentinels destroys a login the person made for a provider Discobox
+  delivers nothing for.
+- **A link inside the home, on a credential document's path, is the box's own
+  arrangement.** Follow it, an absolute one included, through `resolveInHome`. `os.Root` alone refuses
+  every absolute target, so a home with `~/.claude` linked into its own
+  dotfiles directory would stop launching terminals.
+- **Nothing a restore reads may be logged or put on a command line.** A
+  credential file, or a CLI's export, can hold a real token.
 - **The sentinel history belongs to the agent, never to the run user.** The
   history lives beside the agent's database (`config.SentinelHistoryPath`),
   never under the home. If the user could add a value to the history, the
-  restore loop would overwrite the login that holds that value. The
+  restore loop would remove the login that holds that value. The
   `harness-sentinels.json` that the agent publishes in the home is the
   launchers' copy, and nothing in the agent reads it back.
 - **`harness-capture.lock` keeps its path.** Every bundle's launcher takes
   the lock at that path, an older bundle's launcher too. The agent takes the
-  lock around both the install and the restore. A new writer of a credential
-  file in the home must take the lock too.
+  lock around both the install and the restore, and holds none while the
+  bundle's restore command runs, which takes it itself. A new writer of a
+  credential file in the home must take the lock too.
 
 ## fsnotify watchers
 
@@ -1512,6 +1588,21 @@ user waits on every single start.
   than itself. Read the log from where it stands (`Seek` to its end) instead
   of filtering its backlog by time.
 
+- **Never let the box's SSH config decide whether the pool spends a key.**
+  `-J`/`ProxyJump`, a `ProxyCommand` from the user's own config or `-o`,
+  and an alias's `HostName` each change where the stream goes, a nested
+  container included, before or around `ssh-proxy.conf`. Three rounds of
+  scoping a proof there (a `Match exec`, `%j`) each left a relay. The proof
+  is the SOCKS credential `discobox-ssh-proxy` presents on its own connect;
+  never put it, or anything else the pool trusts, in the SSH stream (ADR
+  26-12-12-398 §5).
+- **Send the SOCKS credential only over the egress bridge's SSH socket**
+  (`sandboxconfig.SSHEgressSocket`), never to `127.0.0.1:17008` or any
+  other TCP address. A nested container started with `--network host`
+  shares the box's loopback, and with Docker's default `CAP_NET_RAW` it can
+  capture a fixed credential there and replay it for as long as the box
+  lives; a Unix socket in a directory only the box's user enters is out of
+  its reach (#2158 review).
 ## The workload's cap
 
 - **What the agent starts that runs the box's code goes through
@@ -1554,3 +1645,14 @@ user waits on every single start.
   `IgnoreOnIsolate=yes`.** A service requires its slice, so a slice stopped
   at shutdown or on an isolate stops them early, and the rest of the
   shutdown's log is lost.
+
+- **A block a client closes ends its run as a hangup, not as lost.** The
+  keeper reads a program's exit from rex after it ends. Rex answering "not
+  found" for the block means a client closed it (a window or layer close, or
+  `block.close`), so the run is recorded as ended by SIGHUP. Only rex not
+  answering reads as rex gone, which is lost and revives. Reading "not found"
+  as lost made every client close revive the terminal it had closed
+  (`execs/rexlive` `TestRexRoute`). The exit code 129 and its text are the
+  keeper's, since rex keeps no status for a closed block. A client closing
+  the primary's block ends the primary, so the box powers off as it does when
+  the shell exits.

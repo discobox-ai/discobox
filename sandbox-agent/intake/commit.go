@@ -20,6 +20,9 @@ type op struct {
 	// dirMode is the mode for a parent directory the write has to create;
 	// zero is 0755.
 	dirMode fs.FileMode
+	// owner, when set, is who the written file belongs to rather than the
+	// agent: a key only the box's user may read.
+	owner *FileOwner
 
 	// staged holds data beside path until it is put in place.
 	staged *fsdurable.File
@@ -139,6 +142,9 @@ func (o *op) stage() error {
 	if _, err = staged.Write(o.data); err == nil {
 		err = staged.Chmod(o.mode)
 	}
+	if err == nil && o.owner != nil {
+		err = staged.Chown(o.owner.UID, o.owner.GID)
+	}
 	if err == nil {
 		err = staged.Sync()
 	}
@@ -177,6 +183,11 @@ func (o *op) restore() error {
 	}
 	if err := sharedfile.Retry(func() error { return fsdurable.WriteFile(o.path, o.held, *o.prior) }, 0); err != nil {
 		return fmt.Errorf("restore %s: %w", o.path, err)
+	}
+	if o.owner != nil {
+		if err := os.Chown(o.path, o.owner.UID, o.owner.GID); err != nil {
+			return fmt.Errorf("restore %s: %w", o.path, err)
+		}
 	}
 	return nil
 }

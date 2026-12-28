@@ -98,9 +98,11 @@ the `accountId` and `subscriptionType` claims read from the id_token's
     `subscriptionType`, the same non-secret "what this grant is" metadata
     claude-code records scopes as.
 - There is no baseline auth.json: an empty one reads as signed in.
-- A login made with `codex login` inside a box stays in that box. Nothing
-  reads `auth.json` out of the box. The agent's install and its restore loop
-  leave an `auth.json` that holds such a login alone.
+- Nothing reads `auth.json` out of the box. When the box is delivered a
+  login, the agent puts it back over a `codex login` made inside, and removes
+  the fields Codex would use instead (`auth_mode`, `tokens`, and
+  `OPENAI_API_KEY`). With no login delivered, the box's login stays. Whether a
+  running Codex re-reads the file is untested.
 - **Workspace trust.** Before every start the launcher records its actual cwd
   in `/etc/codex/config.toml`, under a system-layer lock. The system file
   combines the image's defaults with an inline TOML `projects` map, retaining

@@ -339,3 +339,30 @@ func TestWriteSandboxEventCarriesTheLastOutOfMemoryKill(t *testing.T) {
 		}
 	}
 }
+
+// A protected discobox says so on its line, so the event a protect or an
+// unprotect records reads differently from the one before it.
+func TestWriteSandboxEventSaysProtected(t *testing.T) {
+	for _, tc := range []struct {
+		data string
+		want bool
+	}{
+		{`{"sandboxId":"sbx_a","state":"ready","protected":true}`, true},
+		{`{"sandboxId":"sbx_a","state":"ready"}`, false},
+	} {
+		var event sandboxEvent
+		event.Event = "sandbox.updated"
+		if err := json.Unmarshal([]byte(tc.data), &event.Data); err != nil {
+			t.Fatal(err)
+		}
+		cmd := &cobra.Command{}
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		if err := (&App{}).writeSandboxEvent(cmd, event); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(out.String(), "  protected"); got != tc.want {
+			t.Fatalf("line = %q, protected shown %v, want %v", out.String(), got, tc.want)
+		}
+	}
+}

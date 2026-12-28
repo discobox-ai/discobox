@@ -22,7 +22,7 @@ const TerminalCreator = "com.superlogical.terminal"
 //
 //   - a session's creation, destruction, order, label and windows' moves
 //     between sessions: the box has the one session its agent made and
-//     finds by its label (session.create, session.destroy, session.move,
+//     stored the ID of (session.create, session.destroy, session.move,
 //     session.set_label, session.transfer_window);
 //   - a block a client would open, or reopen: rex would start its program
 //     outside any exec, with no scope, no exec user and no transcript, until

@@ -369,6 +369,10 @@ type ListHarnessHooksRes interface {
 	listHarnessHooksRes()
 }
 
+type ListHarnessSignInStatesRes interface {
+	listHarnessSignInStatesRes()
+}
+
 type ListJobsRes interface {
 	listJobsRes()
 }
@@ -497,6 +501,10 @@ type ListSecretsRes interface {
 	listSecretsRes()
 }
 
+type ListSocksAuditRes interface {
+	listSocksAuditRes()
+}
+
 type ListTrustRequestsRes interface {
 	listTrustRequestsRes()
 }
@@ -519,6 +527,10 @@ type MutateSandboxSkillsRes interface {
 
 type PostSandboxSourceResetRes interface {
 	postSandboxSourceResetRes()
+}
+
+type ProtectSandboxRes interface {
+	protectSandboxRes()
 }
 
 type PullSandboxSourceRes interface {
@@ -699,6 +711,10 @@ type SuspendSandboxRes interface {
 
 type UnarchiveSandboxRes interface {
 	unarchiveSandboxRes()
+}
+
+type UnprotectSandboxRes interface {
+	unprotectSandboxRes()
 }
 
 type UnsetDefaultHarnessConfigRes interface {

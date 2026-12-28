@@ -35,6 +35,11 @@
   exists for this — it rewrites one row and takes it back down — so narrate on
   it and clear before the stream changes hands.
 
+- **In a one-line audit summary, the pool's verdict comes before any text the
+  box chose** (`socksAuditRecord`). The timeline has no result column and cuts
+  a long row at its end. A verdict written after a destination or command can be
+  imitated by that text, or pushed off the row by it.
+
 - **Text a discobox wrote is escaped before it is printed.** A refusal's
   reason, a request's justification, an argv, a hook payload, a prompt, and every ID or name that arrived beside
   them: anything composed inside a discobox goes through `terminalSafe`
@@ -125,10 +130,13 @@
 - **Nothing teaches configuring a harness.** A harness runs with no setup
   (ADR 26-11-02-152). Help, a hint or a console band must not send somebody
   to a setup step outside a box, because that setup step was removed.
-  Signing in from here (`admin harness login`, the console's `l`) is a login,
-  not a setup (ADR 26-12-15-359 §2).
-- **Nothing offers to save what a box changed.** A login made in a box stays
-  in that box (ADR 26-12-18-506). Help or console text must not say that a
+  Signing in from here is a login, not a setup (ADR 26-12-15-359 §2):
+  `admin harness login`, the console's `l`, and the question `run` and the
+  console ask when a launch's harness is signed out (ADR 26-12-22-640). That
+  question always lets the launch go ahead without a login.
+- **Nothing offers to save what a box changed.** A login made in a box is
+  never saved (ADR 26-12-18-506), and a delivered login is put back over it
+  (ADR 26-12-23-117). Help or console text must not say that a
   box's settings or login can be saved, shared or reviewed for other boxes,
   because that feature is gone. To share a login with other boxes, a person
   signs in from here or binds a secret. Text may say that a login typed in a

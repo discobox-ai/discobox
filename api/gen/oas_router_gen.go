@@ -23,43 +23,43 @@ var (
 	rn48AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn195AllowedHeaders = map[string]string{
-		"POST": "Content-Type",
-	}
-	rn197AllowedHeaders = map[string]string{
-		"POST": "Content-Type",
-	}
-	rn198AllowedHeaders = map[string]string{
-		"POST": "Content-Type",
-	}
 	rn200AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn185AllowedHeaders = map[string]string{
+	rn202AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn188AllowedHeaders = map[string]string{
-		"POST": "Content-Type,X-Discobox-Probe-At",
-	}
-	rn168AllowedHeaders = map[string]string{
+	rn203AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn55AllowedHeaders = map[string]string{
-		"POST": "Content-Type",
-	}
-	rn189AllowedHeaders = map[string]string{
+	rn205AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
 	rn190AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn187AllowedHeaders = map[string]string{
+	rn193AllowedHeaders = map[string]string{
+		"POST": "Content-Type,X-Discobox-Probe-At",
+	}
+	rn171AllowedHeaders = map[string]string{
+		"POST": "Content-Type",
+	}
+	rn55AllowedHeaders = map[string]string{
+		"POST": "Content-Type",
+	}
+	rn194AllowedHeaders = map[string]string{
+		"POST": "Content-Type",
+	}
+	rn195AllowedHeaders = map[string]string{
+		"POST": "Content-Type",
+	}
+	rn192AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
 	rn59AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn229AllowedHeaders = map[string]string{
+	rn236AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
 	rn50AllowedHeaders = map[string]string{
@@ -80,7 +80,7 @@ var (
 	rn86AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn222AllowedHeaders = map[string]string{
+	rn227AllowedHeaders = map[string]string{
 		"GET": "Last-Event-Id",
 	}
 	rn73AllowedHeaders = map[string]string{
@@ -92,10 +92,10 @@ var (
 	rn65AllowedHeaders = map[string]string{
 		"PATCH": "Content-Type",
 	}
-	rn210AllowedHeaders = map[string]string{
+	rn215AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn146AllowedHeaders = map[string]string{
+	rn148AllowedHeaders = map[string]string{
 		"PUT": "Content-Type",
 	}
 	rn49AllowedHeaders = map[string]string{
@@ -122,31 +122,31 @@ var (
 	rn24AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn204AllowedHeaders = map[string]string{
+	rn209AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn233AllowedHeaders = map[string]string{
+	rn240AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
 	rn98AllowedHeaders = map[string]string{
 		"PUT": "Content-Type",
 	}
-	rn175AllowedHeaders = map[string]string{
+	rn180AllowedHeaders = map[string]string{
 		"PUT": "Content-Type",
 	}
 	rn40AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn209AllowedHeaders = map[string]string{
-		"POST": "Content-Type",
-	}
-	rn167AllowedHeaders = map[string]string{
+	rn214AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
 	rn170AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn182AllowedHeaders = map[string]string{
+	rn173AllowedHeaders = map[string]string{
+		"POST": "Content-Type",
+	}
+	rn187AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
 	rn38AllowedHeaders = map[string]string{
@@ -155,10 +155,10 @@ var (
 	rn20AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn230AllowedHeaders = map[string]string{
+	rn237AllowedHeaders = map[string]string{
 		"PATCH": "Content-Type",
 	}
-	rn201AllowedHeaders = map[string]string{
+	rn206AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
 	rn58AllowedHeaders = map[string]string{
@@ -167,22 +167,22 @@ var (
 	rn122AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn172AllowedHeaders = map[string]string{
+	rn176AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
 	rn125AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn213AllowedHeaders = map[string]string{
+	rn218AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn219AllowedHeaders = map[string]string{
+	rn224AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn226AllowedHeaders = map[string]string{
+	rn231AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
-	rn232AllowedHeaders = map[string]string{
+	rn239AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
 	rn63AllowedHeaders = map[string]string{
@@ -203,7 +203,7 @@ var (
 	rn82AllowedHeaders = map[string]string{
 		"PUT": "Content-Type",
 	}
-	rn179AllowedHeaders = map[string]string{
+	rn184AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
 	rn51AllowedHeaders = map[string]string{
@@ -699,7 +699,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 											default:
 												s.notAllowed(w, r, notAllowedParams{
 													allowedMethods: "POST",
-													allowedHeaders: rn195AllowedHeaders,
+													allowedHeaders: rn200AllowedHeaders,
 													acceptPost:     "application/json",
 													acceptPatch:    "",
 												})
@@ -726,7 +726,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 											default:
 												s.notAllowed(w, r, notAllowedParams{
 													allowedMethods: "POST",
-													allowedHeaders: rn197AllowedHeaders,
+													allowedHeaders: rn202AllowedHeaders,
 													acceptPost:     "application/json",
 													acceptPatch:    "",
 												})
@@ -765,7 +765,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 												default:
 													s.notAllowed(w, r, notAllowedParams{
 														allowedMethods: "POST",
-														allowedHeaders: rn198AllowedHeaders,
+														allowedHeaders: rn203AllowedHeaders,
 														acceptPost:     "application/json",
 														acceptPatch:    "",
 													})
@@ -792,7 +792,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 												default:
 													s.notAllowed(w, r, notAllowedParams{
 														allowedMethods: "POST",
-														allowedHeaders: rn200AllowedHeaders,
+														allowedHeaders: rn205AllowedHeaders,
 														acceptPost:     "application/json",
 														acceptPatch:    "",
 													})
@@ -823,7 +823,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 										default:
 											s.notAllowed(w, r, notAllowedParams{
 												allowedMethods: "POST",
-												allowedHeaders: rn185AllowedHeaders,
+												allowedHeaders: rn190AllowedHeaders,
 												acceptPost:     "application/json",
 												acceptPatch:    "",
 											})
@@ -916,7 +916,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 											default:
 												s.notAllowed(w, r, notAllowedParams{
 													allowedMethods: "POST",
-													allowedHeaders: rn188AllowedHeaders,
+													allowedHeaders: rn193AllowedHeaders,
 													acceptPost:     "application/json",
 													acceptPatch:    "",
 												})
@@ -943,7 +943,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 												default:
 													s.notAllowed(w, r, notAllowedParams{
 														allowedMethods: "POST",
-														allowedHeaders: rn168AllowedHeaders,
+														allowedHeaders: rn171AllowedHeaders,
 														acceptPost:     "application/json",
 														acceptPatch:    "",
 													})
@@ -1105,7 +1105,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 											default:
 												s.notAllowed(w, r, notAllowedParams{
 													allowedMethods: "POST",
-													allowedHeaders: rn189AllowedHeaders,
+													allowedHeaders: rn194AllowedHeaders,
 													acceptPost:     "application/json",
 													acceptPatch:    "",
 												})
@@ -1144,7 +1144,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 												default:
 													s.notAllowed(w, r, notAllowedParams{
 														allowedMethods: "POST",
-														allowedHeaders: rn190AllowedHeaders,
+														allowedHeaders: rn195AllowedHeaders,
 														acceptPost:     "application/json",
 														acceptPatch:    "",
 													})
@@ -1210,7 +1210,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 													default:
 														s.notAllowed(w, r, notAllowedParams{
 															allowedMethods: "POST",
-															allowedHeaders: rn187AllowedHeaders,
+															allowedHeaders: rn192AllowedHeaders,
 															acceptPost:     "application/json",
 															acceptPatch:    "",
 														})
@@ -1364,7 +1364,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 									default:
 										s.notAllowed(w, r, notAllowedParams{
 											allowedMethods: "POST",
-											allowedHeaders: rn229AllowedHeaders,
+											allowedHeaders: rn236AllowedHeaders,
 											acceptPost:     "application/json",
 											acceptPatch:    "",
 										})
@@ -1871,6 +1871,33 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 												return
 											}
 
+										case 's': // Prefix: "socks"
+
+											if l := len("socks"); len(elem) >= l && elem[0:l] == "socks" {
+												elem = elem[l:]
+											} else {
+												break
+											}
+
+											if len(elem) == 0 {
+												// Leaf node.
+												switch r.Method {
+												case "GET":
+													s.handleListSocksAuditRequest([1]string{
+														args[0],
+													}, elemIsEscaped, w, r)
+												default:
+													s.notAllowed(w, r, notAllowedParams{
+														allowedMethods: "GET",
+														allowedHeaders: nil,
+														acceptPost:     "",
+														acceptPatch:    "",
+													})
+												}
+
+												return
+											}
+
 										}
 
 									}
@@ -1947,7 +1974,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 										default:
 											s.notAllowed(w, r, notAllowedParams{
 												allowedMethods: "GET",
-												allowedHeaders: rn222AllowedHeaders,
+												allowedHeaders: rn227AllowedHeaders,
 												acceptPost:     "",
 												acceptPatch:    "",
 											})
@@ -2031,76 +2058,42 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 									}
 
-								case 'h': // Prefix: "harness-configs"
+								case 'h': // Prefix: "harness-"
 
-									if l := len("harness-configs"); len(elem) >= l && elem[0:l] == "harness-configs" {
+									if l := len("harness-"); len(elem) >= l && elem[0:l] == "harness-" {
 										elem = elem[l:]
 									} else {
 										break
 									}
 
 									if len(elem) == 0 {
-										switch r.Method {
-										case "GET":
-											s.handleListHarnessConfigsRequest([1]string{
-												args[0],
-											}, elemIsEscaped, w, r)
-										case "POST":
-											s.handleCreateHarnessConfigRequest([1]string{
-												args[0],
-											}, elemIsEscaped, w, r)
-										default:
-											s.notAllowed(w, r, notAllowedParams{
-												allowedMethods: "GET,POST",
-												allowedHeaders: rn43AllowedHeaders,
-												acceptPost:     "application/json",
-												acceptPatch:    "",
-											})
-										}
-
-										return
+										break
 									}
 									switch elem[0] {
-									case '/': // Prefix: "/"
+									case 'c': // Prefix: "configs"
 
-										if l := len("/"); len(elem) >= l && elem[0:l] == "/" {
+										if l := len("configs"); len(elem) >= l && elem[0:l] == "configs" {
 											elem = elem[l:]
 										} else {
 											break
 										}
 
-										// Param: "harnessConfigId"
-										// Match until "/"
-										idx := strings.IndexByte(elem, '/')
-										if idx < 0 {
-											idx = len(elem)
-										}
-										args[1] = elem[:idx]
-										elem = elem[idx:]
-
 										if len(elem) == 0 {
 											switch r.Method {
-											case "DELETE":
-												s.handleDeleteHarnessConfigRequest([2]string{
-													args[0],
-													args[1],
-												}, elemIsEscaped, w, r)
 											case "GET":
-												s.handleGetHarnessConfigRequest([2]string{
+												s.handleListHarnessConfigsRequest([1]string{
 													args[0],
-													args[1],
 												}, elemIsEscaped, w, r)
-											case "PATCH":
-												s.handleUpdateHarnessConfigRequest([2]string{
+											case "POST":
+												s.handleCreateHarnessConfigRequest([1]string{
 													args[0],
-													args[1],
 												}, elemIsEscaped, w, r)
 											default:
 												s.notAllowed(w, r, notAllowedParams{
-													allowedMethods: "DELETE,GET,PATCH",
-													allowedHeaders: rn65AllowedHeaders,
-													acceptPost:     "",
-													acceptPatch:    "application/json",
+													allowedMethods: "GET,POST",
+													allowedHeaders: rn43AllowedHeaders,
+													acceptPost:     "application/json",
+													acceptPatch:    "",
 												})
 											}
 
@@ -2115,46 +2108,47 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 												break
 											}
 
+											// Param: "harnessConfigId"
+											// Match until "/"
+											idx := strings.IndexByte(elem, '/')
+											if idx < 0 {
+												idx = len(elem)
+											}
+											args[1] = elem[:idx]
+											elem = elem[idx:]
+
 											if len(elem) == 0 {
-												break
+												switch r.Method {
+												case "DELETE":
+													s.handleDeleteHarnessConfigRequest([2]string{
+														args[0],
+														args[1],
+													}, elemIsEscaped, w, r)
+												case "GET":
+													s.handleGetHarnessConfigRequest([2]string{
+														args[0],
+														args[1],
+													}, elemIsEscaped, w, r)
+												case "PATCH":
+													s.handleUpdateHarnessConfigRequest([2]string{
+														args[0],
+														args[1],
+													}, elemIsEscaped, w, r)
+												default:
+													s.notAllowed(w, r, notAllowedParams{
+														allowedMethods: "DELETE,GET,PATCH",
+														allowedHeaders: rn65AllowedHeaders,
+														acceptPost:     "",
+														acceptPatch:    "application/json",
+													})
+												}
+
+												return
 											}
 											switch elem[0] {
-											case 'd': // Prefix: "default"
+											case '/': // Prefix: "/"
 
-												if l := len("default"); len(elem) >= l && elem[0:l] == "default" {
-													elem = elem[l:]
-												} else {
-													break
-												}
-
-												if len(elem) == 0 {
-													// Leaf node.
-													switch r.Method {
-													case "DELETE":
-														s.handleUnsetDefaultHarnessConfigRequest([2]string{
-															args[0],
-															args[1],
-														}, elemIsEscaped, w, r)
-													case "PUT":
-														s.handleSetDefaultHarnessConfigRequest([2]string{
-															args[0],
-															args[1],
-														}, elemIsEscaped, w, r)
-													default:
-														s.notAllowed(w, r, notAllowedParams{
-															allowedMethods: "DELETE,PUT",
-															allowedHeaders: nil,
-															acceptPost:     "",
-															acceptPatch:    "",
-														})
-													}
-
-													return
-												}
-
-											case 'r': // Prefix: "re"
-
-												if l := len("re"); len(elem) >= l && elem[0:l] == "re" {
+												if l := len("/"); len(elem) >= l && elem[0:l] == "/" {
 													elem = elem[l:]
 												} else {
 													break
@@ -2164,120 +2158,30 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 													break
 												}
 												switch elem[0] {
-												case 'f': // Prefix: "fresh-image"
+												case 'd': // Prefix: "default"
 
-													if l := len("fresh-image"); len(elem) >= l && elem[0:l] == "fresh-image" {
+													if l := len("default"); len(elem) >= l && elem[0:l] == "default" {
 														elem = elem[l:]
 													} else {
 														break
 													}
-
-													if len(elem) == 0 {
-														// Leaf node.
-														switch r.Method {
-														case "POST":
-															s.handleRefreshHarnessConfigImageRequest([2]string{
-																args[0],
-																args[1],
-															}, elemIsEscaped, w, r)
-														default:
-															s.notAllowed(w, r, notAllowedParams{
-																allowedMethods: "POST",
-																allowedHeaders: nil,
-																acceptPost:     "",
-																acceptPatch:    "",
-															})
-														}
-
-														return
-													}
-
-												case 's': // Prefix: "set"
-
-													if l := len("set"); len(elem) >= l && elem[0:l] == "set" {
-														elem = elem[l:]
-													} else {
-														break
-													}
-
-													if len(elem) == 0 {
-														// Leaf node.
-														switch r.Method {
-														case "POST":
-															s.handleResetHarnessConfigRequest([2]string{
-																args[0],
-																args[1],
-															}, elemIsEscaped, w, r)
-														default:
-															s.notAllowed(w, r, notAllowedParams{
-																allowedMethods: "POST",
-																allowedHeaders: nil,
-																acceptPost:     "",
-																acceptPatch:    "",
-															})
-														}
-
-														return
-													}
-
-												}
-
-											case 's': // Prefix: "sign-ins"
-
-												if l := len("sign-ins"); len(elem) >= l && elem[0:l] == "sign-ins" {
-													elem = elem[l:]
-												} else {
-													break
-												}
-
-												if len(elem) == 0 {
-													switch r.Method {
-													case "POST":
-														s.handleSignInHarnessConfigRequest([2]string{
-															args[0],
-															args[1],
-														}, elemIsEscaped, w, r)
-													default:
-														s.notAllowed(w, r, notAllowedParams{
-															allowedMethods: "POST",
-															allowedHeaders: rn210AllowedHeaders,
-															acceptPost:     "application/json",
-															acceptPatch:    "",
-														})
-													}
-
-													return
-												}
-												switch elem[0] {
-												case '/': // Prefix: "/"
-
-													if l := len("/"); len(elem) >= l && elem[0:l] == "/" {
-														elem = elem[l:]
-													} else {
-														break
-													}
-
-													// Param: "provider"
-													// Leaf parameter, slashes are prohibited
-													idx := strings.IndexByte(elem, '/')
-													if idx >= 0 {
-														break
-													}
-													args[2] = elem
-													elem = ""
 
 													if len(elem) == 0 {
 														// Leaf node.
 														switch r.Method {
 														case "DELETE":
-															s.handleSignOutHarnessConfigRequest([3]string{
+															s.handleUnsetDefaultHarnessConfigRequest([2]string{
 																args[0],
 																args[1],
-																args[2],
+															}, elemIsEscaped, w, r)
+														case "PUT":
+															s.handleSetDefaultHarnessConfigRequest([2]string{
+																args[0],
+																args[1],
 															}, elemIsEscaped, w, r)
 														default:
 															s.notAllowed(w, r, notAllowedParams{
-																allowedMethods: "DELETE",
+																allowedMethods: "DELETE,PUT",
 																allowedHeaders: nil,
 																acceptPost:     "",
 																acceptPatch:    "",
@@ -2287,10 +2191,174 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 														return
 													}
 
+												case 'r': // Prefix: "re"
+
+													if l := len("re"); len(elem) >= l && elem[0:l] == "re" {
+														elem = elem[l:]
+													} else {
+														break
+													}
+
+													if len(elem) == 0 {
+														break
+													}
+													switch elem[0] {
+													case 'f': // Prefix: "fresh-image"
+
+														if l := len("fresh-image"); len(elem) >= l && elem[0:l] == "fresh-image" {
+															elem = elem[l:]
+														} else {
+															break
+														}
+
+														if len(elem) == 0 {
+															// Leaf node.
+															switch r.Method {
+															case "POST":
+																s.handleRefreshHarnessConfigImageRequest([2]string{
+																	args[0],
+																	args[1],
+																}, elemIsEscaped, w, r)
+															default:
+																s.notAllowed(w, r, notAllowedParams{
+																	allowedMethods: "POST",
+																	allowedHeaders: nil,
+																	acceptPost:     "",
+																	acceptPatch:    "",
+																})
+															}
+
+															return
+														}
+
+													case 's': // Prefix: "set"
+
+														if l := len("set"); len(elem) >= l && elem[0:l] == "set" {
+															elem = elem[l:]
+														} else {
+															break
+														}
+
+														if len(elem) == 0 {
+															// Leaf node.
+															switch r.Method {
+															case "POST":
+																s.handleResetHarnessConfigRequest([2]string{
+																	args[0],
+																	args[1],
+																}, elemIsEscaped, w, r)
+															default:
+																s.notAllowed(w, r, notAllowedParams{
+																	allowedMethods: "POST",
+																	allowedHeaders: nil,
+																	acceptPost:     "",
+																	acceptPatch:    "",
+																})
+															}
+
+															return
+														}
+
+													}
+
+												case 's': // Prefix: "sign-ins"
+
+													if l := len("sign-ins"); len(elem) >= l && elem[0:l] == "sign-ins" {
+														elem = elem[l:]
+													} else {
+														break
+													}
+
+													if len(elem) == 0 {
+														switch r.Method {
+														case "POST":
+															s.handleSignInHarnessConfigRequest([2]string{
+																args[0],
+																args[1],
+															}, elemIsEscaped, w, r)
+														default:
+															s.notAllowed(w, r, notAllowedParams{
+																allowedMethods: "POST",
+																allowedHeaders: rn215AllowedHeaders,
+																acceptPost:     "application/json",
+																acceptPatch:    "",
+															})
+														}
+
+														return
+													}
+													switch elem[0] {
+													case '/': // Prefix: "/"
+
+														if l := len("/"); len(elem) >= l && elem[0:l] == "/" {
+															elem = elem[l:]
+														} else {
+															break
+														}
+
+														// Param: "provider"
+														// Leaf parameter, slashes are prohibited
+														idx := strings.IndexByte(elem, '/')
+														if idx >= 0 {
+															break
+														}
+														args[2] = elem
+														elem = ""
+
+														if len(elem) == 0 {
+															// Leaf node.
+															switch r.Method {
+															case "DELETE":
+																s.handleSignOutHarnessConfigRequest([3]string{
+																	args[0],
+																	args[1],
+																	args[2],
+																}, elemIsEscaped, w, r)
+															default:
+																s.notAllowed(w, r, notAllowedParams{
+																	allowedMethods: "DELETE",
+																	allowedHeaders: nil,
+																	acceptPost:     "",
+																	acceptPatch:    "",
+																})
+															}
+
+															return
+														}
+
+													}
+
 												}
 
 											}
 
+										}
+
+									case 's': // Prefix: "sign-in-states"
+
+										if l := len("sign-in-states"); len(elem) >= l && elem[0:l] == "sign-in-states" {
+											elem = elem[l:]
+										} else {
+											break
+										}
+
+										if len(elem) == 0 {
+											// Leaf node.
+											switch r.Method {
+											case "GET":
+												s.handleListHarnessSignInStatesRequest([1]string{
+													args[0],
+												}, elemIsEscaped, w, r)
+											default:
+												s.notAllowed(w, r, notAllowedParams{
+													allowedMethods: "GET",
+													allowedHeaders: nil,
+													acceptPost:     "",
+													acceptPatch:    "",
+												})
+											}
+
+											return
 										}
 
 									}
@@ -2415,7 +2483,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 										default:
 											s.notAllowed(w, r, notAllowedParams{
 												allowedMethods: "DELETE,GET,PUT",
-												allowedHeaders: rn146AllowedHeaders,
+												allowedHeaders: rn148AllowedHeaders,
 												acceptPost:     "",
 												acceptPatch:    "",
 											})
@@ -3090,7 +3158,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 																			default:
 																				s.notAllowed(w, r, notAllowedParams{
 																					allowedMethods: "POST",
-																					allowedHeaders: rn204AllowedHeaders,
+																					allowedHeaders: rn209AllowedHeaders,
 																					acceptPost:     "application/json",
 																					acceptPatch:    "",
 																				})
@@ -3322,7 +3390,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 																			default:
 																				s.notAllowed(w, r, notAllowedParams{
 																					allowedMethods: "POST",
-																					allowedHeaders: rn233AllowedHeaders,
+																					allowedHeaders: rn240AllowedHeaders,
 																					acceptPost:     "application/json",
 																					acceptPatch:    "",
 																				})
@@ -3420,7 +3488,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 																	default:
 																		s.notAllowed(w, r, notAllowedParams{
 																			allowedMethods: "GET,PUT",
-																			allowedHeaders: rn175AllowedHeaders,
+																			allowedHeaders: rn180AllowedHeaders,
 																			acceptPost:     "",
 																			acceptPatch:    "",
 																		})
@@ -3518,7 +3586,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 																	default:
 																		s.notAllowed(w, r, notAllowedParams{
 																			allowedMethods: "POST",
-																			allowedHeaders: rn209AllowedHeaders,
+																			allowedHeaders: rn214AllowedHeaders,
 																			acceptPost:     "application/json",
 																			acceptPatch:    "",
 																		})
@@ -3546,7 +3614,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 																	default:
 																		s.notAllowed(w, r, notAllowedParams{
 																			allowedMethods: "POST",
-																			allowedHeaders: rn167AllowedHeaders,
+																			allowedHeaders: rn170AllowedHeaders,
 																			acceptPost:     "application/json",
 																			acceptPatch:    "",
 																		})
@@ -3574,7 +3642,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 																	default:
 																		s.notAllowed(w, r, notAllowedParams{
 																			allowedMethods: "POST",
-																			allowedHeaders: rn170AllowedHeaders,
+																			allowedHeaders: rn173AllowedHeaders,
 																			acceptPost:     "application/json",
 																			acceptPatch:    "",
 																		})
@@ -3604,7 +3672,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 																default:
 																	s.notAllowed(w, r, notAllowedParams{
 																		allowedMethods: "POST",
-																		allowedHeaders: rn182AllowedHeaders,
+																		allowedHeaders: rn187AllowedHeaders,
 																		acceptPost:     "application/json",
 																		acceptPatch:    "",
 																	})
@@ -4153,7 +4221,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 														default:
 															s.notAllowed(w, r, notAllowedParams{
 																allowedMethods: "PATCH",
-																allowedHeaders: rn230AllowedHeaders,
+																allowedHeaders: rn237AllowedHeaders,
 																acceptPost:     "",
 																acceptPatch:    "application/json",
 															})
@@ -4162,32 +4230,74 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 														return
 													}
 
-												case 'p': // Prefix: "purge"
+												case 'p': // Prefix: "p"
 
-													if l := len("purge"); len(elem) >= l && elem[0:l] == "purge" {
+													if l := len("p"); len(elem) >= l && elem[0:l] == "p" {
 														elem = elem[l:]
 													} else {
 														break
 													}
 
 													if len(elem) == 0 {
-														// Leaf node.
-														switch r.Method {
-														case "POST":
-															s.handlePurgeSandboxRequest([2]string{
-																args[0],
-																args[1],
-															}, elemIsEscaped, w, r)
-														default:
-															s.notAllowed(w, r, notAllowedParams{
-																allowedMethods: "POST",
-																allowedHeaders: nil,
-																acceptPost:     "",
-																acceptPatch:    "",
-															})
+														break
+													}
+													switch elem[0] {
+													case 'r': // Prefix: "rotect"
+
+														if l := len("rotect"); len(elem) >= l && elem[0:l] == "rotect" {
+															elem = elem[l:]
+														} else {
+															break
 														}
 
-														return
+														if len(elem) == 0 {
+															// Leaf node.
+															switch r.Method {
+															case "POST":
+																s.handleProtectSandboxRequest([2]string{
+																	args[0],
+																	args[1],
+																}, elemIsEscaped, w, r)
+															default:
+																s.notAllowed(w, r, notAllowedParams{
+																	allowedMethods: "POST",
+																	allowedHeaders: nil,
+																	acceptPost:     "",
+																	acceptPatch:    "",
+																})
+															}
+
+															return
+														}
+
+													case 'u': // Prefix: "urge"
+
+														if l := len("urge"); len(elem) >= l && elem[0:l] == "urge" {
+															elem = elem[l:]
+														} else {
+															break
+														}
+
+														if len(elem) == 0 {
+															// Leaf node.
+															switch r.Method {
+															case "POST":
+																s.handlePurgeSandboxRequest([2]string{
+																	args[0],
+																	args[1],
+																}, elemIsEscaped, w, r)
+															default:
+																s.notAllowed(w, r, notAllowedParams{
+																	allowedMethods: "POST",
+																	allowedHeaders: nil,
+																	acceptPost:     "",
+																	acceptPatch:    "",
+																})
+															}
+
+															return
+														}
+
 													}
 
 												case 'r': // Prefix: "re"
@@ -4305,7 +4415,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 															default:
 																s.notAllowed(w, r, notAllowedParams{
 																	allowedMethods: "POST",
-																	allowedHeaders: rn201AllowedHeaders,
+																	allowedHeaders: rn206AllowedHeaders,
 																	acceptPost:     "application/json",
 																	acceptPatch:    "",
 																})
@@ -4442,7 +4552,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 																	default:
 																		s.notAllowed(w, r, notAllowedParams{
 																			allowedMethods: "POST",
-																			allowedHeaders: rn172AllowedHeaders,
+																			allowedHeaders: rn176AllowedHeaders,
 																			acceptPost:     "application/json",
 																			acceptPatch:    "",
 																		})
@@ -4521,7 +4631,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 																default:
 																	s.notAllowed(w, r, notAllowedParams{
 																		allowedMethods: "POST",
-																		allowedHeaders: rn213AllowedHeaders,
+																		allowedHeaders: rn218AllowedHeaders,
 																		acceptPost:     "application/json",
 																		acceptPatch:    "",
 																	})
@@ -4549,7 +4659,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 																default:
 																	s.notAllowed(w, r, notAllowedParams{
 																		allowedMethods: "POST",
-																		allowedHeaders: rn219AllowedHeaders,
+																		allowedHeaders: rn224AllowedHeaders,
 																		acceptPost:     "application/json",
 																		acceptPatch:    "",
 																	})
@@ -4579,7 +4689,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 															default:
 																s.notAllowed(w, r, notAllowedParams{
 																	allowedMethods: "POST",
-																	allowedHeaders: rn226AllowedHeaders,
+																	allowedHeaders: rn231AllowedHeaders,
 																	acceptPost:     "application/json",
 																	acceptPatch:    "",
 																})
@@ -4602,32 +4712,74 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 														break
 													}
 													switch elem[0] {
-													case 'n': // Prefix: "narchive"
+													case 'n': // Prefix: "n"
 
-														if l := len("narchive"); len(elem) >= l && elem[0:l] == "narchive" {
+														if l := len("n"); len(elem) >= l && elem[0:l] == "n" {
 															elem = elem[l:]
 														} else {
 															break
 														}
 
 														if len(elem) == 0 {
-															// Leaf node.
-															switch r.Method {
-															case "POST":
-																s.handleUnarchiveSandboxRequest([2]string{
-																	args[0],
-																	args[1],
-																}, elemIsEscaped, w, r)
-															default:
-																s.notAllowed(w, r, notAllowedParams{
-																	allowedMethods: "POST",
-																	allowedHeaders: nil,
-																	acceptPost:     "",
-																	acceptPatch:    "",
-																})
+															break
+														}
+														switch elem[0] {
+														case 'a': // Prefix: "archive"
+
+															if l := len("archive"); len(elem) >= l && elem[0:l] == "archive" {
+																elem = elem[l:]
+															} else {
+																break
 															}
 
-															return
+															if len(elem) == 0 {
+																// Leaf node.
+																switch r.Method {
+																case "POST":
+																	s.handleUnarchiveSandboxRequest([2]string{
+																		args[0],
+																		args[1],
+																	}, elemIsEscaped, w, r)
+																default:
+																	s.notAllowed(w, r, notAllowedParams{
+																		allowedMethods: "POST",
+																		allowedHeaders: nil,
+																		acceptPost:     "",
+																		acceptPatch:    "",
+																	})
+																}
+
+																return
+															}
+
+														case 'p': // Prefix: "protect"
+
+															if l := len("protect"); len(elem) >= l && elem[0:l] == "protect" {
+																elem = elem[l:]
+															} else {
+																break
+															}
+
+															if len(elem) == 0 {
+																// Leaf node.
+																switch r.Method {
+																case "POST":
+																	s.handleUnprotectSandboxRequest([2]string{
+																		args[0],
+																		args[1],
+																	}, elemIsEscaped, w, r)
+																default:
+																	s.notAllowed(w, r, notAllowedParams{
+																		allowedMethods: "POST",
+																		allowedHeaders: nil,
+																		acceptPost:     "",
+																		acceptPatch:    "",
+																	})
+																}
+
+																return
+															}
+
 														}
 
 													case 'p': // Prefix: "pgrade"
@@ -4649,7 +4801,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 															default:
 																s.notAllowed(w, r, notAllowedParams{
 																	allowedMethods: "POST",
-																	allowedHeaders: rn232AllowedHeaders,
+																	allowedHeaders: rn239AllowedHeaders,
 																	acceptPost:     "application/json",
 																	acceptPatch:    "",
 																})
@@ -5204,7 +5356,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 														default:
 															s.notAllowed(w, r, notAllowedParams{
 																allowedMethods: "POST",
-																allowedHeaders: rn179AllowedHeaders,
+																allowedHeaders: rn184AllowedHeaders,
 																acceptPost:     "application/json",
 																acceptPatch:    "",
 															})
@@ -7308,6 +7460,31 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												}
 											}
 
+										case 's': // Prefix: "socks"
+
+											if l := len("socks"); len(elem) >= l && elem[0:l] == "socks" {
+												elem = elem[l:]
+											} else {
+												break
+											}
+
+											if len(elem) == 0 {
+												// Leaf node.
+												switch method {
+												case "GET":
+													r.name = ListSocksAuditOperation
+													r.summary = "List audited SOCKS and SSH events"
+													r.operationID = "list-socks-audit"
+													r.operationGroup = ""
+													r.pathPattern = "/api/projects/{projectId}/audit/socks"
+													r.args = args
+													r.count = 1
+													return r, true
+												default:
+													return
+												}
+											}
+
 										}
 
 									}
@@ -7465,84 +7642,45 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 
 									}
 
-								case 'h': // Prefix: "harness-configs"
+								case 'h': // Prefix: "harness-"
 
-									if l := len("harness-configs"); len(elem) >= l && elem[0:l] == "harness-configs" {
+									if l := len("harness-"); len(elem) >= l && elem[0:l] == "harness-" {
 										elem = elem[l:]
 									} else {
 										break
 									}
 
 									if len(elem) == 0 {
-										switch method {
-										case "GET":
-											r.name = ListHarnessConfigsOperation
-											r.summary = "List harness configs"
-											r.operationID = "list-harness-configs"
-											r.operationGroup = ""
-											r.pathPattern = "/api/projects/{projectId}/harness-configs"
-											r.args = args
-											r.count = 1
-											return r, true
-										case "POST":
-											r.name = CreateHarnessConfigOperation
-											r.summary = "Create a harness config"
-											r.operationID = "create-harness-config"
-											r.operationGroup = ""
-											r.pathPattern = "/api/projects/{projectId}/harness-configs"
-											r.args = args
-											r.count = 1
-											return r, true
-										default:
-											return
-										}
+										break
 									}
 									switch elem[0] {
-									case '/': // Prefix: "/"
+									case 'c': // Prefix: "configs"
 
-										if l := len("/"); len(elem) >= l && elem[0:l] == "/" {
+										if l := len("configs"); len(elem) >= l && elem[0:l] == "configs" {
 											elem = elem[l:]
 										} else {
 											break
 										}
 
-										// Param: "harnessConfigId"
-										// Match until "/"
-										idx := strings.IndexByte(elem, '/')
-										if idx < 0 {
-											idx = len(elem)
-										}
-										args[1] = elem[:idx]
-										elem = elem[idx:]
-
 										if len(elem) == 0 {
 											switch method {
-											case "DELETE":
-												r.name = DeleteHarnessConfigOperation
-												r.summary = "Delete a harness config"
-												r.operationID = "delete-harness-config"
-												r.operationGroup = ""
-												r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}"
-												r.args = args
-												r.count = 2
-												return r, true
 											case "GET":
-												r.name = GetHarnessConfigOperation
-												r.summary = "Get a harness config"
-												r.operationID = "get-harness-config"
+												r.name = ListHarnessConfigsOperation
+												r.summary = "List harness configs"
+												r.operationID = "list-harness-configs"
 												r.operationGroup = ""
-												r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}"
+												r.pathPattern = "/api/projects/{projectId}/harness-configs"
 												r.args = args
-												r.count = 2
+												r.count = 1
 												return r, true
-											case "PATCH":
-												r.name = UpdateHarnessConfigOperation
-												r.summary = "Update a harness config"
-												r.operationID = "update-harness-config"
+											case "POST":
+												r.name = CreateHarnessConfigOperation
+												r.summary = "Create a harness config"
+												r.operationID = "create-harness-config"
 												r.operationGroup = ""
-												r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}"
+												r.pathPattern = "/api/projects/{projectId}/harness-configs"
 												r.args = args
-												r.count = 2
+												r.count = 1
 												return r, true
 											default:
 												return
@@ -7557,47 +7695,52 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												break
 											}
 
+											// Param: "harnessConfigId"
+											// Match until "/"
+											idx := strings.IndexByte(elem, '/')
+											if idx < 0 {
+												idx = len(elem)
+											}
+											args[1] = elem[:idx]
+											elem = elem[idx:]
+
 											if len(elem) == 0 {
-												break
+												switch method {
+												case "DELETE":
+													r.name = DeleteHarnessConfigOperation
+													r.summary = "Delete a harness config"
+													r.operationID = "delete-harness-config"
+													r.operationGroup = ""
+													r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}"
+													r.args = args
+													r.count = 2
+													return r, true
+												case "GET":
+													r.name = GetHarnessConfigOperation
+													r.summary = "Get a harness config"
+													r.operationID = "get-harness-config"
+													r.operationGroup = ""
+													r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}"
+													r.args = args
+													r.count = 2
+													return r, true
+												case "PATCH":
+													r.name = UpdateHarnessConfigOperation
+													r.summary = "Update a harness config"
+													r.operationID = "update-harness-config"
+													r.operationGroup = ""
+													r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}"
+													r.args = args
+													r.count = 2
+													return r, true
+												default:
+													return
+												}
 											}
 											switch elem[0] {
-											case 'd': // Prefix: "default"
+											case '/': // Prefix: "/"
 
-												if l := len("default"); len(elem) >= l && elem[0:l] == "default" {
-													elem = elem[l:]
-												} else {
-													break
-												}
-
-												if len(elem) == 0 {
-													// Leaf node.
-													switch method {
-													case "DELETE":
-														r.name = UnsetDefaultHarnessConfigOperation
-														r.summary = "Clear the project default harness config"
-														r.operationID = "unset-default-harness-config"
-														r.operationGroup = ""
-														r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}/default"
-														r.args = args
-														r.count = 2
-														return r, true
-													case "PUT":
-														r.name = SetDefaultHarnessConfigOperation
-														r.summary = "Set the project default harness config"
-														r.operationID = "set-default-harness-config"
-														r.operationGroup = ""
-														r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}/default"
-														r.args = args
-														r.count = 2
-														return r, true
-													default:
-														return
-													}
-												}
-
-											case 'r': // Prefix: "re"
-
-												if l := len("re"); len(elem) >= l && elem[0:l] == "re" {
+												if l := len("/"); len(elem) >= l && elem[0:l] == "/" {
 													elem = elem[l:]
 												} else {
 													break
@@ -7607,120 +7750,193 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													break
 												}
 												switch elem[0] {
-												case 'f': // Prefix: "fresh-image"
+												case 'd': // Prefix: "default"
 
-													if l := len("fresh-image"); len(elem) >= l && elem[0:l] == "fresh-image" {
+													if l := len("default"); len(elem) >= l && elem[0:l] == "default" {
 														elem = elem[l:]
 													} else {
 														break
 													}
-
-													if len(elem) == 0 {
-														// Leaf node.
-														switch method {
-														case "POST":
-															r.name = RefreshHarnessConfigImageOperation
-															r.summary = "Re-snapshot a harness config from its image"
-															r.operationID = "refresh-harness-config-image"
-															r.operationGroup = ""
-															r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}/refresh-image"
-															r.args = args
-															r.count = 2
-															return r, true
-														default:
-															return
-														}
-													}
-
-												case 's': // Prefix: "set"
-
-													if l := len("set"); len(elem) >= l && elem[0:l] == "set" {
-														elem = elem[l:]
-													} else {
-														break
-													}
-
-													if len(elem) == 0 {
-														// Leaf node.
-														switch method {
-														case "POST":
-															r.name = ResetHarnessConfigOperation
-															r.summary = "Reset a harness config to its bundle's defaults"
-															r.operationID = "reset-harness-config"
-															r.operationGroup = ""
-															r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}/reset"
-															r.args = args
-															r.count = 2
-															return r, true
-														default:
-															return
-														}
-													}
-
-												}
-
-											case 's': // Prefix: "sign-ins"
-
-												if l := len("sign-ins"); len(elem) >= l && elem[0:l] == "sign-ins" {
-													elem = elem[l:]
-												} else {
-													break
-												}
-
-												if len(elem) == 0 {
-													switch method {
-													case "POST":
-														r.name = SignInHarnessConfigOperation
-														r.summary = "Sign in to a harness config's provider"
-														r.operationID = "sign-in-harness-config"
-														r.operationGroup = ""
-														r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins"
-														r.args = args
-														r.count = 2
-														return r, true
-													default:
-														return
-													}
-												}
-												switch elem[0] {
-												case '/': // Prefix: "/"
-
-													if l := len("/"); len(elem) >= l && elem[0:l] == "/" {
-														elem = elem[l:]
-													} else {
-														break
-													}
-
-													// Param: "provider"
-													// Leaf parameter, slashes are prohibited
-													idx := strings.IndexByte(elem, '/')
-													if idx >= 0 {
-														break
-													}
-													args[2] = elem
-													elem = ""
 
 													if len(elem) == 0 {
 														// Leaf node.
 														switch method {
 														case "DELETE":
-															r.name = SignOutHarnessConfigOperation
-															r.summary = "Sign out of a harness config's provider"
-															r.operationID = "sign-out-harness-config"
+															r.name = UnsetDefaultHarnessConfigOperation
+															r.summary = "Clear the project default harness config"
+															r.operationID = "unset-default-harness-config"
 															r.operationGroup = ""
-															r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}"
+															r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}/default"
 															r.args = args
-															r.count = 3
+															r.count = 2
+															return r, true
+														case "PUT":
+															r.name = SetDefaultHarnessConfigOperation
+															r.summary = "Set the project default harness config"
+															r.operationID = "set-default-harness-config"
+															r.operationGroup = ""
+															r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}/default"
+															r.args = args
+															r.count = 2
 															return r, true
 														default:
 															return
 														}
 													}
 
+												case 'r': // Prefix: "re"
+
+													if l := len("re"); len(elem) >= l && elem[0:l] == "re" {
+														elem = elem[l:]
+													} else {
+														break
+													}
+
+													if len(elem) == 0 {
+														break
+													}
+													switch elem[0] {
+													case 'f': // Prefix: "fresh-image"
+
+														if l := len("fresh-image"); len(elem) >= l && elem[0:l] == "fresh-image" {
+															elem = elem[l:]
+														} else {
+															break
+														}
+
+														if len(elem) == 0 {
+															// Leaf node.
+															switch method {
+															case "POST":
+																r.name = RefreshHarnessConfigImageOperation
+																r.summary = "Re-snapshot a harness config from its image"
+																r.operationID = "refresh-harness-config-image"
+																r.operationGroup = ""
+																r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}/refresh-image"
+																r.args = args
+																r.count = 2
+																return r, true
+															default:
+																return
+															}
+														}
+
+													case 's': // Prefix: "set"
+
+														if l := len("set"); len(elem) >= l && elem[0:l] == "set" {
+															elem = elem[l:]
+														} else {
+															break
+														}
+
+														if len(elem) == 0 {
+															// Leaf node.
+															switch method {
+															case "POST":
+																r.name = ResetHarnessConfigOperation
+																r.summary = "Reset a harness config to its bundle's defaults"
+																r.operationID = "reset-harness-config"
+																r.operationGroup = ""
+																r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}/reset"
+																r.args = args
+																r.count = 2
+																return r, true
+															default:
+																return
+															}
+														}
+
+													}
+
+												case 's': // Prefix: "sign-ins"
+
+													if l := len("sign-ins"); len(elem) >= l && elem[0:l] == "sign-ins" {
+														elem = elem[l:]
+													} else {
+														break
+													}
+
+													if len(elem) == 0 {
+														switch method {
+														case "POST":
+															r.name = SignInHarnessConfigOperation
+															r.summary = "Sign in to a harness config's provider"
+															r.operationID = "sign-in-harness-config"
+															r.operationGroup = ""
+															r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins"
+															r.args = args
+															r.count = 2
+															return r, true
+														default:
+															return
+														}
+													}
+													switch elem[0] {
+													case '/': // Prefix: "/"
+
+														if l := len("/"); len(elem) >= l && elem[0:l] == "/" {
+															elem = elem[l:]
+														} else {
+															break
+														}
+
+														// Param: "provider"
+														// Leaf parameter, slashes are prohibited
+														idx := strings.IndexByte(elem, '/')
+														if idx >= 0 {
+															break
+														}
+														args[2] = elem
+														elem = ""
+
+														if len(elem) == 0 {
+															// Leaf node.
+															switch method {
+															case "DELETE":
+																r.name = SignOutHarnessConfigOperation
+																r.summary = "Sign out of a harness config's provider"
+																r.operationID = "sign-out-harness-config"
+																r.operationGroup = ""
+																r.pathPattern = "/api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}"
+																r.args = args
+																r.count = 3
+																return r, true
+															default:
+																return
+															}
+														}
+
+													}
+
 												}
 
 											}
 
+										}
+
+									case 's': // Prefix: "sign-in-states"
+
+										if l := len("sign-in-states"); len(elem) >= l && elem[0:l] == "sign-in-states" {
+											elem = elem[l:]
+										} else {
+											break
+										}
+
+										if len(elem) == 0 {
+											// Leaf node.
+											switch method {
+											case "GET":
+												r.name = ListHarnessSignInStatesOperation
+												r.summary = "List harness sign-in states"
+												r.operationID = "list-harness-sign-in-states"
+												r.operationGroup = ""
+												r.pathPattern = "/api/projects/{projectId}/harness-sign-in-states"
+												r.args = args
+												r.count = 1
+												return r, true
+											default:
+												return
+											}
 										}
 
 									}
@@ -9491,29 +9707,68 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 														}
 													}
 
-												case 'p': // Prefix: "purge"
+												case 'p': // Prefix: "p"
 
-													if l := len("purge"); len(elem) >= l && elem[0:l] == "purge" {
+													if l := len("p"); len(elem) >= l && elem[0:l] == "p" {
 														elem = elem[l:]
 													} else {
 														break
 													}
 
 													if len(elem) == 0 {
-														// Leaf node.
-														switch method {
-														case "POST":
-															r.name = PurgeSandboxOperation
-															r.summary = "Purge a sandbox and its data"
-															r.operationID = "purge-sandbox"
-															r.operationGroup = ""
-															r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/purge"
-															r.args = args
-															r.count = 2
-															return r, true
-														default:
-															return
+														break
+													}
+													switch elem[0] {
+													case 'r': // Prefix: "rotect"
+
+														if l := len("rotect"); len(elem) >= l && elem[0:l] == "rotect" {
+															elem = elem[l:]
+														} else {
+															break
 														}
+
+														if len(elem) == 0 {
+															// Leaf node.
+															switch method {
+															case "POST":
+																r.name = ProtectSandboxOperation
+																r.summary = "Protect a sandbox from archive and purge"
+																r.operationID = "protect-sandbox"
+																r.operationGroup = ""
+																r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/protect"
+																r.args = args
+																r.count = 2
+																return r, true
+															default:
+																return
+															}
+														}
+
+													case 'u': // Prefix: "urge"
+
+														if l := len("urge"); len(elem) >= l && elem[0:l] == "urge" {
+															elem = elem[l:]
+														} else {
+															break
+														}
+
+														if len(elem) == 0 {
+															// Leaf node.
+															switch method {
+															case "POST":
+																r.name = PurgeSandboxOperation
+																r.summary = "Purge a sandbox and its data"
+																r.operationID = "purge-sandbox"
+																r.operationGroup = ""
+																r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/purge"
+																r.args = args
+																r.count = 2
+																return r, true
+															default:
+																return
+															}
+														}
+
 													}
 
 												case 'r': // Prefix: "re"
@@ -9900,29 +10155,68 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 														break
 													}
 													switch elem[0] {
-													case 'n': // Prefix: "narchive"
+													case 'n': // Prefix: "n"
 
-														if l := len("narchive"); len(elem) >= l && elem[0:l] == "narchive" {
+														if l := len("n"); len(elem) >= l && elem[0:l] == "n" {
 															elem = elem[l:]
 														} else {
 															break
 														}
 
 														if len(elem) == 0 {
-															// Leaf node.
-															switch method {
-															case "POST":
-																r.name = UnarchiveSandboxOperation
-																r.summary = "Unarchive a sandbox"
-																r.operationID = "unarchive-sandbox"
-																r.operationGroup = ""
-																r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/unarchive"
-																r.args = args
-																r.count = 2
-																return r, true
-															default:
-																return
+															break
+														}
+														switch elem[0] {
+														case 'a': // Prefix: "archive"
+
+															if l := len("archive"); len(elem) >= l && elem[0:l] == "archive" {
+																elem = elem[l:]
+															} else {
+																break
 															}
+
+															if len(elem) == 0 {
+																// Leaf node.
+																switch method {
+																case "POST":
+																	r.name = UnarchiveSandboxOperation
+																	r.summary = "Unarchive a sandbox"
+																	r.operationID = "unarchive-sandbox"
+																	r.operationGroup = ""
+																	r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/unarchive"
+																	r.args = args
+																	r.count = 2
+																	return r, true
+																default:
+																	return
+																}
+															}
+
+														case 'p': // Prefix: "protect"
+
+															if l := len("protect"); len(elem) >= l && elem[0:l] == "protect" {
+																elem = elem[l:]
+															} else {
+																break
+															}
+
+															if len(elem) == 0 {
+																// Leaf node.
+																switch method {
+																case "POST":
+																	r.name = UnprotectSandboxOperation
+																	r.summary = "Clear a sandbox's protection"
+																	r.operationID = "unprotect-sandbox"
+																	r.operationGroup = ""
+																	r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/unprotect"
+																	r.args = args
+																	r.count = 2
+																	return r, true
+																default:
+																	return
+																}
+															}
+
 														}
 
 													case 'p': // Prefix: "pgrade"

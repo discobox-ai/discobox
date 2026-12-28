@@ -1,6 +1,8 @@
 # 26-11-05-719 — A repository can run an interactive tour before its primary harness
 
 - **Status**: Accepted
+- **Amended by**: [26-12-12-338](26-12-12-338-a-terminal-comes-back-through-rexs-restore-and-resume-covers-a-harness-that-reports-nothing.md):
+  the commands reach the runner in its environment.
 - **Date**: 2026-11-05
 - Accepted by the owner by merging #671, 2026-11-05
 - **Issue**: [#633](https://github.com/discobox-ai/discobox/issues/633), including

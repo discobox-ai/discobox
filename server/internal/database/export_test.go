@@ -17,3 +17,7 @@ var PostgresTarget = postgresTarget
 func (db *DB) ForgetRouteScans() error {
 	return db.Write.Where("key LIKE ?", routeColumnStatePrefix+"%").Delete(&model.ServerState{}).Error
 }
+
+// IndexDefinition is indexDefinition, for the external tests that tell an
+// index kept under a retired name from the one it replaced.
+var IndexDefinition = indexDefinition

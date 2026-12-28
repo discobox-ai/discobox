@@ -150,6 +150,9 @@ type sandboxEventData struct {
 	ParentSandboxID    string            `json:"parentSandboxId,omitempty"`
 	CreatedBySandboxID string            `json:"createdBySandboxId,omitempty"`
 	PowerDownReason    string            `json:"powerDownReason,omitempty"`
+	// Protected is that neither an archive nor a purge reaches the
+	// discobox until a person clears it (ADR 26-12-21-993 §5).
+	Protected bool `json:"protected,omitempty"`
 	// PoolRestart is the restart of its pool's host that stopped the
 	// discobox, until it runs again (ADR 26-12-02-200 §3).
 	PoolRestart *sandboxEventPoolRestart `json:"poolRestart,omitempty"`
@@ -413,6 +416,11 @@ func (a *App) writeSandboxEvent(cmd *cobra.Command, event sandboxEvent) error {
 			// " state=stopped" would otherwise read as a field of the line.
 			fields = append(fields, "oom-killed="+terminalSafe(strconv.Quote(kill.Command)))
 		}
+	}
+	// A protect or an unprotect is an event of its own, so the line says
+	// which the discobox now is (ADR 26-12-21-993 §5).
+	if data.Protected {
+		fields = append(fields, "protected")
 	}
 	if tags := sandboxmeta.FormatTags(data.Tags); tags != "" {
 		fields = append(fields, "tags="+terminalSafe(tags))

@@ -366,7 +366,7 @@ func TestAnAttachedHarnessConfigDelegatesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := effective.UseFor("GH"); !ok || len(effective.Delegate) != 0 {
+	if _, ok := effective.UseFor(model.UseSlot{EnvName: "GH"}); !ok || len(effective.Delegate) != 0 {
 		t.Fatalf("effective = %+v, want the use and no delegation", effective)
 	}
 	req := createAgentRequest(ctx, t, svc)

@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -262,6 +263,10 @@ func (s *sandboxService) forwardToSandboxAgent(w http.ResponseWriter, r *http.Re
 	}
 	dial, err := s.runtime.SandboxDialer(r.Context(), chi.URLParam(r, "sandboxId"), sandboxruntime.SandboxAgentPort)
 	if err != nil {
+		if repair := (*sandboxruntime.GuestRepairError)(nil); errors.As(err, &repair) {
+			writeGuestRepair(w, r, repair)
+			return
+		}
 		http.Error(w, err.Error(), statusCodeForGitError(mapRuntimeError(err)))
 		return
 	}
@@ -288,9 +293,37 @@ func (s *sandboxService) forwardToSandboxAgent(w http.ResponseWriter, r *http.Re
 // a bare 502 is no answer a generated client can decode. The commonest cause
 // is a sandbox restarting under the request.
 func sandboxAgentUnreachable(w http.ResponseWriter) {
+	writeAgentProxyError(w, http.StatusBadGateway, "the discobox could not be reached: it may be restarting; try again once it is running")
+}
+
+// isAgentAPIRoute reports a request on a route of the sandbox-agent API: one
+// that reaches into the sandbox and is neither the worktree git route nor a
+// port of the sandbox's own.
+func isAgentAPIRoute(r *http.Request) bool {
+	return !isWorktreeRoute(r) && !strings.Contains(chi.RouteContext(r.Context()).RoutePattern(), "/http/{port}")
+}
+
+// writeGuestRepair refuses a request on a sandbox that needs a repair, naming
+// it, as the request's route is read: in the API's error shape for the
+// sandbox-agent API, so that its client can decode it, and in plain text for
+// git, which prints no other body. The route says which, not the sandbox-agent
+// authorization header: the worktree git route carries that too.
+func writeGuestRepair(w http.ResponseWriter, r *http.Request, repair *sandboxruntime.GuestRepairError) {
+	if isWorktreeRoute(r) {
+		http.Error(w, repair.Error(), http.StatusConflict)
+		return
+	}
+	writeAgentProxyError(w, http.StatusConflict, repair.Error())
+}
+
+// writeAgentProxyError answers a sandbox-agent API request the pool could not
+// forward, in the API's error shape.
+func writeAgentProxyError(w http.ResponseWriter, status int, message string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(http.StatusBadGateway)
-	_, _ = io.WriteString(w, `{"error":"the discobox could not be reached: it may be restarting; try again once it is running"}`+"\n")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(map[string]string{"error": message}); err != nil {
+		slog.Warn("answer a sandbox agent request the pool could not forward", "error", err)
+	}
 }
 
 func authorizeProxyScope(r *http.Request, scope string) error {

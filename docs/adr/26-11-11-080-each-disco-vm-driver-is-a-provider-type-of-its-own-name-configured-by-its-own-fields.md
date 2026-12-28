@@ -42,6 +42,11 @@
   - [26-10-31-694](26-10-31-694-a-providers-credentials-are-sealed-in-its-row-and-never-returned.md)
     §2's "a field the body leaves out keeps its sealed value", for a write
     that changes a `Privileged` field (§4).
+- **Superseded in part** by
+  [26-12-23-322](26-12-23-322-a-pool-machine-uses-its-own-credential-only-where-its-checked-driver-says-the-key-allows-it.md):
+  §9's "This is every boxd pool". In-machine auth follows the checked driver's
+  `Capabilities.InMachine`, and with a boxd `org` key the pool machine is
+  shared and holds a sentinel.
 - **Superseded in part** by [26-11-15-507](26-11-15-507-a-boxd-provider-names-its-region-and-one-without-is-made-again.md):
   §7's "once it is in, the pin moves and nothing else changes", and, for a
   boxd row, §8's "with neither set, no `driver` object is written, and boxd

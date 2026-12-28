@@ -95,6 +95,10 @@ type sentinelSend struct {
 	Grants      map[string][]secretroute.Grant
 	Generations map[string]string
 	Metadata    map[string]sandboxconfig.SecretMetadata
+	// SSHIdentities are the sandbox's SSH key bindings, which the pool's
+	// proxy authenticates with when it terminates the sandbox's SSH, rather
+	// than delivered as files.
+	SSHIdentities map[string]sandboxconfig.SSHIdentity
 }
 
 // readSentinelSend reads what a send of sb's sentinels carries now.
@@ -104,6 +108,9 @@ func readSentinelSend(ctx context.Context, st *store.Store, sb *model.Sandbox) (
 		return sentinelSend{}, fmt.Errorf("list sandbox secret assignments: %w", err)
 	}
 	var send sentinelSend
+	if send.SSHIdentities, err = st.SSHIdentities(ctx, sb.ProjectID, assignments); err != nil {
+		return sentinelSend{}, fmt.Errorf("list SSH identities: %w", err)
+	}
 	send.Sentinels, send.SecretEnv, send.RawSecrets = sentinelDelivery(assignments)
 	now := time.Now().UTC()
 	if send.Grants, err = st.SentinelGrants(ctx, sb, assignments, now); err != nil {
@@ -141,7 +148,11 @@ func (a sentinelSend) same(b sentinelSend) bool {
 		maps.Equal(a.RawSecrets, b.RawSecrets) &&
 		maps.EqualFunc(a.Grants, b.Grants, func(x, y []secretroute.Grant) bool { return slices.EqualFunc(x, y, sameGrant) }) &&
 		maps.Equal(a.Generations, b.Generations) &&
-		maps.EqualFunc(a.Metadata, b.Metadata, sandboxconfig.SecretMetadata.Equal)
+		maps.EqualFunc(a.Metadata, b.Metadata, sandboxconfig.SecretMetadata.Equal) &&
+		maps.EqualFunc(a.SSHIdentities, b.SSHIdentities, func(x, y sandboxconfig.SSHIdentity) bool {
+			return x.PublicKey == y.PublicKey && x.RawFile == y.RawFile && x.BindingID == y.BindingID &&
+				slices.EqualFunc(x.Grants, y.Grants, sameGrant)
+		})
 }
 
 // markSentinelsIfStale marks a sandbox's sentinel delivery when what a send

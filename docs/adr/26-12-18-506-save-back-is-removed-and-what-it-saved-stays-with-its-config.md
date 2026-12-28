@@ -44,6 +44,9 @@
     (`harnessConfigCandidate` in the summary).
   - Restores [0011](0011-oauth-secrets-refresh-server-side-on-resolve.md)
     §2, which 573 §5 narrowed.
+
+  §5's and §8's protection of a login made in the box over a delivered login, and the consequence that it stays there, superseded by
+  [26-12-23-117](26-12-23-117-discobox-puts-its-delivered-logins-back-over-a-login-made-in-a-box.md).
 - **Date**: 2026-12-18
 
   Accepted by merging #2626, 2026-12-19.

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -82,10 +84,25 @@ var ErrRuntimeConfigUnsupported = errors.New("the sandbox's image predates the r
 var ErrRuntimeConfigRefused = errors.New("the sandbox refused the pool's runtime config")
 
 // runtimeConfigRecord is the record file: the document as decided, without the
-// client key, which the pool keeps with the rest of the sandbox's proxy
+// client key and the SOCKS credential, which the pool derives from its own
 // material and adds when it delivers.
 type runtimeConfigRecord struct {
 	Document sandboxconfig.RuntimeConfig `json:"document"`
+	// SOCKSCredentialDigest is a digest of the SOCKS credential the document
+	// carried, which the record leaves out: a credential that changed (the
+	// pool's credential key replaced) is then a new revision, which the next
+	// poll delivers, though nothing else in the document changed.
+	SOCKSCredentialDigest string `json:"socksCredentialDigest,omitempty"`
+}
+
+// socksCredentialDigest is what the record keeps of doc's SOCKS credential:
+// enough to see it change, never enough to present it.
+func socksCredentialDigest(doc sandboxconfig.RuntimeConfig) string {
+	if doc.Proxy == nil || doc.Proxy.SOCKSCredential == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(doc.Proxy.SOCKSCredential))
+	return hex.EncodeToString(sum[:8])
 }
 
 func (r *sandboxCore) runtimeConfigRecordPath(sandboxID string) string {
@@ -100,25 +117,30 @@ func (r *sandboxCore) runtimeConfigLock(sandboxID string) *sync.Mutex {
 	return lock
 }
 
-// readRuntimeConfig is the decided document, and false when nothing has been
-// decided for the sandbox yet.
-func (r *sandboxCore) readRuntimeConfig(sandboxID string) (sandboxconfig.RuntimeConfig, bool, error) {
+// readRuntimeConfig is the record of the decided document, which comes
+// without the client key or the SOCKS credential and carries the credential's
+// digest beside it, and false when nothing has been decided for the sandbox
+// yet.
+func (r *sandboxCore) readRuntimeConfig(sandboxID string) (runtimeConfigRecord, bool, error) {
 	data, err := os.ReadFile(r.runtimeConfigRecordPath(sandboxID))
 	if errors.Is(err, fs.ErrNotExist) {
-		return sandboxconfig.RuntimeConfig{}, false, nil
+		return runtimeConfigRecord{}, false, nil
 	}
 	if err != nil {
-		return sandboxconfig.RuntimeConfig{}, false, err
+		return runtimeConfigRecord{}, false, err
 	}
 	var record runtimeConfigRecord
 	if err := json.Unmarshal(data, &record); err != nil {
-		return sandboxconfig.RuntimeConfig{}, false, fmt.Errorf("decode %s: %w", runtimeConfigRecordName, err)
+		return runtimeConfigRecord{}, false, fmt.Errorf("decode %s: %w", runtimeConfigRecordName, err)
 	}
-	return record.Document, true, nil
+	return record, true, nil
 }
 
 func (r *sandboxCore) writeRuntimeConfig(sandboxID string, doc sandboxconfig.RuntimeConfig) error {
-	data, err := json.MarshalIndent(runtimeConfigRecord{Document: doc.WithoutPrivateKeys()}, "", "  ")
+	data, err := json.MarshalIndent(runtimeConfigRecord{
+		Document:              doc.WithoutPrivateKeys(),
+		SOCKSCredentialDigest: socksCredentialDigest(doc),
+	}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -151,10 +173,11 @@ func (r *sandboxCore) decideRuntimeConfig(sandboxID string, change func(*sandbox
 	case r.isArchived(sandboxID):
 		return sandboxconfig.RuntimeConfig{}, ErrArchived
 	}
-	recorded, ok, err := r.readRuntimeConfig(sandboxID)
+	record, ok, err := r.readRuntimeConfig(sandboxID)
 	if err != nil {
 		return sandboxconfig.RuntimeConfig{}, err
 	}
+	recorded := record.Document
 	// A copy, so a change that edits a map or a source in place is still a
 	// change when compared with the record.
 	next, err := cloneRuntimeConfig(recorded)
@@ -165,6 +188,20 @@ func (r *sandboxCore) decideRuntimeConfig(sandboxID string, change func(*sandbox
 		change(&next)
 	}
 	next.Agent = sandboxconfig.RuntimeAgent{ControlPlanePower: r.handsOverPower(sandboxID, recorded)}
+	// The SSH part of the document, its identities and the proxy's SSH CA
+	// and the sandbox's SOCKS credential, goes only to an agent that said it takes it (ADR 26-12-12-398): an
+	// older one's decoder refuses a field it does not know. Until this
+	// agent's first poll says, the record's own answer stands.
+	takes, known := r.sshIdentitiesTaken.Load(sandboxID)
+	takesSSH := takes == true || (!known && (recorded.SSHIdentities != nil || (recorded.Proxy != nil && recorded.Proxy.SSHCA != "")))
+	if takesSSH {
+		next.SSHIdentities, err = proxyagent.SandboxSSHIdentities(r.root, r.projectID, r.poolID, sandboxID)
+		if err != nil {
+			return sandboxconfig.RuntimeConfig{}, err
+		}
+	} else {
+		next.SSHIdentities = nil
+	}
 	if next.RawSecrets, err = r.rawSecretsOf(sandboxID, recorded); err != nil {
 		return sandboxconfig.RuntimeConfig{}, err
 	}
@@ -182,6 +219,9 @@ func (r *sandboxCore) decideRuntimeConfig(sandboxID string, change func(*sandbox
 		return sandboxconfig.RuntimeConfig{}, err
 	}
 	proxy := material.Proxy
+	if !takesSSH {
+		proxy.SSHCA, proxy.SOCKSCredential = "", ""
+	}
 	if r.poolEdge != nil {
 		// Read as it is now: a renewed credential, or an address the pool's
 		// host moved to, is a new revision, which the next poll delivers.
@@ -209,7 +249,7 @@ func (r *sandboxCore) decideRuntimeConfig(sandboxID string, change func(*sandbox
 		return sandboxconfig.RuntimeConfig{}, err
 	}
 	next.Revision = recorded.Revision
-	if !ok || !next.WithoutPrivateKeys().SameDocument(recorded.WithoutPrivateKeys()) {
+	if !ok || !next.WithoutPrivateKeys().SameDocument(recorded.WithoutPrivateKeys()) || socksCredentialDigest(next) != record.SOCKSCredentialDigest {
 		next.Revision = recorded.Revision + 1
 		if err := r.writeRuntimeConfig(sandboxID, next); err != nil {
 			return sandboxconfig.RuntimeConfig{}, fmt.Errorf("record runtime config: %w", err)
@@ -240,6 +280,7 @@ type Advertised struct {
 	// ControlPlanePower: the pool may hand its power to the control plane
 	// (ADR 26-10-16-337 §8).
 	ControlPlanePower bool
+	SSHIdentities     bool
 	// RawSecrets: it takes the names of its raw secrets, and asks the pool
 	// for their values (ADR 26-10-27-840).
 	RawSecrets bool
@@ -371,6 +412,7 @@ func (r *sandboxCore) deliverRuntimeConfig(ctx context.Context, sandboxID string
 func (r *sandboxCore) ConvergeRuntimeConfig(ctx context.Context, sandboxID string, applied int64, advertised Advertised) error {
 	r.powerHandover.Store(sandboxID, advertised.ControlPlanePower)
 	r.rawSecretsTaken.Store(sandboxID, advertised.RawSecrets)
+	r.sshIdentitiesTaken.Store(sandboxID, advertised.SSHIdentities)
 	r.secretMetadataTaken.Store(sandboxID, advertised.SecretMetadata)
 	r.signInsTaken.Store(sandboxID, advertised.SignIns)
 	unlock, locked, err := r.tryLockPower(sandboxID, "runtime-config convergence")
@@ -661,12 +703,12 @@ func (r *sandboxCore) refreshRuntimeIntent(ctx context.Context, sandboxID string
 	defer cancel()
 	var known int64
 	if conditional {
-		recorded, _, err := r.readRuntimeConfig(sandboxID)
+		record, _, err := r.readRuntimeConfig(sandboxID)
 		if err != nil {
 			return nil, err
 		}
-		if recorded.ManagedSkills != nil {
-			known = recorded.ManagedSkills.Revision
+		if record.Document.ManagedSkills != nil {
+			known = record.Document.ManagedSkills.Revision
 		}
 	}
 	snapshot, err := r.getRuntimeIntent(ctx, sandboxID, known)

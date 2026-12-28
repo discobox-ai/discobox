@@ -112,3 +112,12 @@ const ErrorTypeOperationRunning = "https://discobox.ai/errors/operation-running"
 // accepted operation held the sandbox's power lock (ADR 26-12-12-825 §3). The
 // call did nothing. The detail names the operation.
 const ErrorTypeBehindOperation = "https://discobox.ai/errors/behind-operation"
+
+// ErrorTypeSandboxRootLost is the RFC 7807 `type` a pool agent sets on the 500
+// it returns for a start refused, or failed, because the sandbox's machine
+// boots without the service its create set up on its disk to run its init:
+// its provider may have lost the disk, or something in the box removed the
+// service (#2613). The detail says so. A repair starts the same disk, so the
+// control plane adds no repair advice to it. It stays a 500, which an older
+// control plane reads as any other failed start.
+const ErrorTypeSandboxRootLost = "https://discobox.ai/errors/sandbox-root-lost"

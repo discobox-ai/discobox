@@ -76,8 +76,10 @@ func (r *MachineSandboxRuntime) RestartSandbox(ctx context.Context, sandboxID st
 			if err != nil {
 				return struct{}{}, err
 			}
-			if ok && record.GuestRepairNeeded {
-				return struct{}{}, errors.New(guestRepairMessage(sandboxID))
+			if ok {
+				if err := startRefusal(sandboxID, record); err != nil {
+					return struct{}{}, err
+				}
 			}
 			stepCtx, endStep := requestBound(ctx)
 			defer endStep()
@@ -419,8 +421,11 @@ func (r *MachineSandboxRuntime) answersRunning(ctx context.Context, sandboxID st
 	if status, ok := r.lastObserved(sandboxID); !ok || status != StatusRunning || r.SandboxBooting(sandboxID) || !r.hostsSandbox(sandboxID) || r.isArchived(sandboxID) {
 		return false
 	}
+	// A lost root (RootLost) is no box, whatever its provider says of the
+	// machine: archil can leave one running when the stop after its failed
+	// start does not finish. The start below refuses it with ErrRootLost.
 	record, ok, err := r.readMachineRecord(sandboxID)
-	if err != nil || !ok || record.Frozen || record.PoweredDown {
+	if err != nil || !ok || record.Frozen || record.PoweredDown || record.RootLost {
 		return false
 	}
 	// A create cut short may have left a machine running by the name that
@@ -453,12 +458,15 @@ func (r *MachineSandboxRuntime) startUnlessRunning(ctx context.Context, sandboxI
 				}
 				// One the pool froze, thawed outside it, is owed its after-thaw
 				// steps, which the start below runs, and so is one the pool powered
-				// down that runs in the boot it slept in (PoweredDown).
+				// down that runs in the boot it slept in (PoweredDown). One whose
+				// root is lost runs no box, and the start refuses it
+				// (startRefusal) rather than forwarding into a guest with no
+				// init (#2613).
 				record, _, err := r.readMachineRecord(sandboxID)
 				if err != nil {
 					return false, err
 				}
-				if !record.Frozen && !record.PoweredDown {
+				if !record.Frozen && !record.PoweredDown && !record.RootLost {
 					if current, err := r.placementCurrent(stepCtx, sandboxID, sb.ID); err != nil || current {
 						return false, err
 					}
@@ -557,8 +565,8 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	if !ok {
 		return ErrNoContainer
 	}
-	if record.GuestRepairNeeded {
-		return errors.New(guestRepairMessage(sandboxID))
+	if err := startRefusal(sandboxID, record); err != nil {
+		return err
 	}
 	// What the start finds says what it does: boots a stopped machine,
 	// resumes a paused or frozen one, or places what a running one boots on.
@@ -593,6 +601,12 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	thawed := false
 	if sb.Status == StatusPaused || sb.Status == StatusSuspended {
 		if err := r.resumeLocked(stepCtx, sandboxID, record); err != nil {
+			// A resume that found the root lost has recorded it: booting the
+			// same root again would wait out another launch, and writing back
+			// the record read before the resume would clear RootLost (#2613).
+			if errors.Is(err, ErrRootLost) {
+				return err
+			}
 			// A resume that left the machine stopped (its host restarted,
 			// its provider expired the pause, or the engine stopped what it
 			// could not finish resuming) has lost what the pause kept: it
@@ -739,7 +753,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 			// boot of its own.
 			started = r.engine.State(context.WithoutCancel(ctx), inst) == engine.Running
 			booted = started
-			return fail(fmt.Errorf("start sandbox %s's machine: %w", sandboxID, err))
+			return fail(r.machineStartFailed(ctx, sandboxID, fmt.Errorf("start sandbox %s's machine: %w", sandboxID, err)))
 		}
 		started, booted = true, true
 	}
@@ -780,7 +794,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 		if err := r.engine.Start(ctx, inst, engine.StartOptions{Timeout: machineStartTimeout}); err != nil {
 			started = r.engine.State(context.WithoutCancel(ctx), inst) == engine.Running
 			booted = started
-			return fail(fmt.Errorf("restart sandbox %s's machine: %w", sandboxID, err))
+			return fail(r.machineStartFailed(ctx, sandboxID, fmt.Errorf("restart sandbox %s's machine: %w", sandboxID, err)))
 		}
 		booted = true
 		r.endpoints.Delete(sandboxID)
@@ -857,10 +871,15 @@ func (r *MachineSandboxRuntime) resumeLocked(ctx context.Context, sandboxID stri
 	// caller leaving (a request's context on use) is stopped by the engine,
 	// losing the memory the pause kept.
 	if err := r.engine.Start(context.WithoutCancel(ctx), inst, engine.StartOptions{Timeout: machineStartTimeout}); err != nil {
+		// A guest with no service to run its init is a lost root whatever
+		// the machine reads after: archil can leave it running when the stop
+		// after its failed check does not finish, and read as resumed by
+		// something else, nothing would record it (#2613).
+		initMissing := errors.Is(err, machine.ErrGuestInitMissing)
 		statusCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), machineStateReadTimeout)
 		status, statusErr := r.status(statusCtx, sandboxID, inst, record)
 		cancel()
-		if statusErr == nil && status == StatusRunning {
+		if !initMissing && statusErr == nil && status == StatusRunning {
 			slog.InfoContext(ctx, "a paused sandbox machine was resumed by something else as the pool resumed it", "sandboxId", sandboxID, "error", err)
 			r.publishSandboxState(ctx, sandboxID, StateRunning, record.startedFrom())
 			return nil
@@ -868,7 +887,7 @@ func (r *MachineSandboxRuntime) resumeLocked(ctx context.Context, sandboxID stri
 		if statusErr == nil {
 			r.publishSandboxState(ctx, sandboxID, stateFromStatus(status), record.startedFrom())
 		}
-		return fmt.Errorf("resume sandbox %s's machine: %w", sandboxID, err)
+		return r.machineStartFailed(ctx, sandboxID, fmt.Errorf("resume sandbox %s's machine: %w", sandboxID, err))
 	}
 	r.observe(sandboxID, StatusRunning)
 	r.publishSandboxState(ctx, sandboxID, StateRunning, record.startedFrom())

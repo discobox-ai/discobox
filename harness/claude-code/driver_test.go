@@ -179,6 +179,10 @@ func TestImageSaysTheTerminalTakesHyperlinks(t *testing.T) {
 // failure of this image: the store hands a sandbox the newest version it has
 // (ADR 0114), so the settings file is only complete for as long as nobody
 // adds an event. Re-read that table when this test fails.
+// rexSessionStart is the hook `rex skill setup --agent claude` installs, its
+// output discarded so that nothing of it reaches the session.
+const rexSessionStart = "/bin/sh -c 'rex __internal session-start --agent claude --feature-session-naming=false >/dev/null 2>&1 || true'"
+
 func TestManagedSettingsPublishesEverySupportedEvent(t *testing.T) {
 	data, err := os.ReadFile("managed-settings.json")
 	if err != nil {
@@ -210,6 +214,14 @@ func TestManagedSettingsPublishesEverySupportedEvent(t *testing.T) {
 	}
 	for _, event := range wantEvents {
 		groups := settings.Hooks[event]
+		// SessionStart also runs rex's own hook, which reports how to resume
+		// the session to the rex of a box that has it, and nothing elsewhere.
+		if event == "SessionStart" {
+			if len(groups) != 2 || len(groups[1].Hooks) != 1 || groups[1].Hooks[0].Command != rexSessionStart {
+				t.Fatalf("event %s = %#v, want the publish hook and rex's", event, groups)
+			}
+			groups = groups[:1]
+		}
 		if len(groups) != 1 || len(groups[0].Hooks) != 1 {
 			t.Fatalf("event %s = %#v, want one command hook", event, groups)
 		}
@@ -327,12 +339,20 @@ func TestEveryPublishedEventIsItsOwnCanonicalName(t *testing.T) {
 // offer instead, whose first choice switches bypass off. The template marks it
 // seen, so a sandbox starts in the mode its settings say.
 func TestLauncherInitializesLocalState(t *testing.T) {
-	raw, err := os.ReadFile("launch.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(raw), "claude-code-capture init") {
-		t.Fatal("launcher does not initialize local trust and onboarding")
+	// The launcher prepares through the script a restored terminal runs too,
+	// which is what initializes them.
+	for file, step := range map[string]string{
+		"launch.sh":            "/usr/local/libexec/discobox/claude-code-prepare",
+		"prepare.sh":           "claude-code-capture init",
+		"harness-restart.json": `"/usr/local/libexec/discobox/claude-code-prepare"`,
+	} {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), step) {
+			t.Fatalf("%s does not run %s", file, step)
+		}
 	}
 }
 
@@ -379,6 +399,7 @@ func TestLaunchInitializerPathsAreLiteral(t *testing.T) {
 	}
 	for _, file := range []struct{ source, target string }{
 		{"launch.sh", filepath.Join(work, "launch.sh")},
+		{"prepare.sh", filepath.Join(work, "prepare.sh")},
 		{"image.json", filepath.Join(work, "image.json")},
 		{"../capture/runtime.cjs", filepath.Join(capture, "runtime.cjs")},
 		{"claude-code-normalize.cjs", filepath.Join(work, "claude-code-normalize.cjs")},

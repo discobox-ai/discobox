@@ -4,8 +4,8 @@
 //
 // Such a repository breaks the assumption everything else in git tooling
 // starts from: that HEAD resolves to a commit. There is no base to snapshot
-// against at create (ADR 0083) and no HEAD to cherry-pick onto at apply
-// (ADR 0084). Both sides need the same answer to whether HEAD is unborn.
+// against at create (ADR 0083). The `discobox run` command and the console
+// need the same answer to whether HEAD is unborn.
 package gitunborn
 
 import (

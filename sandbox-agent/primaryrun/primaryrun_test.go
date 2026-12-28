@@ -2,13 +2,17 @@ package primaryrun
 
 import (
 	"bytes"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/discobox-ai/discobox/pkg/programstatus"
+	"github.com/discobox-ai/discobox/sandbox-agent/execs"
+	"github.com/discobox-ai/discobox/sandbox-agent/rexexec"
 )
 
 func TestPrimaryGate(t *testing.T) {
@@ -77,43 +81,86 @@ func TestPrimaryGatePaths(t *testing.T) {
 	}
 }
 
-// The runner reports how the harness ended, as the terminal's root record, and
-// exits with the status the shell would have seen from the harness itself.
-func TestRunReportsHowTheHarnessEnded(t *testing.T) {
+// TestMain is also the agent the runner script calls, when the test binary is
+// run under the agent's name.
+func TestMain(m *testing.M) {
+	if filepath.Base(os.Args[0]) == "discobox-sandbox-agent" && len(os.Args) > 1 && os.Args[1] == Command {
+		os.Exit(Run(os.Args[2:]))
+	}
+	os.Exit(m.Run())
+}
+
+// runScript runs the runner script itself, with this test binary as its agent.
+func runScript(t *testing.T, gate, command, relaunch string, args ...string) (int, string, string) {
+	t.Helper()
+	script, err := filepath.Abs("../features/core/discobox-primary-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.Symlink(self, filepath.Join(bin, "discobox-sandbox-agent")); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", append([]string{script}, args...)...) //nolint:gosec // The test's own script.
+	cmd.Env = []string{
+		"PATH=" + bin + ":/usr/bin:/bin",
+		"DISCOBOX_HARNESS_COMMAND=" + command,
+		"DISCOBOX_HARNESS_RELAUNCH=" + relaunch,
+		"DISCOBOX_HARNESS_GATE=" + gate,
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	var exited *exec.ExitError
+	if err := cmd.Run(); err != nil && !errors.As(err, &exited) {
+		t.Fatal(err)
+	}
+	return cmd.ProcessState.ExitCode(), stdout.String(), stderr.String()
+}
+
+func writeGate(t *testing.T, root, script string) {
+	t.Helper()
+	scripts := filepath.Join(root, ".discobox", "scripts")
+	if err := os.MkdirAll(scripts, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(scripts, "pre-harness"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The runner reports how the primary's harness ended, as the terminal's root
+// record, and exits with the status the shell saw from the harness itself.
+func TestRunnerReportsHowTheHarnessEnded(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux primary runner")
 	}
 	for _, tc := range []struct {
-		name  string
-		argv  []string
-		hook  string
-		code  int
-		state programstatus.State
-		msg   string
+		name, command string
+		hook          string
+		code          int
+		state         programstatus.State
+		msg           string
 	}{
-		{"exit 0", []string{"sh", "-c", "exit 0"}, "", 0, programstatus.Done, ""},
-		{"exit 1", []string{"sh", "-c", "echo 'error: unknown option' >&2; exit 1"}, "", 1, programstatus.Error, "the harness exited with status 1"},
-		{"killed", []string{"sh", "-c", "kill -KILL $$"}, "", 137, programstatus.Error, "the harness was killed by signal 9 (killed)"},
-		{"not found", []string{"discobox-no-such-harness"}, "", 127, programstatus.Error, "the harness did not start: "},
-		{"hook failed", []string{"sh", "-c", "exit 0"}, "#!/bin/sh\nexit 7\n", 7, programstatus.Error, "the harness did not start: "},
+		{"exit 0", `'sh' '-c' 'exit 0'`, "", 0, programstatus.Done, ""},
+		{"exit 1", `'sh' '-c' 'exit 1'`, "", 1, programstatus.Error, "the harness exited with status 1"},
+		{"killed", `'sh' '-c' 'kill -KILL $$'`, "", 137, programstatus.Error, "the harness was killed by signal 9 (killed)"},
+		{"not found", `'discobox-no-such-harness'`, "", 127, programstatus.Error, "the harness did not start: "},
+		{"hook failed", `'sh' '-c' 'exit 0'`, "#!/bin/sh\nexit 7\n", 7, programstatus.Error, "the harness did not start: "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			if tc.hook != "" {
-				scripts := filepath.Join(root, ".discobox", "scripts")
-				if err := os.MkdirAll(scripts, 0755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(scripts, "pre-harness"), []byte(tc.hook), 0755); err != nil {
-					t.Fatal(err)
-				}
+				writeGate(t, root, tc.hook)
 			}
-			var stdout, stderr bytes.Buffer
-			code := run(append([]string{root}, tc.argv...), &stdout, &stderr)
+			code, stdout, stderr := runScript(t, root, tc.command, "")
 			if code != tc.code {
-				t.Fatalf("run = %d, want %d (stderr %q)", code, tc.code, stderr.String())
+				t.Fatalf("runner = %d, want %d (stderr %q)", code, tc.code, stderr)
 			}
-			report := reported(t, stdout.String())
+			report := reported(t, stdout)
 			if report.State != tc.state || report.ID != "" || report.App != App || !strings.HasPrefix(report.Msg, tc.msg) || tc.msg == "" && report.Msg != "" {
 				t.Fatalf("reported %+v, want the root record %s from %s, msg starting %q", report, tc.state, App, tc.msg)
 			}
@@ -121,23 +168,57 @@ func TestRunReportsHowTheHarnessEnded(t *testing.T) {
 	}
 }
 
+// The harness's words reach it as they are, --resume runs the relaunch command,
+// and a terminal that is not the primary reports nothing.
+func TestRunnerRunsTheCommandFromItsEnvironment(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux primary runner")
+	}
+	command := execs.QuoteShellArg("printf") + " " + execs.QuoteShellArg("%s|") + " " + execs.QuoteShellArg("a b") + " " + execs.QuoteShellArg("$HOME;'")
+	if code, stdout, stderr := runScript(t, "", command, "'echo' 'again'"); code != 0 || stdout != "a b|$HOME;'|" {
+		t.Fatalf("runner = %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	if code, stdout, stderr := runScript(t, "", command, "'echo' 'again'", "--resume"); code != 0 || stdout != "again\n" {
+		t.Fatalf("runner --resume = %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
 // With no harness to run there is nothing to report: the runner is the gate
 // alone, and returns to the shell.
-func TestRunWithNoHarnessReportsNothing(t *testing.T) {
+func TestRunnerWithNoHarnessReportsNothing(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux primary runner")
 	}
 	root := t.TempDir()
-	scripts := filepath.Join(root, ".discobox", "scripts")
-	if err := os.MkdirAll(scripts, 0755); err != nil {
-		t.Fatal(err)
+	writeGate(t, root, "#!/bin/sh\nexit 3\n")
+	if code, stdout, _ := runScript(t, root, "", ""); code != 3 || stdout != "" {
+		t.Fatalf("runner = %d, stdout %q; want 3 and no report", code, stdout)
 	}
-	if err := os.WriteFile(filepath.Join(scripts, "pre-harness"), []byte("#!/bin/sh\nexit 3\n"), 0755); err != nil {
-		t.Fatal(err)
+}
+
+// A restored shell evaluates what the helper prints: the environment as it was
+// given, and the preparation, whose failure it records.
+func TestRestoreScript(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux restore hook")
 	}
-	var stdout, stderr bytes.Buffer
-	if code := run([]string{root}, &stdout, &stderr); code != 3 || stdout.Len() != 0 {
-		t.Fatalf("run = %d, stdout %q; want 3 and no report", code, stdout.String())
+	value := "a 'b' $HOME `c` \\ \n d"
+	for _, tc := range []struct {
+		prepare []string
+		ok      string
+	}{
+		{nil, "true"},
+		{[]string{"true"}, "true"},
+		{[]string{"false"}, "false"},
+	} {
+		script := restoreScript(rexexec.TakeoverAnswer{Env: []string{"A=" + value, "BASH_FUNC_x%%=() { :; }"}, Prepare: tc.prepare}, false)
+		out, err := exec.CommandContext(t.Context(), "/bin/sh", "-c", "_discobox_ok=true\n"+script+`printf '%s|%s' "$_discobox_ok" "$A"`).Output() //nolint:gosec // The test's own script.
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := tc.ok + "|" + value; string(out) != want {
+			t.Fatalf("prepare %q: %q, want %q", tc.prepare, out, want)
+		}
 	}
 }
 

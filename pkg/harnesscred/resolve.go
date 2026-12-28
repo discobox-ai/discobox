@@ -1,10 +1,8 @@
 package harnesscred
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -67,30 +65,29 @@ func (d Declaration) ResolveCredential(path, content string, sentinels map[strin
 // InstallableCredential is what a sandbox installs of a credential document,
 // its references resolved. It leaves out every whole entry that references a
 // variable with no sentinel or one withheld matches: a client sign-in's own
-// variable or one the sign-in displaces (ADR 26-12-15-359 §3). partial says
-// whether any entry was left out. Empty content is nothing to install: once
+// variable or one the sign-in displaces (ADR 26-12-15-359 §3). Empty content
+// is nothing to install: once
 // no reference is left, nor are the top-level fields the document's schema
 // names, which only went with a login (Codex's last_refresh).
-func (d Declaration) InstallableCredential(file File, sentinels map[string]string, withheld func(env string) bool) (content string, partial bool, err error) {
-	content, partial, err = d.WithoutCredentialEntries(file, func(env string) bool {
+func (d Declaration) InstallableCredential(file File, sentinels map[string]string, withheld func(env string) bool) (string, error) {
+	content, partial, err := d.WithoutCredentialEntries(file, func(env string) bool {
 		return sentinels[env] == "" || withheld(env)
 	})
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
 	if partial {
 		refs, err := d.ReferencedSecrets([]File{{Path: file.Path, Content: content}})
 		if err != nil {
-			return "", true, err
+			return "", err
 		}
 		if len(refs) == 0 {
 			if content, err = d.withoutBookkeeping(file.Path, content); err != nil || content == "" {
-				return "", true, err
+				return "", err
 			}
 		}
 	}
-	content, err = d.ResolveCredential(file.Path, content, sentinels)
-	return content, partial, err
+	return d.ResolveCredential(file.Path, content, sentinels)
 }
 
 // withoutBookkeeping is a credential document that references no variable,
@@ -124,23 +121,4 @@ func jsonObject[V any](content string) (map[string]V, bool) {
 		return nil, false
 	}
 	return doc, doc != nil
-}
-
-// MergeCredential writes an installable credential document into the file a
-// sandbox already has: the document's top-level fields replace the file's,
-// and the file's other fields stay (ADR 26-12-15-359 §3). When either is not a
-// JSON object, the document replaces the file whole.
-func MergeCredential(existing, content string) (string, error) {
-	into, ok := jsonObject[json.RawMessage](existing)
-	from, isObject := jsonObject[json.RawMessage](content)
-	if !ok || !isObject {
-		return content, nil
-	}
-	maps.Copy(into, from)
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	err := enc.Encode(into)
-	return b.String(), err
 }

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/crypto/ssh"
 	"golang.org/x/net/http/httpguts"
 
 	"github.com/discobox-ai/discobox/pkg/sandboxpath"
@@ -37,7 +38,8 @@ type RuntimeConfig struct {
 	// Revision orders documents. The sandbox applies a revision newer than the
 	// one it holds, ignores an older one, and refuses a different document
 	// under the revision it already applied. It starts at 1.
-	Revision int64 `json:"revision"`
+	Revision      int64                  `json:"revision"`
+	SSHIdentities map[string]SSHIdentity `json:"sshIdentities,omitempty"`
 	// Agent is the part of sandbox.json the pool owns after create.
 	Agent RuntimeAgent `json:"agent"`
 	// SecretEnv is the sandbox's secret-bound environment, env name to
@@ -143,6 +145,19 @@ type RuntimeProxy struct {
 	// MITMCA is the PEM CA the egress proxy signs intercepted connections with,
 	// which the sandbox adds to its trust store.
 	MITMCA string `json:"mitmCa"`
+	// SSHCA is the pool's SSH CA, one authorized_keys line: the key the host
+	// certificates of the SSH sessions the pool terminates are signed with,
+	// which the sandbox trusts for every host (ADR 26-12-12-398 §5). Empty
+	// from a pool that terminates no SSH.
+	SSHCA string `json:"sshCa,omitempty"`
+	// SOCKSCredential is this sandbox's SOCKS credential, the password
+	// discobox-ssh-proxy presents (RFC 1929, as SOCKSCredentialUser) on the
+	// SOCKS connects it opens to the pool: the pool spends an SSH key it
+	// holds for the sandbox only on a connect that presented it, toward
+	// that connect's host and port (ADR 26-12-12-398 §5). Only the
+	// sandbox's user reads it. Sent with SSHCA; like ClientKey, delivered
+	// and never read back.
+	SOCKSCredential string `json:"socksCredential,omitempty"`
 	// ClientCert and ClientKey are this sandbox's PEM client keypair, its
 	// identity on every hop to the pool. The key is delivered and never read
 	// back: a document the sandbox keeps or answers with leaves it out.
@@ -232,6 +247,7 @@ func (c RuntimeConfig) WithoutPrivateKeys() RuntimeConfig {
 	if c.Proxy != nil {
 		proxy := *c.Proxy
 		proxy.ClientKey = ""
+		proxy.SOCKSCredential = ""
 		c.Proxy = &proxy
 	}
 	if c.Agent.TLS != nil {
@@ -372,10 +388,39 @@ func (p RuntimeProxy) validate() error {
 	if _, err := tls.X509KeyPair([]byte(p.ClientCert), []byte(p.ClientKey)); err != nil {
 		errs = append(errs, fmt.Errorf("proxy client keypair: %w", err))
 	}
+	if p.SSHCA != "" {
+		_, _, _, rest, err := ssh.ParseAuthorizedKey([]byte(p.SSHCA))
+		if err != nil || len(bytes.TrimSpace(rest)) != 0 {
+			errs = append(errs, errors.New("proxy.sshCa: not one SSH public key"))
+		}
+	}
+	if p.SOCKSCredential != "" && !ValidSOCKSCredential(p.SOCKSCredential) {
+		errs = append(errs, errors.New("proxy.socksCredential: not a SOCKS password"))
+	}
 	if p.Edge != nil {
 		errs = append(errs, p.Edge.validate())
 	}
 	return errors.Join(errs...)
+}
+
+// SOCKSCredentialUser is the user name discobox-ssh-proxy presents its
+// SOCKS credential under (RFC 1929 needs one). The pool reads only the
+// password, against the sandbox the connection's mTLS names.
+const SOCKSCredentialUser = "discobox"
+
+// ValidSOCKSCredential reports whether credential can be sent as an RFC 1929
+// password and kept as one line of a file: 1 to 255 bytes of printable
+// ASCII, no space.
+func ValidSOCKSCredential(credential string) bool {
+	if len(credential) == 0 || len(credential) > 255 {
+		return false
+	}
+	for i := 0; i < len(credential); i++ {
+		if credential[i] <= ' ' || credential[i] > '~' {
+			return false
+		}
+	}
+	return true
 }
 
 // validate refuses an edge the bridges could not dial: an address that is

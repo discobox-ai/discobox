@@ -46,7 +46,10 @@ The account carries pools only if:
   of at least 4.
 
 Create an API key, which starts with `bxd_`, with `boxd auth keys create`, as
-the org member Discobox acts as. Save it to a file only you can read. The CLI
+the org member Discobox acts as. It must be a `member` key, which acts as one
+person. Discobox refuses an `org` key, because boxd shares every machine an
+`org` key makes with the whole org, and pools do not work on shared machines.
+Save the key to a file only you can read. The CLI
 reads a secret only from a file or from stdin, never from the command line.
 
 ## Create the provider

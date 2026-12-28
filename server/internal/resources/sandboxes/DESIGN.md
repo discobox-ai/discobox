@@ -204,6 +204,24 @@ suspend changes nothing. Per-sandbox service serialization covers admission,
 dispatch and successful suspend, and is released between attempts. Each
 attempt reads from the primary database.
 
+The API serves the epoch as the opaque `runtime.powerRevision`, and a start can
+carry it back as `ifPowerRevision`
+([ADR 26-12-22-301](../../../../docs/adr/26-12-22-301-a-start-that-delivers-a-stopped-boxs-source-also-starts-the-box.md) §3).
+Admission then compares and moves the epoch in one `UPDATE`
+(`CancelSandboxWakeTx` with `expected`), so an instruction taken by another
+server cannot land between the two. If the epoch has moved, the start is a 409
+and changes nothing. This 409 carries the problem type
+`apimodel.ErrorTypeStartSuperseded`, so a client can tell it from the 409 of a start
+that was accepted and is no longer waited for (`waitEnded`). The pool checks the epoch
+again before it runs a start, and gives one refusal for a stale start and for a
+check that failed (`ErrStartNotAuthorized`). The server then reads the row again,
+and answers with the type only if the epoch has moved. `GetSandbox` reads through `store.SandboxFromCurrentRead`, because a value
+from a lagging replica would have a valid start refused, and clients poll this
+read too often for SQLite's one write connection. A repair that leaves
+the sandbox waiting for its source answers with the epoch that the repair
+itself set. A stop taken during the rebuild has a newer epoch, so it wins over
+the start that follows the delivery.
+
 A fenced start carries its epoch to the pool. Under its runtime power lock,
 after any queues, the pool asks `authorize-pool-sandbox-start` whether that
 epoch is still current and the sandbox still present on this pool. This closes
@@ -472,10 +490,11 @@ from attach to every action).
 - **A sandbox owed its delivery and not parked for it** — failed, by the
   source-await timeout or a create that failed after it parked — **is refused,
   never started** (`owedSourceRefusal`, ADR 26-11-03-618 §2). A 409 names the
-  way out: an attach from its origin host, or `discobox push` there, which
-  repairs it and delivers. It is refused before the ensure, and before
+  way out: `discobox start` or an attach from its origin host, which repairs it,
+  delivers, and starts it, or `discobox push` there, which repairs it and
+  delivers but sends no start. It is refused before the ensure, and before
   `rebuildOnUse` would repair it automatically, since a repair only parks it
-  again and nothing but that delivery would then start it. An action reaches
+  again and its source would still be missing. An action reaches
   the refusal only once the wait above has let it through, so a parked or
   converging one is waited on. A start or restart instruction never waits for source delivery and is refused for any owed sandbox, parked included.
 - A caller's deadline also ends the wait, and is answered like the stall
@@ -509,7 +528,10 @@ has been forwarded: the request, with its body, is still the caller's.
   on its pool until it moves onto the current agent.
 - A sandbox archived by intent is refused before the pool is asked. A pool
   that holds nothing of a settled sandbox, and a failed start, are answered at
-  once, with what to do.
+  once, with what to do. A failed start names `discobox admin box repair` for
+  when it persists, except a lost root (`sandbox.ErrRootLost`, the pool's
+  `ErrorTypeSandboxRootLost`): its machine boots without the service that
+  runs its init, and a repair starts the same disk.
 
 `ErrNoContainer` — from the ensure, or from a `start` or `restart` — goes to
 `rebuildOnUse`. So does the pool's `ErrArchived` for a row that is `present`
@@ -568,6 +590,7 @@ container (ADR 0022 §1). See [ADR 0022](../../../../docs/adr/0022-sandbox-delet
 | `DELETE /sandboxes/{id}` | `archived` | orchestrated, 202 + the retention and purge time |
 | `POST .../unarchive` | `present` | orchestrated, 202 |
 | `POST .../purge` | `deleted` | **converges in the request**, 204 |
+| `POST .../protect`, `POST .../unprotect` | unchanged | 204; archive and purge of a protected sandbox answer 409 |
 | `POST .../repair` | `present` | **converges in the request**, 200 + start instruction — none for a sandbox the rebuild leaves owed its delivery, which stays parked (ADR 26-11-03-618 §2); 409 while its pool has not answered, which goes on (below) |
 | an action on a failed sandbox with no container | `present` | the same repair intent, recorded once and waited for by the action ([above](#an-action-starts-the-sandbox-and-repairs-it-once)) |
 
@@ -580,6 +603,20 @@ reach those routes for the discoboxes they lead
 ([ADR 26-11-03-724](../../../../docs/adr/26-11-03-724-a-discobox-archives-the-discoboxes-it-created.md)
 §2). `archive.go` holds the archive branch and retention; `reconciler.go` holds
 the rest.
+
+A protected sandbox is never archived or deleted, whoever asks
+([ADR 26-12-21-993](../../../../docs/adr/26-12-21-993-a-protected-box-is-archived-by-no-one-until-a-person-clears-it.md)).
+`writeSandboxIntent` refuses an `archived` or `deleted` intent on one with a
+409 that names `discobox unprotect`. The check reads the row under the lock
+the archive or delete transaction took first, which is the lock
+`store.SetSandboxProtected` takes too. Protecting an archived sandbox, or one
+being deleted, is refused, so a protected sandbox is always present and the
+retention purge never reaches one. `ProtectSandbox` leaves who may protect to
+the role tables, which give it to whoever may archive the sandbox.
+`UnprotectSandbox` refuses any caller that is not a person
+(`auth.Principal.Person`), on top of the role tables, which keep the route
+from discoboxes and workloads. Repair, upgrade, power and adoption are not
+affected by protection.
 
 An archive or delete intent also closes the sandbox's open secret, host trust,
 API access and adoption requests as denied by system, first in its transaction
@@ -685,7 +722,9 @@ else here, a clean converge is followed by the same start instruction an
 explicit start sends — still an instruction, never stored intent. The one
 exception is a sandbox the rebuild leaves owed its client's delivery: it is
 parked again at `awaiting_source`, with a fresh deadline, and no start is sent,
-since only its delivery may start it (ADR 26-11-03-618 §2).
+since its source must be delivered first (ADR 26-11-03-618 §2). The create that
+follows the delivery starts a container or machine that has never run. A sandbox
+that is still down after that create needs a start (ADR 26-12-22-301).
 
 That same intent carries the re-pin an upgrade would (ADR 0064): repair always
 rebuilds on the harness config's current bundle. `currentRepin` is the one
@@ -864,6 +903,24 @@ generation reconciled, and a pool's own progress report may replace it, as it
 replaces any progress; the next retry stamps it again. This is
 unlike `ErrPoolAgentUnsupported`, which records an error and retries with the
 engine's backoff.
+
+## A create on a signed-out harness warns
+
+`CreateSandbox` and `ImportSandbox` add one warning to their answer when the new
+box's harness needs a login that nothing delivers (`signedOutWarnings`, ADR
+26-12-22-640 §5). A transfer imports, so it warns too. The warning names the
+command that signs the harness in. It counts the box's own bindings and
+environment, as well as its harness config's and its project's bindings.
+
+- **It never refuses.** Every harness runs signed out, and the box exists before
+  the check. A check that fails is logged and adds nothing.
+- **It is not stored.** A later read of the box doesn't carry it, because a
+  sign-in made since would make it false.
+- **A harness change doesn't warn.** The console's settings card marks a
+  signed-out harness in its harness row instead.
+
+The rule itself is in
+[harness configs](../harnessconfigs/DESIGN.md#whether-a-harness-is-signed-in).
 
 ## A stall is not a failure
 
@@ -1109,10 +1166,17 @@ and is answered as a 400 about the archive rather than an error about the pool
   private to the discobox (see `pool-agent/DESIGN.md`) rather than the
   source's shared data, and its references' absent.
 - **No secret value ever enters an archive.** Bindings travel as
-  `{env, secret name}`; anonymous secrets (minted from an inline value,
-  referenced only by ID) do not travel at all. On
-  import, each binding resolves against this project's secret of that name, and
-  what cannot be matched is a `Warnings` entry rather than a refusal.
+  `{env, secret name, sshIdentity, raw}` — an SSH identity with no `env`;
+  anonymous secrets (minted from an inline value, referenced only by ID) do
+  not travel at all. On import, each binding resolves against this project's
+  secret of that name and is shaped and checked as a person's create
+  (`resourcesecrets.ShapeChecked`), an SSH identity only of an SSH key. One
+  the archive says was raw is never recreated raw — handing a discobox the
+  value itself is a person's choice here, never an archive's — but by
+  sentinel (an SSH key's as its SSH identity), with a warning naming the
+  `secret bind --raw` that would hand it over again. What cannot be matched or is refused is a
+  `Warnings` entry rather than a refusal, and `Bound` lists an SSH identity
+  as `SSH identity: <secret>`.
 - **Export refuses a running sandbox** here and again in the pool agent. The
   agent is the authority — it can see the container, while this can only see
   what was last reported — and the row-level refusal exists for the message,

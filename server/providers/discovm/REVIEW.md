@@ -107,6 +107,13 @@
   so a field the new pin adds is offered with no change here, and one it
   marks `Privileged` fails `TestPrivilegedFieldsAreTheCheckedEndpoints` until
   it is checked (ADR 26-11-11-080 §3).
+- When the disco-vm pin moves, compare what each linked driver's `Check`
+  refused at the old pin and accepts at the new one. An account that newly
+  passes must be able to carry a pool, or `checkDriver` must refuse it. Why:
+  the move to ecc9d48 made boxd's `Check` accept an org key. Discobox would
+  have made a pool machine that every member of the org can open a shell on
+  and that could not fence a box, and a pool whose provider's key was changed
+  to an org key would have been given a second machine.
 - When the disco-vm pin moves, also compare what a driver's `Start` waits
   for. Since be1c6f74 boxd's returns once boxd says the machine runs, and
   since b940c6d6 archil's once systemd is launched, neither once systemd has

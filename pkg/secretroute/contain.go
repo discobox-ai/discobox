@@ -95,6 +95,12 @@ func ProveContained(secret, grant, limit []Route) error {
 }
 
 func openContained(g, d Route) bool {
+	if (g.SSH == nil) != (d.SSH == nil) {
+		return false
+	}
+	if g.SSH != nil && !portsContained(g.SSH.PortList(), d.SSH.PortList()) {
+		return false
+	}
 	if len(d.Hosts) == 0 || !patternsContained(g.Hosts, d.Hosts, hostContained) || !patternsContained(g.Methods, d.Methods, func(a, b string) bool { return a == b }) || !patternsContained(g.Paths, d.Paths, pathContained) {
 		return false
 	}
@@ -149,6 +155,37 @@ func patternsContained(g, d []string, contains func(string, string) bool) bool {
 	}
 	return true
 }
+
+// HostsWithin is the part of a route's hosts that a set of other host
+// entries reaches, written as route hosts: each route host an entry covers
+// (within reports it, by the entries' own matcher), and each entry a wider
+// route host covers (a route of `*` or `*.example.com` reaching
+// `git.example.com`). An entry no route host can write (an egress `git.*`, a
+// CIDR) keeps each wildcard route host that may overlap it, so the result
+// errs wide, never narrow. A pool reads it to tell a box where a raw key's
+// own SSH reaches a remote: its passthrough hosts (ADR 26-12-12-398 §§7, 8).
+func HostsWithin(hosts, entries []string, within func(host string) bool) []string {
+	var out []string
+	for _, host := range hosts {
+		if within(host) {
+			out = append(out, host)
+		}
+	}
+	for _, entry := range entries {
+		name, err := normalizeHost(entry)
+		for _, host := range hosts {
+			switch {
+			case err == nil && hostContained(name, host):
+				out = append(out, name)
+			case err != nil && (host == AnyHost || strings.HasPrefix(host, "*.")):
+				out = append(out, host)
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 func hostContained(g, d string) bool {
 	if d == "*" || g == d {
 		return true
@@ -217,4 +254,9 @@ func containmentWork(routes []Route) int {
 		}
 	}
 	return n
+}
+
+// portsContained reports whether every port of g is one of d's.
+func portsContained(g, d []int) bool {
+	return !slices.ContainsFunc(g, func(port int) bool { return !slices.Contains(d, port) })
 }

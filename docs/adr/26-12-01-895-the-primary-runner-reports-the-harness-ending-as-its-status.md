@@ -1,6 +1,9 @@
 # 26-12-01-895 — The primary runner reports the harness ending as its status
 
 - **Status**: Accepted with #1910
+- **Amended by**: [26-12-12-338](26-12-12-338-a-terminal-comes-back-through-rexs-restore-and-resume-covers-a-harness-that-reports-nothing.md):
+  every harness terminal runs under the runner, and a run rex resumes from a
+  report has none.
 - **Date**: 2026-12-01
 - **Amends**: [26-11-05-719](26-11-05-719-a-repository-can-run-an-interactive-tour-before-its-primary-harness.md)
   §2 ("An absent hook preserves current behavior": on Linux every primary

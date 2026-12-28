@@ -1277,8 +1277,7 @@ func (l *sandboxList) row(st *styles, z *zones, s Sandbox, i, y int, focused boo
 	//
 	// Columns are added in the order they matter and the last that fits wins:
 	// where it came from, then how old it is, then what it has
-	// changed. The diffstat is the first to go, because it is the one thing
-	// the apply action will tell you anyway.
+	// changed.
 	//
 	// Where it came from is not among them; see the origin comment below.
 	glyph := st.color
@@ -1576,10 +1575,9 @@ func (l *sandboxList) tagSpans(st *styles, z *zones, s Sandbox, tags []string, x
 
 // gitStyle is the color the git position and its spelled-out mark are drawn
 // in: the state of the work. Warning for uncommitted content that only the
-// sandbox holds, green for a head commit an apply has landed, and the default
-// text for committed work no apply has landed — the state to notice before
-// archiving, so it stands against rows that are dim because nothing on them is
-// at stake.
+// sandbox holds, and the default text for a clean tree with commits beyond the
+// spawn commit — the state to notice before archiving, so it stands against
+// rows that are dim because nothing on them is at stake.
 //
 // It is one function rather than a switch per drawing site so the list row and
 // the workspace header cannot drift apart on what a color means.

@@ -45,6 +45,7 @@ const PowerDownExit = contract.PowerDownExit
 const PowerDownBlocked = contract.PowerDownBlocked
 
 var ErrImageUnavailable = contract.ErrImageUnavailable
+var ErrRootLost = contract.ErrRootLost
 var ErrSnapshotPending = contract.ErrSnapshotPending
 var ErrNotRunning = contract.ErrNotRunning
 var ErrAlreadyRunning = contract.ErrAlreadyRunning

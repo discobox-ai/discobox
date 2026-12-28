@@ -18,7 +18,9 @@
 #                         the pool VM guest)
 #   Go                    GO_VERSION, GO_SHA256_AMD64 and GO_SHA256_ARM64,
 #                         upstream's release, wherever Go is installed (the Go
-#                         builders and the sandbox base)
+#                         builders and the sandbox base). The checksums are of
+#                         the golang.org/toolchain module zips the Go module
+#                         proxy serves
 #
 #   ubuntu-pin.sh check               fail unless every copy of every pin
 #                                     agrees and every Dockerfile builds on
@@ -35,7 +37,7 @@
 #                                     and arm64
 #   ubuntu-pin.sh go-bump [VERSION]   move every copy of Go's pin to VERSION
 #                                     (such as 1.27.3), by default the newest
-#                                     stable Go, with its published checksums
+#                                     stable Go, with its toolchain zips' checksums
 #
 # Called by `go tool task check:ubuntu`, `go tool task ubuntu:bump`,
 # `go tool task docker:bump` and `go tool task go:bump`.
@@ -310,7 +312,7 @@ check() {
       /deb\.nodesource\.com\/node_/ { nodesource = 1 }
       toupper($1) == "ARG" && $2 ~ /^NODE_VERSION=/ { has_node = 1 }
       toupper($1) == "ARG" && $2 ~ /^NODESOURCE_APT_KEY_FINGERPRINT=/ { has_node_key = 1 }
-      /go\.dev\/dl\// { go = 1 }
+      /golang\.org\/toolchain|go\.dev\/dl\/|dl\.google\.com\/go\// { go = 1 }
       toupper($1) == "ARG" && $2 ~ /^GO_VERSION=/ { has_go = 1 }
       toupper($1) == "ARG" && $2 ~ /^GO_SHA256_AMD64=/ { has_go_amd64 = 1 }
       toupper($1) == "ARG" && $2 ~ /^GO_SHA256_ARM64=/ { has_go_arm64 = 1 }
@@ -418,6 +420,23 @@ docker_bump() {
   check
 }
 
+# go_zip_sha256 VERSION ARCH prints the SHA-256 of the toolchain module zip the
+# Dockerfiles download. The go command downloads it and checks it against
+# sum.golang.org first, with the proxy and checksum database set here so that
+# the caller's Go environment cannot change either or skip the check.
+go_zip_sha256() {
+  local module="golang.org/toolchain@v0.0.1-go$1.linux-$2" info zip sum
+  info=$(env GOENV=off GOFLAGS= GOWORK=off GOTOOLCHAIN=local GOPRIVATE= GONOPROXY= GONOSUMDB= \
+    GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org \
+    go mod download -json "$module") || {
+    echo "go pin: could not download $module: $info" >&2
+    return 1
+  }
+  zip=$(printf '%s\n' "$info" | jq -r .Zip)
+  sum=$(sha256sum "$zip") || return 1
+  printf '%s\n' "${sum%% *}"
+}
+
 go_bump() {
   local wanted=${1:-} releases amd64 arm64
   releases=$(curl -fsSL --retry 5 'https://go.dev/dl/?mode=json&include=all') || {
@@ -431,16 +450,8 @@ go_bump() {
     echo "go pin: $wanted is not a stable Go release" >&2
     exit 1
   fi
-  sha() {
-    printf '%s\n' "$releases" | jq -r --arg v "go$wanted" --arg a "$1" \
-      '.[] | select(.version == $v) | .files[] | select(.os == "linux" and .arch == $a and .kind == "archive") | .sha256'
-  }
-  amd64=$(sha amd64)
-  arm64=$(sha arm64)
-  if ! [[ "$amd64" =~ ^[0-9a-f]{64}$ && "$arm64" =~ ^[0-9a-f]{64}$ ]]; then
-    echo "go pin: Go publishes no go$wanted archive for both linux/amd64 and linux/arm64" >&2
-    exit 1
-  fi
+  amd64=$(go_zip_sha256 "$wanted" amd64) || exit 1
+  arm64=$(go_zip_sha256 "$wanted" arm64) || exit 1
   rewrite "$go_version_re|$go_amd64_re|$go_arm64_re" \
     -e "s/$go_version_re/GO_VERSION=$wanted/g" \
     -e "s/$go_amd64_re/GO_SHA256_AMD64=$amd64/g" \

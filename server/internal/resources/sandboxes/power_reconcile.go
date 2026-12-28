@@ -446,11 +446,18 @@ func (s *Service) SandboxAgentUnreachableReported(ctx context.Context, sb *model
 // sandbox's scheduled start: cancels it, and moves the epoch whether or not
 // one was set, so a power reconcile in flight cannot write one back
 // (ADR 26-10-16-337 §6). The mark has the power reconcile drop its timer.
-func (s *Service) cancelSandboxWake(ctx context.Context, projectID, sandboxID string) (int64, error) {
+//
+// With expected, it refuses with errStartSuperseded, and changes nothing, once
+// the epoch is no longer that value.
+func (s *Service) cancelSandboxWake(ctx context.Context, projectID, sandboxID string, expected *int64) (int64, error) {
 	var epoch int64
 	err := s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
-		if err := txStore.CancelSandboxWakeTx(ctx, txDB, projectID, sandboxID); err != nil {
+		moved, err := txStore.CancelSandboxWakeTx(ctx, txDB, projectID, sandboxID, expected)
+		if err != nil {
 			return err
+		}
+		if !moved && expected != nil {
+			return errStartSuperseded
 		}
 		sb, err := txStore.GetSandbox(ctx, projectID, sandboxID)
 		if err != nil {

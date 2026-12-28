@@ -16,6 +16,8 @@ import (
 	godbus "github.com/godbus/dbus/v5"
 
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
+	"github.com/discobox-ai/discobox/sandbox-agent/rexexec"
+	"github.com/discobox-ai/discobox/sandbox-agent/workload"
 )
 
 // unitPattern matches every generation of every exec unit, for the one call
@@ -24,6 +26,9 @@ const unitPattern = "discobox-exec-*" + unitType
 
 // scopePattern matches every rex run's scope.
 const scopePattern = "discobox-exec-*" + scopeType
+
+// keeperPattern matches every rex run's keeper.
+const keeperPattern = keeperPrefix + "*" + unitType
 
 // connectTimeout is how long connection waits for a dial to produce a usable
 // connection before giving up on it.
@@ -50,7 +55,11 @@ const unitChangeBuffer = 256
 type SystemdRunner struct {
 	mu   sync.Mutex
 	conn *sddbus.Conn
-	dial func(context.Context) (*sddbus.Conn, error)
+	// bus is the D-Bus connection conn makes its calls on, for the one call
+	// go-systemd has no method for (Release): a unit reference belongs to the
+	// connection that took it.
+	bus  *godbus.Conn
+	dial func(context.Context) (*sddbus.Conn, *godbus.Conn, error)
 	// life bounds every connection this runner dials, and is canceled only by
 	// Close. It is deliberately not any caller's context: godbus closes a
 	// connection when the context it was dialed with is done (newConn spawns a
@@ -71,6 +80,10 @@ type SystemdRunner struct {
 	// from the first caller, which would then wait out its whole context.
 	stopMu sync.Mutex
 	stops  map[string]*unitStop
+	// holds is each unit Start holds a reference to, by the connection the
+	// reference was taken on, until Release.
+	holdMu sync.Mutex
+	holds  map[string]*godbus.Conn
 }
 
 // unitStop is one stop of a unit in flight: done is closed once it ends, and
@@ -91,13 +104,33 @@ type unitStop struct {
 // 0115 §2), so the connection that serves it is the one to have.
 func NewSystemdRunner() *SystemdRunner {
 	life, cancel := context.WithCancel(context.Background())
-	return &SystemdRunner{
-		life:   life,
-		cancel: cancel,
-		dial: func(ctx context.Context) (*sddbus.Conn, error) {
-			return sddbus.NewSystemConnectionContext(ctx)
-		},
-	}
+	return &SystemdRunner{life: life, cancel: cancel, dial: dialSystemd}
+}
+
+// dialSystemd is sddbus.NewSystemConnectionContext, keeping the connection its
+// calls are made on. ctx owns both connections.
+func dialSystemd(ctx context.Context) (*sddbus.Conn, *godbus.Conn, error) {
+	var calls *godbus.Conn
+	conn, err := sddbus.NewConnection(func() (*godbus.Conn, error) {
+		bus, err := godbus.SystemBusPrivate(godbus.WithContext(ctx))
+		if err != nil {
+			return nil, err
+		}
+		if err := bus.Auth([]godbus.Auth{godbus.AuthExternal(strconv.Itoa(os.Getuid()))}); err != nil {
+			_ = bus.Close()
+			return nil, err
+		}
+		if err := bus.Hello(); err != nil {
+			_ = bus.Close()
+			return nil, err
+		}
+		// NewConnection dials the one it calls on first.
+		if calls == nil {
+			calls = bus
+		}
+		return bus, nil
+	})
+	return conn, calls, err
 }
 
 // connection returns a live connection, dialing one if this is the first call
@@ -119,9 +152,7 @@ func (r *SystemdRunner) connection(_ context.Context) (*sddbus.Conn, error) {
 		r.life, r.cancel = context.WithCancel(context.Background())
 	}
 	if r.dial == nil {
-		r.dial = func(ctx context.Context) (*sddbus.Conn, error) {
-			return sddbus.NewSystemConnectionContext(ctx)
-		}
+		r.dial = dialSystemd
 	}
 	if err := r.life.Err(); err != nil {
 		return nil, fmt.Errorf("connect to systemd: %w", err)
@@ -143,6 +174,7 @@ func (r *SystemdRunner) connection(_ context.Context) (*sddbus.Conn, error) {
 	dialCtx, cancelDial := context.WithCancel(r.life)
 	type dialed struct {
 		conn *sddbus.Conn
+		bus  *godbus.Conn
 		err  error
 	}
 	// Buffered, so the dial goroutine always completes its send and never
@@ -153,8 +185,8 @@ func (r *SystemdRunner) connection(_ context.Context) (*sddbus.Conn, error) {
 	// would be a race the moment anything assigns it twice.
 	dial := r.dial
 	go func() {
-		conn, err := dial(dialCtx)
-		results <- dialed{conn: conn, err: err}
+		conn, bus, err := dial(dialCtx)
+		results <- dialed{conn: conn, bus: bus, err: err}
 	}()
 	timer := time.NewTimer(connectTimeout)
 	defer timer.Stop()
@@ -164,7 +196,7 @@ func (r *SystemdRunner) connection(_ context.Context) (*sddbus.Conn, error) {
 			cancelDial()
 			return nil, fmt.Errorf("connect to systemd: %w", result.err)
 		}
-		r.conn, r.connCancel = result.conn, cancelDial
+		r.conn, r.bus, r.connCancel = result.conn, result.bus, cancelDial
 		return result.conn, nil
 	case <-timer.C:
 		cancelDial()
@@ -182,7 +214,7 @@ func (r *SystemdRunner) connection(_ context.Context) (*sddbus.Conn, error) {
 func (r *SystemdRunner) dropConnection() {
 	if r.conn != nil {
 		r.conn.Close()
-		r.conn = nil
+		r.conn, r.bus = nil, nil
 	}
 	if r.connCancel != nil {
 		r.connCancel()
@@ -218,19 +250,23 @@ func (r *SystemdRunner) Start(ctx context.Context, req StartRequest) (StartResul
 		return StartResult{}, err
 	}
 	name := unitFullName(req.Unit)
+	bus := r.busOf(conn)
 	job := make(chan string, 1)
 	if _, err := conn.StartTransientUnitContext(ctx, name, "replace", unitProperties(req, argv), job); err != nil {
 		return StartResult{}, fmt.Errorf("start %s: %w", name, err)
 	}
+	r.hold(name, bus)
 	select {
 	case result := <-job:
 		// "done" is the only result that means the unit was started; the job
 		// being canceled or having failed is a start failure, and reporting it
 		// here is what records exec.start.failed with a reason.
 		if result != "done" {
+			_ = r.Release(context.WithoutCancel(ctx), name)
 			return StartResult{}, fmt.Errorf("start %s: job %s", name, result)
 		}
 	case <-ctx.Done():
+		_ = r.Release(context.WithoutCancel(ctx), name)
 		return StartResult{}, ctx.Err()
 	}
 	return StartResult{Unit: req.Unit}, nil
@@ -243,7 +279,10 @@ func (r *SystemdRunner) Start(ctx context.Context, req StartRequest) (StartResul
 // sandbox can read a unit's properties, so the shim reads the exec's
 // environment from its runtime record and gives it to the command (shimArgv).
 func unitProperties(req StartRequest, argv []string) []sddbus.Property {
-	props := append(runUnitProperties(req.ID), sddbus.PropExecStart(argv, false))
+	props := append(runUnitProperties(req.ID), sddbus.PropExecStart(argv, false),
+		// Held until Release, so CollectMode does not unload a shim that died
+		// before anything asked how.
+		sddbus.Property{Name: "AddRef", Value: godbus.MakeVariant(true)})
 	if workdir := strings.TrimSpace(req.Workdir); workdir != "" {
 		props = append(props, sddbus.Property{
 			Name:  "WorkingDirectory",
@@ -251,6 +290,45 @@ func unitProperties(req StartRequest, argv []string) []sddbus.Property {
 		})
 	}
 	return props
+}
+
+// busOf is the connection conn makes its calls on, or nil when conn has been
+// replaced since it was taken.
+func (r *SystemdRunner) busOf(conn *sddbus.Conn) *godbus.Conn {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.conn != conn {
+		return nil
+	}
+	return r.bus
+}
+
+func (r *SystemdRunner) hold(name string, bus *godbus.Conn) {
+	r.holdMu.Lock()
+	defer r.holdMu.Unlock()
+	if r.holds == nil {
+		r.holds = map[string]*godbus.Conn{}
+	}
+	r.holds[name] = bus
+}
+
+// Release drops the reference Start took on a unit. A reference ends with its
+// connection, so one whose connection has dropped is already gone.
+func (r *SystemdRunner) Release(ctx context.Context, unit string) error {
+	name := unitFullName(unit)
+	r.holdMu.Lock()
+	bus := r.holds[name]
+	delete(r.holds, name)
+	r.holdMu.Unlock()
+	if bus == nil || !bus.Connected() {
+		return nil
+	}
+	manager := bus.Object("org.freedesktop.systemd1", "/org/freedesktop/systemd1")
+	err := manager.CallWithContext(ctx, "org.freedesktop.systemd1.Manager.UnrefUnit", 0, name).Err
+	if err != nil && !isMissingUnitError(err) {
+		return fmt.Errorf("release %s: %w", name, err)
+	}
+	return nil
 }
 
 // runUnitProperties are what every exec run's unit has, a shim's service or
@@ -266,6 +344,47 @@ func runUnitProperties(id string) []sddbus.Property {
 		// 26-12-01-242 §1). The terminal ends only when the process killed
 		// was its shell, which is then an ordinary exit.
 		{Name: "OOMPolicy", Value: godbus.MakeVariant("continue")},
+	}
+}
+
+// beforeRex orders a rex run's units before the rex unit, so that at a box's
+// stop rex goes first, saving what each program reported while the program
+// still runs (ADR 26-12-12-338 §6).
+func beforeRex() sddbus.Property {
+	return sddbus.Property{Name: "Before", Value: godbus.MakeVariant([]string{rexexec.Unit})}
+}
+
+// Keep starts a rex run's keeper in the terminals' slice, outside the box's
+// memory cap, and returns once it says it is ready.
+func (r *SystemdRunner) Keep(ctx context.Context, req KeepRequest) error {
+	if req.Unit == "" || len(req.Command) == 0 {
+		return fmt.Errorf("keep: a unit and a command are required")
+	}
+	conn, err := r.connection(ctx)
+	if err != nil {
+		return err
+	}
+	props := []sddbus.Property{
+		sddbus.PropDescription("Discobox exec " + req.ID + " keeper"),
+		sddbus.PropSlice(workload.TerminalsSlice),
+		sddbus.PropType("notify"),
+		sddbus.PropExecStart(req.Command, false),
+		beforeRex(),
+		{Name: "CollectMode", Value: godbus.MakeVariant("inactive-or-failed")},
+		{Name: "TimeoutStopUSec", Value: godbus.MakeVariant(uint64(scopeStopGrace / time.Microsecond))},
+	}
+	job := make(chan string, 1)
+	if _, err := conn.StartTransientUnitContext(ctx, req.Unit, "replace", props, job); err != nil {
+		return fmt.Errorf("start %s: %w", req.Unit, err)
+	}
+	select {
+	case result := <-job:
+		if result != "done" {
+			return fmt.Errorf("start %s: job %s", req.Unit, result)
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -285,8 +404,15 @@ func (r *SystemdRunner) Adopt(ctx context.Context, req AdoptRequest) error {
 		return err
 	}
 	name := unitBaseName(req.Unit) + scopeType
+	pids := []uint32{uint32(req.PID)}
+	for _, pid := range req.With {
+		if pid > 0 {
+			pids = append(pids, uint32(pid))
+		}
+	}
 	props := append(runUnitProperties(req.ID),
-		sddbus.PropPids(uint32(req.PID)),
+		sddbus.PropPids(pids...),
+		beforeRex(),
 		sddbus.Property{Name: "SendSIGHUP", Value: godbus.MakeVariant(true)},
 		sddbus.Property{Name: "TimeoutStopUSec", Value: godbus.MakeVariant(uint64(scopeStopGrace / time.Microsecond))},
 	)
@@ -349,6 +475,8 @@ func (r *SystemdRunner) Stop(ctx context.Context, unit string) error {
 		return nil
 	}
 	name := unitFullName(unit)
+	// A run being stopped is nobody's to ask after.
+	defer func() { _ = r.Release(context.WithoutCancel(ctx), name) }()
 	for {
 		r.stopMu.Lock()
 		if current := r.stops[name]; current != nil {
@@ -460,7 +588,7 @@ func (r *SystemdRunner) List(ctx context.Context) ([]UnitStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	units, err := conn.ListUnitsByPatternsContext(ctx, nil, []string{unitPattern, scopePattern})
+	units, err := conn.ListUnitsByPatternsContext(ctx, nil, []string{unitPattern, scopePattern, keeperPattern})
 	if err != nil {
 		return nil, err
 	}
@@ -514,11 +642,19 @@ func (r *SystemdRunner) Watch(ctx context.Context) (<-chan string, error) {
 					return
 				}
 			case update := <-updates:
-				if update == nil || !IsExecUnit(update.UnitName) {
+				if update == nil {
+					continue
+				}
+				// A keeper's change is its exec's run's.
+				name := update.UnitName
+				if rest, ok := strings.CutPrefix(name, keeperPrefix); ok {
+					name = "discobox-exec-" + rest
+				}
+				if !IsExecUnit(name) {
 					continue
 				}
 				select {
-				case names <- unitBaseName(update.UnitName):
+				case names <- unitBaseName(name):
 				case <-ctx.Done():
 					return
 				}

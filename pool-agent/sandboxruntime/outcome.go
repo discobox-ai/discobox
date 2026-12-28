@@ -73,7 +73,7 @@ func definiteOutcome(err error) bool {
 		ErrNotFound, ErrNoContainer, ErrArchived, ErrAlreadyExists, ErrImageUnavailable,
 		ErrHarnessChangeRefused, ErrStartNotAuthorized, ErrSnapshotPending, ErrPowerDownRefused,
 		ErrNotRunning, ErrUnsupported, ErrRuntimeConfigRefused, ErrRuntimeConfigUnsupported,
-		errAgentNeverUp, machine.ErrUnsupported,
+		errAgentNeverUp, machine.ErrUnsupported, machine.ErrGuestInitMissing, ErrRootLost,
 	} {
 		if errors.Is(err, refusal) {
 			return true

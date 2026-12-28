@@ -66,8 +66,8 @@ func stageAgedMaterial(t *testing.T, r *DockerSandboxRuntime, sandboxID string) 
 	if err := os.Chtimes(record, past, past); err != nil {
 		t.Fatalf("age material record: %v", err)
 	}
-	if err := proxyagent.UpsertSandboxSentinels(r.root, r.projectID, r.poolID, sandboxID, []string{"sk-" + sandboxID}, nil, nil, nil); err != nil {
-		t.Fatalf("UpsertSandboxSentinels(, nil) error = %v", err)
+	if err := proxyagent.UpsertSandboxSentinels(r.root, r.projectID, r.poolID, sandboxID, []string{"sk-" + sandboxID}, nil, nil, nil, nil); err != nil {
+		t.Fatalf("UpsertSandboxSentinels(, nil, nil) error = %v", err)
 	}
 }
 
@@ -217,8 +217,8 @@ func TestASecretPushIsAnsweredWhileAPowerOperationHoldsTheLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if held.Revision != before.Revision {
-		t.Fatalf("the push decided the document (revision %d, was %d) while the power lock was held", held.Revision, before.Revision)
+	if held.Document.Revision != before.Document.Revision {
+		t.Fatalf("the push decided the document (revision %d, was %d) while the power lock was held", held.Document.Revision, before.Document.Revision)
 	}
 	release()
 
@@ -231,8 +231,8 @@ func TestASecretPushIsAnsweredWhileAPowerOperationHoldsTheLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.SecretEnv["GH_TOKEN"] != "sk-new" || after.Revision != before.Revision+1 {
-		t.Fatalf("decided after the lock was free = rev %d %v, want rev %d with the pushed environment", after.Revision, after.SecretEnv, before.Revision+1)
+	if after.Document.SecretEnv["GH_TOKEN"] != "sk-new" || after.Document.Revision != before.Document.Revision+1 {
+		t.Fatalf("decided after the lock was free = rev %d %v, want rev %d with the pushed environment", after.Document.Revision, after.Document.SecretEnv, before.Document.Revision+1)
 	}
 }
 

@@ -20,6 +20,7 @@ import (
 // §2).
 const (
 	auditSourceHTTP    = "http"
+	auditSourceSOCKS   = "socks"
 	auditSourceDNS     = "dns"
 	auditSourceRefresh = "refresh"
 	auditSourceHooks   = "hooks"
@@ -34,13 +35,13 @@ const (
 	auditAttestorClient = "client"
 )
 
-var auditSources = []string{auditSourceHTTP, auditSourceDNS, auditSourceRefresh, auditSourceHooks, auditSourceExecs}
+var auditSources = []string{auditSourceHTTP, auditSourceSOCKS, auditSourceDNS, auditSourceRefresh, auditSourceHooks, auditSourceExecs}
 
 // auditDefaultSources are the trails `audit ls` reads when --source names
 // none. DNS is left out: a discobox looks up an A and an AAAA for every name its
 // tools touch, and on the timeline they would crowd out everything else. It is
 // read when --source names it.
-var auditDefaultSources = []string{auditSourceHTTP, auditSourceRefresh, auditSourceHooks, auditSourceExecs}
+var auditDefaultSources = []string{auditSourceHTTP, auditSourceSOCKS, auditSourceRefresh, auditSourceHooks, auditSourceExecs}
 
 // auditRecord is one record from any trail, labeled with where it came from and
 // who vouches for it. Record is the trail's own record, unchanged.
@@ -106,6 +107,9 @@ it is worth:
 
   http   the pool's proxy recorded the request from what crossed the wire. The
          discobox cannot alter it.
+  socks  the pool's proxy recorded a SOCKS connect, or what happened on an SSH
+         session it terminated: a host-key check, a key offered, a command
+         run or a refusal. The discobox cannot alter it.
   dns    the pool recorded a name the discobox looked up, and what came back.
          The discobox cannot alter it. Read only when --source names it:
          lookups outnumber everything else.
@@ -219,7 +223,7 @@ are missing from the timeline.`,
 			})
 		},
 	}
-	cmd.Flags().StringSliceVar(&sources, "source", nil, "Only these trails: http, dns, refresh, hooks, execs (default all but dns)")
+	cmd.Flags().StringSliceVar(&sources, "source", nil, "Only these trails: http, socks, dns, refresh, hooks, execs (default all but dns)")
 	cmd.Flags().Var(since, "since", "Only records from this long ago (e.g. 1h) or since this RFC 3339 time")
 	cmd.Flags().IntVar(&limit, "limit", defaultAuditLimit, "Maximum number of records to read")
 	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "Keep printing records as they are recorded")
@@ -243,6 +247,15 @@ func auditTimelineTrails(client *apiclientgen.Client, projectID, sandboxID strin
 				missing(auditUnavailable{Source: auditSourceHTTP, Pool: pool.PoolId, Reason: pool.Reason})
 			}
 		}), auditSourceHTTP, httpAuditRecord))
+	}
+	if wantSource[auditSourceSOCKS] {
+		query := socksAuditQuery{projectID: projectID}
+		query.params.SandboxId = apiclientgen.NewOptString(sandboxID)
+		trails = append(trails, auditRecords(socksAuditSource(client, query, func(pools []apimodel.UnavailableAuditPool) {
+			for _, pool := range pools {
+				missing(auditUnavailable{Source: auditSourceSOCKS, Pool: pool.PoolId, Reason: pool.Reason})
+			}
+		}), auditSourceSOCKS, socksAuditRecord))
 	}
 	if wantSource[auditSourceDNS] {
 		query := dnsAuditQuery{projectID: projectID}

@@ -101,10 +101,42 @@ func TestWalkPoolTreesReportsNothingWhenCanceled(t *testing.T) {
 	}
 }
 
+// A sweep that cannot list the pool's sandboxes keeps the last walk and is
+// tried again soon. A walk with no sandboxes would report that they hold no
+// storage.
+func TestASweepThatCannotListTheSandboxesKeepsTheLastWalk(t *testing.T) {
+	scanner := testScanner("pool-aaaa")
+	scanner.logger = slog.New(slog.DiscardHandler)
+	scanner.root = layout.ContainerAt(t.TempDir())
+	scanner.sandboxIDs = func(context.Context) ([]string, error) { return []string{"sbx_a"}, nil }
+	if _, ok := scanner.sweep(context.Background()); !ok {
+		t.Fatal("the first sweep did not complete")
+	}
+	walked := scanner.Snapshot()
+	if walked == nil || len(walked.Sandboxes) != 1 {
+		t.Fatalf("the first walk = %+v, want one with sbx_a", walked)
+	}
+
+	scanner.sandboxIDs = func(context.Context) ([]string, error) { return nil, context.DeadlineExceeded }
+	interval, ok := scanner.sweep(context.Background())
+	if !ok || interval < storageScanMinInterval || interval > 2*storageScanMinInterval {
+		t.Errorf("a sweep that cannot list = %s, %v; want another in about %s", interval, ok, storageScanMinInterval)
+	}
+	if got := scanner.Snapshot(); got != walked {
+		t.Errorf("a sweep that cannot list left the walk %+v, want the last one, %+v", got, walked)
+	}
+
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, ok := scanner.sweep(canceled); ok {
+		t.Error("a sweep whose context ended asked for another")
+	}
+}
+
 func TestSweepRecordsScheduleAndSnapshotIsReadable(t *testing.T) {
 	scanner := testScanner("pool-aaaa")
 	scanner.logger = slog.New(slog.DiscardHandler)
-	scanner.sandboxIDs = func(context.Context) []string { return []string{"sbx_a"} }
+	scanner.sandboxIDs = func(context.Context) ([]string, error) { return []string{"sbx_a"}, nil }
 
 	if scanner.Snapshot() != nil {
 		t.Fatal("a scanner that has not swept must report no attribution, not zeroes")
@@ -269,7 +301,7 @@ func TestWalkPoolTreesChargesABoxItsOwnAndThePoolTheShared(t *testing.T) {
 func TestSweepWithoutTheDaemonReportsItsFiguresAbsent(t *testing.T) {
 	scanner := testScanner("pool-aaaa")
 	scanner.logger = slog.New(slog.DiscardHandler)
-	scanner.sandboxIDs = func(context.Context) []string { return []string{"sbx_a"} }
+	scanner.sandboxIDs = func(context.Context) ([]string, error) { return []string{"sbx_a"}, nil }
 	scanner.diskUsage = func(context.Context) (sandboxruntime.DiskUsage, error) {
 		return sandboxruntime.DiskUsage{}, errors.New("daemon unreachable")
 	}
@@ -338,7 +370,7 @@ func TestWalkPoolTreesSaysWhatIsOnAnotherFilesystem(t *testing.T) {
 func TestSweepCountsTheDaemonCallAndBoundsIt(t *testing.T) {
 	scanner := testScanner("pool-aaaa")
 	scanner.logger = slog.New(slog.DiscardHandler)
-	scanner.sandboxIDs = func(context.Context) []string { return nil }
+	scanner.sandboxIDs = func(context.Context) ([]string, error) { return nil, nil }
 	scanner.diskUsage = func(ctx context.Context) (sandboxruntime.DiskUsage, error) {
 		if _, ok := ctx.Deadline(); !ok {
 			t.Error("the daemon call has no deadline")

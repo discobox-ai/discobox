@@ -222,7 +222,13 @@ func (p *sandboxAgentStatusPoller) pollAndReport(ctx context.Context, running []
 					return
 				}
 				message := err.Error()
-				if errors.Is(err, machine.ErrGuestNotRunning) {
+				var repair *sandboxruntime.GuestRepairError
+				switch {
+				case errors.As(err, &repair):
+					// Recorded on the sandbox as it stands: the transport
+					// wrapping would bury the command it names.
+					message = repair.Error()
+				case errors.Is(err, machine.ErrGuestNotRunning):
 					message = fmt.Sprintf("guest init is down: %v; run discobox admin box repair %s", err, sandboxID)
 				}
 				entry = SandboxAgentStatusEntry{
@@ -316,6 +322,7 @@ func (p *sandboxAgentStatusPoller) pollOne(ctx context.Context, sandboxID, token
 			ControlPlanePower bool `json:"controlPlanePower"`
 		} `json:"autostop"`
 		RawSecrets            bool   `json:"rawSecrets"`
+		SSHIdentities         bool   `json:"sshIdentities"`
 		SecretMetadata        bool   `json:"secretMetadata"`
 		SignIns               bool   `json:"signIns"`
 		ManagedSkillsRevision *int64 `json:"managedSkillsRevision"`
@@ -331,6 +338,7 @@ func (p *sandboxAgentStatusPoller) pollOne(ctx context.Context, sandboxID, token
 	go p.convergeRuntimeConfig(context.WithoutCancel(ctx), sandboxID, decoded.RuntimeConfigRevision, sandboxruntime.Advertised{
 		ControlPlanePower:     decoded.Autostop.ControlPlanePower,
 		RawSecrets:            decoded.RawSecrets,
+		SSHIdentities:         decoded.SSHIdentities,
 		SecretMetadata:        decoded.SecretMetadata,
 		SignIns:               decoded.SignIns,
 		ManagedSkillsRevision: decoded.ManagedSkillsRevision,

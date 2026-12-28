@@ -295,6 +295,9 @@ func RunProxy(ctx context.Context, root layout.Root, logger *slog.Logger) error 
 	// pools from different projects can share one Docker daemon, and a shared
 	// audit database would interleave their request histories.
 	cfg.DatabaseDSN = root.ProxyAuditDB(projectID, poolID)
+	// The pool's own record of SSH remotes' host keys, kept like the audit
+	// with the pool's proxy and shared by a handover's two proxies.
+	cfg.SSHKnownHostsPath = root.ProxySSHKnownHosts(projectID, poolID)
 	// Registry blobs are content-addressed and immutable, so caching them is
 	// safe and is where nearly all the bytes are. A pool shares one set of pull
 	// credentials, which is what makes a pool-wide blob cache sound: the digest
@@ -776,6 +779,14 @@ func EnsureSandboxMaterial(root layout.Root, projectID, poolID, sandboxID string
 	if err != nil {
 		return nil, fmt.Errorf("ensure sandbox agent certificate: %w", err)
 	}
+	// The credential the sandbox's discobox-ssh-proxy presents on its SOCKS
+	// connects, before the proxy spends any key held for it on one (ADR
+	// 26-12-12-398 §5): derived for the sandbox, which the proxy holds to
+	// the connection's mTLS identity.
+	socksCredential, err := proxy.SOCKSCredential(bundle, sandboxID)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox SOCKS credential: %w", err)
+	}
 	if err := os.MkdirAll(filepath.Join(PoolSandboxMaterialRoot(root, projectID, poolID), sandboxID), 0o755); err != nil {
 		return nil, fmt.Errorf("create sandbox proxy material record: %w", err)
 	}
@@ -789,7 +800,7 @@ func EnsureSandboxMaterial(root layout.Root, projectID, poolID, sandboxID string
 		}
 		return string(data), nil
 	}
-	var out sandboxconfig.RuntimeProxy
+	out := sandboxconfig.RuntimeProxy{SOCKSCredential: socksCredential}
 	var agentTLS sandboxconfig.AgentTLS
 	for _, piece := range []struct {
 		into *string
@@ -797,6 +808,7 @@ func EnsureSandboxMaterial(root layout.Root, projectID, poolID, sandboxID string
 	}{
 		{&out.MTLSCA, bundle.MTLSCAPath},
 		{&out.MITMCA, bundle.MITMCAPath},
+		{&out.SSHCA, bundle.SSHCAPath},
 		{&out.ClientCert, material.ClientCertPath},
 		{&out.ClientKey, material.ClientKeyPath},
 		{&agentTLS.Cert, agent.CertPath},

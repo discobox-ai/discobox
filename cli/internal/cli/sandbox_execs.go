@@ -965,10 +965,10 @@ type sandboxExecUser struct {
 // of -1 means the exec ended without recording one.
 //
 // The exec is deleted once its output is read, or once the run fails: a
-// sandbox keeps every exec it has run, record and log, until one is deleted,
-// and these are the CLI's own short asks — nobody lists or attaches to them —
-// so one left behind per call is one more the sandbox keeps forever (ADR
-// 26-11-10-203 §6).
+// sandbox keeps an exec it has run, record and log, for 14 days unless it is
+// deleted, and these are the CLI's own short asks — nobody lists or attaches
+// to them — so one left behind per call is one more in every listing until
+// then (ADR 26-11-10-203 §6).
 func (a *App) sandboxCommandOutput(ctx context.Context, projectID, sandboxID, workdir string, command []string) (stdout, stderr string, exitCode int, err error) {
 	body := &apimodel.CreateSandboxExecRequest{}
 	body.SetCommand(append([]string{}, command...))

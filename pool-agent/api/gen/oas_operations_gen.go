@@ -17,6 +17,7 @@ const (
 	PoolListDNSAuditOperation           OperationName = "PoolListDNSAudit"
 	PoolListHTTPAuditOperation          OperationName = "PoolListHTTPAudit"
 	PoolListSandboxesOperation          OperationName = "PoolListSandboxes"
+	PoolListSocksAuditOperation         OperationName = "PoolListSocksAudit"
 	PoolPowerDownSandboxOperation       OperationName = "PoolPowerDownSandbox"
 	PoolPullSandboxSourceOperation      OperationName = "PoolPullSandboxSource"
 	PoolRefreshSandboxSourceOperation   OperationName = "PoolRefreshSandboxSource"

@@ -56,37 +56,59 @@ func EnvAndSecretsFromOptions(envArgs, secretArgs []string) (map[string]string, 
 	}
 
 	for _, arg := range envArgs {
-		keyTok, val, ok := strings.Cut(arg, "=")
-		keyTok = strings.TrimSpace(keyTok)
-		forcePlain := strings.HasSuffix(keyTok, "!")
-		key := strings.TrimSpace(strings.TrimSuffix(keyTok, "!"))
-		if key == "" {
-			return nil, nil, fmt.Errorf("env must be in KEY=VALUE or KEY form")
-		}
-		value := val
-		if !ok {
-			shellValue, exists := os.LookupEnv(key)
-			if !exists {
-				continue
-			}
-			value = shellValue
-		}
-		if err := claim(key); err != nil {
+		v, err := parseEnvArg(arg)
+		if err != nil {
 			return nil, nil, err
 		}
-		if !forcePlain && KeyLooksSecret(key) {
-			secrets = append(secrets, apimodel.SandboxSecretInput{Env: key, Value: value})
+		if !v.set {
 			continue
 		}
-		env[key] = value
+		if err := claim(v.key); err != nil {
+			return nil, nil, err
+		}
+		if !v.forcePlain && KeyLooksSecret(v.key) {
+			secrets = append(secrets, apimodel.SandboxSecretInput{Env: v.key, Value: v.value})
+			continue
+		}
+		env[v.key] = v.value
 	}
 
 	return env, secrets, nil
 }
 
-// inlineSecret reads one --secret argument, KEY[=VALUE|=@FILE][@HOST], into
-// the inline secret a create stores.
-func inlineSecret(arg string) (apimodel.SandboxSecretInput, error) {
+// envArg is one --env argument read: KEY[!][=VALUE].
+type envArg struct {
+	key, value string
+	// forcePlain is the ! that keeps a sensitive-looking name plain.
+	forcePlain bool
+	// set is false for a bare KEY this shell has no value for.
+	set bool
+}
+
+func parseEnvArg(arg string) (envArg, error) {
+	key, value, set := strings.Cut(arg, "=")
+	key = strings.TrimSpace(key)
+	out := envArg{forcePlain: strings.HasSuffix(key, "!"), value: value, set: set}
+	out.key = strings.TrimSpace(strings.TrimSuffix(key, "!"))
+	if out.key == "" {
+		return envArg{}, fmt.Errorf("env must be in KEY=VALUE or KEY form")
+	}
+	if !set {
+		out.value, out.set = os.LookupEnv(out.key)
+	}
+	return out, nil
+}
+
+// secretArg is one --secret argument, KEY[=VALUE|=@FILE][@HOST], taken apart.
+// A FILE is not read yet: it may be a pipe, which gives its value up once.
+type secretArg struct {
+	key, host string
+	// text is the value, or the FILE that holds it when fromFile is set.
+	text     string
+	fromFile bool
+}
+
+func parseSecretArg(arg string) (secretArg, error) {
 	key, rest, hasValue := strings.Cut(arg, "=")
 	fromFile := hasValue && strings.HasPrefix(rest, "@")
 	if fromFile {
@@ -98,43 +120,53 @@ func inlineSecret(arg string) (apimodel.SandboxSecretInput, error) {
 	}
 	key = strings.TrimSpace(key)
 	if key == "" {
-		return apimodel.SandboxSecretInput{}, fmt.Errorf("secret must be KEY (from this shell), KEY=@FILE or KEY=VALUE, each with an optional @HOST; bind a stored secret with --bind SECRET[:VAR]")
+		return secretArg{}, fmt.Errorf("secret must be KEY (from this shell), KEY=@FILE or KEY=VALUE, each with an optional @HOST; bind a stored secret with --bind SECRET[:VAR]")
 	}
-	text, host := rest, ""
+	out := secretArg{key: key, text: rest, fromFile: fromFile}
 	if at := strings.LastIndex(rest, "@"); at >= 0 {
-		parsed, err := inlineSecretHost(rest[at+1:])
+		host, err := inlineSecretHost(rest[at+1:])
 		if err != nil {
-			return apimodel.SandboxSecretInput{}, fmt.Errorf("--secret %s: %w; a value or path holding an @ ends with one, as in %s=me@example.com@", key, err, key)
+			return secretArg{}, fmt.Errorf("--secret %s: %w; a value or path holding an @ ends with one, as in %s=me@example.com@", key, err, key)
 		}
-		text, host = rest[:at], parsed
+		out.text, out.host = rest[:at], host
 	}
-	var value string
-	switch {
-	case !hasValue:
-		shellValue, ok := os.LookupEnv(key)
+	if !hasValue {
+		// Refused here, before the name goes anywhere: what this shell does
+		// not have may be a value typed where its name belongs.
+		value, ok := os.LookupEnv(key)
 		if !ok {
-			return apimodel.SandboxSecretInput{}, fmt.Errorf("--secret %s: %s is not set in this shell; export it, or read it from a file with %s=@FILE", key, key, key)
+			return secretArg{}, fmt.Errorf("--secret %s: %s is not set in this shell; export it, or read it from a file with %s=@FILE", key, key, key)
 		}
-		value = shellValue
-	case fromFile:
-		path := text
+		out.text = value
+	}
+	return out, nil
+}
+
+// inlineSecret reads one --secret argument, its value included, into the
+// inline secret a create stores.
+func inlineSecret(arg string) (apimodel.SandboxSecretInput, error) {
+	s, err := parseSecretArg(arg)
+	if err != nil {
+		return apimodel.SandboxSecretInput{}, err
+	}
+	value := s.text
+	if s.fromFile {
+		path := s.text
 		if home, err := os.UserHomeDir(); err == nil && (path == "~" || strings.HasPrefix(path, "~/")) {
 			path = filepath.Join(home, strings.TrimPrefix(path, "~"))
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return apimodel.SandboxSecretInput{}, fmt.Errorf("--secret %s: read %s: %w", key, text, err)
+			return apimodel.SandboxSecretInput{}, fmt.Errorf("--secret %s: read %s: %w", s.key, s.text, err)
 		}
 		value = strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
-	default:
-		value = text
 	}
 	if value == "" {
-		return apimodel.SandboxSecretInput{}, fmt.Errorf("--secret %s: the value is empty", key)
+		return apimodel.SandboxSecretInput{}, fmt.Errorf("--secret %s: the value is empty", s.key)
 	}
-	input := apimodel.SandboxSecretInput{Env: key, Value: value}
-	if host != "" {
-		input.SetHost(apiclientgen.NewOptString(host))
+	input := apimodel.SandboxSecretInput{Env: s.key, Value: value}
+	if s.host != "" {
+		input.SetHost(apiclientgen.NewOptString(s.host))
 	}
 	return input, nil
 }

@@ -2,6 +2,7 @@ package execs
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 )
@@ -47,5 +48,14 @@ func (s *fakeLogSink) DeleteExecLog(_ context.Context, execID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.chunks, execID)
+	return nil
+}
+
+func (s *fakeLogSink) DeleteExecLogsBefore(_ context.Context, before time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, chunks := range s.chunks {
+		s.chunks[id] = slices.DeleteFunc(chunks, func(c LogChunk) bool { return c.BucketStart.Before(before) })
+	}
 	return nil
 }

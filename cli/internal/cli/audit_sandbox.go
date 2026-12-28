@@ -99,7 +99,8 @@ func (a *App) newAuditExecsCommand() *cobra.Command {
 		Short: "List the exec lifecycle events a discobox recorded",
 		Long: `List the lifecycle events of every exec in a discobox — created, started,
 attached, stopped, failed to start — newest first. With --follow, print the
-last --limit oldest first and keep printing events as they are recorded.
+last --limit oldest first and keep printing events as they are recorded. A
+discobox keeps an event for 14 days.
 
 CALLER is who caused the event: a user, another discobox, the server, or the
 discobox's own agent. An event that only reports what happened, such as an

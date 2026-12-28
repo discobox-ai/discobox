@@ -399,7 +399,8 @@ func (UnimplementedHandler) DeleteSSHKey(ctx context.Context, params DeleteSSHKe
 //
 // Archive the sandbox. Its container and runtime resources are removed and its data is kept, so it
 // can be restored with unarchive until its project's archive retention runs out, after which it is
-// purged automatically. To destroy a sandbox and its data now, use purge.
+// purged automatically. To destroy a sandbox and its data now, use purge. A protected sandbox is
+// refused with a 409 until a person clears its protection.
 //
 // DELETE /api/projects/{projectId}/sandboxes/{sandboxId}
 func (UnimplementedHandler) DeleteSandbox(ctx context.Context, params DeleteSandboxParams) (r DeleteSandboxRes, _ error) {
@@ -880,6 +881,16 @@ func (UnimplementedHandler) ListHarnessHooks(ctx context.Context, params ListHar
 	return r, ht.ErrNotImplemented
 }
 
+// ListHarnessSignInStates implements list-harness-sign-in-states operation.
+//
+// Whether each harness config has the login its harness needs. A client about to create a discobox
+// reads it first, to offer a sign-in. A discobox cannot read it.
+//
+// GET /api/projects/{projectId}/harness-sign-in-states
+func (UnimplementedHandler) ListHarnessSignInStates(ctx context.Context, params ListHarnessSignInStatesParams) (r ListHarnessSignInStatesRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
 // ListJobs implements list-jobs operation.
 //
 // List jobs for a project.
@@ -1177,6 +1188,18 @@ func (UnimplementedHandler) ListSecrets(ctx context.Context, params ListSecretsP
 	return r, ht.ErrNotImplemented
 }
 
+// ListSocksAudit implements list-socks-audit operation.
+//
+// The SOCKS connects the project's pool proxies audited, and on those whose SSH the pool terminated,
+// the host-key check, the keys offered, the commands run and each refusal. Newest first, read from
+// each pool through its agent and merged the way the HTTP audit is. A pool that does not answer is
+// listed in unavailablePools rather than dropped.
+//
+// GET /api/projects/{projectId}/audit/socks
+func (UnimplementedHandler) ListSocksAudit(ctx context.Context, params ListSocksAuditParams) (r ListSocksAuditRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
 // ListTrustRequests implements list-trust-requests operation.
 //
 // List host trust requests.
@@ -1233,6 +1256,19 @@ func (UnimplementedHandler) PostSandboxSourceReset(ctx context.Context, req *San
 	return r, ht.ErrNotImplemented
 }
 
+// ProtectSandbox implements protect-sandbox operation.
+//
+// Protect the sandbox, so that an archive or a purge of it is refused with a 409, whoever asks,
+// until a person clears the protection. Anyone who may archive the sandbox may protect it: a person
+// on their own sandbox or, as a project admin, on any; a discobox on a discobox it leads; a workload
+// on a sandbox it created. Protecting a protected sandbox changes nothing. An archived sandbox, or
+// one being deleted, is refused with a 409: unarchive it first.
+//
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/protect
+func (UnimplementedHandler) ProtectSandbox(ctx context.Context, params ProtectSandboxParams) (r ProtectSandboxRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
 // PullSandboxSource implements pull-sandbox-source operation.
 //
 // Have the pool pull a remote source over HTTPS, anonymously or with a credential lent for this
@@ -1252,7 +1288,8 @@ func (UnimplementedHandler) PullSandboxSource(ctx context.Context, req *PullSand
 // request does not return success until the pool agent has confirmed the container and the sandbox's
 // data are both gone, because a 202 would be a promise the server could not later verify against a
 // row it had just deleted. A failure leaves the delete intent recorded, so it converges in the
-// background regardless.
+// background regardless. A protected sandbox is refused with a 409 until a person clears its
+// protection.
 //
 // POST /api/projects/{projectId}/sandboxes/{sandboxId}/purge
 func (UnimplementedHandler) PurgeSandbox(ctx context.Context, params PurgeSandboxParams) (r PurgeSandboxRes, _ error) {
@@ -1357,10 +1394,11 @@ func (UnimplementedHandler) RemoveSandboxFile(ctx context.Context, req *SandboxF
 // intent also clears a settled failure, so this is the way out of an error state. The rebuild is
 // driven in the request; a request that dies leaves the intent recorded and the rebuild converging
 // in the background, stopped, starting on first use. A sandbox still owed its client's source
-// delivery is rebuilt but not started - it is left in awaiting_source, and its delivery starts it.
-// Conflicts if the sandbox is archived or being deleted, if the rebuild failed, or if the rebuild is
-// waiting for its pool to come back after a restart or handover, which it goes on doing in the
-// background.
+// delivery is rebuilt but not started - it is left in awaiting_source. The delivery starts a sandbox
+// whose container or machine has never run. It leaves one that ran and went down as it is, until it
+// is started or used. Conflicts if the sandbox is archived or being deleted, if the rebuild failed,
+// or if the rebuild is waiting for its pool to come back after a restart or handover, which it goes
+// on doing in the background.
 //
 // POST /api/projects/{projectId}/sandboxes/{sandboxId}/repair
 func (UnimplementedHandler) RepairSandbox(ctx context.Context, params RepairSandboxParams) (r RepairSandboxRes, _ error) {
@@ -1498,7 +1536,9 @@ func (UnimplementedHandler) ResolveSandboxSecret(ctx context.Context, req *Resol
 // RestartSandbox implements restart-sandbox operation.
 //
 // Restart the sandbox. Conflicts if it is archived, or if it is still owed its client's source
-// delivery - parked waiting for it, or failed before it arrived - since only that delivery starts it.
+// delivery - parked waiting for it, or failed before it arrived - since the source must be delivered
+// first. The delivery starts a sandbox whose container or machine has never run. It leaves one that
+// ran and went down as it is, until it is started or used.
 //
 // POST /api/projects/{projectId}/sandboxes/{sandboxId}/restart
 func (UnimplementedHandler) RestartSandbox(ctx context.Context, req *RestartSandboxBody, params RestartSandboxParams) (r RestartSandboxRes, _ error) {
@@ -1608,11 +1648,13 @@ func (UnimplementedHandler) SignOutHarnessConfig(ctx context.Context, params Sig
 // StartSandbox implements start-sandbox operation.
 //
 // Start the sandbox. Conflicts if it is archived, or if it is still owed its client's source
-// delivery - parked waiting for it, or failed before it arrived - since only that delivery starts it.
-//
-//	While waiting for its pool to return, emits HTTP 102 responses with X-Discobox-Progress naming
-//
-// the current phase. The final JSON response is unchanged.
+// delivery - parked waiting for it, or failed before it arrived - since the source must be delivered
+// first. The delivery starts a sandbox whose container or machine has never run. It leaves one that
+// ran and went down as it is, until it is started or used. Conflicts too if a newer instruction
+// replaced the start, or if ifPowerRevision is given and is no longer the sandbox's powerRevision.
+// The problem's type is then https://discobox.ai/errors/start-superseded, which no other conflict
+// carries. While waiting for its pool to return, emits HTTP 102 responses with X-Discobox-Progress
+// naming the current phase. The final JSON response is unchanged.
 //
 // POST /api/projects/{projectId}/sandboxes/{sandboxId}/start
 func (UnimplementedHandler) StartSandbox(ctx context.Context, req *StartSandboxBody, params StartSandboxParams) (r StartSandboxRes, _ error) {
@@ -1746,6 +1788,17 @@ func (UnimplementedHandler) SuspendSandbox(ctx context.Context, req *SuspendSand
 //
 // POST /api/projects/{projectId}/sandboxes/{sandboxId}/unarchive
 func (UnimplementedHandler) UnarchiveSandbox(ctx context.Context, params UnarchiveSandboxParams) (r UnarchiveSandboxRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// UnprotectSandbox implements unprotect-sandbox operation.
+//
+// Clear the sandbox's protection, so that it can be archived and purged again. Only a person may
+// clear it: a person on their own sandbox or, as a project admin, on any. A discobox and a workload
+// are refused, whatever they lead or created. Clearing an unprotected sandbox changes nothing.
+//
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/unprotect
+func (UnimplementedHandler) UnprotectSandbox(ctx context.Context, params UnprotectSandboxParams) (r UnprotectSandboxRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 

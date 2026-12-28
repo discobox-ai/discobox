@@ -165,9 +165,19 @@ func TestFollowPrintsEachRecordOnceIncludingOneThatArrivedLate(t *testing.T) {
 	}
 }
 
+// smallFollowPages makes a follower's page size records, so a handful of rows
+// fills one.
+func smallFollowPages(t *testing.T, size int) {
+	t.Helper()
+	before := auditFollowPageSize
+	auditFollowPageSize = size
+	t.Cleanup(func() { auditFollowPageSize = before })
+}
+
 // A full page means more is waiting: the follower reads on from the page's
 // last record rather than asking the same page again.
 func TestFollowPagesPastAFullPage(t *testing.T) {
+	smallFollowPages(t, 2)
 	base := time.Now().Add(-30 * time.Second)
 	trail := &fakeAuditTrail{}
 	printed := followAuditFor(t, trail, 2, func([]string) {
@@ -180,9 +190,26 @@ func TestFollowPagesPastAFullPage(t *testing.T) {
 	}
 }
 
+// --limit sizes the backlog, not what a follower reads afterwards: more records
+// sharing one instant than --limit, as the events of one SSH connection do,
+// must not keep the follower from what is recorded next.
+func TestFollowReadsPastMoreRecordsInOneInstantThanTheLimit(t *testing.T) {
+	at := time.Now().Truncate(time.Second)
+	trail := &fakeAuditTrail{}
+	trail.add(fakeAuditRow{id: "a", at: at}, fakeAuditRow{id: "b", at: at}, fakeAuditRow{id: "c", at: at}, fakeAuditRow{id: "d", at: at})
+	printed := followAuditFor(t, trail, 2, func([]string) {
+		trail.add(fakeAuditRow{id: "e", at: at})
+	}, func(printed []string) bool { return slices.Contains(printed, "e") })
+	// The backlog is --limit long, and nothing older follows it as new.
+	if len(printed) != 3 || printed[2] != "e" {
+		t.Fatalf("printed %v, want two of the backlog and then e", printed)
+	}
+}
+
 // More records in one instant than a page holds cannot be paged past by time.
 // The follower must wait between reads rather than spin on the same page.
 func TestFollowDoesNotSpinOnAPageOfOneInstant(t *testing.T) {
+	smallFollowPages(t, 2)
 	at := time.Now()
 	trail := &fakeAuditTrail{}
 	trail.add(fakeAuditRow{id: "a", at: at}, fakeAuditRow{id: "b", at: at}, fakeAuditRow{id: "c", at: at})
@@ -470,6 +497,7 @@ func TestFollowRemembersNoKeysForACursoredTrail(t *testing.T) {
 // that the recorder's queue gave a higher ID — which comes back as new, because
 // a cursored record is recognized by its ID and never by a key.
 func TestFollowTakesOneCursorForTheWholePoll(t *testing.T) {
+	smallFollowPages(t, 2)
 	interval := auditFollowInterval
 	auditFollowInterval = time.Millisecond
 	t.Cleanup(func() { auditFollowInterval = interval })
@@ -512,6 +540,7 @@ func TestFollowTakesOneCursorForTheWholePoll(t *testing.T) {
 // whatever the last full page cut, losing those records for good while the
 // trail was named unreadable for only one poll.
 func TestFollowTakesNoCursorFromATrailThatStoppedAnswering(t *testing.T) {
+	smallFollowPages(t, 2)
 	interval := auditFollowInterval
 	auditFollowInterval = time.Millisecond
 	t.Cleanup(func() { auditFollowInterval = interval })

@@ -177,6 +177,9 @@ components:
             additionalProperties: false
             description: 'One credential a target holds, resolved: the binding that applies (the narrowest per variable), each addition stacking on it, and every route list a request carrying it is held to.'
             properties:
+                sshIdentity:
+                    description: "The binding is an SSH identity: the pool authenticates with its key when it terminates the sandbox's SSH, and the sandbox is given no variable."
+                    type: boolean
                 adds:
                     description: An addition, stacking on the binding that delivers envVar as a grant of its own; a request passes when this or that allows it
                     type: boolean
@@ -598,7 +601,7 @@ components:
                     nullable: true
                     type: array
                 boundSecrets:
-                    description: How many of the harness's environment variables have a project secret bound. Zero means every discobox on it starts its harness signed out. Absent from servers that predate it.
+                    description: How many of the harness's environment variables have a project secret bound on the harness config. It does not say whether the harness is signed in; list-harness-sign-in-states does. Absent from servers that predate it.
                     format: int64
                     readOnly: true
                     type: integer
@@ -1014,6 +1017,9 @@ components:
                     type: string
                 discoboxApi:
                     description: Let the new discobox call the discobox API through its pool, acting only on the discoboxes it leads (ADR 26-10-27-880 §9). A discobox creating one may set it only when it has it itself.
+                    type: boolean
+                protected:
+                    description: Create the sandbox protected, so that neither an archive nor a purge reaches it until a person clears the protection. Any caller allowed to create the sandbox may set it.
                     type: boolean
                 harnessName:
                     description: Harness config to resolve at create time, by slug, name or ID
@@ -2792,6 +2798,9 @@ components:
                 createdBySandboxId:
                     description: The sandbox that created this one, when a sandbox did. It never changes.
                     type: string
+                protected:
+                    description: The sandbox is protected, so that neither an archive nor a purge reaches it until a person clears the protection. Absent when it is not protected. Setting or clearing it is an event.
+                    type: boolean
                 oomKill:
                     $ref: '#/components/schemas/SandboxOOMKill'
                     description: The last process the kernel's out-of-memory killer killed in the sandbox, in its current or last boot. Present whether or not the sandbox is running, and absent once a new boot has reported no kill.
@@ -3020,6 +3029,9 @@ components:
             additionalProperties: false
             description: "A secret made available to a target: existing and unexpired, it is the whole of the permission. Use delivers the credential's sentinel in envVar; delegate lets a discobox the binding covers give the credential to the discoboxes it leads. An addition (adds) stacks on the binding delivering envVar instead of replacing or shadowing it."
             properties:
+                sshIdentity:
+                    description: "The binding is an SSH identity: the pool authenticates with its key when it terminates the sandbox's SSH, and the sandbox is given no variable."
+                    type: boolean
                 receipt:
                     $ref: '#/components/schemas/SecretGrantReceipt'
                 $schema:
@@ -3947,6 +3959,9 @@ components:
                     maxLength: 63
                     pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$
                     type: string
+                ssh:
+                    $ref: '#/components/schemas/GitSourceSSH'
+                    description: Public SSH endpoint and known host keys for this remote.
                 upstreamUrl:
                     description: Network URL of a local source's remote on the client. It is the remote its checked-out branch tracks, else origin, else its only remote. A cache-delivered source has it as the sandbox's origin remote, and it names the pool cache the source is delivered into. A source delivered before that has it as a remote named upstream.
                     type: string
@@ -3959,6 +3974,26 @@ components:
                     description: Workspace materialization mode for this source
             required:
                 - kind
+            type: object
+        GitSourceSSH:
+            additionalProperties: false
+            properties:
+                alias:
+                    type: string
+                hostname:
+                    type: string
+                port:
+                    type: integer
+                    minimum: 1
+                    maximum: 65535
+                user:
+                    type: string
+                knownHosts:
+                    type: array
+                    items:
+                        type: string
+            required:
+                - alias
             type: object
         GitSourceCheckout:
             additionalProperties: false
@@ -5241,6 +5276,14 @@ components:
                 host:
                     description: Destination host of the outbound request.
                     type: string
+                ssh:
+                    description: Resolve the key for an authorized SSH authentication.
+                    type: boolean
+                port:
+                    description: Destination port of the SSH authentication, which the key's SSH routes must open. Required with ssh.
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
             required:
                 - sandboxId
                 - sentinel
@@ -5250,6 +5293,9 @@ components:
             additionalProperties: false
             description: One credential a sandbox holds, from an effective binding covering it (ADR 26-10-27-880 §2), and for a use the variable its sentinel is delivered in.
             properties:
+                sshIdentity:
+                    description: "The binding is an SSH identity: the pool authenticates with its key when it terminates the sandbox's SSH, and the sandbox is given no variable."
+                    type: boolean
                 bindingId:
                     description: The binding the credential is held under
                     type: string
@@ -5400,6 +5446,9 @@ components:
             additionalProperties: false
             description: "An agent's ask, relayed by the pool agent on behalf of one of its sandboxes: a use part (envVar with hosts, routes or policies), a delegate part, or both (ADR 26-11-02-022 §1)."
             properties:
+                sshIdentity:
+                    description: "The binding is an SSH identity: the pool authenticates with its key when it terminates the sandbox's SSH, and the sandbox is given no variable."
+                    type: boolean
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/CreateSandboxCredentialRequestBody.json
@@ -5484,6 +5533,9 @@ components:
             additionalProperties: false
             description: One part of a request, and once granted the credential the sandbox holds under it as the approver chose it.
             properties:
+                sshIdentity:
+                    description: "The binding is an SSH identity: the pool authenticates with its key when it terminates the sandbox's SSH, and the sandbox is given no variable."
+                    type: boolean
                 envVar:
                     description: The variable the credential is delivered in, once the use part is granted
                     type: string
@@ -5998,6 +6050,90 @@ components:
             required:
                 - exchanges
                 - unavailablePools
+            type: object
+        ListSOCKSAuditBody:
+            additionalProperties: false
+            properties:
+                $schema:
+                    description: A URL to the JSON Schema for this object.
+                    example: https://example.com/schemas/ListSOCKSAuditBody.json
+                    format: uri
+                    readOnly: true
+                    type: string
+                events:
+                    description: 'Matching events from every pool that answered, newest first'
+                    items:
+                        $ref: '#/components/schemas/SOCKSAuditEvent'
+                    type: array
+                unavailablePools:
+                    description: Pools that were asked and did not answer. Non-empty means events may be missing.
+                    items:
+                        $ref: '#/components/schemas/UnavailableAuditPool'
+                    type: array
+            required:
+                - events
+                - unavailablePools
+            type: object
+        SOCKSAuditEvent:
+            additionalProperties: false
+            description: 'One thing a sandbox''s SOCKS connection did through its pool: the connect, or on SSH the pool terminated, the host-key check, a key offered, a command run or a refusal. Recorded by the pool, so the sandbox cannot alter the row.'
+            properties:
+                $schema:
+                    description: A URL to the JSON Schema for this object.
+                    example: https://example.com/schemas/SOCKSAuditEvent.json
+                    format: uri
+                    readOnly: true
+                    type: string
+                allowed:
+                    description: 'False when it did not succeed: the pool blocked it, the remote did not accept the key, or the connection failed. blockedReason says which'
+                    type: boolean
+                bindingId:
+                    description: 'The SSH key binding used, when a key was involved'
+                    type: string
+                blockedReason:
+                    description: 'Why it was refused'
+                    type: string
+                connectionId:
+                    description: 'Shared by every event of one SOCKS connection'
+                    type: string
+                createdAt:
+                    description: 'When it happened'
+                    format: date-time
+                    type: string
+                detail:
+                    description: 'The operation''s own word: the host-key check''s verdict, the user a key was offered as, the command run, or what a refused forward named. Written by the sandbox or the remote, so display data.'
+                    type: string
+                host:
+                    description: 'Destination host the sandbox asked for'
+                    type: string
+                hostKeyFingerprint:
+                    description: 'The remote''s host key fingerprint'
+                    type: string
+                id:
+                    description: 'Audit record ID, written socks_<row>, unique within its pool and ordered by write'
+                    pattern: ^socks_[0-9]+$
+                    type: string
+                operation:
+                    description: 'What is recorded: connect for the SOCKS connect, and on a connection whose SSH the pool terminated, ssh-session, ssh-host-key, ssh-auth, ssh-exec, ssh-subsystem, ssh-agent-forwarding, ssh-port-forwarding or ssh-request'
+                    type: string
+                poolId:
+                    description: 'Pool that recorded it'
+                    type: string
+                port:
+                    description: 'Destination port'
+                    type: integer
+                sandboxId:
+                    description: 'Sandbox whose client certificate connected'
+                    type: string
+            required:
+                - poolId
+                - id
+                - createdAt
+                - sandboxId
+                - operation
+                - host
+                - port
+                - allowed
             type: object
         DNSAuditQuery:
             additionalProperties: false
@@ -6578,6 +6714,14 @@ components:
                     "$ref": "#/components/schemas/SandboxAutomaticRepair"
                 powerDown:
                     "$ref": "#/components/schemas/SandboxPowerDown"
+                powerRevision:
+                    description: |-
+                        An opaque value that changes with every start, stop, restart, repair, archive, delete,
+                        and successful suspend somebody asks for. Delivering the sandbox's source does not
+                        change it. Send it back as ifPowerRevision to start the sandbox only if nobody has
+                        asked for anything else since this was read. A repair answers with the value the repair
+                        itself set. The answer to a suspend carries the value from before that suspend.
+                    type: string
                 poolRestart:
                     "$ref": "#/components/schemas/SandboxPoolRestart"
                 oomKill:
@@ -6645,12 +6789,15 @@ components:
                     $ref: '#/components/schemas/SandboxModelUsage'
                     description: "The discobox's model tokens, as its pool's proxy read them from each model response that crossed the wire: tokens, not money, and only on the routes its harness declares. Absent until a pool has reported any. A subscription's plan windows are the account's, not the discobox's: planSecretIds names the secrets they are on (Secret.planUsage)."
                 warnings:
-                    description: What a create left out and why, on the answer to the create; and, on any read of a running discobox, a warning about it that still holds, such as a sign-in its agent may not honor.
+                    description: What a create left out and why, and that its harness has no login when it needs one, on the answer to the create; and, on any read of a running discobox, a warning about it that still holds, such as a sign-in its agent may not honor.
                     items:
                         type: string
                     type: array
                 discoboxApi:
                     description: The discobox may call the discobox API through its pool, in the sandbox role, acting only on the discoboxes it leads (ADR 26-10-27-880 §9).
+                    type: boolean
+                protected:
+                    description: The sandbox is protected. An archive or a purge of it is refused with a 409, whoever asks, until a person clears the protection. Absent when it is not protected.
                     type: boolean
                 egress:
                     $ref: '#/components/schemas/EgressPolicy'
@@ -7324,6 +7471,7 @@ components:
                     enum:
                         - token
                         - oauth
+                        - ssh-key
                     type: string
                 value:
                     $ref: '#/components/schemas/SecretValue'
@@ -7372,6 +7520,7 @@ components:
                     enum:
                         - token
                         - oauth
+                        - ssh-key
                     type: string
                 host:
                     description: Destination host that refused the credential
@@ -7484,6 +7633,9 @@ components:
                 allowRaw:
                     description: "The value itself may be handed to a discobox by a raw binding, which a person makes or a lead hands on under a delegation that passes it on raw; clearing it deletes those bindings and stops those delegations passing it on raw"
                     type: boolean
+                publicKey:
+                    description: Public key of an SSH credential.
+                    type: string
                 anonymous:
                     description: Sandbox-managed secret created from an inline value; referenced only by ID
                     type: boolean
@@ -7537,6 +7689,7 @@ components:
                     enum:
                         - token
                         - oauth
+                        - ssh-key
                     type: string
                 updatedAt:
                     description: Last update timestamp
@@ -7590,6 +7743,8 @@ components:
                     items:
                         type: string
                     type: array
+                ssh:
+                    $ref: '#/components/schemas/SecretRouteSSH'
                 websocket:
                     $ref: '#/components/schemas/SecretRouteWebSocket'
             required:
@@ -7620,10 +7775,24 @@ components:
                     items:
                         type: string
                     type: array
+                ssh:
+                    $ref: '#/components/schemas/SecretRouteSSH'
                 websocket:
                     $ref: '#/components/schemas/SecretRouteWebSocket'
             required:
                 - hosts
+            type: object
+        SecretRouteSSH:
+            description: Grants SSH user authentication with the key on the route's hosts, at its ports, which the pool performs itself when it terminates the sandbox's SSH to one of them.
+            additionalProperties: false
+            properties:
+                ports:
+                    description: Ports the key may be used on, each named once. None is port 22 alone.
+                    items:
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                    type: array
             type: object
         SecretRouteWebSocket:
             additionalProperties: false
@@ -7842,6 +8011,9 @@ components:
         SecretRequest:
             additionalProperties: false
             properties:
+                sshIdentity:
+                    description: "The binding is an SSH identity: the pool authenticates with its key when it terminates the sandbox's SSH, and the sandbox is given no variable."
+                    type: boolean
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/SecretRequest.json
@@ -8165,6 +8337,12 @@ components:
                 force:
                     description: Force start if the provider supports it
                     type: boolean
+                ifPowerRevision:
+                    description: |-
+                        The powerRevision the caller read from the sandbox's runtime. The start is refused with
+                        a 409 of type https://discobox.ai/errors/start-superseded when the sandbox's value is no
+                        longer this one, because a newer instruction replaced it. Absent, the start wins over every earlier instruction.
+                    type: string
             type: object
         StopSandboxBody:
             additionalProperties: false
@@ -8202,6 +8380,60 @@ components:
                 - stream
                 - error
             type: object
+        ListHarnessSignInStatesBody:
+            additionalProperties: false
+            required: [states]
+            type: object
+            properties:
+                $schema:
+                    description: A URL to the JSON Schema for this object.
+                    example: https://example.com/schemas/ListHarnessSignInStatesBody.json
+                    format: uri
+                    readOnly: true
+                    type: string
+                states:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/HarnessSignInState'
+                    description: One per harness config.
+        HarnessSignInState:
+            additionalProperties: false
+            description: Whether a discobox the caller creates on the harness config would have the login its harness needs. It says whether a credential is there, not whether its provider accepts it.
+            required: [harnessConfigId, state, unmet, clientSignIn, maySignIn]
+            type: object
+            properties:
+                harnessConfigId:
+                    type: string
+                    description: The harness config.
+                state:
+                    type: string
+                    enum: [signedIn, signedOut, notNeeded]
+                    description: signedIn when every login the harness needs is delivered, signedOut when one is not, and notNeeded for a harness that works with no login.
+                unmet:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/HarnessSignInNeed'
+                    description: The logins the harness needs and is not delivered. Empty unless the state is signedOut.
+                clientSignIn:
+                    type: boolean
+                    description: Whether signing the harness config in from a client can meet one of the unmet needs. When false, only binding a secret can.
+                maySignIn:
+                    type: boolean
+                    description: Whether the caller may sign the harness config in.
+                warning:
+                    type: string
+                    description: The warning that creating a discobox in this state answers with, in the same words. Present when the state is signedOut.
+        HarnessSignInNeed:
+            additionalProperties: false
+            description: One login a harness needs.
+            required: [variables]
+            type: object
+            properties:
+                variables:
+                    type: array
+                    items:
+                        type: string
+                    description: The environment variables a credential can be delivered in. Any one of them is enough.
         HarnessSignInBody:
             additionalProperties: false
             description: A login a person made from a client for one of the harness config's providers. Exactly one of key and oauth is given. Where the login renews and where it may be sent come from the provider as the harness declares it, never from the request.
@@ -8424,6 +8656,12 @@ components:
                     type: boolean
                 sentinelGrants:
                     description: The agent holds each sentinel to grants, any one of which may allow a request, each with its own expiry, and takes them as sentinelGrants. Declared on every report; an agent from before grants sends none, and is sent each sentinel's first grant's route lists as sentinelRoutes.
+                    type: boolean
+                sourceSSH:
+                    description: "The agent takes a git source's ssh block: its SSH alias and the host keys the client knows for it. Declared on every report; an agent from before it sends none, and is sent no ssh block."
+                    type: boolean
+                sentinelSSH:
+                    description: "The agent takes a sandbox's SSH identities and a sentinel route's ssh block, and its proxy authenticates with a bound SSH key when it terminates the sandbox's SSH. Declared on every report; an agent from before it sends none, and is sent neither."
                     type: boolean
                 sourceDefaultBranch:
                     description: "The agent takes a git source's defaultBranch and hands it to the sandbox, whose origin/HEAD names it. Declared on every report; an agent from before it sends none, and is sent no defaultBranch."
@@ -11650,6 +11888,50 @@ paths:
             summary: Reset a harness config to its bundle's defaults
             tags:
                 - Harness Configs
+    /api/projects/{projectId}/harness-sign-in-states:
+        get:
+            operationId: list-harness-sign-in-states
+            description: Whether each harness config has the login its harness needs. A client about to create a discobox reads it first, to offer a sign-in. A discobox cannot read it.
+            parameters:
+                - description: Project ID
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    default: default
+                    description: Project ID
+                    type: string
+                - description: Only this harness config, by slug, name or ID
+                  in: query
+                  name: harness
+                  required: false
+                  schema:
+                    type: string
+                - description: The name of an environment variable the new discobox is given by its own create, which counts as delivered. Send names, never values; repeat the parameter for each variable
+                  explode: true
+                  in: query
+                  name: variable
+                  required: false
+                  schema:
+                    items:
+                        type: string
+                    type: array
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListHarnessSignInStatesBody'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: List harness sign-in states
+            tags:
+                - Harness Configs
     /api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins:
         post:
             description: |-
@@ -12469,7 +12751,7 @@ paths:
     /api/projects/{projectId}/sandboxes/{sandboxId}:
         delete:
             operationId: delete-sandbox
-            description: Archive the sandbox. Its container and runtime resources are removed and its data is kept, so it can be restored with unarchive until its project's archive retention runs out, after which it is purged automatically. To destroy a sandbox and its data now, use purge.
+            description: Archive the sandbox. Its container and runtime resources are removed and its data is kept, so it can be restored with unarchive until its project's archive retention runs out, after which it is purged automatically. To destroy a sandbox and its data now, use purge. A protected sandbox is refused with a 409 until a person clears its protection.
             parameters:
                 - description: Project ID
                   in: path
@@ -12652,7 +12934,7 @@ paths:
     /api/projects/{projectId}/sandboxes/{sandboxId}/purge:
         post:
             operationId: purge-sandbox
-            description: Destroy the sandbox and its data. Unlike every other existence change this is synchronous - the request does not return success until the pool agent has confirmed the container and the sandbox's data are both gone, because a 202 would be a promise the server could not later verify against a row it had just deleted. A failure leaves the delete intent recorded, so it converges in the background regardless.
+            description: Destroy the sandbox and its data. Unlike every other existence change this is synchronous - the request does not return success until the pool agent has confirmed the container and the sandbox's data are both gone, because a 202 would be a promise the server could not later verify against a row it had just deleted. A failure leaves the delete intent recorded, so it converges in the background regardless. A protected sandbox is refused with a 409 until a person clears its protection.
             parameters:
                 - description: Project ID
                   in: path
@@ -12679,6 +12961,70 @@ paths:
                                 $ref: '#/components/schemas/ErrorModel'
                     description: Error
             summary: Purge a sandbox and its data
+            tags:
+                - Sandboxes
+    /api/projects/{projectId}/sandboxes/{sandboxId}/protect:
+        post:
+            operationId: protect-sandbox
+            description: 'Protect the sandbox, so that an archive or a purge of it is refused with a 409, whoever asks, until a person clears the protection. Anyone who may archive the sandbox may protect it: a person on their own sandbox or, as a project admin, on any; a discobox on a discobox it leads; a workload on a sandbox it created. Protecting a protected sandbox changes nothing. An archived sandbox, or one being deleted, is refused with a 409: unarchive it first.'
+            parameters:
+                - description: Project ID
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    default: default
+                    description: Project ID
+                    type: string
+                - description: Sandbox ID
+                  in: path
+                  name: sandboxId
+                  required: true
+                  schema:
+                    description: Sandbox ID
+                    type: string
+            responses:
+                204:
+                    description: The sandbox is protected
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: Protect a sandbox from archive and purge
+            tags:
+                - Sandboxes
+    /api/projects/{projectId}/sandboxes/{sandboxId}/unprotect:
+        post:
+            operationId: unprotect-sandbox
+            description: 'Clear the sandbox''s protection, so that it can be archived and purged again. Only a person may clear it: a person on their own sandbox or, as a project admin, on any. A discobox and a workload are refused, whatever they lead or created. Clearing an unprotected sandbox changes nothing.'
+            parameters:
+                - description: Project ID
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    default: default
+                    description: Project ID
+                    type: string
+                - description: Sandbox ID
+                  in: path
+                  name: sandboxId
+                  required: true
+                  schema:
+                    description: Sandbox ID
+                    type: string
+            responses:
+                204:
+                    description: The sandbox is not protected
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: 'Clear a sandbox''s protection'
             tags:
                 - Sandboxes
     /api/projects/{projectId}/sandboxes/{sandboxId}/meta:
@@ -12894,7 +13240,7 @@ paths:
     /api/projects/{projectId}/sandboxes/{sandboxId}/restart:
         post:
             operationId: restart-sandbox
-            description: Restart the sandbox. Conflicts if it is archived, or if it is still owed its client's source delivery - parked waiting for it, or failed before it arrived - since only that delivery starts it.
+            description: Restart the sandbox. Conflicts if it is archived, or if it is still owed its client's source delivery - parked waiting for it, or failed before it arrived - since the source must be delivered first. The delivery starts a sandbox whose container or machine has never run. It leaves one that ran and went down as it is, until it is started or used.
             parameters:
                 - description: Project ID
                   in: path
@@ -12936,7 +13282,7 @@ paths:
     /api/projects/{projectId}/sandboxes/{sandboxId}/repair:
         post:
             operationId: repair-sandbox
-            description: Rebuild the sandbox in place, on its harness config's current image, and start it. The container and disposable runtime state are torn down, the container is recreated against the durable data that was kept, and a start is issued - one operation for the archive-unarchive-start sequence. The rebuild always lands on the image the harness config resolves to now, so a repair is an upgrade as well; unlike upgrade, having nothing newer to move to is not an error here. Recording the repair intent also clears a settled failure, so this is the way out of an error state. The rebuild is driven in the request; a request that dies leaves the intent recorded and the rebuild converging in the background, stopped, starting on first use. A sandbox still owed its client's source delivery is rebuilt but not started - it is left in awaiting_source, and its delivery starts it. Conflicts if the sandbox is archived or being deleted, if the rebuild failed, or if the rebuild is waiting for its pool to come back after a restart or handover, which it goes on doing in the background.
+            description: Rebuild the sandbox in place, on its harness config's current image, and start it. The container and disposable runtime state are torn down, the container is recreated against the durable data that was kept, and a start is issued - one operation for the archive-unarchive-start sequence. The rebuild always lands on the image the harness config resolves to now, so a repair is an upgrade as well; unlike upgrade, having nothing newer to move to is not an error here. Recording the repair intent also clears a settled failure, so this is the way out of an error state. The rebuild is driven in the request; a request that dies leaves the intent recorded and the rebuild converging in the background, stopped, starting on first use. A sandbox still owed its client's source delivery is rebuilt but not started - it is left in awaiting_source. The delivery starts a sandbox whose container or machine has never run. It leaves one that ran and went down as it is, until it is started or used. Conflicts if the sandbox is archived or being deleted, if the rebuild failed, or if the rebuild is waiting for its pool to come back after a restart or handover, which it goes on doing in the background.
             parameters:
                 - description: Project ID
                   in: path
@@ -13048,7 +13394,7 @@ paths:
     /api/projects/{projectId}/sandboxes/{sandboxId}/start:
         post:
             operationId: start-sandbox
-            description: Start the sandbox. Conflicts if it is archived, or if it is still owed its client's source delivery - parked waiting for it, or failed before it arrived - since only that delivery starts it. While waiting for its pool to return, emits HTTP 102 responses with X-Discobox-Progress naming the current phase. The final JSON response is unchanged.
+            description: Start the sandbox. Conflicts if it is archived, or if it is still owed its client's source delivery - parked waiting for it, or failed before it arrived - since the source must be delivered first. The delivery starts a sandbox whose container or machine has never run. It leaves one that ran and went down as it is, until it is started or used. Conflicts too if a newer instruction replaced the start, or if ifPowerRevision is given and is no longer the sandbox's powerRevision. The problem's type is then https://discobox.ai/errors/start-superseded, which no other conflict carries. While waiting for its pool to return, emits HTTP 102 responses with X-Discobox-Progress naming the current phase. The final JSON response is unchanged.
             parameters:
                 - description: Project ID
                   in: path
@@ -15907,6 +16253,110 @@ paths:
                                 $ref: '#/components/schemas/ErrorModel'
                     description: Error
             summary: List audited HTTP exchanges
+            tags:
+                - Pools
+    /api/projects/{projectId}/audit/socks:
+        get:
+            description: 'The SOCKS connects the project''s pool proxies audited, and on those whose SSH the pool terminated, the host-key check, the keys offered, the commands run and each refusal. Newest first, read from each pool through its agent and merged the way the HTTP audit is. A pool that does not answer is listed in unavailablePools rather than dropped.'
+            operationId: list-socks-audit
+            parameters:
+                - description: Project ID
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    default: default
+                    description: Project ID
+                    type: string
+                - description: 'Only events of this sandbox, which need not still exist'
+                  in: query
+                  name: sandboxId
+                  schema:
+                      description: 'Only events of this sandbox, which need not still exist'
+                      type: string
+                - description: 'Only events recorded by this pool'
+                  in: query
+                  name: poolId
+                  schema:
+                      description: 'Only events recorded by this pool'
+                      type: string
+                - description: 'Only events for this destination host, at any port unless written host:port'
+                  in: query
+                  name: host
+                  schema:
+                      description: 'Only events for this destination host, at any port unless written host:port'
+                      type: string
+                - description: 'true for only what was refused or failed, false for only what was not'
+                  in: query
+                  name: blocked
+                  schema:
+                      description: 'true for only what was refused or failed, false for only what was not'
+                      type: boolean
+                - description: 'Only the event with this record ID, which is only unique within a pool'
+                  in: query
+                  name: id
+                  schema:
+                      description: 'Only the event with this record ID, which is only unique within a pool'
+                      pattern: ^socks_[0-9]+$
+                      type: string
+                - description: 'Only events at or after this time'
+                  in: query
+                  name: since
+                  schema:
+                      description: 'Only events at or after this time'
+                      format: date-time
+                      x-ogen-time-format: 2006-01-02T15:04:05.999999999Z07:00
+                      type: string
+                - description: 'Only events at or before this time, for paging back newest first'
+                  in: query
+                  name: until
+                  schema:
+                      description: 'Only events at or before this time, for paging back newest first'
+                      format: date-time
+                      x-ogen-time-format: 2006-01-02T15:04:05.999999999Z07:00
+                      type: string
+                - description: 'Maximum number of events to return'
+                  in: query
+                  name: limit
+                  schema:
+                      default: 100
+                      maximum: 1000
+                      minimum: 1
+                      type: integer
+                - description: 'Read forward from a cursor instead of a time, one per pool, as poolId:socks_<row>. A pool named here is read in write order after that record; a pool not named is read by since.'
+                  explode: true
+                  in: query
+                  name: after
+                  schema:
+                    items:
+                      pattern: ^[A-Za-z0-9_-]+:socks_[0-9]+$
+                      type: string
+                    maxItems: 100
+                    type: array
+                  style: form
+                - description: asc returns the oldest matches first, for reading forward from a since bound; desc, the default, the newest first
+                  in: query
+                  name: order
+                  schema:
+                    default: desc
+                    enum:
+                        - asc
+                        - desc
+                    type: string
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListSOCKSAuditBody'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: List audited SOCKS and SSH events
             tags:
                 - Pools
     /api/projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}:

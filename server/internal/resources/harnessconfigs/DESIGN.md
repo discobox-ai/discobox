@@ -217,7 +217,8 @@ There is no enable flag (ADR 26-11-02-152 §1). Create, a harness change, a
 transfer, and project copy select any registered harness. None of them blocks
 a harness because nothing binds a credential it declares. The box starts its
 harness signed out instead. A person can sign in inside the box, and that
-login stays in that box. A person can instead sign in from a client, which puts
+login is never saved. A login the box is delivered is put back over it (ADR
+26-12-23-117). A person can instead sign in from a client, which puts
 the credential on the config for every box. See
 [Sign-ins from a client](#sign-ins-from-a-client). A person can also bind a
 secret of their own to the config at a declared variable.
@@ -384,6 +385,46 @@ replaces the config's bindings at those variables. Reset and config deletion
 sign out every sign-in. A project copy leaves sign-ins and their
 bindings behind. A re-snapshot only narrows a sign-in's routes, as
 [Routes on a config's secrets](#routes-on-a-configs-secrets) says.
+
+## Whether a harness is signed in
+
+`services.JudgeHarnessSignIn` is the one function that decides whether a
+harness has the login it needs (ADR 26-12-22-640 §2). It takes the config's
+snapshot and the variables a discobox on it is delivered. Its callers differ
+only in where those variables come from.
+
+```mermaid
+flowchart LR
+    route["GET harness-sign-in-states"] -->|"config and project bindings, and the names the client says its create sets"| judge["JudgeHarnessSignIn"]
+    create["create, import"] -->|"the new box's own bindings and environment"| judge
+    judge --> state["signed in, signed out or not needed, and the unmet variables"]
+    state --> offer["a client offers a sign-in"]
+    state --> warning["one warning on the answer"]
+```
+
+- **The clients never repeat the rule.** They show the state, and offer a
+  sign-in only for a provider whose variable is in an unmet need.
+- **The state says a credential is there, not that its provider accepts it.**
+  A refused credential is reported by [its own path](../secrets/DESIGN.md).
+- **A raw binding counts only where the box may hold a raw value**
+  (`services.DeliveredVariables`). A box made by a person who is not a project
+  admin is never handed one, so for that person it delivers no login.
+- **The listing makes the same reads for any number of harnesses.** The
+  console's harnesses screen asks for it every 5 seconds. The bindings, their
+  parents, and the sign-in secrets are each read once
+  (`store.ResolveHarnessConfigBindings`), and only for the harnesses that need
+  a login that the client's variables do not meet. The reads use the store's
+  current-read handle (`OnCurrentRead`), which shows a sign-in as soon as it is
+  committed and does not wait for SQLite's one write connection.
+- **Whoever lists harness configs may read the states**, a workload included.
+  A discobox may not: its creates are never asked about, and the answer to
+  each carries the warning. `maySignIn` in each state is what the sign-in route
+  itself would allow the caller.
+- **The state carries the create's warning, word for word.** A client drops
+  exactly that warning from the answer when the person has just chosen to
+  launch anyway.
+- **Variable names travel, values never do.** The client sends the names
+  `--env`, `--secret` and `--bind` set.
 
 ## Two file sets, each with one owner
 

@@ -38,6 +38,7 @@ type sandboxCreateOptions struct {
 	bind                 []string
 	delegate             []string
 	discoboxAPI          bool
+	protect              bool
 	sourceURL            string
 	sourceRef            string
 	sourceRefType        string
@@ -439,10 +440,9 @@ func (a *App) newSandboxPurgeCommand() *cobra.Command {
 
 This is not recoverable: the workspace, config, and secrets are removed from
 the pool host along with the container, and so is the egress audit its pool
-recorded for it, so "discobox audit" no longer shows its traffic. Unlike the
-other lifecycle commands it
-waits for the pool agent to confirm the removal, so when it returns the data is
-actually gone.
+recorded for it, so "discobox admin audit" no longer shows its traffic. Unlike
+the other lifecycle commands it waits for the pool agent to confirm the
+removal, so when it returns the data is actually gone.
 
 To keep the data, use "discobox rm", which archives instead.
 
@@ -619,8 +619,9 @@ repair is an upgrade as well: the teardown has already discarded everything a
 re-pin costs, and a stale image is itself a way for a discobox to be wedged.
 
 A discobox still owed its source — its create never delivered it — is rebuilt
-but not started: it is left waiting for its source, and attaching to it or
-"discobox push" from where it was created delivers it, which starts it.`,
+but not started: it is left waiting for its source. From where it was created,
+"discobox start" or attaching to it delivers the source and starts it, and
+"discobox push" only delivers the source.`,
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -689,6 +690,7 @@ func addCreateFlags(cmd *cobra.Command, opts *sandboxCreateOptions) {
 	cmd.Flags().StringArrayVar(&opts.bind, "bind", nil, "Bind a project secret to the new discobox, as SECRET[:VAR][@ROUTE,...]: the variable it receives the sentinel in (default the secret's name upper-snaked), and routes that narrow where it may be sent; repeat for more. A discobox creating one binds only what it may delegate")
 	cmd.Flags().StringArrayVar(&opts.delegate, "delegate", nil, "Let the new discobox give a project secret to the discoboxes it leads, as SECRET[@ROUTE,...]; repeat for more. A person's to give")
 	cmd.Flags().BoolVar(&opts.discoboxAPI, "discobox-api", false, "Let the new discobox call the discobox API through its pool, acting only on the discoboxes it leads. A discobox creating one may set it only when it has it itself")
+	cmd.Flags().BoolVar(&opts.protect, "protect", false, "Create the discobox protected: archiving and purging it are refused, whoever asks, until a person runs \"discobox unprotect\"")
 	cmd.Flags().StringArrayVarP(&opts.secret, "secret", "s", nil, "A secret to store and bind as KEY: KEY reads $KEY from this shell, KEY=@FILE reads a file, KEY=VALUE takes the value itself (it then sits in shell history and the process list); add @HOST to send it to HOST alone, else it is sent anywhere. A value or path holding an @ ends with one. Repeat for more. A stored secret is bound with --bind")
 	cmd.Flags().StringVar(&opts.sourceURL, "source-url", "", "Source repository or archive URL")
 	cmd.Flags().StringVar(&opts.sourceRef, "source-ref", "", "Source branch, tag, or commit")
@@ -748,6 +750,9 @@ func createSandboxBody(ctx context.Context, opts sandboxCreateOptions, warn func
 	body.Bindings = bindings
 	if opts.discoboxAPI {
 		body.SetDiscoboxApi(apiclientgen.NewOptBool(true))
+	}
+	if opts.protect {
+		body.SetProtected(apiclientgen.NewOptBool(true))
 	}
 	sandboxcreate.SetCreateSandboxSize(config, opts.cpuVCPUs, opts.memory.bytes)
 	source, err := gitSourceFromCreateOptions(opts)

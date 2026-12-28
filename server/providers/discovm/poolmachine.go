@@ -1115,9 +1115,18 @@ func (h *poolMachine) state(ctx context.Context, pool *model.Pool, inst engine.I
 // pool waits it out, and so does a check of the provider (ADR 26-11-15-089
 // §3), marking sandbox.ErrProviderNotReachable: a provider check has no pool,
 // so its message never names a pool agent. Both say the same thing otherwise.
+//
+// It also refuses a key whose machines cannot run the driver on their own
+// token (Capabilities.InMachine, which the driver knows once Check has
+// answered), when the driver's pools authenticate that way (inMachineField):
+// boxd's org key. The driver itself accepts one, and makes the pool's machine
+// shared with the whole org, where the pool could not fence a box.
 func checkDriver(ctx context.Context, e *engine.Engine, unanswered error) error {
 	err := e.Driver.Check(ctx)
 	if err == nil {
+		if _, ok := inMachineField(e.Driver.Name()); ok && !e.Driver.Capabilities().InMachine {
+			return fmt.Errorf("the %s driver's key cannot carry a pool: a machine made with it cannot run the pool's boxes on the machine's own token; use a key that acts as one person (on boxd, a member key, not an org key)", e.Driver.Name())
+		}
 		return nil
 	}
 	if unreachable(err) {

@@ -1,6 +1,6 @@
 # 26-12-12-398 — A box reaches SSH remotes through its pool's SOCKS proxy, which terminates SSH
 
-- **Status**: Proposed. Replaces
+- **Status**: Accepted. Replaces
   [26-12-02-744](26-12-02-744-a-box-reaches-ssh-remotes-through-its-pools-socks-proxy-and-signs-through-a-relay.md),
   the signing relay, which the owner declined on 2026-12-10 before anything
   shipped against it and which is marked `Rejected`. Narrows
@@ -9,8 +9,12 @@
   and
   [26-10-27-840](26-10-27-840-a-binding-may-hand-over-the-raw-value-held-in-memory-and-watched-for-at-the-proxy.md)
   §1 (a binding of an `ssh-key` secret that is not raw delivers no variable,
-  §4).
+  §4), and
+  [26-10-02-678](26-10-02-678-a-sandbox-reads-its-own-egress-audit-through-the-access-protocol.md)
+  "Deferred" (the box now reads its SOCKS rows through the access protocol,
+  §6; DNS queries stay deferred).
 - **Date**: 2026-12-12
+  Accepted by the owner by merging #2458, 2026-12-14.
 - **Issue**: [#1800](https://github.com/discobox-ai/discobox/issues/1800)
 - **Relates to**: [26-10-10-545](26-10-10-545-git-reaches-a-pool-only-from-a-client-and-is-cached-there-per-remote.md) §6 (origin is the source's remote),
   [0031](0031-agent-credentials-are-a-portable-protocol-with-ephemeral-sentinels.md),
@@ -102,7 +106,12 @@ SSH reachable.
   the image needs nothing new.
 - Like the bridge, the personality connects directly to a destination in one
   of the box's own subnets (`nestedbridge.LocalSubnets`), such as a nested
-  container, since the pool can't reach those networks.
+  container, since the pool can't reach those networks. It also connects
+  directly to `localhost` and to any loopback address, which
+  `LocalSubnets` leaves out and the pool refuses as its own address, so
+  `ssh -p 2222 localhost` to a nested container's published port works as it
+  does today. HTTP keeps loopback off the pool through `NO_PROXY`, which
+  `ssh` doesn't read.
 - The same config names the pool's SSH CA (§5) in the box's system known-hosts
   file as `@cert-authority *`, so every session the pool terminates is
   trusted without a prompt. It names no identity for the pool: the box
@@ -346,8 +355,13 @@ holds, never with a pool key, and its host key is the box's to check.
   port forward, with the host and port, or socket path, a port forward named;
   and each other request of the box's the pool refused, with its type; and a
   session whose connect presented no SOCKS credential (§5), refused.
-  The sandbox reads its own rows
-  through the access protocol as it does its HTTP rows (26-10-02-678).
+  The sandbox reads its own rows through the access protocol, as it does its
+  HTTP rows (26-10-02-678). That is new to the protocol (0031): it gains a
+  read of the box's SOCKS rows beside the HTTP one, which 26-10-02-678
+  deferred until an agent was seen failing on one; an agent refused an SSH
+  key fails on exactly such a row. The protocol also gains a request to use
+  an `ssh-key` secret as an SSH identity, which names no variable, since the
+  key is spent at the pool and never delivered (§4).
 
 ### 7. What the pool can't terminate needs a key in the box
 

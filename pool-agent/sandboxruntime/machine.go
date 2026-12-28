@@ -27,6 +27,7 @@ import (
 	"github.com/discobox-ai/vm/pkg/engine"
 	"github.com/discobox-ai/vm/pkg/machine"
 	"github.com/discobox-ai/x/id"
+	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
 
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
@@ -137,6 +138,9 @@ type MachineSandboxRuntime struct {
 	// which answers what the driver cannot say for now (an unreachable
 	// service).
 	observed sync.Map
+	// stateUnread holds each sandbox whose state reads are failing, so one
+	// outage is logged once rather than at every poll.
+	stateUnread sync.Map // sandbox ID → struct{}
 	// endpoints caches each running sandbox's pool endpoint until a dial
 	// fails, the machine changes state, or its edge credential needs renewal.
 	endpoints sync.Map // sandbox ID → *machineEndpointCache
@@ -293,6 +297,14 @@ type machineRecord struct {
 	PoweredDown bool `json:"poweredDown,omitempty"`
 	// GuestRepairNeeded records a classified init failure until archive or repair.
 	GuestRepairNeeded bool `json:"guestRepairNeeded,omitempty"`
+	// RootLost records a start the driver failed with
+	// machine.ErrGuestInitMissing (recordRootLost): the machine's root no
+	// longer holds the service its create set up there to run its init, as
+	// when its provider lost the disk and booted a blank one (#2613), or
+	// something in the guest removed the service. Every start refuses it with
+	// ErrRootLost without asking the driver, until an archive, and so a
+	// repair, clears it and starts the same root again.
+	RootLost bool `json:"rootLost,omitempty"`
 	// TreePlaced is the instance an imported tree's staged `data` and
 	// `sources` were placed in (placeImportedTree), written once the copy
 	// is synced to its disk. While it is set the machine holds the tree,
@@ -491,8 +503,21 @@ func (r *MachineSandboxRuntime) lastObserved(sandboxID string) (Status, bool) {
 // 26-11-16-619 §5), but it is reported as a pause, not as running
 // (stateFromStatus). Reading either resumes nothing, and its endpoint goes,
 // since a paused machine dials nothing.
+//
+// An answer that comes once ctx has ended is no answer: a driver may give a
+// canceled read what it last knew, or stopped, and recording that would make
+// it the state last seen.
 func (r *MachineSandboxRuntime) status(ctx context.Context, sandboxID string, inst machine.Instance, record machineRecord) (Status, error) {
-	switch r.engine.State(ctx, inst) {
+	state := r.engine.State(ctx, inst)
+	if ctx.Err() != nil {
+		state = engine.Unknown
+	}
+	if state != engine.Unknown {
+		if _, failed := r.stateUnread.LoadAndDelete(sandboxID); failed {
+			slog.InfoContext(ctx, "a sandbox machine's state is read again", "sandboxId", sandboxID, "state", state)
+		}
+	}
+	switch state {
 	case engine.Running:
 		return r.observe(sandboxID, StatusRunning), nil
 	case engine.Paused:
@@ -509,6 +534,13 @@ func (r *MachineSandboxRuntime) status(ctx context.Context, sandboxID string, in
 		return r.observe(sandboxID, StatusStopped), nil
 	}
 	if last, ok := r.lastObserved(sandboxID); ok {
+		// A canceled caller says nothing of the driver; a read that ran out
+		// its time does.
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			if _, failed := r.stateUnread.LoadOrStore(sandboxID, struct{}{}); !failed {
+				slog.WarnContext(ctx, "a sandbox machine's state could not be read; keeping the last state seen", "sandboxId", sandboxID, "lastState", last)
+			}
+		}
 		return last, nil
 	}
 	return "", fmt.Errorf("sandbox %s's machine: the %s driver cannot be asked for its state", sandboxID, r.engine.Driver.Name())
@@ -561,14 +593,8 @@ func (r *MachineSandboxRuntime) GetSandbox(ctx context.Context, sandboxID string
 // A machine whose state cannot be read fails the list rather than leaving it
 // out: what reads the list takes absence as no machine.
 func (r *MachineSandboxRuntime) ListSandboxes(ctx context.Context) ([]*Sandbox, error) {
-	sandboxes, unread, err := r.readSandboxes(ctx, true)
-	if err != nil {
-		return nil, err
-	}
-	if len(unread) > 0 {
-		return nil, unread[0].err
-	}
-	return sandboxes, nil
+	sandboxes, _, err := r.readSandboxes(ctx, true)
+	return sandboxes, err
 }
 
 // unreadSandbox is a sandbox the pool holds, with a record and a machine,
@@ -578,28 +604,75 @@ type unreadSandbox struct {
 	err       error
 }
 
+// Reading every machine of a pool (readSandboxes). Variables so tests can
+// shorten them.
+var (
+	// machineListTimeout bounds the driver's own list of the pool's machines,
+	// which comes before the state reads. A caller with a deadline gets a
+	// shorter limit (listLimit).
+	//
+	// The 3 minutes are temporary. The Archil driver's list makes one request
+	// per machine, one after another, to read the machine's network policy. A
+	// list that runs out of time fails, and the pool then reports no states.
+	// If each request takes 300 milliseconds, 3 minutes covers about 600
+	// machines. The cost is that one request that never answers holds up the
+	// state poll and the status poll for up to 3 minutes. Lower the limit once
+	// discobox carries the disco-vm version with discobox-ai/vm#417, whose
+	// list does not read network policies.
+	machineListTimeout = 3 * time.Minute
+	// machineListReadTimeout bounds each machine's state read. A read that
+	// times out is the state unknown, as any failed read is (status). It is
+	// shorter than machineStateReadTimeout because the resource report lists
+	// the pool inside resourceReportTimeout, 30 seconds for the whole report.
+	machineListReadTimeout = 5 * time.Second
+	// machineListReads is how many of the reads run at once in one listing,
+	// so a large pool does not send its provider a request for every machine
+	// together. It is not a cap for the pool: the agent's loops each list on
+	// their own timer, so several listings can overlap. With 96 machines that
+	// do not answer, one listing's reads take three rounds, 15 seconds.
+	machineListReads = 32
+)
+
 // readSandboxes is ListSandboxes with the sandboxes it holds and could not
 // read set apart rather than failing it, for the state channel, which says
-// so (ADR 26-12-05-569 §3). It fails only when the pool cannot be listed at
-// all. firstUnread stops at the first sandbox it cannot read, for a caller
-// that fails on one anyway: each read of a wedged machine can wait on its
-// driver, so reading on would make that caller wait on every one.
-func (r *MachineSandboxRuntime) readSandboxes(ctx context.Context, firstUnread bool) ([]*Sandbox, []unreadSandbox, error) {
+// so (ADR 26-12-05-569 §3). It fails when the pool cannot be listed at all.
+// With failUnread it also fails on the first sandbox it cannot read, and
+// ends the other reads, for a caller that fails on one anyway.
+//
+// The driver has listLimit to list the pool. A list that times out is
+// an error, never an empty list, which would report every machine gone. The
+// machines' states are then read in parallel, each
+// for machineListReadTimeout at most, so one whose state read gets no answer
+// does not hold up the others.
+func (r *MachineSandboxRuntime) readSandboxes(ctx context.Context, failUnread bool) ([]*Sandbox, []unreadSandbox, error) {
 	ids, err := r.StoredSandboxIDs(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	instances, err := r.engine.List(ctx)
+	limit := listLimit(ctx)
+	listCtx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	instances, err := r.engine.List(listCtx)
 	if err != nil {
+		if listCtx.Err() != nil && ctx.Err() == nil {
+			return nil, nil, fmt.Errorf("the %s driver did not list the pool's machines within %s: %w", r.engine.Driver.Name(), limit.Round(100*time.Millisecond), err)
+		}
 		return nil, nil, err
 	}
 	byName := make(map[string]machine.Instance, len(instances))
 	for _, inst := range instances {
 		byName[inst.Name] = inst
 	}
-	out := make([]*Sandbox, 0, len(ids))
-	var unread []unreadSandbox
-	for _, sandboxID := range ids {
+	// Each read fills its own element, so the result keeps the order of ids.
+	// One with neither a sandbox nor an error has no record.
+	type read struct {
+		sandbox *Sandbox
+		err     error
+	}
+	reads := make([]read, len(ids))
+	group, readCtx := errgroup.WithContext(ctx)
+	group.SetLimit(machineListReads)
+	for i, sandboxID := range ids {
 		if r.isArchived(sandboxID) {
 			continue
 		}
@@ -611,28 +684,53 @@ func (r *MachineSandboxRuntime) readSandboxes(ctx context.Context, firstUnread b
 		if !ok {
 			continue
 		}
-		record, ok, err := r.readMachineRecord(sandboxID)
-		if err != nil {
-			unread = append(unread, unreadSandbox{sandboxID: sandboxID, err: err})
-			if firstUnread {
-				return nil, unread, nil
+		group.Go(func() error {
+			sb, err := r.readSandbox(readCtx, sandboxID, inst)
+			reads[i] = read{sandbox: sb, err: err}
+			if failUnread {
+				return err
 			}
-			continue
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return nil, nil, err
+	}
+	out := make([]*Sandbox, 0, len(ids))
+	var unread []unreadSandbox
+	for i, read := range reads {
+		switch {
+		case read.err != nil:
+			unread = append(unread, unreadSandbox{sandboxID: ids[i], err: read.err})
+		case read.sandbox != nil:
+			out = append(out, read.sandbox)
 		}
-		if !ok {
-			continue
-		}
-		sb, err := r.sandbox(ctx, sandboxID, inst, record)
-		if err != nil {
-			unread = append(unread, unreadSandbox{sandboxID: sandboxID, err: err})
-			if firstUnread {
-				return nil, unread, nil
-			}
-			continue
-		}
-		out = append(out, sb)
 	}
 	return out, unread, nil
+}
+
+// listLimit is how long the driver may take to list the pool for ctx's caller:
+// machineListTimeout, or half of the time the caller has left if that is
+// shorter. The other half is for the state reads and for what the caller does
+// with the result. The resource report has 30 seconds (resourceReportTimeout),
+// so its list gets 15. The state poll and the status poll have no deadline.
+func listLimit(ctx context.Context) time.Duration {
+	if deadline, ok := ctx.Deadline(); ok {
+		return min(machineListTimeout, time.Until(deadline)/2)
+	}
+	return machineListTimeout
+}
+
+// readSandbox is one sandbox of readSandboxes: nil when the pool has no
+// record of its machine.
+func (r *MachineSandboxRuntime) readSandbox(ctx context.Context, sandboxID string, inst machine.Instance) (*Sandbox, error) {
+	record, ok, err := r.readMachineRecord(sandboxID)
+	if err != nil || !ok {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, machineListReadTimeout)
+	defer cancel()
+	return r.sandbox(ctx, sandboxID, inst, record)
 }
 
 // CreateSandbox makes the sandbox's machine, or makes it again: a spec that
@@ -1834,7 +1932,7 @@ func (r *MachineSandboxRuntime) recordGuestInitFailure(ctx context.Context, sand
 		record.GuestRepairNeeded = true
 		err = r.writeMachineRecord(sandboxID, record)
 	}
-	return &guestInitLostError{err: fmt.Errorf("%s: %w", guestRepairMessage(sandboxID), errors.Join(cause, err))}
+	return &guestInitLostError{err: fmt.Errorf("%w: %w", &GuestRepairError{SandboxID: sandboxID}, errors.Join(cause, err))}
 }
 
 // guestInitLostError is a guest's init recorded lost (recordGuestInitFailure),
@@ -1844,8 +1942,84 @@ type guestInitLostError struct{ err error }
 func (e *guestInitLostError) Error() string { return e.err.Error() }
 func (e *guestInitLostError) Unwrap() error { return e.err }
 
+// GuestRepairError refuses a connection to, a start of, or a restart of a
+// sandbox whose guest init is recorded lost (machineRecord.GuestRepairNeeded). A guest with no init can
+// fail a dial with a plain transport error, an EOF through archil's edge,
+// which says nothing of the repair it needs (#2610).
+type GuestRepairError struct{ SandboxID string }
+
+func (e *GuestRepairError) Error() string { return guestRepairMessage(e.SandboxID) }
+func (e *GuestRepairError) Unwrap() error { return machine.ErrGuestNotRunning }
+
 func guestRepairMessage(sandboxID string) string {
 	return fmt.Sprintf("sandbox %s's guest init is unavailable. Run discobox admin box repair %s", sandboxID, sandboxID)
+}
+
+// ErrRootLost is a start refused, or failed, because the sandbox's machine
+// boots without the service its create set up on its root to run its init
+// (machine.ErrGuestInitMissing, recordRootLost). The pool's API carries it as
+// a type of its own, so no layer above the pool adds repair advice to it: a
+// repair starts the same root.
+var ErrRootLost = errors.New("the sandbox machine's root has no service to run its init")
+
+// rootLostError is ErrRootLost with the person's account of it, and the
+// driver's error it came from.
+type rootLostError struct{ err error }
+
+func (e *rootLostError) Error() string        { return e.err.Error() }
+func (e *rootLostError) Unwrap() error        { return e.err }
+func (e *rootLostError) Is(target error) bool { return target == ErrRootLost }
+
+// recordRootLost records that the sandbox's machine has lost the service
+// that runs its init (machineRecord.RootLost), so every start refuses it with
+// rootLostMessage, and logs why. It is called under the sandbox's power lock,
+// with a start's error that wraps machine.ErrGuestInitMissing: only that,
+// from a start of a machine its create finished, is the driver's settled
+// answer. The driver cannot tell a disk its provider lost from a service
+// removed in the guest, and neither says the box's work is gone, so the
+// message names both causes and leaves the root alone.
+//
+// A machine the pool froze whose resume found the root lost is frozen no
+// longer: the resume ran the driver's check, which leaves it stopped or, on
+// archil, running. Left Frozen, the state poll would settle a running one as
+// thawed outside the pool and run its after-thaw steps into a guest with no
+// init (settleFrozen).
+func (r *MachineSandboxRuntime) recordRootLost(ctx context.Context, sandboxID string, cause error) error {
+	slog.ErrorContext(ctx, "a sandbox machine boots without the service that runs its init; its provider may have lost its disk", "sandboxId", sandboxID, "error", cause)
+	record, ok, err := r.readMachineRecord(sandboxID)
+	if err == nil && ok {
+		record.RootLost, record.Frozen = true, false
+		err = r.writeMachineRecord(sandboxID, record)
+	}
+	return &rootLostError{err: fmt.Errorf("%s: %w", rootLostMessage(sandboxID), errors.Join(cause, err))}
+}
+
+// machineStartFailed is what a start of the sandbox's machine that failed
+// with err returns: the root recorded lost where the driver says the guest
+// has no service to run its init (recordRootLost), and err otherwise.
+func (r *MachineSandboxRuntime) machineStartFailed(ctx context.Context, sandboxID string, err error) error {
+	if errors.Is(err, machine.ErrGuestInitMissing) {
+		return r.recordRootLost(ctx, sandboxID, err)
+	}
+	return err
+}
+
+// rootLostMessage is what a person is told of a lost root. It names no
+// repair, which starts the same disk.
+func rootLostMessage(sandboxID string) string {
+	return fmt.Sprintf("sandbox %s's machine boots without the service that runs its init, which was set up on its disk when the box was made, so it cannot start. Its provider may have lost the disk, or something in the box removed the service. A repair starts the same disk again, so it cannot put the service back", sandboxID)
+}
+
+// startRefusal is why a start of a sandbox whose machine record is record is
+// refused before it asks the driver anything, or nil.
+func startRefusal(sandboxID string, record machineRecord) error {
+	switch {
+	case record.RootLost:
+		return &rootLostError{err: errors.New(rootLostMessage(sandboxID))}
+	case record.GuestRepairNeeded:
+		return &GuestRepairError{SandboxID: sandboxID}
+	}
+	return nil
 }
 
 // applyCommand is `discobox-provision apply` on a machine placed before with
@@ -2015,12 +2189,20 @@ func writeTreeFile(tw *tar.Writer, name string, mode int64, data []byte) {
 // its pool's machine, its peer, reaches it (ADR 26-10-29-481 §1, disco-vm ADR
 // 26-11-14-610), over TLS where its
 // bootstrap told it to serve TLS (§3). A machine has one service, which is
-// the agent's, so no other port in it is reached this way.
+// the agent's, so no other port in it is reached this way. A sandbox whose
+// guest is recorded lost is refused with a GuestRepairError.
 func (r *MachineSandboxRuntime) SandboxDialer(ctx context.Context, sandboxID string, port int) (*Dialer, error) {
 	if port != SandboxAgentPort {
 		return nil, fmt.Errorf("%w: a machine sandbox is reached at its agent alone, not at port %d", ErrUnsupported, port)
 	}
 	resolve := func(ctx context.Context) (*Dialer, error) {
+		record, recorded, err := r.readMachineRecord(sandboxID)
+		if err != nil {
+			return nil, err
+		}
+		if recorded && record.GuestRepairNeeded {
+			return nil, &GuestRepairError{SandboxID: sandboxID}
+		}
 		value, ok := r.endpoints.Load(sandboxID)
 		if !ok {
 			if !r.hostsSandbox(sandboxID) {
@@ -2281,8 +2463,8 @@ func (r *MachineSandboxRuntime) ArchiveSandbox(ctx context.Context, sandboxID st
 	if err != nil {
 		return err
 	}
-	if ok && record.GuestRepairNeeded {
-		record.GuestRepairNeeded = false
+	if ok && (record.GuestRepairNeeded || record.RootLost) {
+		record.GuestRepairNeeded, record.RootLost = false, false
 		if err := r.writeMachineRecord(sandboxID, record); err != nil {
 			return err
 		}
@@ -2329,6 +2511,7 @@ func (r *MachineSandboxRuntime) removeSandbox(ctx context.Context, sandboxID str
 		}
 	}
 	r.observed.Delete(sandboxID)
+	r.stateUnread.Delete(sandboxID)
 	r.endpoints.Delete(sandboxID)
 	if err := r.removeProxyRecord(ctx, sandboxID); err != nil {
 		return err
@@ -2609,8 +2792,9 @@ func (r *MachineSandboxRuntime) resumePaused(ctx context.Context, sandboxID stri
 
 // machineStatePollInterval paces the state channel's look at the pool's
 // machines: the driver has no event stream, so a transition nothing here
-// made — a machine that powered itself off — is seen by looking.
-const machineStatePollInterval = 10 * time.Second
+// made — a machine that powered itself off — is seen by looking. A variable so
+// tests can shorten it.
+var machineStatePollInterval = 10 * time.Second
 
 // WatchSandboxStates runs the state channel until ctx ends: each poll
 // publishes what changed since the last, and every sandboxStateSyncInterval

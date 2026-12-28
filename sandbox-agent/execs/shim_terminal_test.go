@@ -281,10 +281,6 @@ func TestShimTerminalRefusesInputAndQuietAfterItsProcessExits(t *testing.T) {
 	}
 }
 
-// primaryRunCommand makes this test binary the primary runner
-// (`discobox-primary-run`), as the agent's binary is under that name.
-const primaryRunCommand = "primary-run"
-
 // A harness typed into the terminal's login shell that exits before it reports
 // anything leaves the shell at its prompt. Run under the primary runner, as
 // every Linux primary harness is, its exit is reported as the program's error,
@@ -297,20 +293,37 @@ func TestShimWaitEndsWhenTheStartupCommandExitsAtStart(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
-	self, err := os.Executable()
+	runner, err := filepath.Abs("../features/core/discobox-primary-run")
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := shimDir(t)
+	// The agent the runner calls, reporting as its `runner report 1` does,
+	// which primaryrun's own tests hold to.
+	bin := t.TempDir()
+	report := programstatus.Record{State: programstatus.Error, Progress: -1, App: "discobox", Msg: "the harness exited with status 1"}.Sequence()
+	reportPath := filepath.Join(bin, "report")
+	if err := os.WriteFile(reportPath, []byte(report), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	agent := "#!/bin/sh\n[ \"$2 $3\" != \"report 1\" ] || cat " + QuoteShellArg(reportPath) + "\n"
+	if err := os.WriteFile(filepath.Join(bin, "discobox-sandbox-agent"), []byte(agent), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	socketPath := filepath.Join(dir, "shim.sock")
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- RunShim(ctx, ShimConfig{
-			ExecID:         "exec_startup_exits",
+			ExecID: "exec_startup_exits",
+			Env: map[string]string{
+				"PATH":                     bin + ":" + os.Getenv("PATH"),
+				"DISCOBOX_HARNESS_COMMAND": QuoteShellArg("sh") + " -c " + QuoteShellArg("echo 'error: unknown option' >&2; exit 1"),
+				"DISCOBOX_HARNESS_GATE":    dir,
+			},
 			Command:        []string{"bash", "--norc", "--noprofile", "-i"},
-			StartupCommand: []string{self, primaryRunCommand, dir, "sh", "-c", "echo 'error: unknown option' >&2; exit 1"},
+			StartupCommand: []string{runner},
 			Workdir:        dir,
 			SocketPath:     socketPath,
 			RuntimePath:    filepath.Join(dir, "runtime.json"),

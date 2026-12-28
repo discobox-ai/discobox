@@ -1,6 +1,6 @@
 # 26-12-12-338 — A terminal comes back through rex's restore, and `--resume` covers a harness that reports nothing
 
-- **Status**: Proposed. Once accepted, it supersedes these parts of
+- **Status**: Accepted. It supersedes these parts of
   [26-12-08-817](26-12-08-817-rex-server-runs-every-terminal-and-exec-in-a-box-and-the-sandbox-agent-keeps-its-api-over-it.md):
   that every exec with a TTY runs on rex (Decision, §6, and the part of §11's
   phase 7 that needs it), for a terminal whose user or groups are not rex's;
@@ -25,6 +25,8 @@
   [0038](0038-terminal-identity-is-the-exec-id-terminals-revive-in-place.md),
   since rex's restore brings a terminal back before revive does.
 - **Date**: 2026-12-12
+
+  Accepted by merging #2436, 2026-12-16
 - **Issue**: [#2079](https://github.com/discobox-ai/discobox/issues/2079)
 - **Relates to**:
   [0027](0027-harness-terminals-run-as-a-shells-typed-in-job.md), the harness

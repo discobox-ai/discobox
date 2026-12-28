@@ -275,6 +275,8 @@ func TestRunMachineAsksTheHarness(t *testing.T) {
 					_, _ = w.Write([]byte(project))
 				case r.Method == http.MethodGet && r.URL.Path == projectPath+"/harness-configs":
 					_, _ = w.Write([]byte(`{"harnessConfigs":[{"id":"hc_codex","projectId":"project-1","name":"Codex","slug":"codex","builtIn":true,"runCommand":[],"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}]}`))
+				case r.Method == http.MethodGet && r.URL.Path == "/api"+projectPath+"/harness-sign-in-states":
+					_, _ = w.Write([]byte(`{"states":[{"harnessConfigId":"hc_codex","state":"signedOut","unmet":[{"variables":["OPENAI_API_KEY"]}],"clientSignIn":true,"maySignIn":true}]}`))
 				case r.Method == http.MethodPut && r.URL.Path == projectPath+"/harness-configs/hc_codex/default":
 					setDefault = true
 					_, _ = w.Write([]byte(project))

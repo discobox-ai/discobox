@@ -42,9 +42,11 @@ omp, pi and a shell. `discobox configure` opens the harnesses screen, where you
 review settings and logins. `discobox run -H HARNESS` selects one for a task.
 
 Discobox applies a harness's saved configuration when it provisions a box.
-Changes you make to a harness in one box are saved back as shared harness
-settings only after you review them. The console's `H` action opens that
-review. Inspect its changes before you save.
+Changes you make to a harness's settings inside a box stay in that box. A login
+you make there reaches no other box. To give every box on a harness the same
+login, sign in to the harness itself, with **l** on the harnesses screen or with
+`discobox admin harness login HARNESS`. Creating a box on a harness that is not
+signed in offers this sign-in first.
 
 ## Skills
 
@@ -257,9 +259,12 @@ libkrun, keeps its boxes, images and caches in Docker's own storage instead.
 2. `discobox rm BOX` archives a box. Its data stays until the archive
    retention period runs out. That period is the project's, set with
    `discobox admin project update --archive-retention`, or else the server's,
-   which is 24 hours unless the server is configured otherwise.
+   which is 24 hours unless the server is configured otherwise. A protected
+   box is refused, whoever asks. `discobox unprotect BOX` clears the
+   protection, and only a person can run it.
 3. `discobox admin box purge BOX_ID` destroys a box's data now, archived or
-   not, and returns once it is gone. In the console, `P` purges the selected
+   not, and returns once it is gone. A protected box is refused here too,
+   until a person runs `discobox unprotect`. In the console, `P` purges the selected
    archived box, after asking.
 4. `discobox admin pool clear-cache POOL` stops the pool's running boxes and
    empties its caches, its build cache and its registry. An image a box pushed

@@ -260,10 +260,15 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 	// places runs on it; which blocks still belong to a run is the manager's
 	// to answer, once there is one.
 	var execManager *execs.Manager
-	rex := newRexRuntime(cfg, func() *execs.Manager { return execManager })
+	var terminals *terminal.Service
+	rex := newRexRuntime(cfg, localStore, func() *execs.Manager { return execManager }, func() *terminal.Service { return terminals })
 	var rexRuntime execs.RexRuntime
 	if rex != nil {
 		rexRuntime = rex
+	}
+	var rexRuns execs.RexRunStore
+	if localStore != nil {
+		rexRuns = localStore
 	}
 	// One exec runtime backs both plain execs and terminals.
 	execManager, err = execs.NewManagerWithConfig(execs.ManagerConfig{
@@ -284,6 +289,8 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		Audit:           execAudit,
 		Logs:            localStore,
 		Rex:             rexRuntime,
+		RexStore:        rexRuns,
+		AgentPath:       stableAgentPath,
 	})
 	if err != nil {
 		return agentRuntime{}, err
@@ -317,6 +324,12 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 			return rex.AwaitFeature(ctx)
 		}
 	}
+	var awaitProvisionRun func(context.Context) error
+	if cfg.Provision != nil {
+		awaitProvisionRun = func(ctx context.Context) error {
+			return cfg.Provision.AwaitFeatures(ctx, nil)
+		}
+	}
 	// A runtime with no database of its own (a test's) keeps the sentinel
 	// history and the installed files' digests in memory.
 	var sentinelHistory, installedFiles string
@@ -344,6 +357,7 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		SkillsSources:         cfg.SkillsSources,
 		AwaitSources:          awaitSources,
 		AwaitProvision:        awaitProvision,
+		AwaitProvisionRun:     awaitProvisionRun,
 	})
 	if err != nil {
 		return agentRuntime{}, err
@@ -374,6 +388,11 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		}
 	}
 	manager.SetHookSocketPath(harnesshooks.SocketPath(cfg.RuntimeDir))
+	terminals = manager
+	if rex != nil {
+		rex.Bind(execManager)
+		execManager.SetRestorer(manager)
+	}
 	// Services are declared in the primary source's working tree, which is the
 	// directory an exec that names no workdir starts in. Asking the exec
 	// manager rather than reading the config keeps the two from disagreeing
@@ -902,6 +921,7 @@ func Serve(ctx context.Context, logger *slog.Logger, cfg Config) error {
 	// shim's own runtime write for an ordinary exit, and systemd's unit signals
 	// for an end it could not write.
 	go execs.NewWatcher(execs.WatcherConfig{Manager: execManager, Logger: logger}).Run(ctx)
+	go execManager.RunPruner(ctx, logger, keepExec)
 	if built.rex != nil {
 		go built.rex.Run(ctx)
 	}
@@ -1060,6 +1080,17 @@ func startReprovisionedServices(ctx context.Context, logger *slog.Logger, tracke
 			logger.Error("start sandbox services after reprovisioning", "error", err)
 		}
 	}
+}
+
+// keepExec reports whether an ended exec is kept whatever its age, because
+// something can still run it again under its id: a harness terminal, the
+// primary among them, is resumed in place, and a service's or a monitor's exec
+// is found by its name and relaunched. A service or an enabled monitor has one
+// exec. An ended terminal stays until someone closes it, which deletes it.
+func keepExec(e execs.Exec) bool {
+	return terminal.HarnessID(e) != "" || terminal.IsPrimary(e) ||
+		e.Metadata[services.MetadataServiceID] != "" ||
+		e.Metadata[monitors.MetadataMonitorName] != ""
 }
 
 // newMonitorReconciler wires the monitors' reconciler to the run user's home,

@@ -207,6 +207,16 @@ func TestPeopleReachWhatTheirRoleAllows(t *testing.T) {
 		}
 	}
 
+	// The SOCKS records, which only the /api paths serve: a member reads their
+	// own discobox's, and a project admin all of them.
+	socks := "/api" + project + "/audit/socks"
+	s.want("member", http.MethodGet, socks, nil, http.StatusForbidden)
+	s.want("member", http.MethodGet, socks+"?sandboxId="+adminBox, nil, http.StatusForbidden)
+	s.want("member", http.MethodGet, socks+"?sandboxId="+memberBox, nil, http.StatusOK)
+	s.want("viewer", http.MethodGet, socks, nil, http.StatusForbidden)
+	s.want("outsider", http.MethodGet, socks+"?sandboxId="+adminBox, nil, http.StatusNotFound)
+	s.want("admin", http.MethodGet, socks, nil, http.StatusOK)
+
 	// What is the operator's is refused to a project's admin.
 	for _, request := range []struct{ method, path string }{
 		{http.MethodPost, project + "/providers"},

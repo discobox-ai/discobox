@@ -25,7 +25,7 @@ import (
 // reads no file.
 //
 // It is not DISCOBOX_CONFIG_FILE: that one names the server's file, and
-// `discobox server --config-file` sets it for the server it runs.
+// `discobox admin server --config-file` sets it for the server it runs.
 const (
 	FileVar         = "DISCOBOX_CLIENT_CONFIG_FILE"
 	DefaultFileName = "client.yaml"

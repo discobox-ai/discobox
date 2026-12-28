@@ -268,6 +268,10 @@ var sandboxRole = []sandboxRoleRoute{
 	// unarchive, how a person takes an archive back, stay a person's and are
 	// not here (§§2, 4).
 	{method: http.MethodDelete, path: "sandboxes/*", names: withinCaller},
+	// Protecting a discobox from archive and purge, which whoever may archive
+	// it may do (ADR 26-12-21-993 §2). Clearing protection is a person's
+	// alone, and is not here (§3).
+	{method: http.MethodPost, path: "sandboxes/*/protect", names: withinCaller},
 	// Changing a discobox's name, description and tags (ADR 26-10-08-447 §1).
 	{method: http.MethodPatch, path: "sandboxes/*/meta", names: withinCaller},
 	// Setting a discobox's passthrough within the caller's own (ADR

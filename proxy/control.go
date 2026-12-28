@@ -107,20 +107,48 @@ func (s *Server) handleControlListHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleControlListSOCKS(w http.ResponseWriter, r *http.Request) {
-	// A SOCKS connect is a tunnel the proxy never reads: no sentinel is swapped
-	// in one, and it has no HTTP status or policy verdict of that kind. A filter
-	// on those is refused rather than ignored, because answering 200 with every
-	// row reads as "all of these matched" to whoever asked.
-	for _, param := range httpOnlyControlParams {
+	// A SOCKS or SSH event has no HTTP status. A filter on one is refused
+	// rather than ignored, because answering 200 with every row reads as "all
+	// of these matched" to whoever asked.
+	for _, param := range []string{"min_status", "max_status"} {
 		if r.URL.Query().Has(param) {
-			http.Error(w, param+" does not apply to SOCKS connects", http.StatusBadRequest)
+			http.Error(w, param+" does not apply to SOCKS events", http.StatusBadRequest)
 			return
 		}
 	}
-	opts, err := controlQueryOptions(r)
+	query := r.URL.Query()
+	since, until, ascending, limit, err := controlWindow(query)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	opts := audit.SOCKSQueryOptions{
+		ClientID:  query.Get("client_id"),
+		Host:      query.Get("host"),
+		Since:     since,
+		Until:     until,
+		Ascending: ascending,
+		Limit:     limit,
+	}
+	// The cursor and ID are spelled socks_<row>, so another trail's is refused
+	// rather than read as a row of this table.
+	for param, field := range map[string]*auditid.SOCKSEventID{"after_id": &opts.AfterID, "id": &opts.ID} {
+		if raw := query.Get(param); raw != "" {
+			id, err := auditid.ParseSOCKSEvent(raw)
+			if err != nil {
+				http.Error(w, fmt.Sprintf("%s %q: %v", param, raw, err), http.StatusBadRequest)
+				return
+			}
+			*field = id
+		}
+	}
+	if raw := query.Get("blocked"); raw != "" {
+		blocked, err := strconv.ParseBool(raw)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("blocked %q is not true or false", raw), http.StatusBadRequest)
+			return
+		}
+		opts.Blocked = &blocked
 	}
 	rows, err := s.audit.ListSOCKS(r.Context(), opts)
 	writeControlJSON(w, rows, err)
@@ -311,15 +339,6 @@ func (s *Server) handleControlHTTPArtifact(w http.ResponseWriter, r *http.Reques
 // head, the size it had before the cut (ADR 26-10-08-698 §6). Absent, the
 // artifact is whole. Every relay between the proxy and a reader forwards it.
 const AuditTruncatedHeader = "X-Discobox-Audit-Truncated"
-
-// httpOnlyControlParams are the filters that only mean something for an HTTP
-// exchange.
-//
-// after_id is one of them because the cursor is spelled http_<row>
-// (auditid.ExchangeID): the prefix is what says which trail an ID names, and a
-// SOCKS read handed one would answer an arbitrary suffix of a different table
-// as though the cursor meant something there.
-var httpOnlyControlParams = []string{"min_status", "max_status", "blocked", "after_id"}
 
 func controlQueryOptions(r *http.Request) (audit.QueryOptions, error) {
 	query := r.URL.Query()

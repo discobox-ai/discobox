@@ -1129,9 +1129,9 @@ func TestMissingPoolAdviceFitsTheMessageRow(t *testing.T) {
 		err  error
 		want []string
 	}{
-		{sandboxcreate.ErrNoPools, []string{"no pools", "discobox admin pool create"}},
+		{sandboxcreate.ErrNoPools, []string{"no pools", "add one", "Pools", PoolsKeyName}},
 		{sandboxcreate.ErrNoDefaultPool, []string{"no default pool", "Ctrl-O", "Pool"}},
-		{sandboxcreate.ErrPoolsUnknown, []string{"no default pool", "create a pool or set a default"}},
+		{sandboxcreate.ErrPoolsUnknown, []string{"no default pool", "add or set", "Pools", PoolsKeyName}},
 	} {
 		ds := newFakeSource(testSandboxes()...)
 		ds.runErr = fmt.Errorf("%w. Pass --pool <name> for this box", tc.err)
@@ -1148,6 +1148,12 @@ func TestMissingPoolAdviceFitsTheMessageRow(t *testing.T) {
 		}
 		if strings.Contains(row, "…") || strings.Contains(row, "--pool") {
 			t.Errorf("expected complete console instructions, got %q", row)
+		}
+		if tc.err != sandboxcreate.ErrNoDefaultPool {
+			send(t, m, keyPress(poolsKey))
+			if !m.poolsOpen {
+				t.Errorf("%v: %s did not open Pools after the failed run", tc.err, PoolsKeyName)
+			}
 		}
 	}
 }

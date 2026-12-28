@@ -48,11 +48,13 @@ type runCommandOptions struct {
 	raw bool
 	// bind and delegate are --bind and --delegate as given, and bindings what
 	// the create makes of them: parsed from them, or read from a --from-json
-	// request. discoboxAPI is --discobox-api, or the request's "discoboxApi".
+	// request. discoboxAPI is --discobox-api, or the request's "discoboxApi",
+	// and protect --protect, or its "protected".
 	bind        []string
 	delegate    []string
 	bindings    []apimodel.SandboxBindingInput
 	discoboxAPI bool
+	protect     bool
 	// cpuVCPUs and memory are --cpu-vcpus and --memory, or the request's
 	// "cpuVcpus" and "memory": the discobox's size.
 	cpuVCPUs float64
@@ -261,9 +263,18 @@ SECRET[@ROUTE,...] lets the new discobox give the secret to the discoboxes it
 creates instead. In --from-json, "bindings" lists them. A discobox creating one
 binds only what it may delegate, and delegates nothing.
 
+When the harness needs a login and has none, run asks before it creates
+anything: sign in first, which signs the harness in for every discobox that
+runs it, launch anyway, or cancel. It asks only at a terminal, and never with
+--from-json, with --machine or inside a discobox. There it creates the discobox
+and prints a warning naming the command that signs the harness in.
+
 --discobox-api lets the new discobox call the discobox API through its pool,
 acting only on the discoboxes it leads. A discobox creating one may set it
 only when it has it itself.
+
+--protect creates the discobox protected: "discobox rm" and a purge are refused
+for it, whoever asks, until a person runs "discobox unprotect".
 
 --egress-allow, --egress-deny-by-default and --egress-passthrough set the new
 discobox's own egress level as part of its create, so it holds from the
@@ -303,6 +314,7 @@ its handle. No argument or other run flag may be given beside it:
       {"secret": "github", "delegate": true}
     ],
     "discoboxApi": false,
+    "protected": false,
     "cpuVcpus": 4,
     "memory": "8g",
     "egress": {"denyByDefault": true, "allow": ["github.com", "*.pypi.org"]},
@@ -589,8 +601,16 @@ func (a *App) createRunSandbox(cmd *cobra.Command, opts *runCommandOptions, args
 	}
 	parsedOpts.Bindings = opts.bindings
 	parsedOpts.DiscoboxAPI = opts.discoboxAPI
+	parsedOpts.Protected = opts.protect
 	parsedOpts.Egress = opts.egress
 	parsedOpts.CPUVCPUs, parsedOpts.MemoryBytes = opts.cpuVCPUs, opts.memory.bytes
+	// Asked here only with a person on this terminal: a window asks in a dialog
+	// of its own, and everybody else is told by the create's warning.
+	if session == nil && !opts.fromJSON && canAskInline(cmd) {
+		if parsedOpts.AnsweredWarning, err = a.offerSignIn(cmd, client, projectID, status, parsedOpts); err != nil {
+			return err
+		}
+	}
 	if err := a.newSandboxSettings(cmd.Context(), client, projectID, opts.pool, !opts.noProjectSkills, getProject, &parsedOpts); err != nil {
 		return err
 	}
@@ -637,6 +657,10 @@ func (a *App) createRunSandbox(cmd *cobra.Command, opts *runCommandOptions, args
 		return writeTerminalSafeJSON(cmd.OutOrStdout(), sandbox)
 	}
 	if opts.detach {
+		if a.output != "json" {
+			// The create has said them already, on the same stderr.
+			sandbox.Warnings = nil
+		}
 		return a.writeSandbox(cmd, sandbox)
 	}
 	return a.attachRunSandbox(cmd, projectID, sandbox)
@@ -671,6 +695,7 @@ func addRunFlags(cmd *cobra.Command, opts *runCommandOptions) {
 	flags.StringVar(&opts.prompt.Description, "description", "", "Describe the new discobox from its creation, as \"discobox tag --description\" would afterwards")
 	addEgressFlags(flags, &opts.egressFlags, "the discobox")
 	flags.BoolVar(&opts.discoboxAPI, "discobox-api", false, "Let the new discobox call the discobox API through its pool, acting only on the discoboxes it leads. A discobox creating one may set it only when it has it itself")
+	flags.BoolVar(&opts.protect, "protect", false, "Create the discobox protected: archiving and purging it are refused, whoever asks, until a person runs \"discobox unprotect\"")
 	addSizeFlags(flags, &opts.cpuVCPUs, &opts.memory)
 	flags.BoolVar(&opts.fromJSON, "from-json", false, "Read the request from stdin as one JSON object instead of from flags, create the discobox without attaching, and print it as JSON")
 	flags.BoolVar(&opts.machine, "machine", false, "For a program driving run: write its progress, questions and outcome to stdout as JSON lines, read the answers from stdin, and create without attaching")
@@ -729,10 +754,12 @@ func (a *App) askRunHarness(cmd *cobra.Command, client *apiclientgen.Client, pro
 	if err != nil {
 		return "", err
 	}
+	// Best effort: a server that does not say leaves the choices unmarked.
+	signIns, _ := harnessSignInStates(ctx, client, projectID, "", nil)
 	items := make([]pickerItem, 0, len(configs))
 	choices := make(map[string]sandboxcreate.HarnessChoice, len(configs))
 	for _, cfg := range configs {
-		choice := sandboxcreate.RunHarnessChoice(cfg.ID, cfg.Name, cfg.Slug, cfg.Extends.Or(""))
+		choice := sandboxcreate.RunHarnessChoice(cfg.ID, cfg.Name, cfg.Slug, cfg.Extends.Or(""), signIns[cfg.ID])
 		choices[cfg.ID] = choice
 		items = append(items, pickerItem{id: cfg.ID, title: terminalSafe(choice.Label), detail: choice.Detail})
 	}
@@ -994,6 +1021,7 @@ func (a *App) runWindowRequest(opts *runCommandOptions, prompt []string) tui.Run
 		Bind:                opts.bind,
 		Delegate:            opts.delegate,
 		DiscoboxAPI:         opts.discoboxAPI,
+		Protected:           opts.protect,
 		CPUVCPUs:            opts.cpuVCPUs,
 		MemoryBytes:         opts.memory.bytes,
 		Name:                opts.prompt.Name,

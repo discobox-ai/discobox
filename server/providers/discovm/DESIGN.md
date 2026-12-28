@@ -513,7 +513,14 @@ driver's machine limit, and its ingress URL where that needs no credential), nev
   API, so an account that cannot carry a pool makes no machine and the pool's
   error names why (boxd's: its key, its region, and a host-bound secret in
   its org or its key owner's scope, which boxd lets every machine reach
-  whatever its fence). A check the service does not answer is
+  whatever its fence). `checkDriver` then refuses a key the driver accepts
+  but whose machines cannot run the driver on their own token
+  (`Capabilities.InMachine`), when the driver's pools authenticate
+  in-machine. That is boxd's org key: its machines are shared with the whole
+  org, and a shared machine's token cannot fence a box. An org key also does
+  not find the private machine a member key made, so a pool whose provider's
+  key becomes an org key reports this error, and no second machine is made.
+  A check the service does not answer is
   `sandbox.ErrPoolNotReachable`, as `notReachable` marks, and waited on. The
   same check (`checkDriver`) is `Runtime.Check`, the provider check the
   server runs on request (ADR 26-11-15-089), and the running pool's

@@ -18,7 +18,7 @@ func TestLiveOutputMark(t *testing.T) {
 	// the data connection is open for it.
 	block, err := ctl.openTerminal(t.Context(), session, "mark",
 		[]string{"/bin/sh", "-c", "stty raw -echo; sleep 1; printf 'last words'; printf %s \"$0\"; exec sleep 600", string(mark)},
-		liveRows, liveCols)
+		nil, liveRows, liveCols)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -396,6 +396,17 @@ func (s *Supervisor) Adopt(context.Context, AdoptRequest) error {
 	return fmt.Errorf("adopt into an exec unit: %w", errors.ErrUnsupported)
 }
 
+// Keep refuses: a supervised box has no rex runs.
+func (s *Supervisor) Keep(context.Context, KeepRequest) error {
+	return errors.ErrUnsupported
+}
+
+// Release has nothing to do: Start holds nothing. A unit is its shim's lock,
+// which says only whether the run is there, never how it ended.
+func (s *Supervisor) Release(context.Context, string) error {
+	return nil
+}
+
 // Contain has nothing to do: a box without systemd has no slices, and no
 // cap on its workload (ADR 26-12-12-200 §4).
 func (s *Supervisor) Contain(context.Context, ContainRequest) error {

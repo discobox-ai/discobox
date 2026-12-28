@@ -15,7 +15,7 @@ import (
 //
 // A unix socket or named pipe is only reachable by a process that can dial it
 // directly, which excludes anything that speaks URLs and nothing else — git in
-// particular, which the CLI shells out to for source push and apply. The proxy
+// particular, which the CLI shells out to for source push and pull. The proxy
 // gives those tools an http:// URL that lands on the same server the API
 // client is already talking to, so a local endpoint is not a second-class
 // server that only part of the CLI can reach.

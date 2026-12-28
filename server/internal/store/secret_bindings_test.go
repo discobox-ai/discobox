@@ -101,6 +101,66 @@ func TestResolveBindingsNarrowestWins(t *testing.T) {
 	}
 }
 
+// Resolving every harness config at once answers what resolving each alone
+// does: its own bindings, the project's, and its own sign-in and no other's.
+func TestResolveHarnessConfigBindingsMatchesResolvingEach(t *testing.T) {
+	ctx := context.Background()
+	s, _, _, secret := bindingFixture(t)
+	now := time.Now().UTC()
+	lapsed := now.Add(-time.Minute)
+	for _, id := range []string{"hc-2", "hc-3"} {
+		if err := s.CreateHarnessConfig(ctx, &model.HarnessConfig{ID: id, ProjectID: "project-1", Slug: id, Name: id, RunCommand: []string{id}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signIn := &model.Secret{ID: "sec-signin", ProjectID: "project-1", Name: "sign-in", Type: model.SecretTypeToken, SignInHarnessConfigID: "hc-2",
+		Routes: []model.SecretRoute{{Hosts: []string{"github.com"}}}, EncryptedValue: []byte(`{"token":"t"}`)}
+	if err := s.CreateSecret(ctx, signIn); err != nil {
+		t.Fatal(err)
+	}
+	on := func(kind, target string, binding model.SecretBinding) *model.SecretBinding {
+		binding.TargetKind, binding.TargetID = kind, target
+		if binding.SecretID == "" {
+			binding.SecretID = secret.ID
+		}
+		return createBinding(t, s, &binding)
+	}
+	project, config := model.SecretBindingTargetProject, model.SecretBindingTargetHarnessConfig
+	on(project, "project-1", model.SecretBinding{Use: true, EnvName: "GH_TOKEN"})
+	on(project, "project-1", model.SecretBinding{Use: true, EnvName: "LAPSED", ExpiresAt: &lapsed})
+	parent := on(project, "project-1", model.SecretBinding{Delegate: true})
+	lapsedParent := on(config, "hc-3", model.SecretBinding{Delegate: true, ExpiresAt: &lapsed})
+	on(config, "hc-1", model.SecretBinding{Use: true, EnvName: "GH_TOKEN"})
+	on(config, "hc-1", model.SecretBinding{Use: true, EnvName: "HANDED_ON", ParentID: parent.ID})
+	on(config, "hc-1", model.SecretBinding{Use: true, EnvName: "HANDED_ON_BY_A_LAPSED", ParentID: lapsedParent.ID})
+	on(config, "hc-2", model.SecretBinding{Use: true, EnvName: "GH_TOKEN", SecretID: signIn.ID})
+
+	configs, err := s.ListHarnessConfigs(ctx, "project-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	together, err := s.ResolveHarnessConfigBindings(ctx, "project-1", configs, now)
+	if err != nil || len(together) != 3 {
+		t.Fatalf("together = %+v, %v; want one for each of three configs", together, err)
+	}
+	for i, cfg := range configs {
+		alone, err := s.ResolveBindings(ctx, "project-1", store.BindingTargetsAt("project-1", config, cfg.ID), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Only a listing counts a config's bound secrets.
+		for j := range together[i].SignIns {
+			together[i].SignIns[j].Config.BoundSecrets = 0
+		}
+		if !reflect.DeepEqual(together[i], alone) {
+			t.Errorf("%s resolved together = %+v\nalone = %+v", cfg.ID, together[i], alone)
+		}
+		if signedIn := len(alone.SignIns) == 1; signedIn != (cfg.ID == "hc-2") {
+			t.Errorf("%s sign-ins = %+v, want one on hc-2 alone", cfg.ID, alone.SignIns)
+		}
+	}
+}
+
 // Removing a binding removes what was handed on under it, each recorded.
 func TestDeleteSecretBindingCascades(t *testing.T) {
 	ctx := context.Background()
@@ -184,14 +244,14 @@ func TestAdditionsStackOnTheBindingOfTheirVariable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gh, ok := effective.UseFor("GH_TOKEN")
+	gh, ok := effective.UseFor(model.UseSlot{EnvName: "GH_TOKEN"})
 	if !ok || gh.Binding.ID != base.ID || len(gh.Additions) != 1 || gh.Additions[0].Binding.ID != added.ID {
 		t.Fatalf("GH_TOKEN = %+v, want the harness config's binding with the live addition of its secret on it", gh)
 	}
 	if len(effective.Unapplied) != 1 || effective.Unapplied[0].Binding.ID != unapplied.ID {
 		t.Fatalf("unapplied = %+v, want the addition of another secret", effective.Unapplied)
 	}
-	github, ok := effective.UseFor("GITHUB_TOKEN")
+	github, ok := effective.UseFor(model.UseSlot{EnvName: "GITHUB_TOKEN"})
 	if !ok || github.Binding.ID != last.ID || len(github.Additions) != 1 || github.Additions[0].Binding.ID != alone.ID {
 		t.Fatalf("GITHUB_TOKEN = %+v, want the addition that lapses last delivering it, the other stacked on it", github)
 	}
@@ -257,7 +317,7 @@ func TestABindingInAVariableTheDiscoboxRunsOnIsNotApplied(t *testing.T) {
 }
 
 // One plain use binding per target and variable, and any number of
-// additions beside it (idx_secret_binding_plain_use).
+// additions beside it (idx_secret_binding_variable).
 func TestATargetHoldsOnePlainUseBindingPerVariable(t *testing.T) {
 	ctx := context.Background()
 	s, sb1, _, secret := bindingFixture(t)

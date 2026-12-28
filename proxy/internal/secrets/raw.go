@@ -50,9 +50,10 @@ type RawValue struct {
 	BindingID string
 }
 
-// RawMinLength is the shortest value watched for. A shorter one would match
-// ordinary text far too often to refuse requests over, and is neither watched
-// for nor redacted.
+// RawMinLength is the shortest value watched for, counted without its
+// trailing whitespace (rawCore), the shortest spelling it is watched in. A
+// shorter one would match ordinary text far too often to refuse requests
+// over, and is neither watched for nor redacted.
 const RawMinLength = 8
 
 // rawRetiredGrace is how long a value the sandbox may still hold is watched
@@ -388,7 +389,7 @@ func (w *rawWatch) rebuildLocked(now time.Time) {
 	w.retired = kept
 	byClient := map[string][]rawWatched{}
 	add := func(clientID string, watched rawWatched) {
-		if len(watched.value) < RawMinLength {
+		if len(rawCore(watched.value)) < RawMinLength {
 			return
 		}
 		for _, have := range byClient[clientID] {
@@ -460,22 +461,38 @@ func newRawSet(watched []rawWatched) *RawSet {
 }
 
 // rawForms are the spellings a value is looked for in: itself, its base64 in
-// both alphabets with and without padding, and its percent-encodings.
+// both alphabets with and without padding, and its percent-encodings; and
+// each of those again for the value without its trailing whitespace
+// (rawCore), as a shell's "$(cat file)" sends a file-delivered value, an SSH
+// key's final newline among it.
 func rawForms(value string) []string {
-	forms := []string{value}
+	var forms []string
 	add := func(form string) {
 		if form != "" && !slices.Contains(forms, form) {
 			forms = append(forms, form)
 		}
 	}
-	data := []byte(value)
-	add(base64.StdEncoding.EncodeToString(data))
-	add(base64.RawStdEncoding.EncodeToString(data))
-	add(base64.URLEncoding.EncodeToString(data))
-	add(base64.RawURLEncoding.EncodeToString(data))
-	add(url.QueryEscape(value))
-	add(url.PathEscape(value))
+	for _, spelling := range []string{value, rawCore(value)} {
+		data := []byte(spelling)
+		add(spelling)
+		add(base64.StdEncoding.EncodeToString(data))
+		add(base64.RawStdEncoding.EncodeToString(data))
+		add(base64.URLEncoding.EncodeToString(data))
+		add(base64.RawURLEncoding.EncodeToString(data))
+		add(url.QueryEscape(spelling))
+		add(url.PathEscape(spelling))
+	}
 	return forms
+}
+
+// rawCore is a raw value without its trailing whitespace: the part every
+// spelling of it carries, and what a decoded token is searched for. A value
+// that is whitespace alone is kept whole, so it is never watched as nothing.
+func rawCore(value string) string {
+	if core := strings.TrimRight(value, " \t\r\n"); core != "" {
+		return core
+	}
+	return value
 }
 
 // Find reports which raw values text carries, in any of their forms or inside
@@ -504,7 +521,7 @@ func (w rawWatched) foundIn(text string) bool {
 		if len(token) > maxEncodedToken {
 			continue
 		}
-		if decoded, err := tokenEncoding(token).DecodeString(token); err == nil && strings.Contains(string(decoded), w.value) {
+		if decoded, err := tokenEncoding(token).DecodeString(token); err == nil && strings.Contains(string(decoded), rawCore(w.value)) {
 			return true
 		}
 	}
@@ -532,7 +549,7 @@ func (s *RawSet) Redact(text string) string {
 			return token
 		}
 		for _, w := range s.watched {
-			if strings.Contains(string(decoded), w.value) {
+			if strings.Contains(string(decoded), rawCore(w.value)) {
 				return rawRedacted
 			}
 		}

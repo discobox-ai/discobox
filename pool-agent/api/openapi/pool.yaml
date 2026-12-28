@@ -21,6 +21,16 @@ components:
                     type: string
                 path:
                     type: string
+                competing:
+                    description: The top-level fields of the document its CLI would use instead of a delivered login. A restore removes one the delivered document does not set, unless it holds a secret and every secret in it is a current sentinel.
+                    type: array
+                    items:
+                        type: string
+                derived:
+                    description: The leaves, as patterns like those of fields, that the CLI derives from a delivered login and stores itself, which are never a difference.
+                    type: array
+                    items:
+                        type: string
             required:
                 - path
                 - format
@@ -126,6 +136,9 @@ components:
                     maxLength: 63
                     pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$
                     type: string
+                ssh:
+                    $ref: '#/components/schemas/GitSourceSSH'
+                    description: Public SSH endpoint and known host keys for this remote.
                 upstreamUrl:
                     description: The source's own remote. A cache-delivered source's checkout has it as origin. A source delivered before that has it as a remote named upstream, and its branch tracks origin, the pool.
                     type: string
@@ -136,6 +149,26 @@ components:
                     "$ref": "#/components/schemas/GitSourceWorkspace"
             required:
             - kind
+            type: object
+        GitSourceSSH:
+            additionalProperties: false
+            properties:
+                alias:
+                    type: string
+                hostname:
+                    type: string
+                port:
+                    type: integer
+                    minimum: 1
+                    maximum: 65535
+                user:
+                    type: string
+                knownHosts:
+                    type: array
+                    items:
+                        type: string
+            required:
+                - alias
             type: object
         GitSourceCheckout:
             additionalProperties: false
@@ -199,6 +232,18 @@ components:
             required:
                 - envName
                 - delivery
+            type: object
+        SSHIdentity:
+            additionalProperties: false
+            properties:
+                publicKey:
+                    type: string
+                rawFile:
+                    type: string
+                bindingId:
+                    type: string
+            required:
+                - publicKey
             type: object
         SecretMetadata:
             additionalProperties: false
@@ -290,10 +335,24 @@ components:
                     items:
                         type: string
                     type: array
+                ssh:
+                    $ref: '#/components/schemas/SentinelRouteSSH'
                 websocket:
                     $ref: '#/components/schemas/SentinelRouteWebSocket'
             required:
                 - hosts
+            type: object
+        SentinelRouteSSH:
+            description: Grants SSH user authentication with the key on the route's hosts, at its ports, which the pool performs itself when it terminates the sandbox's SSH to one of them.
+            additionalProperties: false
+            properties:
+                ports:
+                    description: Ports the key may be used on, each named once. None is port 22 alone.
+                    items:
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                    type: array
             type: object
         SentinelRouteWebSocket:
             additionalProperties: false
@@ -466,6 +525,12 @@ components:
             properties:
                 credentialFiles:
                     description: The files, of those the sandbox is given, that are the harness's credential documents. Only these resolve {"$secret":NAME} references, to the sandbox's sentinels; every other file is literal.
+                    items:
+                        type: string
+                    nullable: true
+                    type: array
+                credentialRestoreCommand:
+                    description: The command that puts back the sign-ins and database logins the harness's CLI keeps in stores of its own.
                     items:
                         type: string
                     nullable: true
@@ -918,6 +983,11 @@ components:
                 size:
                     $ref: '#/components/schemas/SandboxSize'
                     description: The sandbox's size, resolved by the control plane from the sandbox's own and its pool's (ADR 26-11-23-445 §2), which the pool applies as it is and records in the sandbox's tree, so a machine or container made again for it later gets the same. Absent when it has none, which leaves its box to the runtime's default.
+                sshIdentities:
+                    additionalProperties:
+                        $ref: '#/components/schemas/SSHIdentity'
+                    nullable: true
+                    type: object
                 secretMetadata:
                     description: Per secret-bound variable, what its credential was recorded to be - its scopes and plan, never the credential (ADR 26-12-03-730). A variable whose secret records neither is absent.
                     additionalProperties:
@@ -981,6 +1051,80 @@ components:
             - sandboxId
             - config
             - runtime
+            type: object
+        PoolSOCKSAuditEvent:
+            additionalProperties: false
+            description: 'One thing a sandbox''s SOCKS connection did through the pool: the connect, or on SSH the pool terminated, the host-key check, a key offered, a command run or a refusal.'
+            properties:
+                $schema:
+                    description: A URL to the JSON Schema for this object.
+                    example: https://example.com/schemas/PoolSOCKSAuditEvent.json
+                    format: uri
+                    readOnly: true
+                    type: string
+                allowed:
+                    description: 'False when it did not succeed: the pool blocked it, the remote did not accept the key, or the connection failed. blockedReason says which'
+                    type: boolean
+                bindingId:
+                    description: 'The SSH key binding used, when a key was involved'
+                    type: string
+                blockedReason:
+                    description: 'Why it was refused'
+                    type: string
+                connectionId:
+                    description: 'Shared by every event of one SOCKS connection'
+                    type: string
+                createdAt:
+                    description: 'When it happened'
+                    format: date-time
+                    type: string
+                detail:
+                    description: 'The operation''s own word: the host-key check''s verdict, the user a key was offered as, the command run, or what a refused forward named. Written by the sandbox or the remote, so display data.'
+                    type: string
+                host:
+                    description: 'Destination host the sandbox asked for'
+                    type: string
+                hostKeyFingerprint:
+                    description: 'The remote''s host key fingerprint'
+                    type: string
+                id:
+                    description: 'Audit record ID, written socks_<row>, unique within this pool and ordered by write'
+                    pattern: ^socks_[0-9]+$
+                    type: string
+                operation:
+                    description: 'What is recorded: connect for the SOCKS connect, and on a connection whose SSH the pool terminated, ssh-session, ssh-host-key, ssh-auth, ssh-exec, ssh-subsystem, ssh-agent-forwarding, ssh-port-forwarding or ssh-request'
+                    type: string
+                port:
+                    description: 'Destination port'
+                    type: integer
+                sandboxId:
+                    description: 'Sandbox whose client certificate connected'
+                    type: string
+            required:
+                - id
+                - createdAt
+                - sandboxId
+                - operation
+                - host
+                - port
+                - allowed
+            type: object
+        PoolSOCKSAuditResponse:
+            additionalProperties: false
+            properties:
+                $schema:
+                    description: A URL to the JSON Schema for this object.
+                    example: https://example.com/schemas/PoolSOCKSAuditResponse.json
+                    format: uri
+                    readOnly: true
+                    type: string
+                events:
+                    description: 'Matching events, newest first'
+                    items:
+                        $ref: '#/components/schemas/PoolSOCKSAuditEvent'
+                    type: array
+            required:
+                - events
             type: object
         PoolDNSAuditQuery:
             additionalProperties: false
@@ -1710,6 +1854,11 @@ components:
                         type: string
                     nullable: true
                     type: object
+                sshIdentities:
+                    additionalProperties:
+                        $ref: '#/components/schemas/SSHIdentity'
+                    nullable: true
+                    type: object
                 secretMetadata:
                     description: Replacement per-variable secret metadata (ADR 26-12-03-730), sent with secretEnv to an agent that declared secretMetadata. An empty map clears it; left out, the sandbox keeps what it was last sent.
                     additionalProperties:
@@ -1798,7 +1947,7 @@ paths:
             operationId: pool-discover-create-protocol
             description: >-
                 Opens the discobox-create.v1 WebSocket. Its first text message is
-                a stable JSON envelope with integer createRevision (currently 4).
+                a stable JSON envelope with integer createRevision (currently 5).
                 Subsequent binary messages carry HTTP/1.1 create requests and
                 responses on this agent instance only. Reconnect requires fresh
                 discovery. Unknown envelope members must be ignored.
@@ -2530,6 +2679,111 @@ paths:
             security:
             -   poolBearerAuth: []
             summary: Stop every sandbox on the pool and empty its caches
+            tags:
+            - Pool Sandboxes
+    "/api/project/{projectId}/pool/{poolId}/audit/socks":
+        get:
+            description: |-
+                The SOCKS connects the pool proxy audited, and what happened on the SSH
+                sessions it terminated, newest first, relayed from the proxy's loopback
+                control API with a token the agent signs. A request token that names a
+                sandbox narrows the read to it, whatever sandboxId says.
+            operationId: pool-list-socks-audit
+            parameters:
+            -   description: Project ID
+                in: path
+                name: projectId
+                required: true
+                schema:
+                    description: Project ID
+                    type: string
+            -   description: Pool ID
+                in: path
+                name: poolId
+                required: true
+                schema:
+                    description: Pool ID
+                    type: string
+            -   description: 'Only events of this sandbox, which need not still exist'
+                in: query
+                name: sandboxId
+                schema:
+                    description: 'Only events of this sandbox, which need not still exist'
+                    type: string
+            -   description: 'Only events for this destination host, at any port unless written host:port'
+                in: query
+                name: host
+                schema:
+                    description: 'Only events for this destination host, at any port unless written host:port'
+                    type: string
+            -   description: 'true for only what was refused or failed, false for only what was not'
+                in: query
+                name: blocked
+                schema:
+                    description: 'true for only what was refused or failed, false for only what was not'
+                    type: boolean
+            -   description: 'Only the event with this record ID'
+                in: query
+                name: id
+                schema:
+                    description: 'Only the event with this record ID'
+                    pattern: ^socks_[0-9]+$
+                    type: string
+            -   description: 'Only events at or after this time'
+                in: query
+                name: since
+                schema:
+                    description: 'Only events at or after this time'
+                    format: date-time
+                    x-ogen-time-format: 2006-01-02T15:04:05.999999999Z07:00
+                    type: string
+            -   description: 'Only events at or before this time, for paging back newest first'
+                in: query
+                name: until
+                schema:
+                    description: 'Only events at or before this time, for paging back newest first'
+                    format: date-time
+                    x-ogen-time-format: 2006-01-02T15:04:05.999999999Z07:00
+                    type: string
+            -   description: 'Maximum number of events to return'
+                in: query
+                name: limit
+                schema:
+                    default: 100
+                    maximum: 1000
+                    minimum: 1
+                    type: integer
+            -   description: Only events written after this record, in write order; takes precedence over since, until and order
+                in: query
+                name: afterId
+                schema:
+                    pattern: ^socks_[0-9]+$
+                    type: string
+            -   description: asc returns the oldest matches first, for reading forward from a since bound
+                in: query
+                name: order
+                schema:
+                    default: desc
+                    enum:
+                    - asc
+                    - desc
+                    type: string
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema:
+                                "$ref": "#/components/schemas/PoolSOCKSAuditResponse"
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                "$ref": "#/components/schemas/ErrorModel"
+                    description: Error
+            security:
+            -   poolBearerAuth: []
+            summary: List the SOCKS and SSH events the pool audited
             tags:
             - Pool Sandboxes
     "/api/project/{projectId}/pool/{poolId}/audit/dns":

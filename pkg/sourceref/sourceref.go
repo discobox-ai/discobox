@@ -521,48 +521,82 @@ func isASCIIAlphanumeric(r rune) bool {
 // out or leave off.
 var defaultPorts = map[string]string{"https": "443", "http": "80", "ssh": "22", "git": "9418"}
 
-// NormalizeRemote reduces a remote's URL to its host and path — lower-cased
-// host, no scheme, user, default port, trailing slash or ".git" — so the
-// HTTPS and SSH spellings of one repository are one remote. It is empty for
-// anything that is not a network remote.
-func NormalizeRemote(remote string) string {
+// SSHRemote is where an SSH remote is reached: its host, the user it names
+// and the port it spells out (empty for the default). ok is false for a
+// remote that is not reached over SSH, as git reads it: an ssh, git+ssh or
+// ssh+git URL, or the scp-like [user@]host:path.
+func SSHRemote(remote string) (host, user, port string, ok bool) {
+	r, ok := splitRemote(remote)
+	if !ok || r.scheme != "ssh" {
+		return "", "", "", false
+	}
+	return r.host, r.user, r.port, true
+}
+
+// remoteParts are a network remote's parts as it spells them.
+type remoteParts struct {
+	scheme, user, host, port, repository string
+}
+
+// splitRemote splits a network remote: a URL of a scheme with a default port
+// (ssh's other spellings read as ssh), or git's scp-like [user@]host:path,
+// which is ssh. A colon after the first slash is part of a path, a one-letter
+// host is a Windows drive, and a bracketed host is an IPv6 literal.
+func splitRemote(remote string) (remoteParts, bool) {
 	remote = strings.TrimSpace(remote)
 	if remote == "" || strings.ContainsAny(remote, " \t\r\n\x00") {
-		return ""
+		return remoteParts{}, false
 	}
-	var host, port, repository string
 	if strings.Contains(remote, "://") {
 		parsed, err := url.Parse(remote)
 		if err != nil {
-			return ""
+			return remoteParts{}, false
 		}
 		scheme := strings.ToLower(parsed.Scheme)
 		// git+ssh and ssh+git are SSH by another name.
 		if scheme == "git+ssh" || scheme == "ssh+git" {
 			scheme = "ssh"
 		}
-		implied, ok := defaultPorts[scheme]
-		if !ok {
-			return ""
+		if _, ok := defaultPorts[scheme]; !ok {
+			return remoteParts{}, false
 		}
-		host, port, repository = parsed.Hostname(), parsed.Port(), parsed.Path
-		if port == implied {
-			port = ""
-		}
+		return remoteParts{scheme: scheme, user: parsed.User.Username(), host: parsed.Hostname(), port: parsed.Port(), repository: parsed.Path}, true
+	}
+	r := remoteParts{scheme: "ssh"}
+	address := remote
+	// The user is up to the last @ before the first colon, as git reads it.
+	before, _, _ := strings.Cut(address, ":")
+	if at := strings.LastIndexByte(before, '@'); at >= 0 && !strings.ContainsAny(before[:at], `/\`) {
+		r.user, address = address[:at], address[at+1:]
+	}
+	var ok bool
+	if strings.HasPrefix(address, "[") {
+		r.host, r.repository, ok = strings.Cut(address[1:], "]:")
 	} else {
-		// git's scp-like form, [user@]host:path. A colon after the first
-		// slash is part of a path, and a one-letter host is a Windows drive.
-		colon := strings.IndexByte(remote, ':')
-		if colon <= 0 || strings.ContainsAny(remote[:colon], `/\`) {
-			return ""
+		colon := strings.IndexByte(address, ':')
+		ok = colon > 0 && !strings.ContainsAny(address[:colon], `/\`)
+		if ok {
+			r.host, r.repository = address[:colon], address[colon+1:]
 		}
-		host, repository = remote[:colon], remote[colon+1:]
-		if at := strings.LastIndexByte(host, '@'); at >= 0 {
-			host = host[at+1:]
-		}
-		if len(host) < 2 || strings.HasPrefix(repository, `\`) {
-			return ""
-		}
+	}
+	if !ok || len(r.host) < 2 || strings.HasPrefix(r.repository, `\`) {
+		return remoteParts{}, false
+	}
+	return r, true
+}
+
+// NormalizeRemote reduces a remote's URL to its host and path — lower-cased
+// host, no scheme, user, default port, trailing slash or ".git" — so the
+// HTTPS and SSH spellings of one repository are one remote. It is empty for
+// anything that is not a network remote.
+func NormalizeRemote(remote string) string {
+	r, ok := splitRemote(remote)
+	if !ok {
+		return ""
+	}
+	host, port, repository := r.host, r.port, r.repository
+	if port == defaultPorts[r.scheme] {
+		port = ""
 	}
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	repository = strings.TrimSuffix(strings.Trim(path.Clean("/"+repository), "/"), ".git")

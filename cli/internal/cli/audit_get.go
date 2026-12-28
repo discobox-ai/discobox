@@ -28,7 +28,7 @@ func (a *App) newAuditGetCommand() *cobra.Command {
 reports for it.
 
 The ID says which trail to read: http_<row> is an exchange the pool's proxy
-recorded, dns_<row> a lookup the pool answered, sreq_… an ask for a new value
+recorded, socks_<row> a SOCKS or SSH event it recorded, dns_<row> a lookup the pool answered, sreq_… an ask for a new value
 of a token and how it was answered, and evt_…
 either a harness hook or an exec event, both of which the discobox keeps inside
 itself.
@@ -60,7 +60,7 @@ escaped.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&poolID, "pool", "", "Pool that recorded an http_ or dns_ record, when the discobox is gone and cannot name it")
+	cmd.Flags().StringVar(&poolID, "pool", "", "Pool that recorded an http_, socks_ or dns_ record, when the discobox is gone and cannot name it")
 	_ = cmd.RegisterFlagCompletionFunc("pool", a.completePools)
 	return cmd
 }
@@ -75,6 +75,8 @@ func (a *App) writeAuditRecord(ctx context.Context, out io.Writer, asJSON bool, 
 	switch {
 	case auditid.IsExchange(recordID):
 		return a.printHTTPAuditRecord(ctx, out, asJSON, client, projectID, poolID, sandboxID, recordID)
+	case auditid.IsSOCKSEvent(recordID):
+		return nil, a.printSOCKSAuditRecord(ctx, out, asJSON, client, projectID, poolID, sandboxID, recordID)
 	case auditid.IsDNSQuery(recordID):
 		return nil, a.printDNSAuditRecord(ctx, out, asJSON, client, projectID, poolID, sandboxID, recordID)
 	case strings.HasPrefix(recordID, "sreq_"):
@@ -82,7 +84,7 @@ func (a *App) writeAuditRecord(ctx context.Context, out io.Writer, asJSON bool, 
 	case strings.HasPrefix(recordID, "evt_"):
 		return nil, a.printSandboxTrailRecord(ctx, out, asJSON, client, projectID, sandboxID, recordID)
 	default:
-		return nil, fmt.Errorf("%q is not an audit record ID: they are written http_<row>, dns_<row>, sreq_… or evt_…", terminalSafe(recordID))
+		return nil, fmt.Errorf("%q is not an audit record ID: they are written http_<row>, socks_<row>, dns_<row>, sreq_… or evt_…", terminalSafe(recordID))
 	}
 }
 

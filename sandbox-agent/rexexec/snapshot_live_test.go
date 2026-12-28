@@ -112,7 +112,7 @@ func draw(t *testing.T, ctl *control, session string, output []byte) liveTermina
 	}
 	// Raw, so what is written is what the terminal reads.
 	block, err := ctl.openTerminal(t.Context(), session, "live",
-		[]string{"/bin/sh", "-c", "stty raw -echo; cat " + path + "; exec sleep 600"}, liveRows, liveCols)
+		[]string{"/bin/sh", "-c", "stty raw -echo; cat " + path + "; exec sleep 600"}, nil, liveRows, liveCols)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +253,7 @@ func TestLiveSnapshotContinuation(t *testing.T) {
 		t.Fatal(err)
 	}
 	block, err := ctl.openTerminal(t.Context(), session, "live",
-		[]string{"/bin/sh", "-c", "stty raw -echo; cat " + path + "; exec sleep 600"}, liveRows, liveCols)
+		[]string{"/bin/sh", "-c", "stty raw -echo; cat " + path + "; exec sleep 600"}, nil, liveRows, liveCols)
 	if err != nil {
 		t.Fatal(err)
 	}

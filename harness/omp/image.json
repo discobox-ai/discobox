@@ -494,6 +494,7 @@
         ]
       }
     ],
+    "credentialRestoreCommand": ["node", "/usr/local/libexec/discobox/omp-credentials.cjs", "restore"],
     "credentialFiles": [
       ".config/discobox/omp-credentials.json"
     ],

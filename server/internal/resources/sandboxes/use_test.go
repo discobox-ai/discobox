@@ -3,6 +3,7 @@ package sandboxes
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -605,6 +606,40 @@ func TestAnActionIsAnsweredAtOnceWhenThePoolHoldsNothing(t *testing.T) {
 	}
 	if waited := time.Since(started); waited > sandboxReachablePollInterval {
 		t.Fatalf("the action waited %s on a pool that had answered", waited)
+	}
+}
+
+// A start that fails names the repair for when the failure persists, but a
+// lost root names none: a repair starts the same disk, and cannot put back the
+// service that runs the box's init.
+func TestAnActionOnALostRootNamesNoRepair(t *testing.T) {
+	service, provider, db := useFixture(t)
+	ctx := useContext(t)
+	if err := db.Model(&model.Sandbox{}).Where("id = ?", "sb-1").
+		Updates(map[string]any{"state": model.SandboxStateReady, "error_message": nil}).Error; err != nil {
+		t.Fatalf("make the sandbox ready: %v", err)
+	}
+	for _, tc := range []struct {
+		name       string
+		err        error
+		wantRepair bool
+	}{
+		{"a failed start", errors.New("invalid mount config: bind source path does not exist"), true},
+		{"a lost root", fmt.Errorf("pool-agent request failed: %w", &sandbox.RootLostError{Message: "sandbox sb-1's machine boots without the service that runs its init"}), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider.ensureErr.Store(&tc.err)
+			_, _, err := service.AcquireSandboxHTTPClient(ctx, "project-1", "sb-1", nil, services.SandboxAction("http"))
+			if err == nil || !strings.Contains(err.Error(), tc.err.Error()) {
+				t.Fatalf("err = %v, want the start's failure %q", err, tc.err)
+			}
+			if got := strings.Contains(err.Error(), "admin box repair"); got != tc.wantRepair {
+				t.Fatalf("repair advice = %v, want %v: %v", got, tc.wantRepair, err)
+			}
+		})
+	}
+	if sb := storedSandbox(t, service); sb.Generation != 3 {
+		t.Fatalf("generation = %d, want no repair recorded", sb.Generation)
 	}
 }
 

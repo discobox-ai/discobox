@@ -292,7 +292,8 @@ type Invoker interface {
 	//
 	// Archive the sandbox. Its container and runtime resources are removed and its data is kept, so it
 	// can be restored with unarchive until its project's archive retention runs out, after which it is
-	// purged automatically. To destroy a sandbox and its data now, use purge.
+	// purged automatically. To destroy a sandbox and its data now, use purge. A protected sandbox is
+	// refused with a 409 until a person clears its protection.
 	//
 	// DELETE /api/projects/{projectId}/sandboxes/{sandboxId}
 	DeleteSandbox(ctx context.Context, params DeleteSandboxParams) (DeleteSandboxRes, error)
@@ -615,6 +616,13 @@ type Invoker interface {
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/harness-hooks
 	ListHarnessHooks(ctx context.Context, params ListHarnessHooksParams) (ListHarnessHooksRes, error)
+	// ListHarnessSignInStates invokes list-harness-sign-in-states operation.
+	//
+	// Whether each harness config has the login its harness needs. A client about to create a discobox
+	// reads it first, to offer a sign-in. A discobox cannot read it.
+	//
+	// GET /api/projects/{projectId}/harness-sign-in-states
+	ListHarnessSignInStates(ctx context.Context, params ListHarnessSignInStatesParams) (ListHarnessSignInStatesRes, error)
 	// ListJobs invokes list-jobs operation.
 	//
 	// List jobs for a project.
@@ -816,6 +824,15 @@ type Invoker interface {
 	//
 	// GET /api/projects/{projectId}/secrets
 	ListSecrets(ctx context.Context, params ListSecretsParams) (ListSecretsRes, error)
+	// ListSocksAudit invokes list-socks-audit operation.
+	//
+	// The SOCKS connects the project's pool proxies audited, and on those whose SSH the pool terminated,
+	// the host-key check, the keys offered, the commands run and each refusal. Newest first, read from
+	// each pool through its agent and merged the way the HTTP audit is. A pool that does not answer is
+	// listed in unavailablePools rather than dropped.
+	//
+	// GET /api/projects/{projectId}/audit/socks
+	ListSocksAudit(ctx context.Context, params ListSocksAuditParams) (ListSocksAuditRes, error)
 	// ListTrustRequests invokes list-trust-requests operation.
 	//
 	// List host trust requests.
@@ -854,6 +871,16 @@ type Invoker interface {
 	//
 	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
 	PostSandboxSourceReset(ctx context.Context, request *SandboxSourceResetRequest, params PostSandboxSourceResetParams) (PostSandboxSourceResetRes, error)
+	// ProtectSandbox invokes protect-sandbox operation.
+	//
+	// Protect the sandbox, so that an archive or a purge of it is refused with a 409, whoever asks,
+	// until a person clears the protection. Anyone who may archive the sandbox may protect it: a person
+	// on their own sandbox or, as a project admin, on any; a discobox on a discobox it leads; a workload
+	// on a sandbox it created. Protecting a protected sandbox changes nothing. An archived sandbox, or
+	// one being deleted, is refused with a 409: unarchive it first.
+	//
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/protect
+	ProtectSandbox(ctx context.Context, params ProtectSandboxParams) (ProtectSandboxRes, error)
 	// PullSandboxSource invokes pull-sandbox-source operation.
 	//
 	// Have the pool pull a remote source over HTTPS, anonymously or with a credential lent for this
@@ -870,7 +897,8 @@ type Invoker interface {
 	// request does not return success until the pool agent has confirmed the container and the sandbox's
 	// data are both gone, because a 202 would be a promise the server could not later verify against a
 	// row it had just deleted. A failure leaves the delete intent recorded, so it converges in the
-	// background regardless.
+	// background regardless. A protected sandbox is refused with a 409 until a person clears its
+	// protection.
 	//
 	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/purge
 	PurgeSandbox(ctx context.Context, params PurgeSandboxParams) (PurgeSandboxRes, error)
@@ -945,10 +973,11 @@ type Invoker interface {
 	// intent also clears a settled failure, so this is the way out of an error state. The rebuild is
 	// driven in the request; a request that dies leaves the intent recorded and the rebuild converging
 	// in the background, stopped, starting on first use. A sandbox still owed its client's source
-	// delivery is rebuilt but not started - it is left in awaiting_source, and its delivery starts it.
-	// Conflicts if the sandbox is archived or being deleted, if the rebuild failed, or if the rebuild is
-	// waiting for its pool to come back after a restart or handover, which it goes on doing in the
-	// background.
+	// delivery is rebuilt but not started - it is left in awaiting_source. The delivery starts a sandbox
+	// whose container or machine has never run. It leaves one that ran and went down as it is, until it
+	// is started or used. Conflicts if the sandbox is archived or being deleted, if the rebuild failed,
+	// or if the rebuild is waiting for its pool to come back after a restart or handover, which it goes
+	// on doing in the background.
 	//
 	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/repair
 	RepairSandbox(ctx context.Context, params RepairSandboxParams) (RepairSandboxRes, error)
@@ -1047,7 +1076,9 @@ type Invoker interface {
 	// RestartSandbox invokes restart-sandbox operation.
 	//
 	// Restart the sandbox. Conflicts if it is archived, or if it is still owed its client's source
-	// delivery - parked waiting for it, or failed before it arrived - since only that delivery starts it.
+	// delivery - parked waiting for it, or failed before it arrived - since the source must be delivered
+	// first. The delivery starts a sandbox whose container or machine has never run. It leaves one that
+	// ran and went down as it is, until it is started or used.
 	//
 	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/restart
 	RestartSandbox(ctx context.Context, request *RestartSandboxBody, params RestartSandboxParams) (RestartSandboxRes, error)
@@ -1127,9 +1158,13 @@ type Invoker interface {
 	// StartSandbox invokes start-sandbox operation.
 	//
 	// Start the sandbox. Conflicts if it is archived, or if it is still owed its client's source
-	// delivery - parked waiting for it, or failed before it arrived - since only that delivery starts it.
-	//  While waiting for its pool to return, emits HTTP 102 responses with X-Discobox-Progress naming
-	// the current phase. The final JSON response is unchanged.
+	// delivery - parked waiting for it, or failed before it arrived - since the source must be delivered
+	// first. The delivery starts a sandbox whose container or machine has never run. It leaves one that
+	// ran and went down as it is, until it is started or used. Conflicts too if a newer instruction
+	// replaced the start, or if ifPowerRevision is given and is no longer the sandbox's powerRevision.
+	// The problem's type is then https://discobox.ai/errors/start-superseded, which no other conflict
+	// carries. While waiting for its pool to return, emits HTTP 102 responses with X-Discobox-Progress
+	// naming the current phase. The final JSON response is unchanged.
 	//
 	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/start
 	StartSandbox(ctx context.Context, request *StartSandboxBody, params StartSandboxParams) (StartSandboxRes, error)
@@ -1233,6 +1268,14 @@ type Invoker interface {
 	//
 	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/unarchive
 	UnarchiveSandbox(ctx context.Context, params UnarchiveSandboxParams) (UnarchiveSandboxRes, error)
+	// UnprotectSandbox invokes unprotect-sandbox operation.
+	//
+	// Clear the sandbox's protection, so that it can be archived and purged again. Only a person may
+	// clear it: a person on their own sandbox or, as a project admin, on any. A discobox and a workload
+	// are refused, whatever they lead or created. Clearing an unprotected sandbox changes nothing.
+	//
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/unprotect
+	UnprotectSandbox(ctx context.Context, params UnprotectSandboxParams) (UnprotectSandboxRes, error)
 	// UnsetDefaultHarnessConfig invokes unset-default-harness-config operation.
 	//
 	// Clear the project default harness config.
@@ -5609,7 +5652,8 @@ func (c *Client) sendDeleteSSHKey(ctx context.Context, params DeleteSSHKeyParams
 //
 // Archive the sandbox. Its container and runtime resources are removed and its data is kept, so it
 // can be restored with unarchive until its project's archive retention runs out, after which it is
-// purged automatically. To destroy a sandbox and its data now, use purge.
+// purged automatically. To destroy a sandbox and its data now, use purge. A protected sandbox is
+// refused with a 409 until a person clears its protection.
 //
 // DELETE /api/projects/{projectId}/sandboxes/{sandboxId}
 func (c *Client) DeleteSandbox(ctx context.Context, params DeleteSandboxParams) (DeleteSandboxRes, error) {
@@ -12210,6 +12254,147 @@ func (c *Client) sendListHarnessHooks(ctx context.Context, params ListHarnessHoo
 	return result, nil
 }
 
+// ListHarnessSignInStates invokes list-harness-sign-in-states operation.
+//
+// Whether each harness config has the login its harness needs. A client about to create a discobox
+// reads it first, to offer a sign-in. A discobox cannot read it.
+//
+// GET /api/projects/{projectId}/harness-sign-in-states
+func (c *Client) ListHarnessSignInStates(ctx context.Context, params ListHarnessSignInStatesParams) (ListHarnessSignInStatesRes, error) {
+	res, err := c.sendListHarnessSignInStates(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendListHarnessSignInStates(ctx context.Context, params ListHarnessSignInStatesParams) (res ListHarnessSignInStatesRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("list-harness-sign-in-states"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/harness-sign-in-states"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, ListHarnessSignInStatesOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [3]string
+	pathParts[0] = "/api/projects/"
+	{
+		// Encode "projectId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "projectId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ProjectId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/harness-sign-in-states"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeQueryParams"
+	q := uri.NewQueryEncoder()
+	{
+		// Encode "harness" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "harness",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Harness.Get(); ok {
+				return e.EncodeValue(conv.StringToString(val))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
+		// Encode "variable" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "variable",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if params.Variable != nil {
+				return e.EncodeArray(func(e uri.Encoder) error {
+					for i, item := range params.Variable {
+						if err := func() error {
+							return e.EncodeValue(conv.StringToString(item))
+						}(); err != nil {
+							return errors.Wrapf(err, "[%d]", i)
+						}
+					}
+					return nil
+				})
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	u.RawQuery = q.Values().Encode()
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeListHarnessSignInStatesResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
 // ListJobs invokes list-jobs operation.
 //
 // List jobs for a project.
@@ -15896,6 +16081,285 @@ func (c *Client) sendListSecrets(ctx context.Context, params ListSecretsParams) 
 	return result, nil
 }
 
+// ListSocksAudit invokes list-socks-audit operation.
+//
+// The SOCKS connects the project's pool proxies audited, and on those whose SSH the pool terminated,
+// the host-key check, the keys offered, the commands run and each refusal. Newest first, read from
+// each pool through its agent and merged the way the HTTP audit is. A pool that does not answer is
+// listed in unavailablePools rather than dropped.
+//
+// GET /api/projects/{projectId}/audit/socks
+func (c *Client) ListSocksAudit(ctx context.Context, params ListSocksAuditParams) (ListSocksAuditRes, error) {
+	res, err := c.sendListSocksAudit(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendListSocksAudit(ctx context.Context, params ListSocksAuditParams) (res ListSocksAuditRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("list-socks-audit"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/audit/socks"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, ListSocksAuditOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [3]string
+	pathParts[0] = "/api/projects/"
+	{
+		// Encode "projectId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "projectId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ProjectId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/audit/socks"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeQueryParams"
+	q := uri.NewQueryEncoder()
+	{
+		// Encode "sandboxId" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "sandboxId",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.SandboxId.Get(); ok {
+				return e.EncodeValue(conv.StringToString(val))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
+		// Encode "poolId" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "poolId",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.PoolId.Get(); ok {
+				return e.EncodeValue(conv.StringToString(val))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
+		// Encode "host" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "host",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Host.Get(); ok {
+				return e.EncodeValue(conv.StringToString(val))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
+		// Encode "blocked" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "blocked",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Blocked.Get(); ok {
+				return e.EncodeValue(conv.BoolToString(val))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
+		// Encode "id" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "id",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.ID.Get(); ok {
+				return e.EncodeValue(conv.StringToString(val))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
+		// Encode "since" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "since",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Since.Get(); ok {
+				return e.EncodeValue(val.Format("2006-01-02T15:04:05.999999999Z07:00"))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
+		// Encode "until" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "until",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Until.Get(); ok {
+				return e.EncodeValue(val.Format("2006-01-02T15:04:05.999999999Z07:00"))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
+		// Encode "limit" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "limit",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Limit.Get(); ok {
+				return e.EncodeValue(conv.IntToString(val))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
+		// Encode "after" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "after",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if params.After != nil {
+				return e.EncodeArray(func(e uri.Encoder) error {
+					for i, item := range params.After {
+						if err := func() error {
+							return e.EncodeValue(conv.StringToString(item))
+						}(); err != nil {
+							return errors.Wrapf(err, "[%d]", i)
+						}
+					}
+					return nil
+				})
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
+		// Encode "order" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "order",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Order.Get(); ok {
+				return e.EncodeValue(conv.StringToString(string(val)))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	u.RawQuery = q.Values().Encode()
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeListSocksAuditResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
 // ListTrustRequests invokes list-trust-requests operation.
 //
 // List host trust requests.
@@ -16587,6 +17051,122 @@ func (c *Client) sendPostSandboxSourceReset(ctx context.Context, request *Sandbo
 	return result, nil
 }
 
+// ProtectSandbox invokes protect-sandbox operation.
+//
+// Protect the sandbox, so that an archive or a purge of it is refused with a 409, whoever asks,
+// until a person clears the protection. Anyone who may archive the sandbox may protect it: a person
+// on their own sandbox or, as a project admin, on any; a discobox on a discobox it leads; a workload
+// on a sandbox it created. Protecting a protected sandbox changes nothing. An archived sandbox, or
+// one being deleted, is refused with a 409: unarchive it first.
+//
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/protect
+func (c *Client) ProtectSandbox(ctx context.Context, params ProtectSandboxParams) (ProtectSandboxRes, error) {
+	res, err := c.sendProtectSandbox(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendProtectSandbox(ctx context.Context, params ProtectSandboxParams) (res ProtectSandboxRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("protect-sandbox"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/protect"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, ProtectSandboxOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [5]string
+	pathParts[0] = "/api/projects/"
+	{
+		// Encode "projectId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "projectId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ProjectId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/sandboxes/"
+	{
+		// Encode "sandboxId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "sandboxId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.SandboxId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[3] = encoded
+	}
+	pathParts[4] = "/protect"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeProtectSandboxResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
 // PullSandboxSource invokes pull-sandbox-source operation.
 //
 // Have the pool pull a remote source over HTTPS, anonymously or with a credential lent for this
@@ -16731,7 +17311,8 @@ func (c *Client) sendPullSandboxSource(ctx context.Context, request *PullSandbox
 // request does not return success until the pool agent has confirmed the container and the sandbox's
 // data are both gone, because a 202 would be a promise the server could not later verify against a
 // row it had just deleted. A failure leaves the delete intent recorded, so it converges in the
-// background regardless.
+// background regardless. A protected sandbox is refused with a 409 until a person clears its
+// protection.
 //
 // POST /api/projects/{projectId}/sandboxes/{sandboxId}/purge
 func (c *Client) PurgeSandbox(ctx context.Context, params PurgeSandboxParams) (PurgeSandboxRes, error) {
@@ -17925,10 +18506,11 @@ func (c *Client) sendRemoveSandboxFile(ctx context.Context, request *SandboxFile
 // intent also clears a settled failure, so this is the way out of an error state. The rebuild is
 // driven in the request; a request that dies leaves the intent recorded and the rebuild converging
 // in the background, stopped, starting on first use. A sandbox still owed its client's source
-// delivery is rebuilt but not started - it is left in awaiting_source, and its delivery starts it.
-// Conflicts if the sandbox is archived or being deleted, if the rebuild failed, or if the rebuild is
-// waiting for its pool to come back after a restart or handover, which it goes on doing in the
-// background.
+// delivery is rebuilt but not started - it is left in awaiting_source. The delivery starts a sandbox
+// whose container or machine has never run. It leaves one that ran and went down as it is, until it
+// is started or used. Conflicts if the sandbox is archived or being deleted, if the rebuild failed,
+// or if the rebuild is waiting for its pool to come back after a restart or handover, which it goes
+// on doing in the background.
 //
 // POST /api/projects/{projectId}/sandboxes/{sandboxId}/repair
 func (c *Client) RepairSandbox(ctx context.Context, params RepairSandboxParams) (RepairSandboxRes, error) {
@@ -19298,7 +19880,9 @@ func (c *Client) sendResolveSandboxSecret(ctx context.Context, request *ResolveS
 // RestartSandbox invokes restart-sandbox operation.
 //
 // Restart the sandbox. Conflicts if it is archived, or if it is still owed its client's source
-// delivery - parked waiting for it, or failed before it arrived - since only that delivery starts it.
+// delivery - parked waiting for it, or failed before it arrived - since the source must be delivered
+// first. The delivery starts a sandbox whose container or machine has never run. It leaves one that
+// ran and went down as it is, until it is started or used.
 //
 // POST /api/projects/{projectId}/sandboxes/{sandboxId}/restart
 func (c *Client) RestartSandbox(ctx context.Context, request *RestartSandboxBody, params RestartSandboxParams) (RestartSandboxRes, error) {
@@ -20471,11 +21055,13 @@ func (c *Client) sendSignOutHarnessConfig(ctx context.Context, params SignOutHar
 // StartSandbox invokes start-sandbox operation.
 //
 // Start the sandbox. Conflicts if it is archived, or if it is still owed its client's source
-// delivery - parked waiting for it, or failed before it arrived - since only that delivery starts it.
-//
-//	While waiting for its pool to return, emits HTTP 102 responses with X-Discobox-Progress naming
-//
-// the current phase. The final JSON response is unchanged.
+// delivery - parked waiting for it, or failed before it arrived - since the source must be delivered
+// first. The delivery starts a sandbox whose container or machine has never run. It leaves one that
+// ran and went down as it is, until it is started or used. Conflicts too if a newer instruction
+// replaced the start, or if ifPowerRevision is given and is no longer the sandbox's powerRevision.
+// The problem's type is then https://discobox.ai/errors/start-superseded, which no other conflict
+// carries. While waiting for its pool to return, emits HTTP 102 responses with X-Discobox-Progress
+// naming the current phase. The final JSON response is unchanged.
 //
 // POST /api/projects/{projectId}/sandboxes/{sandboxId}/start
 func (c *Client) StartSandbox(ctx context.Context, request *StartSandboxBody, params StartSandboxParams) (StartSandboxRes, error) {
@@ -21941,6 +22527,120 @@ func (c *Client) sendUnarchiveSandbox(ctx context.Context, params UnarchiveSandb
 
 	stage = "DecodeResponse"
 	result, err := decodeUnarchiveSandboxResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// UnprotectSandbox invokes unprotect-sandbox operation.
+//
+// Clear the sandbox's protection, so that it can be archived and purged again. Only a person may
+// clear it: a person on their own sandbox or, as a project admin, on any. A discobox and a workload
+// are refused, whatever they lead or created. Clearing an unprotected sandbox changes nothing.
+//
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/unprotect
+func (c *Client) UnprotectSandbox(ctx context.Context, params UnprotectSandboxParams) (UnprotectSandboxRes, error) {
+	res, err := c.sendUnprotectSandbox(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendUnprotectSandbox(ctx context.Context, params UnprotectSandboxParams) (res UnprotectSandboxRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("unprotect-sandbox"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/unprotect"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, UnprotectSandboxOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [5]string
+	pathParts[0] = "/api/projects/"
+	{
+		// Encode "projectId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "projectId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ProjectId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/sandboxes/"
+	{
+		// Encode "sandboxId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "sandboxId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.SandboxId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[3] = encoded
+	}
+	pathParts[4] = "/unprotect"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeUnprotectSandboxResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}

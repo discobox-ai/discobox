@@ -170,16 +170,16 @@ func TestControlClientOrdersAndFiltersByStatus(t *testing.T) {
 	}
 }
 
-// A SOCKS connect has no HTTP status or swapped credential. A filter on either
-// is refused, not answered with every row.
-func TestControlSOCKSRefusesHTTPOnlyFilters(t *testing.T) {
+// A SOCKS event has no HTTP status. A filter on one is refused, not answered
+// with every row, and so is another trail's cursor.
+func TestControlSOCKSRefusesFiltersItDoesNotHave(t *testing.T) {
 	url, key, _ := controlClientFixture(t)
 	token, err := CreateControlToken(key, ControlTokenClaims{ProjectID: "project-1", PoolID: "pool-1", Scopes: []string{ScopeAuditRead}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, param := range httpOnlyControlParams {
-		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url+"/audit/socks?"+param+"=1", nil)
+	for _, param := range []string{"min_status=1", "max_status=1", "after_id=http_1", "id=dns_1", "blocked=maybe"} {
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url+"/audit/socks?"+param, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

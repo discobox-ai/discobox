@@ -274,6 +274,7 @@ type CreateOptions struct {
 	// recorded to be: scopes and plan, never the credential (ADR
 	// 26-12-03-730). It travels with SecretEnv.
 	SecretMetadata map[string]sandboxconfig.SecretMetadata
+	SSHIdentities  map[string]sandboxconfig.SSHIdentity
 	// Egress is the sandbox's effective egress policy (ADR 26-10-01-032),
 	// merged from its levels. The provider records it with the pool proxy
 	// before the container is built; a later change arrives by Update.
@@ -421,6 +422,7 @@ type UpdateOptions struct {
 	// and is sent, empty rather than left out, whenever SecretEnv is, to a
 	// pool that declared it takes it. It mirrors CreateOptions.SecretMetadata.
 	SecretMetadata map[string]sandboxconfig.SecretMetadata
+	SSHIdentities  map[string]sandboxconfig.SSHIdentity
 }
 
 // ResolvedHarnessConfig is the sandbox-local harness configuration captured
@@ -503,6 +505,42 @@ type DNSAuditQuery struct {
 	Answers        []string           `json:"answers"`
 	DurationMillis int64              `json:"durationMillis"`
 	Error          string             `json:"error,omitempty"`
+}
+
+// SOCKSAuditFilter narrows a read of the SOCKS and SSH events one pool's proxy
+// audited. Its fields mean what HTTPAuditQuery's do; Host is the destination
+// host, at any port unless written host:port.
+type SOCKSAuditFilter struct {
+	// ID reads the one event with this ID on the pool asked.
+	ID        auditid.SOCKSEventID
+	SandboxID string
+	Host      string
+	Since     time.Time
+	Until     time.Time
+	// Blocked selects events that were refused or failed when true and the
+	// rest when false; nil is both.
+	Blocked   *bool
+	Ascending bool
+	AfterID   auditid.SOCKSEventID
+	Limit     int
+}
+
+// SOCKSAuditEvent is one thing a sandbox's SOCKS connection did through its
+// pool: the connect, or on SSH the pool terminated, the host-key check, a key
+// offered, a command run or a refusal.
+type SOCKSAuditEvent struct {
+	ID                 auditid.SOCKSEventID `json:"id"`
+	CreatedAt          time.Time            `json:"createdAt"`
+	SandboxID          string               `json:"sandboxId"`
+	Operation          string               `json:"operation"`
+	Host               string               `json:"host"`
+	Port               int                  `json:"port"`
+	Allowed            bool                 `json:"allowed"`
+	BlockedReason      string               `json:"blockedReason,omitempty"`
+	Detail             string               `json:"detail,omitempty"`
+	HostKeyFingerprint string               `json:"hostKeyFingerprint,omitempty"`
+	BindingID          string               `json:"bindingId,omitempty"`
+	ConnectionID       string               `json:"connectionId,omitempty"`
 }
 
 // HTTPAuditArtifact is a body or upgraded stream recorded beside an audited
@@ -708,6 +746,10 @@ type PoolRuntime interface {
 	// newest first, through the pool agent, narrowed as ListHTTPAudit is. An
 	// agent too old to have the operation is ErrPoolAgentUnsupported.
 	ListDNSAudit(ctx context.Context, pool *model.Pool, filter DNSAuditFilter) ([]DNSAuditQuery, error)
+	// ListSOCKSAudit reads the SOCKS and SSH events the pool's proxy audited,
+	// newest first, through the pool agent, narrowed as ListHTTPAudit is. An
+	// agent too old to have the operation is ErrPoolAgentUnsupported.
+	ListSOCKSAudit(ctx context.Context, pool *model.Pool, filter SOCKSAuditFilter) ([]SOCKSAuditEvent, error)
 	// OpenConsole runs one command, or a terminal (ConsoleOptions.Terminal),
 	// in the pool host's administrative console:
 	// as root in the host's own namespaces, for operators debugging the backend

@@ -1,6 +1,6 @@
 # 0022 — Sandbox deletion is archive, then confirmed purge
 
-- **Status**: Accepted
+- **Status**: Accepted. §§2 and 3 narrowed by [26-12-21-993](26-12-21-993-a-protected-box-is-archived-by-no-one-until-a-person-clears-it.md): a protected box is neither archived nor purged until a person clears the protection.
 - **Date**: 2026-08-06
 - **Amended**: 2026-08-06, §6, during implementation and before anything shipped
   against it. The draft gave `DELETE` a `purge` flag. With `archive` as its own

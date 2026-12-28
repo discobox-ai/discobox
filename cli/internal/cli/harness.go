@@ -153,7 +153,13 @@ func (a *App) newHarnessListCommand() *cobra.Command {
 				return err
 			}
 		}
-		return a.writeHarnesses(cmd, harnesses, defaultHarnessConfigID)
+		var signIns map[string]sandboxcreate.SignInState
+		if !a.quiet {
+			// Best effort: a server from before it could say has a listing all
+			// the same.
+			signIns, _ = harnessSignInStates(cmd.Context(), client, projectID, "", nil)
+		}
+		return a.writeHarnesses(cmd, harnesses, defaultHarnessConfigID, signIns)
 	}}
 	a.addQuietFlag(cmd)
 	return cmd
@@ -227,7 +233,7 @@ func (a *App) newHarnessResetCommand() *cobra.Command {
 		Short: "Sign a harness out of every provider",
 		Long: "Sign the harness out of every provider 'discobox admin harness login' signed it\n" +
 			"in to, removing those logins and their bindings. Secrets you bound to the\n" +
-			"harness with 'discobox admin secret bind' are kept. So are the files you added\n" +
+			"harness with 'discobox secret bind' are kept. So are the files you added\n" +
 			"or overrode and the environment variables you set, unless --include-overrides\n" +
 			"is given: then they go too, and the harness is left with only its bundle's.",
 		Args:              cobra.ExactArgs(1),

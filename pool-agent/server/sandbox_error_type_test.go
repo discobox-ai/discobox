@@ -268,3 +268,22 @@ func TestPowerRoutesAnswerAStallAsOperationStalled(t *testing.T) {
 		}
 	}
 }
+
+// A lost root is a failed start, a 500 as before, typed so the control plane
+// adds no repair advice to it: a repair starts the same disk.
+func TestRootLostErrorCarriesItsType(t *testing.T) {
+	service := &sandboxService{}
+	cause := fmt.Errorf("start sandbox sbx_1's machine: %w", sandboxruntime.ErrRootLost)
+	response := service.NewError(context.Background(), mapRuntimeError(sandboxruntime.PowerOutcome(cause)))
+
+	if response.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d", response.StatusCode, http.StatusInternalServerError)
+	}
+	errorType, ok := response.Response.Type.Get()
+	if !ok || errorType.String() != workerapimodel.ErrorTypeSandboxRootLost {
+		t.Fatalf("type = %v, want %q", errorType, workerapimodel.ErrorTypeSandboxRootLost)
+	}
+	if detail, ok := response.Response.Detail.Get(); !ok || detail != cause.Error() {
+		t.Fatalf("detail = %q, want the runtime's message", detail)
+	}
+}

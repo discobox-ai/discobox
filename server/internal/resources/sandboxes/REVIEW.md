@@ -20,6 +20,12 @@
 - **An import asks for no size.** An archive's size was resolved against the
   pool it left, most often as that pool's default; treated as the box's ask,
   it refuses moves that worked before and pins the old pool's default.
+- **An import's warnings carry the archive's words; check them before they
+  become a command.** An archive is anyone's: a field it holds is named in a
+  warning only once it is validated as what it claims to be (a raw delivery
+  by `sandboxconfig.ValidRawDelivery`), and the CLI prints every warning
+  through `terminalSafe`. A command the warning offers to paste once carried
+  the archive's `raw` text verbatim (#2158).
 
 ## Values the client hands to host tools
 
@@ -200,7 +206,9 @@
   unrelated change happens to push. `Pool.SentinelGrants` (ADR 26-11-03-329
   §3) marks every present sandbox's sentinel delivery, as drift, in the
   transaction that records the report (`MarkPoolSentinelsTx`); the next
-  field of this kind does the same.
+  field of this kind does the same, by joining
+  `store.AgentDeclarations.sentinelShapeChanged`, and its model field's
+  comment says so. `SentinelSSH` was nearly missed from that list (#2158).
 - **The one intent mark a pool observation earns is its turn to active and
   ready, for its due wakes** (`MarkPoolDueWakesTx`, ADR 26-11-15-829 §2): it
   must cut a failing wake's backoff, which drift cannot. It is safe only
@@ -288,11 +296,13 @@
 - **Every path that has the pool run a sandbox checks `awaitingSourcePush`
   first, parked included** — a `sandboxStart` or `sandboxRestart`
   instruction, `EnsureRunning`, and a repair's start. A sandbox owed its
-  client's delivery has no source in its workspace, and only that delivery
-  may start it (ADR 26-11-03-618 §2). Twice a path got this wrong: repair
-  re-parked such a sandbox and started it anyway (#70), and a start
-  instruction let a parked one through on the theory that a wait held it,
-  which only an action has.
+  client's delivery has no source in its workspace, so the source must be
+  delivered before anything starts it (ADR 26-11-03-618 §2). Don't write that the
+  delivery starts the sandbox. It starts only one whose container or machine has
+  never run (ADR 26-12-22-301). Twice a path got this wrong: repair re-parked
+  such a sandbox and started it anyway (#70), and a start instruction let a
+  parked one through on the theory that a wait held it, which only an action
+  has.
 
 - Keep access-revocation notifications separate from egress notifications.
   File downloads remain authorized after an egress-only edit, while commands

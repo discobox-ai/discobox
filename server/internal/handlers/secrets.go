@@ -185,7 +185,15 @@ func (h *Handler) ResolveSandboxSecret(ctx context.Context, req *apimodel.Resolv
 	if !principal.HasScope(poolauth.ScopeSecretResolve) {
 		return apiError(apperrors.NewStatusError(http.StatusForbidden, "secret:resolve scope required")), nil
 	}
-	resolution, err := h.services.Secrets.ResolveSandboxSecret(ctx, principal.PoolID, req.SandboxId, req.Sentinel, req.Host)
+	sshPort := 0
+	if req.SSH.Or(false) {
+		port, ok := req.Port.Get()
+		if !ok {
+			return apiError(apperrors.NewStatusError(http.StatusBadRequest, "an SSH authentication names its destination port")), nil
+		}
+		sshPort = port
+	}
+	resolution, err := h.services.Secrets.ResolveSandboxSecret(ctx, principal.PoolID, req.SandboxId, req.Sentinel, req.Host, sshPort)
 	if err != nil {
 		return apiError(err), nil
 	}
@@ -286,6 +294,9 @@ func (h *Handler) ListSandboxCredentials(ctx context.Context, params serverapi.L
 			Purpose:   serverapi.NewOptSandboxCredentialPurpose(serverapi.SandboxCredentialPurpose(purposeOf(credential.Purpose))),
 
 			RouteLists: routeListsOf(credential.RouteLists),
+		}
+		if credential.SSHIdentity {
+			item.SshIdentity = serverapi.NewOptBool(true)
 		}
 		if credential.Raw != "" {
 			item.SetRaw(serverapi.NewOptSandboxCredentialRaw(serverapi.SandboxCredentialRaw(credential.Raw)))
@@ -428,7 +439,9 @@ func agentCredentialPartStatus(req *model.SecretRequest, part model.SecretReques
 		hosts = []string{}
 	}
 	status.SetHosts(hosts)
-	if binding.Use && binding.EnvName != "" {
+	if binding.SSHIdentity {
+		status.SshIdentity = serverapi.NewOptBool(true)
+	} else if binding.Use && binding.EnvName != "" {
 		status.SetEnvVar(serverapi.NewOptString(binding.EnvName))
 	}
 	// What the pool looks for in what its proxy holds before it tells the

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -16,17 +17,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/proxy"
+	"github.com/discobox-ai/discobox/proxy/egress"
 )
 
 func TestUpsertAndRemoveSentinels(t *testing.T) {
 	root := withTestRoot(t)
 
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A", "SENT-B"}, nil, nil, nil); err != nil {
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A", "SENT-B"}, nil, nil, nil, nil); err != nil {
 		t.Fatalf("upsert sb-1: %v", err)
 	}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-2", []string{"SENT-C"}, nil, nil, nil); err != nil {
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-2", []string{"SENT-C"}, nil, nil, nil, nil); err != nil {
 		t.Fatalf("upsert sb-2: %v", err)
 	}
 
@@ -49,7 +52,7 @@ func TestUpsertAndRemoveSentinels(t *testing.T) {
 		t.Fatal("sb-2 should remain")
 	}
 
-	clients := secretClients(doc.Clients, nil, nil)
+	clients := secretClients(doc.Clients, nil, nil, nil)
 	if len(clients) != 1 || clients[0].ClientID != "sb-2" {
 		t.Fatalf("secretClients = %#v", clients)
 	}
@@ -103,6 +106,29 @@ func TestResolverApproved(t *testing.T) {
 	}
 	if gotBody.SandboxID != "sb-1" || gotBody.Sentinel != "SENT" || gotBody.Host != "api.example.com" {
 		t.Fatalf("body = %#v", gotBody)
+	}
+}
+
+// An SSH key is resolved for the host and port the box dialed, spelled as the
+// server's resolve-sandbox-secret body spells them: its SSH routes open only
+// the ports they name.
+func TestResolverAsksForAnSSHKeyAtItsPort(t *testing.T) {
+	root := withTestRoot(t)
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		_, _ = w.Write([]byte(`{"status":"approved","value":"key"}`))
+	}))
+	defer srv.Close()
+	if err := WriteResolveContext(root, testProjectID, testPoolID, srv.URL, "tok"); err != nil {
+		t.Fatal(err)
+	}
+	resolver := newSecretResolver(root, testProjectID, testPoolID)
+	if _, err := resolver.Resolve(context.Background(), proxy.SecretResolveRequest{ClientID: "sb-1", Sentinel: "handle", Host: "git.example", SSH: true, Port: 2222}); err != nil {
+		t.Fatal(err)
+	}
+	if got["ssh"] != true || got["port"] != float64(2222) || got["host"] != "git.example" {
+		t.Fatalf("body = %v, want ssh to git.example at 2222", got)
 	}
 }
 
@@ -276,7 +302,7 @@ func TestARoutePersistedWithAUseReadsBlocked(t *testing.T) {
 		t.Fatal("a route a judge used to read was allowed after the upgrade")
 	}
 	// Written back by this pool, as lists, it keeps saying so.
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-2", []string{"OTHER"}, nil, nil, nil); err != nil {
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-2", []string{"OTHER"}, nil, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if doc, _, err = readSecretsDoc(path); err != nil || !reflect.DeepEqual(doc.Routes["sb-1"]["SENT"], oneGrant(want)) {
@@ -309,7 +335,7 @@ func TestAnUnroutedSentinelReadsAsItsDocumentMeantIt(t *testing.T) {
 		t.Fatalf("a routed sentinel of an old document = %+v, want its one list", got)
 	}
 
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-2", []string{"SENT-NEW"}, nil, nil, nil); err != nil {
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-2", []string{"SENT-NEW"}, nil, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if doc, _, err = readSecretsDoc(path); err != nil {
@@ -389,7 +415,7 @@ func TestUpsertSandboxSentinelsKeepsRoutesOfHeldSentinels(t *testing.T) {
 		"SENT-A":    {parsedRoutes(t, "github.com"), parsedRoutes(t, "api.github.com")},
 		"SENT-GONE": {parsedRoutes(t, "example.com")},
 	}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A", "SENT-B"}, nil, grantsOf(routes), nil); err != nil {
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A", "SENT-B"}, nil, grantsOf(routes), nil, nil); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 	doc, _, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
@@ -402,7 +428,7 @@ func TestUpsertSandboxSentinelsKeepsRoutesOfHeldSentinels(t *testing.T) {
 	if doc.Version != secretsDocVersion {
 		t.Fatalf("version = %d, want %d", doc.Version, secretsDocVersion)
 	}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A"}, nil, nil, nil); err != nil {
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A"}, nil, nil, nil, nil); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 	doc, _, _ = readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
@@ -511,7 +537,7 @@ func TestAVersion2DocumentReadsThroughFromLegacy(t *testing.T) {
 	}
 
 	// Rewritten by this pool, the document is version 3 and reads the same.
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-2", []string{"OTHER"}, nil, nil, nil); err != nil {
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-2", []string{"OTHER"}, nil, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if doc, _, err = readSecretsDoc(path); err != nil || doc.Version != secretsDocVersion || !reflect.DeepEqual(doc.Routes["sb-1"]["SENT"], oneGrant(want)) {
@@ -534,7 +560,7 @@ func TestUpsertSandboxSentinelsHoldsAnUnreadableRouteClosed(t *testing.T) {
 			{Hosts: []string{"uploads.github.com"}, Paths: []string{"no-slash"}},
 		},
 	}}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT"}, nil, grantsOf(routes), nil); err != nil {
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT"}, nil, grantsOf(routes), nil, nil); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 	doc, _, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
@@ -639,7 +665,7 @@ func TestAStoredRouteTheRulesNowRefuseIsHeldAsRefusingAndLogged(t *testing.T) {
 	grants := map[string][]secretroute.Grant{"SENT-A": {{Lists: [][]secretroute.Route{stored}, Binding: "sbd-1"}}}
 	// A sentinel both placed and delivered raw is held, and logged, once.
 	raw := map[string]RawSentinel{"SENT-A": {EnvName: "TOKEN", Delivery: "env"}}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A"}, raw, grants, nil); err != nil {
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A"}, raw, grants, nil, nil); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 	if n := strings.Count(logged.String(), "refuses every request"); n != 1 {
@@ -657,7 +683,7 @@ func TestAStoredRouteTheRulesNowRefuseIsHeldAsRefusingAndLogged(t *testing.T) {
 	// A file a pool agent wrote before the rules changed holds the route
 	// itself: one stored as /api/v4/projects/g%2Fp/** is read back held as
 	// refusing, and logged.
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A"}, nil, map[string][]secretroute.Grant{"SENT-A": {{Lists: [][]secretroute.Route{stored[:1], {{Hosts: []string{"gitlab.com"}, Paths: []string{"/api/v4/projects/gXp/**"}}}}, Binding: "sbd-1"}}}, nil); err != nil {
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A"}, nil, map[string][]secretroute.Grant{"SENT-A": {{Lists: [][]secretroute.Route{stored[:1], {{Hosts: []string{"gitlab.com"}, Paths: []string{"/api/v4/projects/gXp/**"}}}}, Binding: "sbd-1"}}}, nil, nil); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 	path := root.ProxySecretsFile(testProjectID, testPoolID)
@@ -740,7 +766,7 @@ func TestAuthorizeHoldsASentinelToItsGrantsAndTheirExpiry(t *testing.T) {
 		{Lists: [][]secretroute.Route{secret, parsedRoutes(t, "GET api.github.com/repos/acme/web/issues/**")}},
 		{Lists: [][]secretroute.Route{secret, parsedRoutes(t, "POST api.github.com/repos/acme/web/pulls")}, ExpiresAt: &soon},
 	}}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT"}, nil, grants, nil); err != nil {
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT"}, nil, grants, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	doc, _, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
@@ -809,7 +835,7 @@ func TestAVersion3DocumentReadsAsOneGrant(t *testing.T) {
 func TestUpsertSandboxSentinelsKeepsTheirValueGenerations(t *testing.T) {
 	root := withTestRoot(t)
 	path := root.ProxySecretsFile(testProjectID, testPoolID)
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A", "SENT-B"}, nil, nil, map[string]string{"SENT-A": "g1", "GONE": "g9"}); err != nil {
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A", "SENT-B"}, nil, nil, map[string]string{"SENT-A": "g1", "GONE": "g9"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	doc, _, err := readSecretsDoc(path)
@@ -819,19 +845,19 @@ func TestUpsertSandboxSentinelsKeepsTheirValueGenerations(t *testing.T) {
 	if want := map[string]string{"SENT-A": "g1"}; !reflect.DeepEqual(doc.Generations["sb-1"], want) {
 		t.Fatalf("generations = %v, want %v: only the set's sentinels, and only those named", doc.Generations["sb-1"], want)
 	}
-	clients := secretClients(doc.Clients, nil, doc.Generations)
+	clients := secretClients(doc.Clients, nil, nil, doc.Generations)
 	if len(clients) != 1 || clients[0].Generations["SENT-A"] != "g1" {
 		t.Fatalf("secretClients = %#v, want SENT-A's generation carried to the proxy", clients)
 	}
 
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A"}, nil, nil, nil); err != nil {
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A"}, nil, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if doc, _, _ = readSecretsDoc(path); doc.Generations["sb-1"] != nil {
 		t.Fatalf("generations = %v, want none after a delivery naming none", doc.Generations["sb-1"])
 	}
 
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A"}, nil, nil, map[string]string{"SENT-A": "g2"}); err != nil {
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A"}, nil, nil, map[string]string{"SENT-A": "g2"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := RemoveSandboxPolicy(t.Context(), root, testProjectID, testPoolID, "sb-1"); err != nil {
@@ -893,7 +919,7 @@ func TestAuthorizeHoldsEveryUseOfASentinelToOneGrant(t *testing.T) {
 		{Lists: [][]secretroute.Route{parsedRoutes(t, "POST app.boxd.sh/api/v1/auth/token body=/api_key")}},
 		{Lists: [][]secretroute.Route{parsedRoutes(t, "app.boxd.sh")}},
 	}}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT"}, nil, grants, nil); err != nil {
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT"}, nil, grants, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	doc, _, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
@@ -946,7 +972,7 @@ func TestSecretsFileKeepsBodyRoutesFromAnOlderReader(t *testing.T) {
 		{Lists: [][]secretroute.Route{parsedRoutes(t, "api.x.test", "POST app.boxd.sh/api/v1/auth/token body=/api_key")}},
 		{Lists: [][]secretroute.Route{parsedRoutes(t, "POST app.boxd.sh/api/v1/auth/token body=/api_key")}},
 	}}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT"}, nil, grants, nil); err != nil {
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT"}, nil, grants, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	path := root.ProxySecretsFile(testProjectID, testPoolID)
@@ -989,7 +1015,7 @@ func TestSecretsFileKeepsWebSocketRoutesFromAnOlderReader(t *testing.T) {
 	grants := map[string][]secretroute.Grant{"SENT": {
 		{Lists: [][]secretroute.Route{parsedRoutes(t, "api.x.test", `GET gateway.discord.gg ws=[{"at":"/d/token","when":{"op":2}}]`)}},
 	}}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT"}, nil, grants, nil); err != nil {
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT"}, nil, grants, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	path := root.ProxySecretsFile(testProjectID, testPoolID)
@@ -1027,12 +1053,80 @@ func TestSecretsFileKeepsWebSocketRoutesFromAnOlderReader(t *testing.T) {
 	}
 }
 
+// SecretsFile keeps SSH routes in a key of their own, which no agent from
+// before SSH routes reads: such an agent knows no ssh field, and would read an
+// ssh=auth route as an open route for HTTP to its hosts. Read as it reads the
+// file, the SSH identity's list is empty, which refuses everything; read as
+// this agent reads it, the route is back in its grant and list. The box is
+// told the identity by its binding, never by its handle.
+func TestSecretsFileKeepsSSHRoutesFromAnOlderReader(t *testing.T) {
+	root := withTestRoot(t)
+	grants := map[string][]secretroute.Grant{"HANDLE": {
+		{Lists: [][]secretroute.Route{parsedRoutes(t, "git.example ssh=auth")}},
+	}}
+	ssh := map[string]sandboxconfig.SSHIdentity{"HANDLE": {PublicKey: "ssh-ed25519 AAAA", BindingID: "sbd_ssh"}}
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", nil, nil, grants, nil, ssh); err != nil {
+		t.Fatal(err)
+	}
+	path := root.ProxySecretsFile(testProjectID, testPoolID)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An agent from before SSH routes: it reads routes and the keys set
+	// aside before them, and knows no ssh field.
+	type olderRoute struct {
+		Hosts []string `json:"hosts"`
+	}
+	type olderPlaced map[string]map[string][]struct {
+		Route olderRoute `json:"route"`
+	}
+	var older struct {
+		Routes map[string]map[string][]struct {
+			Lists [][]olderRoute `json:"lists"`
+		} `json:"routes"`
+		BodyRoutes         olderPlaced `json:"bodyRoutes"`
+		WebSocketRoutes    olderPlaced `json:"websocketRoutes"`
+		StrictMethodRoutes olderPlaced `json:"strictMethodRoutes"`
+	}
+	if err := json.Unmarshal(data, &older); err != nil {
+		t.Fatal(err)
+	}
+	held := older.Routes["sb-1"]["HANDLE"]
+	if len(held) != 1 || len(held[0].Lists) != 1 || len(held[0].Lists[0]) != 0 {
+		t.Fatalf("an older reader holds %+v, want one grant whose one list is empty", held)
+	}
+	if len(older.BodyRoutes)+len(older.WebSocketRoutes)+len(older.StrictMethodRoutes) != 0 {
+		t.Fatalf("an older reader finds the SSH route set aside where it reads: %+v", older)
+	}
+	doc, _, err := readSecretsDoc(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := doc.Routes["sb-1"]["HANDLE"]
+	if len(got) != 1 || len(got[0].Lists[0]) != 1 || got[0].Lists[0][0].SSH == nil || got[0].Lists[0][0].Hosts[0] != "git.example" {
+		t.Fatalf("read back %+v, want the SSH route in its grant and list", got)
+	}
+
+	identities, err := SandboxSSHIdentities(root, testProjectID, testPoolID, "sb-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, ok := identities["sbd_ssh"]
+	if len(identities) != 1 || !ok || identity.PublicKey != "ssh-ed25519 AAAA" || len(identity.Grants) != 1 || identity.Grants[0].Lists[0][0].SSH == nil {
+		t.Fatalf("the box is told %+v, want the identity by its binding, with its SSH route", identities)
+	}
+	if strings.Contains(fmt.Sprint(identities), "HANDLE") {
+		t.Fatalf("the box is told the handle: %+v", identities)
+	}
+}
+
 // A sandbox whose policy is already gone (an archive removed it) needs no write
 // to remove again: a delete on a pool whose proxy directory cannot be written
 // must not fail on rewriting a file it would leave unchanged.
 func TestRemoveSandboxPolicyAlreadyGoneWritesNothing(t *testing.T) {
 	root := withTestRoot(t)
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-2", []string{"SENT-C"}, nil, nil, nil); err != nil {
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-2", []string{"SENT-C"}, nil, nil, nil, nil); err != nil {
 		t.Fatalf("upsert sb-2: %v", err)
 	}
 	dir := root.ProxyPool(testProjectID, testPoolID)
@@ -1154,5 +1248,48 @@ func TestUpgradeStoredPoliciesPreservesRefusalForVersionFourReaders(t *testing.T
 	}
 	if allowed, reason := secretroute.DecideGrants(grants, time.Now(), req); !allowed {
 		t.Fatalf("the independent grant was lost: %s", reason)
+	}
+}
+
+// A raw SSH key is never spent by the pool, which terminates SSH to every host
+// but a passthrough one, so the box is given its routes on the sandbox's
+// passthrough hosts alone, where its own key reaches the remote; a key the
+// pool holds keeps every route.
+func TestSandboxSSHIdentitiesGiveARawKeysRoutesOnPassthroughHostsAlone(t *testing.T) {
+	root := withTestRoot(t)
+	grants := map[string][]secretroute.Grant{
+		"HELD": {{Lists: [][]secretroute.Route{parsedRoutes(t, "pass.example,term.example ssh=auth")}}},
+		"RAW":  {{Lists: [][]secretroute.Route{parsedRoutes(t, "pass.example,term.example ssh=auth")}}},
+	}
+	ssh := map[string]sandboxconfig.SSHIdentity{
+		"HELD": {PublicKey: "ssh-ed25519 HELD", BindingID: "sbd_held"},
+		"RAW":  {PublicKey: "ssh-ed25519 RAW", BindingID: "sbd_raw", RawFile: "DEPLOY_KEY"},
+	}
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", nil, nil, grants, nil, ssh); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetSandboxEgress(root, testProjectID, testPoolID, "sb-1", egress.Policy{Passthrough: []string{"pass.example"}}); err != nil {
+		t.Fatal(err)
+	}
+	identities, err := SandboxSSHIdentities(root, testProjectID, testPoolID, "sb-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosts := func(identity sandboxconfig.SSHIdentity) []string {
+		var out []string
+		for _, grant := range identity.Grants {
+			for _, list := range grant.Lists {
+				for _, route := range list {
+					out = append(out, route.Hosts...)
+				}
+			}
+		}
+		return out
+	}
+	if got := hosts(identities["sbd_held"]); !slices.Equal(got, []string{"pass.example", "term.example"}) {
+		t.Fatalf("held key's route hosts = %v, want both", got)
+	}
+	if got := hosts(identities["sbd_raw"]); !slices.Equal(got, []string{"pass.example"}) {
+		t.Fatalf("raw key's route hosts = %v, want the passthrough host alone", got)
 	}
 }

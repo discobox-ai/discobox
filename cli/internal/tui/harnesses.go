@@ -13,6 +13,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+
+	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 )
 
 // The harnesses screen is the project's harnesses and everything you do to
@@ -20,7 +22,7 @@ import (
 // it carries, and reset it to its bundle's defaults. Every harness can run;
 // there is no setup to pass first (ADR 26-11-02-152). A harness is signed in
 // from here, for every discobox on it (ADR 26-12-15-359); a login made inside
-// a discobox stays in that discobox (ADR 26-12-18-506).
+// a discobox reaches no other discobox (ADR 26-12-18-506).
 //
 // It is `discobox configure`, folded into the window. That command is this
 // screen opened directly (WithHarnesses), so there is one list of harnesses
@@ -175,6 +177,17 @@ func (l *harnessList) row(st *styles, h Harness, i int) string {
 	}
 	addCol("  "+def, 13)
 
+	// Only what needs doing something about has a color; a harness that
+	// needs no login says nothing.
+	signIn := ""
+	switch {
+	case h.SignIn.SignedOut():
+		signIn = st.statusWA.Render(h.SignIn.Label())
+	case h.SignIn.State == sandboxcreate.SignInDone:
+		signIn = st.dimText.Render(h.SignIn.Label())
+	}
+	addCol(signIn, 15)
+
 	kind := ""
 	if h.BuiltIn {
 		kind = st.dimText.Render("built-in")
@@ -244,7 +257,9 @@ type harnessDefaultMsg struct {
 	resume  *RunRequest
 }
 
-// resumeRunMsg is the run a harness question interrupted, now answered.
+// resumeRunMsg is the run the question of which harness to run interrupted, now
+// answered. It goes on to whether that harness is signed in, not back to the
+// question: the listing has not necessarily caught up with the answer.
 type resumeRunMsg struct{ req RunRequest }
 
 // harnessVerbMsg is a confirmed verb on its way back to the live model.
@@ -517,14 +532,20 @@ func harnessNewFileDialog(harness Harness) *dialog {
 		})
 }
 
-// harnessLoginDialog picks the provider to sign in to and how, each
-// provider's own login or an API key where it takes one, or one signed in
-// to, to sign out of.
-func harnessLoginDialog(harness Harness) *dialog {
-	var items []action
-	choices := map[string]tea.Msg{}
+// signInChoice is one way to sign in to a harness: a provider's own login, or
+// an API key for it.
+type signInChoice struct {
+	provider string
+	key      bool
+	detail   string
+}
+
+// signInChoices are the ways to sign the harness in from here, in its bundle's
+// order. needs, when set, keeps only the providers whose variable it takes.
+func signInChoices(harness Harness, needs func(env string) bool) []signInChoice {
+	var out []signInChoice
 	for _, p := range harness.Providers {
-		if !p.CanSignIn() {
+		if !p.CanSignIn() || needs != nil && !needs(p.EnvName) {
 			continue
 		}
 		state := ""
@@ -532,15 +553,25 @@ func harnessLoginDialog(harness Harness) *dialog {
 			state = " (signed in)"
 		}
 		if p.Account != "" {
-			key := itoa(len(items) + 1)
-			items = append(items, action{key: key, press: key, label: p.ID, detail: "Sign in with " + p.Account + state, enabled: true})
-			choices[key] = harnessSignInMsg{harness: harness, provider: p.ID}
+			out = append(out, signInChoice{provider: p.ID, detail: "Sign in with " + p.Account + state})
 		}
 		if p.Key {
-			key := itoa(len(items) + 1)
-			items = append(items, action{key: key, press: key, label: p.ID, detail: "API key" + state, enabled: true})
-			choices[key] = harnessSignInMsg{harness: harness, provider: p.ID, key: true}
+			out = append(out, signInChoice{provider: p.ID, key: true, detail: "API key" + state})
 		}
+	}
+	return out
+}
+
+// harnessLoginDialog picks the provider to sign in to and how, each
+// provider's own login or an API key where it takes one, or one signed in
+// to, to sign out of.
+func harnessLoginDialog(harness Harness) *dialog {
+	var items []action
+	choices := map[string]tea.Msg{}
+	for _, choice := range signInChoices(harness, nil) {
+		key := itoa(len(items) + 1)
+		items = append(items, action{key: key, press: key, label: choice.provider, detail: choice.detail, enabled: true})
+		choices[key] = harnessSignInMsg{harness: harness, provider: choice.provider, key: choice.key}
 	}
 	for _, p := range harness.Providers {
 		if !p.SignedIn {
@@ -878,6 +909,9 @@ func harnessCard(st *styles, h Harness, secrets []HarnessSecret) string {
 	if h.Slug != "" && h.Slug != h.displayName() {
 		fmt.Fprintln(&b, label("Run as"), h.Slug)
 	}
+	if line := harnessSignInLine(st, h.SignIn); line != "" {
+		fmt.Fprintln(&b, label("Sign-in"), line)
+	}
 	fmt.Fprintln(&b, label("ID"), h.ID)
 	if h.Bundle != "" {
 		fmt.Fprintln(&b, label("Bundle"), h.Bundle)
@@ -909,6 +943,28 @@ func harnessCard(st *styles, h Harness, secrets []HarnessSecret) string {
 		fmt.Fprintln(&b, label("Updated"), h.Updated.Format(time.RFC3339))
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// harnessSignInLine is whether the harness has the login it needs, and what
+// would deliver one it lacks. Empty when the server did not say.
+func harnessSignInLine(st *styles, state sandboxcreate.SignInState) string {
+	if !state.SignedOut() {
+		return state.Label()
+	}
+	needs := make([]string, 0, len(state.Unmet))
+	for _, need := range state.Unmet {
+		// Pi and omp take any of some thirty: enough to recognize them by.
+		names := summarizeNames(need)
+		if len(need) > 1 {
+			names = "one of " + names
+		}
+		needs = append(needs, names)
+	}
+	line := st.statusWA.Render(state.Label()) + st.dimText.Render(" · needs "+strings.Join(needs, ", and "))
+	if state.ClientSignIn && state.MaySignIn {
+		line += st.dimText.Render(" · l signs in")
+	}
+	return line
 }
 
 // harnessSecretLine is one environment variable and whatever answers it.

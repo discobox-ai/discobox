@@ -10,6 +10,12 @@ import (
 	"syscall"
 )
 
+// ExecError is err, from exec'ing opts.Command[0] in place of this process, as
+// a NotRunnableError when it means the program could not be run.
+func ExecError(opts Options, err error) error {
+	return notRunnable(opts, &fs.PathError{Op: "fork/exec", Path: opts.Command[0], Err: err})
+}
+
 // notRunnable is err, from starting opts, as a NotRunnableError when it means
 // the program itself could not be run, and err unchanged otherwise.
 //

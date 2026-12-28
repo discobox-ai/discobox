@@ -56,9 +56,9 @@ import (
 // discobox-access is not one: it is a client of a portable protocol and stays
 // its own binary (access/DESIGN.md).
 var personalities = map[string]func(args []string) int{
-	"discobox-primary-run":  primaryrun.Run,
 	"discobox-hook-publish": runHookPublish,
 	"discobox-ca-anchor":    runCAAnchor,
+	"discobox-ssh-proxy":    runSSHProxy,
 	"discobox-power":        runPower,
 	"discobox-monitor":      runMonitor,
 	// Waits for a feature, and is what a placeholder command runs.
@@ -82,6 +82,10 @@ func run(name string, args []string) int {
 	// from the program it runs (ADR 26-10-24-953 §2).
 	if len(args) > 0 && args[0] == "provision" {
 		return runProvisionCommand(args[1:])
+	}
+	// What the harness terminals' runner and the restore hook run.
+	if len(args) > 0 && args[0] == primaryrun.Command {
+		return primaryrun.Run(args[1:])
 	}
 	if len(args) > 0 && args[0] == "hook-publish" {
 		return runHookPublish(args[1:])
@@ -107,9 +111,13 @@ func run(name string, args []string) int {
 	if len(args) > 0 && args[0] == "exec-shim" {
 		return runExecShim(args[1:])
 	}
-	// A rex block's program for one exec run (ADR 26-12-08-817 §4).
+	// A rex block's program for one exec run (ADR 26-12-08-817 §4), and what
+	// keeps that run from outside it (ADR 26-12-12-338 §2).
 	if len(args) == 3 && args[0] == rexexec.LauncherCommand {
-		return execs.RunRexLauncher(args[1], args[2], func(ctx context.Context, path string) (execs.RexLauncherStore, error) {
+		return execs.RunRexLauncher(args[1], args[2])
+	}
+	if len(args) == 2 && args[0] == execs.KeeperCommand {
+		return execs.RunRexKeeper(args[1], func(ctx context.Context, path string) (execs.RexKeeperStore, error) {
 			return agentstore.Open(ctx, path)
 		})
 	}
@@ -253,6 +261,12 @@ func run(name string, args []string) int {
 	// rendered from (ADR 26-10-08-127). A restore that fails is not fatal: the
 	// pool's next delivery repairs it.
 	layout := intake.DefaultLayout()
+	// The box's SOCKS credential is its user's alone, as its raw secrets
+	// are (ADR 26-12-12-398 §5).
+	var sshUser *intake.FileOwner
+	if uid, gid := cfg.ExecDefaults.UID, cfg.ExecDefaults.GID; uid != nil && gid != nil {
+		sshUser = &intake.FileOwner{UID: int(*uid), GID: int(*gid)}
+	}
 	runtimeConfig, err := intake.Open(ctx, intake.Config{
 		Layout: layout,
 		Owner: intake.Owner{
@@ -262,6 +276,8 @@ func run(name string, args []string) int {
 		},
 		Pool:     cfg.Pool,
 		Activate: intake.UnitActivator(layout.ProxyDir, slog.Default()),
+		Sources:  cfg.Sources,
+		User:     sshUser,
 	})
 	if err != nil {
 		slog.Warn("restore runtime config", "error", err)
@@ -462,7 +478,19 @@ func runProxyBridge(args []string) int {
 		slog.Error("read systemd activation listeners", "error", err)
 		return 1
 	}
-	errCh := make(chan error, 1)
+	errCh := make(chan error, 2)
+	// The egress bridge also serves discobox-ssh-proxy on a socket only the
+	// box's user reaches, the one way the SOCKS credential reaches it (ADR
+	// 26-12-12-398 §5). Without it the box's SSH still reaches the pool,
+	// only unproven, so a failure is logged and the bridge serves on.
+	if cfg.SSHSocket != nil {
+		if listener, err := cfg.SSHSocket.Listen(ctx); err != nil {
+			slog.Error("listen for discobox-ssh-proxy", "socket", cfg.SSHSocket.Path, "error", err)
+		} else {
+			slog.Info("sandbox proxy bridge serving discobox-ssh-proxy", "socket", cfg.SSHSocket.Path)
+			go func() { errCh <- forwarder.Serve(listener) }()
+		}
+	}
 	go func() {
 		if len(activationListeners) > 0 {
 			slog.Info("sandbox proxy bridge serving on activation socket", "addr", activationListeners[0].Addr(), "worker", cfg.UpstreamURL)

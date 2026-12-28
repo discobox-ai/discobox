@@ -51,8 +51,9 @@ flowchart LR
 The harnesses screen has no setup to run, because every harness can run (ADR
 26-11-02-152). A person signs a harness in to a provider from this screen
 (`l`) without opening a box (ADR 26-12-15-359). Nothing reads a harness's
-files out of a box (ADR 26-12-18-506), so a login made inside a discobox
-stays in that discobox. The screen has these keys:
+files out of a box (ADR 26-12-18-506), so a login made inside a discobox is
+never saved. A login delivered from the harness config is put back over it
+(ADR 26-12-23-117). The screen has these keys:
 
 - `s` sets the project default.
 - `v` or Enter opens the config card.
@@ -75,6 +76,39 @@ provider signed in to. A sign-in hands the terminal to `admin harness
 login`'s flow (`DataSource.SignInHarness`), which asks its questions on the
 plain terminal, as an editor does. A provider with no fixed destination is
 not listed: it is bound a secret with routes of the person's own.
+
+A row says "signed in" or "not signed in" when its harness needs a login, and
+the config card names the variables that would deliver a missing one
+(`Harness.SignIn`). The run options, the create card, the harness picker and
+the settings card's harness row mark a harness that is not signed in the same
+way. A server that doesn't say leaves them unmarked.
+
+### The sign-in a launch offers
+
+`launch_signin.go`. A run whose harness is signed out is asked about before
+anything is created (ADR 26-12-22-640 §4).
+
+```mermaid
+flowchart LR
+    R["runRequest, or the harness question answered"] --> C["checkLaunchSignIn (LaunchHarness)"]
+    C -->|"signed in, not needed, or no answer"| S["startRun"]
+    C -->|signed out| Q["Sign in / Launch anyway / Cancel"]
+    Q -->|Sign in| P["provider picker, when several"] --> X["SignInHarness on the plain terminal"]
+    X -->|"finished or not"| C
+    P -->|Esc| C
+    Q -->|"Launch anyway (AnsweredWarning)"| S
+    Q -->|Cancel| E["nothing created; the prompt stays"]
+```
+
+- The check runs on the request's own server, with the variables the request
+  sets. It waits behind a card of its own, and the question replaces only that
+  card.
+- A sign-in that fails comes back to the question with the reason in it. So
+  does one that leaves another login missing.
+- In a window that is one run, Cancel, Esc and Ctrl-C end the command with
+  `errNothingCreated` (`leavesTheRun`). Every card of the question has the
+  window's own wait screen behind it (`launchWait`), so the list never shows
+  between steps or after a sign-in.
 
 ## The workspace tree
 
@@ -559,7 +593,10 @@ in the window's memory, keyed by server, token, and the exact command
 (`sessionKey`): the poll answers that pair's next asks unprompted
 (`renewBySession`), an edited command asks a person again, and a failure drops
 the permission. A request's "Enter new credential…" is the dialog's own step (see
-below); F4's new token picks between entering a value and getting it from a
+below), offered for any request but an SSH identity's: a private key is no
+line typed on a card, so that card says how to store one with the CLI, and its
+picker marks every secret but an SSH key as unable, as a request for a
+variable marks an SSH key (`wrongKind`); F4's new token picks between entering a value and getting it from a
 command, with how long a value lasts (5m unless
 chosen; minutes to a day, not a binding's weeks and months), which the edit card
 changes for any token.
@@ -835,7 +872,7 @@ palette's remedy command is off with the reason, and the band names
 the dismiss key. The band and the refusal key tell the person to sign in
 again from a client with `discobox admin harness login`, never inside a box.
 A box can provoke the refusal and read a login typed inside it, and a login
-made in a box stays in that box (ADR 26-12-18-506). At narrow widths, the
+made in a box is not saved for other boxes (ADR 26-12-18-506). At narrow widths, the
 band drops this advice whole. For any other secret, the person replaces the
 value outside the box, from the same card the secrets screen opens, and the
 band's call says *on this machine*. The console polls the rejections beside
@@ -1328,9 +1365,9 @@ the page's command is `poolpage`, titled "pools".
 - **One reader.** `DataSource.PoolSnapshots` and `StartedFrom` return the text,
   written by the CLI with `poolSnapshotsSummary` and `poolSnapshotRows`, the
   rows `admin pool get` prints its table from, and the started-from line in
-  `discobox get`'s STARTED FROM words. The card lays the rows out as blocks
-  rather than the table because a card wraps at the window's width. Everything
-  is escaped where it is written, the build guest's words in an error included.
+  `discobox admin box get`'s STARTED FROM words. The card lays the rows out as
+  blocks rather than the table because a card wraps at the window's width.
+  Everything is escaped where it is written, the build guest's words in an error included.
 - **Read behind a wait card.** Each card goes up as a status card while it is
   read and replaces only that card, as `askSettings` does. A pool that cannot
   be read is named as unread on the started-from card, never taken for one
@@ -1374,6 +1411,10 @@ workspace opens instead (`Sandbox.AwaitsDelivery`, `deliverSource`), before
 anything attaches, and repairs a failed one first
 ([ADR 26-09-24-005](../../../docs/adr/26-09-24-005-attaching-to-a-discobox-awaiting-its-source-delivers-it.md),
 [ADR 26-11-03-618](../../../docs/adr/26-11-03-618-a-discobox-owed-its-delivery-is-never-started-and-attach-repairs-it-to-deliver.md)).
+Start (`T`) is offered on such a discobox too (`Sandbox.startable`), and it also
+delivers the source first. The discobox's state can't say whether it is down,
+because a discobox that waits for its source reads `starting` even when it is
+stopped.
 A repair (`R`) that leaves a discobox parked for its source reports it so
 (`DataSource.Do`'s note): it is not started, and opening it delivers it.
 A delivery that fails closes the workspace the way a primary that never came up
@@ -1699,8 +1740,9 @@ Beside it the run options carry a **Pool** row (`optPool`, `pools.go`), drawn
 only when there is more than one choice (`optionSet.shown`): the
 configured server's pools (`DataSource.Pools`), read at startup, on a change of
 server, on each Ctrl-O and whenever the Pools page reads them (The Pools page,
-above). The project's default pool leads, so an untouched
-row sends no `--pool`; anything else is `RunRequest.Pool`, the pool's name in
+above). The project's default pool leads. An untouched row names no pool.
+If the project read shows there is no default, that stops the create before
+it is sent. Choosing a pool sets `RunRequest.Pool`, the pool's name in
 the preview (its ID where two share a name). A choice survives a refresh, a
 pool `discobox run --pool` named stays on the row even when unlisted, and a
 change of server puts the row back on the default (`clearPools`). The create
@@ -1738,7 +1780,14 @@ the list as it is sent, not once it is answered and the list read again
 (`sandboxList.markArchiving`): they are listed as archived from the press, a
 listing asked for before the answer cannot put them back
 (`settleArchives`, by the count of reads `listPoll` has sent), and a refused archive puts them
-back at once. An `Interaction` is drawn in
+back at once. A protected box is not sent an archive or a purge at all
+([ADR 26-12-21-993](../../../docs/adr/26-12-21-993-a-protected-box-is-archived-by-no-one-until-a-person-clears-it.md)).
+Both actions are disabled for a selection that holds one, and their reason
+names the protected boxes and the `L` key. `L` is protect, or unprotect when
+every target is already protected. The window does not know whether it runs
+as a person, so it offers unprotect to everyone and the server refuses a
+discobox. The status line under the cursor says `protected` for a protected
+box. An `Interaction` is drawn in
 the window (`pane.go`/`workspace.go`, over the `termpane` module): attach and
 shell open the workspace screen onto the discobox's own terminals. Every interaction takes exactly one
 discobox, which is what a pane shows, and says so on the menu with the reason
@@ -1889,6 +1938,12 @@ there the message is laid into the box's bottom edge (`edgeMessage`), in the
 focused column's half of a split, so the terminals do not pay a row for it. A message has nothing to drop, so one too long for its room is
 cut out of the middle (`truncateMiddle`), because an error's start says what
 failed and its end says why.
+
+For a missing pool, `runFailed` gives the open console a short message of
+its own so the remedy fits. When there are pools to choose from, it points
+to the Pool row in Ctrl-O. When there are none or the list could not be read,
+it points a project admin to the Pools page (`PoolsKeyName`). A single-run
+window exits with the full error.
 
 **A message clears on the next key or click; an error does not time out.** A
 message that is not an error also goes after `statusHolds`. An error stays
@@ -2099,9 +2154,9 @@ streaming a terminal of its own.
   rather than waiting for the listing — which is still read, since the header
   and the workspace's keys take the discobox back off it (`currentBox`).
 - A run is *not* started from `Init`. It waits for the harness listing
-  (`harnessesLoaded` → `startPendingRun`), because the questions the window asks
-  ahead of a create — a project with no default harness, a harness that has
-  never been set up — are asked off that listing; started before it arrived, the
+  (`harnessesLoaded` → `startPendingRun`), because the question the window asks
+  ahead of a create — a project with no default harness — is asked off that
+  listing; started before it arrived, the
   run would meet the server's refusal instead of the question. From there it is
   `runRequest`, the same path Enter in the prompt takes, so the question about
   uncommitted work and the wait are the window's own, whoever asked for the run.
@@ -3706,8 +3761,9 @@ and points to `discobox configure` for changing the default. A project with only
 Shell still gets the picker.
 
 The request travels with the choice and comes back as `resumeRunMsg`. It resumes
-at `startRun`, past the picker, so a default change can resume even before the
-harness listing has caught up. A failed default change does not resume the run.
+at `checkLaunchSignIn` (The sign-in a launch offers, above), past the picker, so
+a default change can resume even before the harness listing has caught up. A
+failed default change does not resume the run.
 
 None of this fires before the listing has landed: an empty listing and one still
 in flight look the same and mean opposite things, so a prompt is never refused
@@ -3904,6 +3960,7 @@ What `discobox provision` lists and follows, the console shows in two places
 | `list.go` | the sandbox pane: filters, selection, visual range, row rendering |
 | `options.go` | `discobox run`'s flags as a panel, the chip strip, the command preview |
 | `create.go` | the create card Enter opens: the source list, the settings under it reached by Tab |
+| `launch_signin.go` | the sign-in a run on a signed-out harness is offered before its create |
 | `dialog.go` | the one modal layer: message, confirm, action menu, input, form, help, the labelled-section card, the `/` search over a scrolling body, and keys a card answers whatever has focus (`shortcuts`; a control key where rows are typed into) |
 | `settings.go` | the settings form: `discobox admin box update` as one card over a box's name, harness, egress level and discobox API access |
 | `form.go` | the form dialog: rows typed into or chosen between, the ones an answer makes irrelevant hidden |

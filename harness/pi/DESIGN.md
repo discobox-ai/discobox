@@ -71,9 +71,11 @@ client and scopes).
   future where the control plane renews; a Copilot entry carries the sentinel
   in `refresh`, a placeholder `access` and `expires` zero, so pi exchanges
   before its first request.
-- A `/login` inside a box writes a real credential into `auth.json`. The
-  login stays in that box. Nothing reads it out, and the agent's install and
-  its restore loop leave an `auth.json` that holds a real credential alone.
+- A `/login` inside a box writes a real credential into `auth.json`. Nothing
+  reads it out. The agent puts a delivered provider's entry back over it, and
+  leaves the other providers' entries. The Copilot token and expiry pi derives
+  are not compared (`derived`). Whether a running pi re-reads the file is
+  untested.
 - **The policy baseline** is the image's env — `PI_SKIP_VERSION_CHECK=1`,
   `PI_TELEMETRY=0`, since pi otherwise reports an install on a first run and
   after each upgrade and adds attribution headers to some providers'

@@ -207,7 +207,8 @@ Examples:
 ~~~~text
 List the lifecycle events of every exec in a discobox — created, started,
 attached, stopped, failed to start — newest first. With --follow, print the
-last --limit oldest first and keep printing events as they are recorded.
+last --limit oldest first and keep printing events as they are recorded. A
+discobox keeps an event for 14 days.
 
 CALLER is who caused the event: a user, another discobox, the server, or the
 discobox's own agent. An event that only reports what happened, such as an
@@ -248,7 +249,7 @@ Print everything recorded about one audit record, by the ID "audit ls"
 reports for it.
 
 The ID says which trail to read: http_<row> is an exchange the pool's proxy
-recorded, dns_<row> a lookup the pool answered, sreq_… an ask for a new value
+recorded, socks_<row> a SOCKS or SSH event it recorded, dns_<row> a lookup the pool answered, sreq_… an ask for a new value
 of a token and how it was answered, and evt_…
 either a harness hook or an exec event, both of which the discobox keeps inside
 itself.
@@ -280,7 +281,7 @@ Examples:
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for get Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
-| --pool | string |  | Pool that recorded an http_ or dns_ record, when the discobox is gone and cannot name it |
+| --pool | string |  | Pool that recorded an http_, socks_ or dns_ record, when the discobox is gone and cannot name it |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -393,6 +394,9 @@ it is worth:
 
   http   the pool's proxy recorded the request from what crossed the wire. The
          discobox cannot alter it.
+  socks  the pool's proxy recorded a SOCKS connect, or what happened on an SSH
+         session it terminated: a host-key check, a key offered, a command
+         run or a refusal. The discobox cannot alter it.
   dns    the pool recorded a name the discobox looked up, and what came back.
          The discobox cannot alter it. Read only when --source names it:
          lookups outnumber everything else.
@@ -434,7 +438,7 @@ Examples:
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --since | duration&#124;time |  | Only records from this long ago (e.g. 1h) or since this RFC 3339 time |
-| --source | stringSlice | [] | Only these trails: http, dns, refresh, hooks, execs (default all but dns) |
+| --source | stringSlice | [] | Only these trails: http, socks, dns, refresh, hooks, execs (default all but dns) |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 | --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
@@ -476,6 +480,73 @@ Examples:
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --secret | string |  | Only asks for a new value of this secret, by name or ID |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --since | duration&#124;time |  | Only events from this long ago (e.g. 1h) or since this RFC 3339 time |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox admin audit socks
+
+~~~~text
+List the SOCKS connections discoboxes made through their pool's proxy, and
+what happened on the SSH sessions the pool terminated, newest first, from every
+pool in the project. With --follow, print the last --limit oldest first and keep
+printing events as they are recorded.
+
+OPERATION says what an event records:
+
+  connect        the SOCKS connect itself
+  ssh-host-key   the check of the remote's host key
+  ssh-auth       an SSH key offered to the remote, or one that could not be
+                 used there
+  ssh-exec, ssh-subsystem
+                 a command or subsystem the session ran
+  ssh-session    a session the pool could not take up
+  ssh-agent-forwarding, ssh-port-forwarding, ssh-request
+                 a request the pool refused
+
+RESULT is "refused" for anything that did not succeed: what the pool blocked,
+and also a key the remote did not accept or a connection that failed. REASON
+says which, and --blocked lists all of them.
+
+DETAIL is the host-key check's verdict, the user a key was offered as, the
+command run, or what a refused forward named. -o json also has the connection
+ID, which the events of one connection share.
+
+The pool records these, so a discobox cannot alter them. An event lives on the
+pool that recorded it for the audit retention window, after the discobox is
+removed, unless it is purged. A pool that cannot be read, including one whose
+agent is too old to list these events, is named on stderr (and under
+unavailablePools with -o json), and its events are missing from the list.
+
+The host, command and forward target are what the discobox sent, and are shown
+as data, with non-printing characters escaped.
+~~~~
+
+```text
+discobox admin audit socks [flags]
+```
+
+Examples:
+
+```text
+  discobox admin audit socks --discobox sbx_1 --since 1h
+  discobox admin audit socks --blocked --follow
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --blocked | bool | false | Only what was refused or failed; the reason says which Value when passed without an argument: true. |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --discobox | string |  | Only this discobox's events; a deleted one needs its full ID |
+| --follow, -f | bool | false | Keep printing events as they are recorded Value when passed without an argument: true. |
+| --help, -h | bool | false | help for socks Value when passed without an argument: true. |
+| --host | string |  | Only events for this destination host, or host:port |
+| --limit | int | 1000 | Maximum number of events to return |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --pool | string |  | Only events recorded by this pool |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --since | duration&#124;time |  | Only events from this long ago (e.g. 1h) or since this RFC 3339 time |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -530,13 +601,14 @@ keeps its sentinel unless the two secrets' sentinels have different shapes.
 Without it, a variable another secret holds there is refused, naming the
 binding. What the rebind does is said first; --dry-run says it and stops.
 
-A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES],
+A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]],
 one per --route:
 
   METHODS   upper-case methods joined by commas (GET,HEAD); left out, any
   HOSTS     hosts joined by commas. A host is exact: *.example.com is every
             host beneath example.com but not example.com itself, and * alone
             is any host. A :port is dropped, so a host is every port of it
+            to a request (an SSH route opens only its ssh=auth ports)
   PATHS     from the first /, several joined by ,/ (api.github.com/a/**,/b).
             A path is matched whole, a segment at a time and exactly: * is
             one segment, ** (last only) any number, so /repos/acme is that
@@ -568,6 +640,10 @@ one per --route:
             in a message whose top-level members hold every condition, and
             nowhere else. A route without ws=, * included, allows it in no
             message. The whole array is one JSON value
+  ssh=auth  an SSH key's route: the pool signs in with the key, for you, to
+            its hosts, then optionally :PORTS, the ports joined by commas
+            (ssh=auth:22,443). Left out, port 22 alone. It takes hosts and
+            nothing else
 
   '*'
   api.github.com
@@ -577,6 +653,8 @@ one per --route:
   'POST app.boxd.sh/api/v1/auth/token body=/api_key'
   'POST api.login.example.com/oauth2/get_token body=form:client_secret'
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
+  'github.com ssh=auth'
+  'ssh.github.com ssh=auth:443'
 
 Every credential placement and reading of the request must match a route in
 each required list. A method-scoped route requires readable method overrides.
@@ -602,7 +680,7 @@ discobox admin binding create --secret SECRET --target-kind KIND [--target ID] [
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --raw | delivery |  | Hand over the value itself: env, or file for a file whose path is in the variable; left out, a sentinel |
 | --replaces | string |  | Rebind the variable from the discobox's own binding of another secret that delivers it now, by ID: its use goes, a delegation it also holds stays |
-| --route | stringArray | [] | A route narrowing the secret's, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]; one per flag, repeat for more |
+| --route | stringArray | [] | A route narrowing the secret's, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]]; one per flag, repeat for more |
 | --secret | string |  | The secret, by name or ID |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --target | string |  | The harness config or discobox, by name or ID; omitted for the project |
@@ -718,13 +796,14 @@ Aliases: delete, remove.
 Change a secret binding by ID. --route replaces its routes, and --clear-route
 removes them, so it goes where its secret's go.
 
-A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES],
+A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]],
 one per --route:
 
   METHODS   upper-case methods joined by commas (GET,HEAD); left out, any
   HOSTS     hosts joined by commas. A host is exact: *.example.com is every
             host beneath example.com but not example.com itself, and * alone
             is any host. A :port is dropped, so a host is every port of it
+            to a request (an SSH route opens only its ssh=auth ports)
   PATHS     from the first /, several joined by ,/ (api.github.com/a/**,/b).
             A path is matched whole, a segment at a time and exactly: * is
             one segment, ** (last only) any number, so /repos/acme is that
@@ -756,6 +835,10 @@ one per --route:
             in a message whose top-level members hold every condition, and
             nowhere else. A route without ws=, * included, allows it in no
             message. The whole array is one JSON value
+  ssh=auth  an SSH key's route: the pool signs in with the key, for you, to
+            its hosts, then optionally :PORTS, the ports joined by commas
+            (ssh=auth:22,443). Left out, port 22 alone. It takes hosts and
+            nothing else
 
   '*'
   api.github.com
@@ -765,6 +848,8 @@ one per --route:
   'POST app.boxd.sh/api/v1/auth/token body=/api_key'
   'POST api.login.example.com/oauth2/get_token body=form:client_secret'
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
+  'github.com ssh=auth'
+  'ssh.github.com ssh=auth:443'
 
 Every credential placement and reading of the request must match a route in
 each required list. A method-scoped route requires readable method overrides.
@@ -789,7 +874,7 @@ discobox admin binding update BINDING_ID [--route ROUTE]... [--clear-route] [--f
 | --policy-arg | NAME=VALUE |  | An argument NAME=VALUE for the preceding --policy; repeat for more |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --raw | delivery |  | Hand over the value itself (env, or file), or a sentinel again (none) |
-| --route | stringArray | [] | Replace its routes with these, each [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]; one per flag, repeat for more |
+| --route | stringArray | [] | Replace its routes with these, each [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]]; one per flag, repeat for more |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 | --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
@@ -877,6 +962,7 @@ discobox admin box create [--name NAME] [flags]
 | --pool | string |  | Pool to schedule the discobox into |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --prompt | stringArray | [] | Prompt argument the harness should run; repeat to pass multiple argv tokens, preserving the caller's exact tokens |
+| --protect | bool | false | Create the discobox protected: archiving and purging it are refused, whoever asks, until a person runs "discobox unprotect" Value when passed without an argument: true. |
 | --secret, -s | stringArray | [] | A secret to store and bind as KEY: KEY reads $KEY from this shell, KEY=@FILE reads a file, KEY=VALUE takes the value itself (it then sits in shell history and the process list); add @HOST to send it to HOST alone, else it is sent anywhere. A value or path holding an @ ends with one. Repeat for more. A stored secret is bound with --bind |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --skills | stringArray | [] | Skills to install in the discobox: a directory, whose subdirectories holding a SKILL.md are each copied in as a skill, or a repository, URL or GitHub OWNER/REPO, then [@REF][//PATH], checked out under ~/.discobox/skill-sources with each skill in PATH linked in, so an edit can be pushed back; repeat for more than one. A later directory wins on a skill of the same name, and every one wins over --user-skills, but a linked skill wins over a copied one |
@@ -1075,10 +1161,9 @@ Destroy discoboxes and their data.
 
 This is not recoverable: the workspace, config, and secrets are removed from
 the pool host along with the container, and so is the egress audit its pool
-recorded for it, so "discobox audit" no longer shows its traffic. Unlike the
-other lifecycle commands it
-waits for the pool agent to confirm the removal, so when it returns the data is
-actually gone.
+recorded for it, so "discobox admin audit" no longer shows its traffic. Unlike
+the other lifecycle commands it waits for the pool agent to confirm the
+removal, so when it returns the data is actually gone.
 
 To keep the data, use "discobox rm", which archives instead.
 
@@ -1118,8 +1203,9 @@ repair is an upgrade as well: the teardown has already discarded everything a
 re-pin costs, and a stale image is itself a way for a discobox to be wedged.
 
 A discobox still owed its source — its create never delivered it — is rebuilt
-but not started: it is left waiting for its source, and attaching to it or
-"discobox push" from where it was created delivers it, which starts it.
+but not started: it is left waiting for its source. From where it was created,
+"discobox start" or attaching to it delivers the source and starts it, and
+"discobox push" only delivers the source.
 ~~~~
 
 ```text
@@ -1869,7 +1955,7 @@ reaches are shown for you to confirm. A provider that only takes an API key
 asks for one; --key asks for one from a provider that also has a login, and
 --key-stdin reads it from standard input. A provider with no fixed destination
 is not signed in to here: bind a secret of yours to it with
-'discobox admin secret bind SECRET --harness HARNESS --as VARIABLE'.
+'discobox secret bind SECRET --harness HARNESS --as VARIABLE'.
 
 Signing in replaces the harness config's binding at that variable and signs
 out any other sign-in it is an alternative to. 'discobox admin harness logout'
@@ -1980,7 +2066,7 @@ Aliases: refresh-image.
 ~~~~text
 Sign the harness out of every provider 'discobox admin harness login' signed it
 in to, removing those logins and their bindings. Secrets you bound to the
-harness with 'discobox admin secret bind' are kept. So are the files you added
+harness with 'discobox secret bind' are kept. So are the files you added
 or overrode and the environment variables you set, unless --include-overrides
 is given: then they go too, and the harness is left with only its bundle's.
 ~~~~
@@ -5427,10 +5513,11 @@ A variant follows its parent's bundle updates with its own account. The create
 form asks for its name and slug; sign-ins, bindings and personal files are
 not copied.
 
-Every harness can run without any setup here. A login made inside a discobox
-stays in that discobox. To give one to every discobox on a harness, sign in
-here (l) or with "discobox admin harness login", or bind a secret with
-"discobox admin secret bind".
+Every harness can run without any setup here. To give a login to every
+discobox on a harness, sign in here (l) or with "discobox admin harness
+login", or bind a secret with "discobox secret bind". A login made inside a
+discobox is not saved or shared. If you sign in here, that login replaces one
+made inside a discobox, except in Copilot.
 
 It is the console's F3 screen: Esc leaves it for the prompt every
 discobox starts from, and Ctrl-C quits.
@@ -5491,7 +5578,8 @@ that sends Alt as Meta (an Escape before the key): on a Mac, set Terminal's
 F3 opens the harnesses — the same screen "discobox configure" opens — where a
 harness is made the project default, has its files edited, is signed in to a
 provider for every discobox on it, or is reset. A login made inside a discobox
-stays in that discobox.
+is not saved or shared. If you sign in here, that login replaces one made
+inside a discobox, except in Copilot.
 
 In a terminal that resumes programs (OSC 7577), the console tells it the
 command that opens it again, with the server, project and leader chosen for
@@ -5985,6 +6073,49 @@ Aliases: list.
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox protect
+
+~~~~text
+Protect discoboxes from archive and purge.
+
+While a discobox is protected, "discobox rm" and a purge of it are refused,
+whoever asks: you, a project admin, or a discobox that leads it. Only a person
+clears the protection, with "discobox unprotect".
+
+Whoever may archive a discobox may protect it: a person their own discobox, a
+project admin any, and a discobox with API access a discobox it leads. An
+archived discobox cannot be protected; unarchive it first.
+
+Each argument names one of the discoboxes "discobox ls" shows: the NAME it is
+listed under, its ID, or a short prefix of that ID.
+
+With -o json it writes one object, {"results": [...]}, with an entry per
+argument in the order given: the "argument", and either the "id" it was acted
+on as and its "result", or its "error". A failure still makes the command fail.
+~~~~
+
+```text
+discobox protect DISCOBOX... [flags]
+```
+
+Examples:
+
+```text
+  discobox protect mybox
+  discobox protect sbx_9qk5 sbx_2f7p
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for protect Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 | --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
@@ -6581,9 +6712,18 @@ SECRET[@ROUTE,...] lets the new discobox give the secret to the discoboxes it
 creates instead. In --from-json, "bindings" lists them. A discobox creating one
 binds only what it may delegate, and delegates nothing.
 
+When the harness needs a login and has none, run asks before it creates
+anything: sign in first, which signs the harness in for every discobox that
+runs it, launch anyway, or cancel. It asks only at a terminal, and never with
+--from-json, with --machine or inside a discobox. There it creates the discobox
+and prints a warning naming the command that signs the harness in.
+
 --discobox-api lets the new discobox call the discobox API through its pool,
 acting only on the discoboxes it leads. A discobox creating one may set it
 only when it has it itself.
+
+--protect creates the discobox protected: "discobox rm" and a purge are refused
+for it, whoever asks, until a person runs "discobox unprotect".
 
 --egress-allow, --egress-deny-by-default and --egress-passthrough set the new
 discobox's own egress level as part of its create, so it holds from the
@@ -6639,6 +6779,7 @@ its handle. No argument or other run flag may be given beside it:
       {"secret": "github", "delegate": true}
     ],
     "discoboxApi": false,
+    "protected": false,
     "cpuVcpus": 4,
     "memory": "8g",
     "egress": {"denyByDefault": true, "allow": ["github.com", "*.pypi.org"]},
@@ -6749,6 +6890,7 @@ Examples:
 | --pool | string |  | Pool to create the discobox on, by ID or name; defaults to the project's default pool. The discobox runs on the platform the pool hosts, and every path placed in it is that platform's |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --prompt, -p | stringArray | [] | Prompt for the harness, as one argument; repeat to pass more argv tokens. The same thing as the words after SOURCE |
+| --protect | bool | false | Create the discobox protected: archiving and purging it are refused, whoever asks, until a person runs "discobox unprotect" Value when passed without an argument: true. |
 | --raw | bool | false | Create the discobox here and attach this terminal straight to its terminal, instead of making it in the window Value when passed without an argument: true. |
 | --secret, -s | stringArray | [] | A secret to store and bind as KEY: KEY reads $KEY from this shell, KEY=@FILE reads a file, KEY=VALUE takes the value itself (it then sits in shell history and the process list); add @HOST to send it to HOST alone, else it is sent anywhere. A value or path holding an @ ends with one. Repeat for more. A stored secret is bound with --bind |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
@@ -6824,13 +6966,14 @@ over its harness config's, and that over the project's. A harness login made
 with 'discobox admin harness login' is the exception: at its variable it wins
 over all of them.
 
-A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES],
+A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]],
 one per --route:
 
   METHODS   upper-case methods joined by commas (GET,HEAD); left out, any
   HOSTS     hosts joined by commas. A host is exact: *.example.com is every
             host beneath example.com but not example.com itself, and * alone
             is any host. A :port is dropped, so a host is every port of it
+            to a request (an SSH route opens only its ssh=auth ports)
   PATHS     from the first /, several joined by ,/ (api.github.com/a/**,/b).
             A path is matched whole, a segment at a time and exactly: * is
             one segment, ** (last only) any number, so /repos/acme is that
@@ -6862,6 +7005,10 @@ one per --route:
             in a message whose top-level members hold every condition, and
             nowhere else. A route without ws=, * included, allows it in no
             message. The whole array is one JSON value
+  ssh=auth  an SSH key's route: the pool signs in with the key, for you, to
+            its hosts, then optionally :PORTS, the ports joined by commas
+            (ssh=auth:22,443). Left out, port 22 alone. It takes hosts and
+            nothing else
 
   '*'
   api.github.com
@@ -6871,6 +7018,8 @@ one per --route:
   'POST app.boxd.sh/api/v1/auth/token body=/api_key'
   'POST api.login.example.com/oauth2/get_token body=form:client_secret'
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
+  'github.com ssh=auth'
+  'ssh.github.com ssh=auth:443'
 
 Every credential placement and reading of the request must match a route in
 each required list. A method-scoped route requires readable method overrides.
@@ -6906,7 +7055,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --project-wide | bool | false | The project to bind it to: every discobox of it Value when passed without an argument: true. |
 | --raw | delivery |  | Hand over the value itself: env (in the variable) or file (a file whose path is in it); left out, a sentinel |
-| --route | stringArray | [] | Where it may be sent for this binding, narrowing the secret's routes, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]; one per flag, repeat for more |
+| --route | stringArray | [] | Where it may be sent for this binding, narrowing the secret's routes, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]]; one per flag, repeat for more |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 | --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
@@ -6958,13 +7107,14 @@ A sentinel stands in for the secret inside a discobox, shaped like the value so
 a client that checks a key's prefix accepts it. --format sets that shape when
 reading it from the value gets it wrong, and is kept when the value changes.
 
-A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES],
+A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]],
 one per --route:
 
   METHODS   upper-case methods joined by commas (GET,HEAD); left out, any
   HOSTS     hosts joined by commas. A host is exact: *.example.com is every
             host beneath example.com but not example.com itself, and * alone
             is any host. A :port is dropped, so a host is every port of it
+            to a request (an SSH route opens only its ssh=auth ports)
   PATHS     from the first /, several joined by ,/ (api.github.com/a/**,/b).
             A path is matched whole, a segment at a time and exactly: * is
             one segment, ** (last only) any number, so /repos/acme is that
@@ -6996,6 +7146,10 @@ one per --route:
             in a message whose top-level members hold every condition, and
             nowhere else. A route without ws=, * included, allows it in no
             message. The whole array is one JSON value
+  ssh=auth  an SSH key's route: the pool signs in with the key, for you, to
+            its hosts, then optionally :PORTS, the ports joined by commas
+            (ssh=auth:22,443). Left out, port 22 alone. It takes hosts and
+            nothing else
 
   '*'
   api.github.com
@@ -7005,6 +7159,8 @@ one per --route:
   'POST app.boxd.sh/api/v1/auth/token body=/api_key'
   'POST api.login.example.com/oauth2/get_token body=form:client_secret'
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
+  'github.com ssh=auth'
+  'ssh.github.com ssh=auth:443'
 
 Every credential placement and reading of the request must match a route in
 each required list. A method-scoped route requires readable method overrides.
@@ -7029,7 +7185,7 @@ discobox secret create --name NAME --type TYPE [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --refresh-command | string |  | Command that prints a new value on this machine, such as 'gh auth token'; run without a shell, and offered to whoever renews the token ("" removes it) |
 | --refresh-token | string |  | OAuth refresh token, spent server-side to renew the access token |
-| --route | stringArray | [] | Where the secret may be sent, whoever holds it, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES], or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request carrying it must match a route (repeatable) |
+| --route | stringArray | [] | Where the secret may be sent, whoever holds it, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]], or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request carrying it must match a route. An ssh-key is used only on SSH routes, which end in ssh=auth (repeatable) |
 | --scope | stringArray | [] | What the grant may do, as the authorization server returned it (repeatable) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --subscription-type | string |  | The plan or account kind the grant belongs to |
@@ -7037,7 +7193,7 @@ discobox secret create --name NAME --type TYPE [flags]
 | --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 | --token-url | string |  | Where the refresh token is exchanged for a new access token |
 | --ttl | duration |  | How long a value is good for before a new one is asked for: 5m, 1h, or forever (default 5m with --refresh-command) |
-| --type | string |  | Secret type: token or oauth (default token) |
+| --type | string |  | Secret type: token, oauth, or ssh-key (default token) |
 | --value-json | string |  | Secret value JSON or @path |
 
 ## discobox secret get
@@ -7191,13 +7347,14 @@ variable held by another secret is refused, naming the binding. A binding
 handed on under a delegation, or one handing over the value itself, is
 rebound with admin binding create --replaces instead.
 
-A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES],
+A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]],
 one per --route:
 
   METHODS   upper-case methods joined by commas (GET,HEAD); left out, any
   HOSTS     hosts joined by commas. A host is exact: *.example.com is every
             host beneath example.com but not example.com itself, and * alone
             is any host. A :port is dropped, so a host is every port of it
+            to a request (an SSH route opens only its ssh=auth ports)
   PATHS     from the first /, several joined by ,/ (api.github.com/a/**,/b).
             A path is matched whole, a segment at a time and exactly: * is
             one segment, ** (last only) any number, so /repos/acme is that
@@ -7229,6 +7386,10 @@ one per --route:
             in a message whose top-level members hold every condition, and
             nowhere else. A route without ws=, * included, allows it in no
             message. The whole array is one JSON value
+  ssh=auth  an SSH key's route: the pool signs in with the key, for you, to
+            its hosts, then optionally :PORTS, the ports joined by commas
+            (ssh=auth:22,443). Left out, port 22 alone. It takes hosts and
+            nothing else
 
   '*'
   api.github.com
@@ -7238,6 +7399,8 @@ one per --route:
   'POST app.boxd.sh/api/v1/auth/token body=/api_key'
   'POST api.login.example.com/oauth2/get_token body=form:client_secret'
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
+  'github.com ssh=auth'
+  'ssh.github.com ssh=auth:443'
 
 Every credential placement and reading of the request must match a route in
 each required list. A method-scoped route requires readable method overrides.
@@ -7260,7 +7423,7 @@ discobox secret request approve REQUEST_ID [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --raw | delivery |  | Use part only: grant the value itself, env (in the variable) or file (a file whose path is in it); left out, a sentinel |
 | --replaces | string |  | Rebind the variable from the discobox's own binding of another secret that delivers it now, by ID: its use goes, a delegation it also holds stays |
-| --route | stringArray | [] | Where the use part may send it, narrowing the secret's routes, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]; one per flag, repeat for more (default the routes the part named) |
+| --route | stringArray | [] | Where the use part may send it, narrowing the secret's routes, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]]; one per flag, repeat for more (default the routes the part named) |
 | --secret | string |  | The secret that answers the request, by name or ID |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -7431,13 +7594,14 @@ Update a secret: its name, value, renewal, sentinel format, binding limit
 or routes. --route replaces every route the secret has; --clear-route leaves
 it none, so it is sent nowhere.
 
-A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES],
+A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]],
 one per --route:
 
   METHODS   upper-case methods joined by commas (GET,HEAD); left out, any
   HOSTS     hosts joined by commas. A host is exact: *.example.com is every
             host beneath example.com but not example.com itself, and * alone
             is any host. A :port is dropped, so a host is every port of it
+            to a request (an SSH route opens only its ssh=auth ports)
   PATHS     from the first /, several joined by ,/ (api.github.com/a/**,/b).
             A path is matched whole, a segment at a time and exactly: * is
             one segment, ** (last only) any number, so /repos/acme is that
@@ -7469,6 +7633,10 @@ one per --route:
             in a message whose top-level members hold every condition, and
             nowhere else. A route without ws=, * included, allows it in no
             message. The whole array is one JSON value
+  ssh=auth  an SSH key's route: the pool signs in with the key, for you, to
+            its hosts, then optionally :PORTS, the ports joined by commas
+            (ssh=auth:22,443). Left out, port 22 alone. It takes hosts and
+            nothing else
 
   '*'
   api.github.com
@@ -7478,6 +7646,8 @@ one per --route:
   'POST app.boxd.sh/api/v1/auth/token body=/api_key'
   'POST api.login.example.com/oauth2/get_token body=form:client_secret'
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
+  'github.com ssh=auth'
+  'ssh.github.com ssh=auth:443'
 
 Every credential placement and reading of the request must match a route in
 each required list. A method-scoped route requires readable method overrides.
@@ -7503,7 +7673,7 @@ discobox secret update SECRET [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --refresh-command | string |  | Command that prints a new value on this machine, such as 'gh auth token'; run without a shell, and offered to whoever renews the token ("" removes it) |
 | --refresh-token | string |  | OAuth refresh token, spent server-side to renew the access token |
-| --route | stringArray | [] | Where the secret may be sent, whoever holds it, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES], or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request carrying it must match a route (repeatable); replaces the secret's routes |
+| --route | stringArray | [] | Where the secret may be sent, whoever holds it, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]], or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request carrying it must match a route. An ssh-key is used only on SSH routes, which end in ssh=auth (repeatable); replaces the secret's routes |
 | --scope | stringArray | [] | What the grant may do, as the authorization server returned it (repeatable) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --subscription-type | string |  | The plan or account kind the grant belongs to |
@@ -8360,6 +8530,45 @@ Aliases: revoke, delete, remove.
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for rm Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox unprotect
+
+~~~~text
+Clear discoboxes' protection, so they can be archived and purged again.
+
+Only a person clears a protection: you on your own discobox, or a project admin
+on any. A discobox is refused, whatever it leads, so an agent cannot clear one
+to archive the discobox past it.
+
+Each argument names one of the discoboxes "discobox ls" shows: the NAME it is
+listed under, its ID, or a short prefix of that ID.
+
+With -o json it writes one object, {"results": [...]}, with an entry per
+argument in the order given: the "argument", and either the "id" it was acted
+on as and its "result", or its "error". A failure still makes the command fail.
+~~~~
+
+```text
+discobox unprotect DISCOBOX... [flags]
+```
+
+Examples:
+
+```text
+  discobox unprotect mybox
+  discobox unprotect mybox && discobox rm mybox
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for unprotect Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |

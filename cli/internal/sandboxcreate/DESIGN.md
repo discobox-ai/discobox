@@ -31,8 +31,12 @@ sandbox create requests.
   or a home (ADR 0145 §5), so it is sent none. The frontend supplies the platform,
   read from the pool the create lands on — `--pool`'s, which the create then
   asks for (`PromptOptions.PoolID`), or the project's default pool, which is
-  where the server puts a create that names none (`App.newSandboxPlacement`). A
-  pool that has declared no platform is taken as Linux, which every pool from
+  where the server puts a create that names none (`App.newSandboxPlacement`).
+  If no pool is named and the project read shows there is no default, the
+  frontend stops before creation. It wraps `ErrNoPools` for an empty list,
+  `ErrNoDefaultPool` when there are pools to choose from, or `ErrPoolsUnknown`
+  when the list could not be read.
+  A pool that has declared no platform is taken as Linux, which every pool from
   before platforms is, and so is the default pool of a caller the server
   refuses the project's read (a discobox creating another, which reads pools
   but not its project; ADR 26-11-23-743). A caller refused the pool's read too
@@ -355,6 +359,16 @@ sandbox create requests.
   a real URL. Credentials written into it are dropped, and a remote the
   sandbox cannot reach (another local branch, a path on this machine) sends
   nothing rather than a broken remote.
+- SSH sources carry public SSH metadata beside the remote URL. The CLI asks
+  OpenSSH for the resolved hostname, user and port with `ssh -G` and reads
+  matching public keys from its known-hosts files with `ssh-keygen -F`.
+  OpenSSH evaluates any `Match exec` in the client's own configuration. The
+  CLI validates URL host and user tokens before invoking it. The sandbox
+  keeps the original remote and applies the endpoint to its SSH alias. The
+  pool terminates the sandbox's SSH, so the carried host keys are checked
+  only on a session it doesn't (a passthrough host): strictly, with
+  `accept-new` when there are none.
+  Missing OpenSSH or unavailable metadata leaves the remote usable as written.
 - A source records its remote's default branch (`defaultBranch`), which the
   sandbox's `origin/HEAD` names: a local checkout's own `<remote>/HEAD`
   (`localUpstream`), and for a remote source the HEAD symref of the same
@@ -389,6 +403,9 @@ sandbox create requests.
   making anyway. It lives here rather than in a frontend for the same reason the
   `Step` constants do, and because `internal/cli`'s other narrated waits — the
   attach watch and the wait for a provisioned sandbox — render from it too.
+  `AwaitCreateFinished`, a start's wait after a delivery, does not use `Status`
+  while the state is still `awaiting_source`: `Status` would say that the
+  discobox waits for a source it already has.
   A discobox with nothing left to provision renders nothing, which leaves the
   caller's own step standing rather than blanking it.
 - A repair in flight (`Repairing`: `displayState` is `repairing`,
@@ -400,8 +417,8 @@ sandbox create requests.
   waits through a repair rather than reporting its `failed` as the answer.
 - Waits on a discobox are bounded by silence, not total time (`StallClock`):
   the deadline restarts whenever the reported status changes.
-  `awaitSourceRequested` gives up after five minutes with no progress, and
-  `internal/cli`'s provisioned-sandbox and pool-staging waits use the same
+  `awaitSourceRequested` and `AwaitCreateFinished` give up after five minutes
+  with no progress, and `internal/cli`'s provisioned-sandbox and pool-staging waits use the same
   clock.
 - The sandbox name is generated here (`randomname`), and sandbox names are
   unique within a project, so `CreatePromptSandbox` retries a 409 with a fresh

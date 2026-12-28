@@ -521,6 +521,20 @@ func (p *Provider) ListDNSAudit(ctx context.Context, pool *model.Pool, filter sa
 	return client.ListDNSAudit(ctx, pool.ProjectID, filter)
 }
 
+// ListSOCKSAudit reads the pool proxy's SOCKS and SSH audit through the pool
+// agent, without recovery for the reason ListHTTPAudit has none.
+func (p *Provider) ListSOCKSAudit(ctx context.Context, pool *model.Pool, filter sandbox.SOCKSAuditFilter) ([]sandbox.SOCKSAuditEvent, error) {
+	if pool == nil {
+		return nil, fmt.Errorf("pool is required")
+	}
+	lease, err := p.runtimeProvider.AcquirePoolAgentClient(ctx, pool)
+	if err != nil {
+		return nil, err
+	}
+	client := newPoolAgentClient(pool, p.manager, lease)
+	return client.ListSOCKSAudit(ctx, pool.ProjectID, filter)
+}
+
 // GetHTTPAudit reads one audited exchange in full through the pool agent,
 // without recovery for the reason ListHTTPAudit has none.
 func (p *Provider) GetHTTPAudit(ctx context.Context, pool *model.Pool, sandboxID string, id auditid.ExchangeID) (*sandbox.HTTPAuditExchangeDetail, error) {

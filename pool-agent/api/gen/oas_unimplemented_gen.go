@@ -55,7 +55,7 @@ func (UnimplementedHandler) PoolDeleteSandbox(ctx context.Context, params PoolDe
 // PoolDiscoverCreateProtocol implements pool-discover-create-protocol operation.
 //
 // Opens the discobox-create.v1 WebSocket. Its first text message is a stable JSON envelope with
-// integer createRevision (currently 4). Subsequent binary messages carry HTTP/1.1 create requests
+// integer createRevision (currently 5). Subsequent binary messages carry HTTP/1.1 create requests
 // and responses on this agent instance only. Reconnect requires fresh discovery. Unknown envelope
 // members must be ignored.
 //
@@ -131,6 +131,18 @@ func (UnimplementedHandler) PoolListHTTPAudit(ctx context.Context, params PoolLi
 //
 // GET /api/project/{projectId}/pool/{poolId}/sandboxes
 func (UnimplementedHandler) PoolListSandboxes(ctx context.Context, params PoolListSandboxesParams) (r *PoolSandboxListResponse, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// PoolListSocksAudit implements pool-list-socks-audit operation.
+//
+// The SOCKS connects the pool proxy audited, and what happened on the SSH
+// sessions it terminated, newest first, relayed from the proxy's loopback
+// control API with a token the agent signs. A request token that names a
+// sandbox narrows the read to it, whatever sandboxId says.
+//
+// GET /api/project/{projectId}/pool/{poolId}/audit/socks
+func (UnimplementedHandler) PoolListSocksAudit(ctx context.Context, params PoolListSocksAuditParams) (r *PoolSOCKSAuditResponse, _ error) {
 	return r, ht.ErrNotImplemented
 }
 

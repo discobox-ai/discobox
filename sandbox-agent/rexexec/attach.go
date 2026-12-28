@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"slices"
+	"syscall"
 	"time"
 
 	"github.com/discobox-ai/discobox/sandbox-agent/procio"
@@ -167,10 +168,24 @@ func (r *Runtime) Resize(ctx context.Context, ref RunRef, rows, cols uint16) err
 	return current.ctl.terminalMethod(ctx, current.id, ref.Block, "resize", map[string]any{"columns": cols, "rows": rows}, nil)
 }
 
-// Signal asks a run's launcher to send the program a signal, and returns how
-// the platform carried it.
+// Signal sends a run's program a signal, and returns how the platform carried
+// it. The agent signals it itself, the terminal's foreground group first, and
+// only a group it finds in the run's scope. A run with a launcher from before
+// keepers is asked of its launcher (ADR 26-12-12-338 §7).
 func (r *Runtime) Signal(ctx context.Context, ref RunRef, name string) (procio.Delivery, error) {
 	delivery := procio.Delivery{Requested: name}
+	if ref.Kept {
+		if run, err := r.run(ref); err != nil || run.Exited() {
+			return delivery, ErrEnded
+		}
+		delivery, err := procio.SignalProgram(int(ref.PID), func(group int) bool {
+			return groupInUnit(r.cfg.InUnit, group, ref.Unit)
+		}, name)
+		if errors.Is(err, syscall.ESRCH) {
+			return delivery, ErrEnded
+		}
+		return delivery, err
+	}
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "unix", ref.Socket)
 	if err != nil {

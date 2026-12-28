@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
@@ -145,6 +146,12 @@ func errorModel(status int, err error) apimodel.ErrorModel {
 		Status: serverapi.NewOptInt64(int64(status)),
 		Title:  serverapi.NewOptString(http.StatusText(status)),
 		Detail: serverapi.NewOptString(err.Error()),
+	}
+	var typed interface{ ProblemType() string }
+	if errors.As(err, &typed) && typed.ProblemType() != "" {
+		if uri, parseErr := url.Parse(typed.ProblemType()); parseErr == nil {
+			model.Type = serverapi.NewOptURI(*uri)
+		}
 	}
 	return model
 }

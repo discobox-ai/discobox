@@ -392,6 +392,9 @@ func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, basis SandboxUpgr
 	if sandbox.DiscoboxAPI {
 		result.DiscoboxApi = serverapi.NewOptBool(true)
 	}
+	if sandbox.Protected {
+		result.Protected = serverapi.NewOptBool(true)
+	}
 	if sandbox.HarnessConfig != nil {
 		converted, err := Convert[serverapi.OptHarnessConfig](HarnessConfigFor(ctx, sandbox.HarnessConfig))
 		if err != nil {
@@ -534,6 +537,7 @@ func sandboxRuntimeToAPI(sandbox *model.Sandbox, basis SandboxUpgradeBasis) (ser
 		DisplayState:       serverapi.NewOptSandboxRuntimeDisplayState(serverapi.SandboxRuntimeDisplayState(sandbox.DisplayState())),
 		Generation:         sandbox.Generation,
 		ObservedGeneration: sandbox.ObservedGeneration,
+		PowerRevision:      serverapi.NewOptString(strconv.FormatInt(sandbox.WakeEpoch, 10)),
 		State:              serverapi.SandboxRuntimeState(sandbox.State),
 		StateChangedAt:     serverapi.NewOptDateTime(sandbox.StateChangedAt),
 	}
@@ -907,6 +911,12 @@ func GitSourceToModel(input serverapi.GitSource) model.GitSource {
 	out.NoLocalGitDirectory = input.NoLocalGitDirectory.Or(false)
 	if value, ok := input.UpstreamUrl.Get(); ok {
 		out.UpstreamURL = &value
+	}
+	if meta, ok := input.SSH.Get(); ok {
+		out.SSH = &sandboxconfig.SourceSSH{
+			Alias: meta.Alias, Hostname: meta.Hostname.Or(""), Port: meta.Port.Or(0),
+			User: meta.User.Or(""), KnownHosts: meta.KnownHosts,
+		}
 	}
 	if value, ok := input.DefaultBranch.Get(); ok {
 		out.DefaultBranch = &value

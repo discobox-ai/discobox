@@ -20,8 +20,8 @@ flowchart LR
     services[internal/services] --> store
     auth["internal/auth, auth/poolagent"] --> store
     sshd[internal/sshd] --> store
-    router[internal/server] -. "store.New(write, read, WithKeyring)" .-> store
-    store --> db[(GORM write/read handles)]
+    router[internal/server] -. "store.New(write, read, WithKeyring, WithCurrentRead)" .-> store
+    store --> db[(GORM write, read, and current-read handles)]
     store --> model[internal/model]
     store --> encryption[internal/encryption Keyring]
     encryption -- "data keys (EncryptionKeys)" --> store
@@ -31,6 +31,10 @@ flowchart LR
 - Construct with `New(write, read, ...Option)`; a nil read handle falls back to
   the write handle. `internal/server` wires it, and `cmd/discobox-secret-dump`
   builds its own.
+- `WithCurrentRead` adds a third handle, `database.DB.CurrentRead`. Every
+  read of the store that `OnCurrentRead` returns uses it, and so does a sandbox
+  read made with the `SandboxFromCurrentRead` option. Without
+  `WithCurrentRead`, or inside a transaction, those reads use the write handle.
 - Keep GORM types and query details inside this package.
 - Scope resource queries by project/user/pool IDs as appropriate.
 - Re-export the server-owned `apperrors` sentinels through package aliases.
@@ -90,7 +94,8 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   and its `handle` the `name` column, so a rename or a retitle that changes
   the name is an update and one a given name hides is not. `parent_sandbox_id` is projected and written by adoption, release
   and purge cleanup. `created_by_sandbox_id` is projected too, and written only at
-  create. `displayState` is `Sandbox.DisplayState` of the row, so its error
+  create. `protected` is projected, and written at create and by
+  `SetSandboxProtected`, which notes the sandbox only when the value changes. `displayState` is `Sandbox.DisplayState` of the row, so its error
   and generations are read for it, and `UpdateSandbox`, their writer, notes
   them. Events also carry optional `errorMessage` (ADR 26-11-07-519): message
   appearance, replacement and clearing produce updates with otherwise identical
@@ -220,6 +225,15 @@ save silently replays a stale value.
   row it loaded before that call. And `sandboxSkillColumns` (`skill_names`):
   the names of the skills a sandbox was created with, written by the insert
   alone (ADR 26-10-09-395).
+- `UpdateSandbox` omits `protected`. A person clears protection while a
+  reconcile holds a copy of the row, and a save of that copy would protect
+  the box again. Only the insert and `SetSandboxProtected` write the column.
+  `SetSandboxProtected` locks the sandbox row before it reads the desired
+  state. An archive or a delete takes the same row lock first
+  (`DenySandboxOpenRequestsTx`), so of a protect and an archive that run at
+  the same time, the later one sees the earlier one's write
+  ([ADR 26-12-21-993](../../../docs/adr/26-12-21-993-a-protected-box-is-archived-by-no-one-until-a-person-clears-it.md)
+  §§1, 4).
 - `UpdateSandbox` omits `pin_refresh`. Digest sweeps mark healthy stopped
   sandboxes stale, locked state reports make a check due on a live-to-stopped
   transition, and upgrade admission clears the marker. The additive column

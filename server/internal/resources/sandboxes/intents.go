@@ -3,6 +3,7 @@ package sandboxes
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
@@ -85,6 +86,13 @@ func (s *Service) createSandboxIntent(ctx context.Context, sandbox *model.Sandbo
 	return created, nil
 }
 
+// errSandboxProtected refuses an archive or a delete of a protected sandbox.
+// It is a 409, not a 403: the caller may be allowed to archive the sandbox,
+// and its state is what stops it (ADR 26-12-21-993 §4).
+func errSandboxProtected(sandboxID string) error {
+	return apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf("sandbox %s is protected, so it cannot be archived or purged; a person clears the protection with `discobox unprotect %s`", sandboxID, sandboxID))
+}
+
 // errSandboxBeingDeleted is recordSandboxIntent's refusal of an intent over a
 // delete still converging, which DeleteSandbox takes as done.
 var errSandboxBeingDeleted = errors.New("sandbox is being deleted")
@@ -128,7 +136,7 @@ func (s *Service) recordSandboxIntent(ctx context.Context, projectID, sandboxID,
 		// sandbox will not come back on a wake it set before (ADR 26-10-16-337
 		// §6).
 		if desiredState != model.DesiredStatePresent || supersedeStart {
-			if err := txStore.CancelSandboxWakeTx(ctx, txDB, projectID, sandboxID); err != nil {
+			if _, err := txStore.CancelSandboxWakeTx(ctx, txDB, projectID, sandboxID, nil); err != nil {
 				return err
 			}
 			if err := s.engine.MarkDirtyTx(ctx, txDB, SandboxPowerResourceType, SandboxDirtyID(projectID, sandboxID)); err != nil {
@@ -197,6 +205,14 @@ func writeSandboxIntent(ctx context.Context, txStore *store.Store, sandbox *mode
 	// recorded since a caller's own read is overwritten.
 	if sandbox.DesiredState == model.DesiredStateDeleted && desiredState != model.DesiredStateDeleted {
 		return apperrors.StatusError{Status: http.StatusConflict, Message: errSandboxBeingDeleted.Error(), Cause: errSandboxBeingDeleted}
+	}
+	// A protected sandbox is neither archived nor deleted, whoever asks
+	// (ADR 26-12-21-993 §4). Read here, under the row lock an archive or a
+	// delete took first (DenySandboxOpenRequestsTx), which is the lock a
+	// protect takes too, so a protect that committed since the caller's own
+	// read is seen.
+	if sandbox.Protected && desiredState != model.DesiredStatePresent {
+		return errSandboxProtected(sandboxID)
 	}
 	previousGeneration := sandbox.Generation
 	// Capture legacy success before RecordIntent clears errors and advances intent.

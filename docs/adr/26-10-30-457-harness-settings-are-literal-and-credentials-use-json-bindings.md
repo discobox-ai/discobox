@@ -3,6 +3,9 @@
 - **Status**: Accepted (supersedes 26-10-26-573 §§1, 4, 6, 7 only for executable credential/config file templates and Codex trust templating; 0059's sandbox credential-file rendering mechanism; 26-10-14-718 §2, 26-10-15-259 §2, and 26-10-15-848 §3 only for templated credential interchange documents; §5's
   refusal of an unknown template in the server's database migration superseded
   by [26-12-08-708](26-12-08-708-a-harness-template-the-upgrade-cannot-convert-is-kept-and-logged-and-the-server-starts.md))
+
+  Protection of newer local logins that Discobox delivers over, and omp's export-and-import-only database writes, superseded by
+  [26-12-23-117](26-12-23-117-discobox-puts-its-delivered-logins-back-over-a-login-made-in-a-box.md).
 - **Date**: 2026-10-30
 
 ## Context

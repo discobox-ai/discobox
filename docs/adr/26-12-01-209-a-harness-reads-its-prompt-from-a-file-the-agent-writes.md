@@ -5,6 +5,9 @@
   §3's `'<prompt>'` argument and §4's mechanism: the prompt still reaches the
   harness on every launch, but through a file named in the environment, never
   on the typed command line
+- **Amended by**: [26-12-12-338](26-12-12-338-a-terminal-comes-back-through-rexs-restore-and-resume-covers-a-harness-that-reports-nothing.md):
+  the runtime types the runner and hands it the harness's command in its
+  environment.
 - **Date**: 2026-12-01
 - Accepted by the owner by merging #1916, 2026-12-02
 - Amended before anything shipped against it (§2, a terminal takes a prompt

@@ -272,8 +272,9 @@ peer's streams are canceled that way), which closes the console.
 pool is in the path because a record ID is only unique within it.
 
 The `after` parameter on `list-http-audit` is one cursor per pool, written
-`poolId:http_<row>` — and on `list-dns-audit`, `poolId:dns_<row>`, each trail
-refusing the other's — and the handler refuses a malformed one rather than
+`poolId:http_<row>`. On `list-socks-audit` it is `poolId:socks_<row>` and on
+`list-dns-audit` `poolId:dns_<row>`. Each trail refuses the others' cursors, and
+the handler refuses a malformed one rather than
 ignoring it:
 a dropped cursor silently restarts a follow from its time bound and re-prints
 what it already showed.
@@ -501,7 +502,7 @@ The pool attempts anonymous HTTPS pulls during create (ADR 26-10-23-948).
 Delivery results are recorded per source; clients push what they hold or
 answer a failed pull. A user's credential may be lent for one synchronous
 `POST …/sources/{slug}/pull`, never persisted or lent by a sandbox. The sandbox
-starts once all sources have arrived. Details live in the
+can start once all sources have arrived. Details live in the
 [sandboxes design](internal/resources/sandboxes/DESIGN.md).
 
 
@@ -558,8 +559,8 @@ The file is `<XDG config home>/discobox/server.yaml`, or whatever
 the environment and cannot come from the file, because `configDir` is itself a
 setting. A missing file at the default path is not an error — the environment
 alone configures a server completely — but a file `DISCOBOX_CONFIG_FILE` names
-that does not exist is. `discobox server --config-file` sets that variable for
-the server it runs; the server itself takes no flags.
+that does not exist is. `discobox admin server --config-file` sets that
+variable for the server it runs; the server itself takes no flags.
 
 Startup logs which file was read. When there is none at the path looked in, the
 server rewrites `server.example.yaml` beside it (unchanged content is left
@@ -1107,6 +1108,13 @@ a server from before that release refuses the whole batch that carries the
 list, and that pool's reports stop until its agent is replaced. So a rolling
 upgrade, or a rollback, across the release that first sends it passes
 through the release that first takes it, never past it in one step.
+SSH identities (ADR 26-12-12-398, Consequences) hold for a server of the
+release before as far as starting: the migration keeps the retired
+by-variable index names over their successors' condition
+(`database/ssh_identity_slots.go`), so its AutoMigrate leaves them. It does
+not read an `ssh` route, though, so an `ssh-key` secret is made only once
+every server runs the release that brought them, and deleted before a
+rollback past it.
 
 ## Why the Server Stopped
 
@@ -1285,7 +1293,7 @@ sandbox when the client disconnected is counted. `error.type` is one of these:
   `canceled`, and `other`. `claim_lost` means that this server lost its claim on
   the resource. Either another server took the claim, or this server could not
   renew it in time, for example because the database was slow.
-- For types that call a sandbox provider: `image_unavailable`,
+- For types that call a sandbox provider: `image_unavailable`, `root_lost`,
   `pool_agent_unsupported`, `pool_operation_stalled`, `pool_host_filesystem`,
   `pool_config_apply`, `pool_unreachable`, `provider_unreachable`, and
   `no_capacity` (`sandbox.ReconcileErrorType`).

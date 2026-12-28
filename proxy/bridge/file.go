@@ -34,9 +34,12 @@ type File struct {
 	DNSSystemResolver bool   `json:"dnsSystemResolver,omitempty"`
 	DNSServer         string `json:"dnsServer,omitempty"`
 	DNSListenAddress  string `json:"dnsListenAddress,omitempty"`
-	MTLSCAPath        string `json:"mtlsCaPath"`
-	ClientCertPath    string `json:"clientCertPath"`
-	ClientKeyPath     string `json:"clientKeyPath"`
+	// SSHSocket is a Unix socket the egress bridge also serves, for
+	// discobox-ssh-proxy alone; see Socket. Only the egress bridge names it.
+	SSHSocket      *Socket `json:"sshSocket,omitempty"`
+	MTLSCAPath     string  `json:"mtlsCaPath"`
+	ClientCertPath string  `json:"clientCertPath"`
+	ClientKeyPath  string  `json:"clientKeyPath"`
 }
 
 // LoadFile reads the bridge config at path.

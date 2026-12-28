@@ -23,13 +23,6 @@ import (
 
 const DefaultDBPath = "/var/lib/discobox/sandbox-agent.db"
 
-// defaultLogRetention bounds how long exec transcript chunks are kept. It is
-// a fixed constant rather than sandbox-configurable: nothing today needs a
-// per-sandbox retention policy, and a long-lived terminal (the primary one
-// lives for the sandbox's whole lifetime) would otherwise grow its transcript
-// without bound even though individual chunks are compressed.
-const defaultLogRetention = 14 * 24 * time.Hour
-
 type Store struct {
 	pools *gormdb.Pools
 	write *gorm.DB
@@ -109,7 +102,7 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{pools: pools, write: pools.Write, read: pools.Read}
-	if err := s.write.WithContext(ctx).AutoMigrate(&AgentState{}, &ResourceSnapshot{}, &HarnessHookLog{}, &ExecState{}, &ExecEvent{}, &ExecRecord{}, &ExecLogChunk{}); err != nil {
+	if err := s.write.WithContext(ctx).AutoMigrate(&AgentState{}, &ResourceSnapshot{}, &HarnessHookLog{}, &ExecState{}, &ExecEvent{}, &ExecRecord{}, &ExecLogChunk{}, &RexRun{}); err != nil {
 		return nil, fmt.Errorf("migrate sandbox-agent store: %w", err)
 	}
 	if err := s.rewriteTimesUTC(ctx); err != nil {
@@ -283,7 +276,8 @@ func (s *Store) purgeDeletedExecRecords(ctx context.Context) error {
 const reclaimStartBound = 2 * time.Minute
 
 // KeepReclaimed gives the store's file back the pages it has freed, now and
-// again after each transcript DeleteExecLog removes, until Close (ADR
+// again after each transcript DeleteExecLog removes and after a prune
+// (deleteBefore) deletes old rows, until Close (ADR
 // 26-12-21-349 §4). On a file from before gormdb created files in incremental
 // auto-vacuum mode, the first pass runs one VACUUM. If that fails, no pass
 // after it tries again: gormdb tries once for each open, so the VACUUM never
@@ -315,6 +309,16 @@ func (s *Store) KeepReclaimed(ctx context.Context) {
 			}
 		}
 	}()
+}
+
+// wakeReclaim asks KeepReclaimed's goroutine for a pass after a delete. It
+// never blocks: a wake already waiting covers this delete too, and on a store
+// that does not own the file the channel is nil.
+func (s *Store) wakeReclaim() {
+	select {
+	case s.reclaimWake <- struct{}{}:
+	default:
+	}
 }
 
 func (s *Store) reclaim(ctx context.Context) {
@@ -429,6 +433,7 @@ func (s *Store) ObserveExec(ctx context.Context, current execs.Exec) error {
 		ExitCode:   current.ExitCode,
 		Error:      current.Error,
 		Stopped:    current.Stopped,
+		Ran:        current.HasRun() || s.execRan(current.ID),
 		CreatedAt:  current.CreatedAt,
 		StartedAt:  current.StartedAt,
 		ExitedAt:   current.ExitedAt,
@@ -468,7 +473,9 @@ func (s *Store) ObserveExec(ctx context.Context, current execs.Exec) error {
 				return err
 			}
 		}
-		if previous.ExitedAt == nil && next.ExitedAt != nil {
+		// A run already recorded as ended did not exit now: joinExecState
+		// has only given a missing time to an end an earlier agent recorded.
+		if previous.ExitedAt == nil && next.ExitedAt != nil && !execs.Status(previous.Status).Ended() {
 			return createExecEventTx(tx, current.ID, "exec.exited", "exec exited", execDetails(current))
 		}
 		return nil
@@ -481,6 +488,13 @@ func (s *Store) ObserveExec(ctx context.Context, current execs.Exec) error {
 	s.execCacheMu.Unlock()
 	s.execChanged()
 	return nil
+}
+
+// execRan reports whether an earlier observation of the exec saw it run.
+func (s *Store) execRan(execID string) bool {
+	s.execCacheMu.RLock()
+	defer s.execCacheMu.RUnlock()
+	return s.execStates[execID].Ran
 }
 
 // unchangedExecState reports whether the copy already holds next's state.
@@ -496,7 +510,7 @@ func (s *Store) unchangedExecState(next ExecState) bool {
 func sameExecState(a, b ExecState) bool {
 	return a.Unit == b.Unit && a.Runtime == b.Runtime && a.BlockID == b.BlockID &&
 		a.Status == b.Status && a.PID == b.PID && equalInt64(a.ExitCode, b.ExitCode) &&
-		a.Error == b.Error && a.Stopped == b.Stopped && a.CreatedAt.Equal(b.CreatedAt) &&
+		a.Error == b.Error && a.Stopped == b.Stopped && a.Ran == b.Ran && a.CreatedAt.Equal(b.CreatedAt) &&
 		equalTime(a.StartedAt, b.StartedAt) && equalTime(a.ExitedAt, b.ExitedAt)
 }
 
@@ -584,8 +598,8 @@ func (s *Store) SaveExecRecord(ctx context.Context, current execs.Exec) error {
 }
 
 // DeleteExecRecord removes an exec's durable record and observed status
-// together. Its events stay: they are the exec's history, and the upgrade
-// path above reads them.
+// together. Its events stay until they are old (DeleteExecEventsBefore): they
+// are the exec's history, and the upgrade path above reads them.
 func (s *Store) DeleteExecRecord(ctx context.Context, execID string) error {
 	if s == nil {
 		return nil
@@ -613,6 +627,50 @@ func (s *Store) DeleteExecRecord(ctx context.Context, execID string) error {
 	s.execCacheMu.Unlock()
 	s.execChanged()
 	return nil
+}
+
+// DeleteExecEventsBefore removes every exec event recorded before a time.
+func (s *Store) DeleteExecEventsBefore(ctx context.Context, before time.Time) error {
+	if s == nil {
+		return nil
+	}
+	return s.deleteBefore(ctx, &ExecEvent{}, "created_at", before)
+}
+
+// pruneBatch is how many rows one transaction of a prune by age removes. The
+// first prune of a box's history can cover most of the table, and the writer
+// it holds is the one every exec's shim appends its transcript through.
+const pruneBatch = 500
+
+// deleteBefore removes model's rows whose column, a time, is before a time,
+// pruneBatch rows to a transaction. It finds them outside the transaction, and
+// by rowid, which every index holds: any index with column in it then answers
+// the search without reading a row, a transcript's bytes among them.
+func (s *Store) deleteBefore(ctx context.Context, model any, column string, before time.Time) error {
+	// One pass gives back what the whole prune freed, whether it ends or
+	// fails partway.
+	deleted := false
+	defer func() {
+		if deleted {
+			s.wakeReclaim()
+		}
+	}()
+	for {
+		var old []int64
+		if err := s.read.WithContext(ctx).Model(model).Where(column+" < ?", before.UTC()).Limit(pruneBatch).Pluck("rowid", &old).Error; err != nil {
+			return err
+		}
+		if len(old) == 0 {
+			return nil
+		}
+		// The time is asked again: SQLite gives a deleted row's rowid to a new
+		// row, and an exec's shim deletes transcript chunks too.
+		result := s.write.WithContext(ctx).Where("rowid IN ? AND "+column+" < ?", old, before.UTC()).Delete(model)
+		if result.Error != nil {
+			return result.Error
+		}
+		deleted = deleted || result.RowsAffected > 0
+	}
 }
 
 // LoadExecRecords returns the durable exec identity records joined with their
@@ -723,8 +781,16 @@ func joinExecState(record execs.Exec, state ExecState) execs.Exec {
 	exec.ExitCode = state.ExitCode
 	exec.Error = state.Error
 	exec.Stopped = state.Stopped
+	exec.Ran = state.Ran
 	exec.StartedAt = state.StartedAt
 	exec.ExitedAt = state.ExitedAt
+	if exec.ExitedAt == nil && exec.Status.Ended() && !state.ObservedAt.IsZero() {
+		// An earlier agent recorded some ends without their time. The run was
+		// over by the time that state was observed, so that is its end here:
+		// its start would age a long run that just ended as an old one.
+		observed := state.ObservedAt
+		exec.ExitedAt = &observed
+	}
 	return exec
 }
 
@@ -1130,7 +1196,7 @@ func hookRecord(row HarnessHookLog) HarnessHookRecord {
 }
 
 // AppendExecLogChunk durably persists one compressed transcript batch for an
-// exec, then prunes chunks for that exec older than defaultLogRetention in
+// exec, then prunes chunks for that exec older than execs.HistoryRetention in
 // the same transaction (mirrors RecordResourceSample's insert+prune
 // pattern, but time-bounded rather than count-bounded since compressed
 // chunk sizes vary with terminal output).
@@ -1159,7 +1225,7 @@ func (s *Store) AppendExecLogChunk(ctx context.Context, execID string, bucketSta
 		RawSize:     rawSize,
 		CreatedAt:   time.Now().UTC(),
 	}
-	cutoff := time.Now().UTC().Add(-defaultLogRetention)
+	cutoff := time.Now().UTC().Add(-execs.HistoryRetention)
 	return s.write.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&row).Error; err != nil {
 			return err
@@ -1210,14 +1276,18 @@ func (s *Store) DeleteExecLog(ctx context.Context, execID string) error {
 		return result.Error
 	}
 	if result.RowsAffected > 0 {
-		// Never blocks: a wake already waiting covers this delete too, and
-		// on a store that does not own the file the channel is nil.
-		select {
-		case s.reclaimWake <- struct{}{}:
-		default:
-		}
+		s.wakeReclaim()
 	}
 	return nil
+}
+
+// DeleteExecLogsBefore hard-deletes every transcript chunk that started before
+// a time, whichever exec it is of.
+func (s *Store) DeleteExecLogsBefore(ctx context.Context, before time.Time) error {
+	if s == nil {
+		return nil
+	}
+	return s.deleteBefore(ctx, &ExecLogChunk{}, "bucket_start", before)
 }
 
 // createExecEventTx records an event that reports an exec's observed state,

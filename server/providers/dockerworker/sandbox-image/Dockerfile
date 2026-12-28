@@ -318,9 +318,11 @@ RUN set -eux \
 # about 30s over five retries) rides out a short outage. curl -o discards a
 # failed attempt's partial file before retrying, and the checksum checks what
 # it kept.
+# The zip names each go.mod under src/ _go.mod; the rename undoes that, as
+# cmd/go does. See "Go" under "Ubuntu" in the root DESIGN.md.
 ARG GO_VERSION=1.27.3
-ARG GO_SHA256_AMD64=65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40
-ARG GO_SHA256_ARM64=a06e99309dbcbdca1a8ccd2282c3ee146e55930886e26b4f1193269587165f49
+ARG GO_SHA256_AMD64=af4c06478303fdd1bfb335fab86c7ccb9b12e529044a946a16a1c4bcc779f8d7
+ARG GO_SHA256_ARM64=0ec0774cad42ecf4df82691146ee0b10c303ea594f163acb1737baedd5cc2835
 RUN set -eu \
     && arch="$(dpkg --print-architecture)" \
     && case "$arch" in \
@@ -328,10 +330,13 @@ RUN set -eu \
         arm64) go_sha=$GO_SHA256_ARM64 ;; \
         *) echo "no Go for $arch" >&2; exit 1 ;; \
     esac \
-    && curl -fsSL --retry 5 --retry-all-errors -o /tmp/go.tar.gz "https://go.dev/dl/go${GO_VERSION}.linux-${arch}.tar.gz" \
-    && echo "$go_sha  /tmp/go.tar.gz" | sha256sum -c - \
-    && tar -C /usr/local -xzf /tmp/go.tar.gz \
-    && rm /tmp/go.tar.gz \
+    && module="golang.org/toolchain@v0.0.1-go${GO_VERSION}.linux-${arch}" \
+    && curl -fsSL --retry 5 --retry-all-errors -o /tmp/go.zip "https://proxy.golang.org/golang.org/toolchain/@v/${module#*@}.zip" \
+    && echo "$go_sha  /tmp/go.zip" | sha256sum -c - \
+    && unzip -q /tmp/go.zip -d /tmp/go \
+    && mv "/tmp/go/$module" /usr/local/go \
+    && find /usr/local/go/src -name _go.mod -execdir mv {} go.mod \; \
+    && rm -rf /tmp/go /tmp/go.zip \
     && /usr/local/go/bin/go version
 ENV PATH=/usr/local/go/bin:${PATH}
 

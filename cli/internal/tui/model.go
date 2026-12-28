@@ -1767,7 +1767,15 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		return m.chooseDefaultHarness(msg)
 
 	case resumeRunMsg:
-		return m.startRun(msg.req)
+		return m.checkLaunchSignIn(msg.req, "")
+	case launchHarnessMsg:
+		return m.launchHarnessRead(msg)
+	case launchAnswerMsg:
+		return m.launchAnswered(msg)
+	case launchSignInMsg:
+		return m.signInToLaunch(msg)
+	case launchCheckMsg:
+		return m.recheckLaunch(msg)
 
 	case harnessVerbMsg:
 		return m.runHarnessVerb(msg.verb, msg.harness, nil)
@@ -2830,7 +2838,11 @@ func (m *Model) actions(targets []Sandbox) []action {
 	one := len(targets) == 1
 	anyUpgrade, anyRepair, anyRunning, anyStopped, anyPausable := false, false, false, false, false
 	anyArchived, allArchived := false, len(targets) > 0
+	var protected []Sandbox
 	for _, s := range targets {
+		if s.Protected {
+			protected = append(protected, s)
+		}
 		anyUpgrade = anyUpgrade || s.Upgrade
 		anyRepair = anyRepair || s.repairable()
 		// A paused box takes both: stop powers it off, start resumes it.
@@ -2857,6 +2869,17 @@ func (m *Model) actions(targets []Sandbox) []action {
 	if !one {
 		waitingWhy = "takes exactly one box"
 	}
+	// A protected box is archived and purged by no one until a person clears
+	// its protection (ADR 26-12-21-993 §4), so both say so rather than send
+	// what the server would refuse. A selection with one in it is refused
+	// whole, as the protection is the point of asking twice.
+	archivable, archiveWhy := !allArchived && len(protected) == 0, "already archived"
+	purgeable, purgeWhy := allArchived && len(protected) == 0, "archive it first — purge only takes archived boxes"
+	if len(protected) > 0 {
+		archiveWhy = protectedWhy(protected, "archived")
+		purgeWhy = protectedWhy(protected, "purged")
+	}
+	protection := protectAction(targets, protected, anyArchived)
 	return []action{
 		{key: "a", press: "a", label: "attach", detail: "join the harness terminal", enabled: attachable,
 			why: attachWhy(one, targets)},
@@ -2878,13 +2901,44 @@ func (m *Model) actions(targets []Sandbox) []action {
 			why: "already on, or archived"},
 		{key: pauseKey, press: pauseKey, label: "pause", detail: "freeze the box, keeping its memory, until it is started or used", enabled: anyPausable,
 			why: "not running"},
-		{key: "x", press: "x", label: "archive", detail: "put it away, disk and all, reversibly", enabled: !allArchived,
-			why: "already archived"},
+		{key: "x", press: "x", label: "archive", detail: "put it away, disk and all, reversibly", enabled: archivable,
+			why: archiveWhy},
 		{key: "U", press: "U", label: "unarchive", detail: "bring an archived box back", enabled: anyArchived,
 			why: "not archived"},
-		{key: "P", press: "P", label: "purge", detail: "destroy it and its data, for good", enabled: allArchived,
-			why: "archive it first — purge only takes archived boxes"},
+		{key: "P", press: "P", label: "purge", detail: "destroy it and its data, for good", enabled: purgeable,
+			why: purgeWhy},
+		protection,
 	}
+}
+
+// protectKey is the letter protect and unprotect answer to: L, for the lock
+// it puts on archive and purge.
+const protectKey = "L"
+
+// protectAction is protect, or unprotect when every target is protected
+// already: one key that does what the boxes under it can take. Protecting is
+// refused an archived box, which the server would refuse too; clearing is a
+// person's alone, which the server decides, since the window cannot tell who
+// it runs as.
+func protectAction(targets, protected []Sandbox, anyArchived bool) action {
+	if len(targets) > 0 && len(protected) == len(targets) {
+		return action{key: protectKey, press: protectKey, label: "unprotect", detail: "let the box be archived and purged again; a person's to do", enabled: true}
+	}
+	return action{key: protectKey, press: protectKey, label: "protect", detail: "refuse archive and purge, from anyone, until a person unprotects it", enabled: !anyArchived,
+		why: "an archived box cannot be protected — unarchive it first"}
+}
+
+// protectedWhy is why archive or purge cannot proceed on a selection holding
+// protected boxes, naming them and the way out.
+func protectedWhy(protected []Sandbox, done string) string {
+	names := make([]string, len(protected))
+	for i, box := range protected {
+		names[i] = sandboxLabel(box)
+	}
+	if len(names) == 1 {
+		return names[0] + " is protected, so it cannot be " + done + " until a person clears the protection with " + protectKey + " (unprotect)"
+	}
+	return strings.Join(names, ", ") + " are protected, so they cannot be " + done + " until a person clears the protection with " + protectKey + " (unprotect)"
 }
 
 // attachWhy names what is missing, which for the two ways a box can have no
@@ -3021,6 +3075,12 @@ func (m *Model) actOn(key string, targets []Sandbox) tea.Cmd {
 	}
 
 	verb, ok := verbs[key]
+	if key == protectKey {
+		verb, ok = VerbProtect, true
+		if chosen.label == "unprotect" {
+			verb = VerbUnprotect
+		}
+	}
 	if !ok {
 		return nil
 	}
@@ -3505,7 +3565,6 @@ func (m *Model) cutFrom(card *createCard, source string) tea.Cmd {
 	if card.base != nil {
 		// The card stood in for the window's wait screen (startPendingRun),
 		// and the run it answered goes back to it rather than to the list.
-		m.exitErr = nil
 		m.dialog = m.waitDialog(creatingTitle, "starting")
 	}
 	ds, ctx := m.ds, m.ctx
@@ -3526,7 +3585,7 @@ func (m *Model) runRequest(req RunRequest) tea.Cmd {
 	if cmd, stop := m.askForRunHarness(req); stop {
 		return cmd
 	}
-	return m.startRun(req)
+	return m.checkLaunchSignIn(req, "")
 }
 
 // startPendingRun starts the run the window was opened on, once there is a
@@ -3546,7 +3605,7 @@ func (m *Model) startPendingRun() tea.Cmd {
 		m.opts.prefill(req)
 		m.dialog = m.createDialog(m.opts.newCreateCard("", &req))
 		// The window is this run, so leaving it any way at all before the
-		// card is answered — Ctrl-C included — is leaving with nothing made.
+		// create is asked for — Ctrl-C included — is leaving with nothing made.
 		m.exitErr = errNothingCreated
 		return m.refreshGitCredentialPreview()
 	}
@@ -3560,9 +3619,7 @@ func (m *Model) startPendingRun() tea.Cmd {
 var errNothingCreated = errors.New("no discobox was created")
 
 // startRun is the run itself, past the questions about which harness it lands
-// on. A run those questions interrupted resumes here rather than at run(): they
-// have already been answered, and asking again against a listing that has not
-// caught up yet would ask the same one twice.
+// on and whether that harness is signed in.
 func (m *Model) startRun(req RunRequest) tea.Cmd {
 	// A discobox with no source has no working tree to carry anything out of,
 	// so there is nothing either question could be about; and both answered
@@ -3600,7 +3657,7 @@ func (m *Model) askForRunHarness(req RunRequest) (tea.Cmd, bool) {
 	items := make([]action, 0, len(candidates))
 	choices := make([]sandboxcreate.HarnessChoice, 0, len(candidates))
 	for i, harness := range candidates {
-		choice := sandboxcreate.RunHarnessChoice(harness.ID, harness.Name, harness.Slug, harness.Parent)
+		choice := sandboxcreate.RunHarnessChoice(harness.ID, harness.Name, harness.Slug, harness.Parent, harness.SignIn)
 		choices = append(choices, choice)
 		n := itoa(i + 1)
 		items = append(items, action{
@@ -3649,8 +3706,12 @@ func (m *Model) projectDefaultHarness() *Harness {
 // run's own window, as turning down its create card does (createDialog):
 // nothing was made, and there is no list behind the question to land on. The
 // launcher's question just closes, back to the list it was asked from.
+//
+// Ctrl-C closes the window without asking the question's onCancel, so the
+// window is left saying nothing was made until the create says otherwise.
 func (m *Model) leavesTheRun(d *dialog) {
 	if m.oneShot() {
+		m.exitErr = errNothingCreated
 		d.onCancel = func() tea.Cmd { return m.exit(errNothingCreated) }
 	}
 }
@@ -3691,18 +3752,19 @@ func dirtyWorkspaceBody(workspace SourceWorkspace) string {
 	changes := "It has uncommitted changes"
 	if n := len(workspace.Changes); n > 0 {
 		changes = fmt.Sprintf("It has %s (%s)",
-			plural(n, "uncommitted change", "uncommitted changes"), summarizePaths(workspace.Changes))
+			plural(n, "uncommitted change", "uncommitted changes"), summarizeNames(workspace.Changes))
 	}
 	return changes + ". Carry them into the discobox as a snapshot on top of the checked-out commit?"
 }
 
-// summarizePaths is a few of the paths and then how many more there are: enough
-// to recognize the change by, without turning the question into a file listing.
-func summarizePaths(paths []string) string {
+// summarizeNames is a few of the names and then how many more there are: enough
+// to recognize a change by its paths, or a login by its variables, without
+// turning the line into a listing.
+func summarizeNames(names []string) string {
 	const shown = 3
-	summary := strings.Join(paths[:min(shown, len(paths))], ", ")
-	if len(paths) > shown {
-		summary = fmt.Sprintf("%s and %d more", summary, len(paths)-shown)
+	summary := strings.Join(names[:min(shown, len(names))], ", ")
+	if len(names) > shown {
+		summary = fmt.Sprintf("%s and %d more", summary, len(names)-shown)
 	}
 	return summary
 }
@@ -3863,6 +3925,8 @@ func (m *Model) create(req RunRequest) tea.Cmd {
 		// behind it for a busy line to sit under. The launcher's own runs keep
 		// the list they were started from and report on the busy line there.
 		m.dialog = m.waitDialog(creatingTitle, "")
+		// From here a discobox may exist, and leaving is not a failure.
+		m.exitErr = nil
 	}
 	m.setSubmitting(true)
 	m.waiting("creating the discobox")
@@ -4081,11 +4145,11 @@ func (m *Model) runFailed(err error) tea.Cmd {
 	// cuts out the middle. Here a pool is chosen in the run options.
 	switch {
 	case errors.Is(err, sandboxcreate.ErrNoPools):
-		return m.report(true, "no pools. A project admin can run discobox admin pool create")
+		return m.report(true, "no pools. A project admin can add one in Pools (%s)", PoolsKeyName)
 	case errors.Is(err, sandboxcreate.ErrNoDefaultPool):
 		return m.report(true, "no default pool. Press Ctrl-O, move down to Pool and choose one")
 	case errors.Is(err, sandboxcreate.ErrPoolsUnknown):
-		return m.report(true, "no default pool. A project admin can create a pool or set a default")
+		return m.report(true, "no default pool. A project admin can add or set one in Pools (%s)", PoolsKeyName)
 	}
 	return m.report(true, "%v", err)
 }
@@ -4788,6 +4852,10 @@ func (m *Model) statusIdentity() string {
 	if box.ConfigName != "" {
 		out += "  " + m.st.name.Render(box.ConfigName)
 	}
+	// Nothing on the row says it, and it is what stops an archive.
+	if box.Protected {
+		out += "  " + m.st.dimText.Render("protected")
+	}
 	// What the box is for, in the words of whoever described it — the one
 	// thing about it no column has room for (ADR 0136).
 	if box.Description != "" {
@@ -5322,6 +5390,7 @@ func (m *Model) helpText() string {
 		"    t      stop            " + pauseKey + "  pause",
 		"    T      start           x  archive (Del too)",
 		"    U      unarchive       P  purge",
+		"    " + protectKey + "      protect, or unprotect a protected discobox",
 		"    A      show or hide archived discoboxes",
 		"    r      refresh now (the list also refreshes on its own)",
 		"    .      every action, as a menu",
@@ -5525,6 +5594,7 @@ func (m *Model) helpText() string {
 		"                   select and copy; press again to give it back",
 		"    " + leader + " u       upgrade      " + leader + " t / T   stop / start",
 		"    " + leader + " x / U   archive / unarchive",
+		"    " + leader + " " + protectKey + "       protect / unprotect",
 		"    " + leader + " R       repair       " + leader + " " + pauseKey + "       pause",
 		"",
 		"  Every other key goes to the focused pane, Ctrl-C included: there it",
@@ -5607,10 +5677,10 @@ func (m *Model) helpText() string {
 		"",
 		"      ★ the project default",
 		"",
-		"  Every harness runs: one with no login starts signed out. A",
-		"  login made inside a discobox stays in that discobox; sign in",
-		"  here to give one to every discobox on the harness. The default",
-		"  is listed first.",
+		"  Every harness runs: one with no login starts signed out. Sign",
+		"  in here to give a login to every discobox on the harness. It",
+		"  replaces one made inside a discobox, except in Copilot. The",
+		"  default is listed first.",
 		"",
 		"───────────────────────────────────────────────────────────────",
 		"The secrets (" + SecretsKeyName + ")",

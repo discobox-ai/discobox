@@ -77,7 +77,7 @@ DISCOBOX is the NAME "discobox ls" shows, its ID, or a short prefix of that ID.`
 // in its primary terminal set, else its configured name. It never holds what
 // that program is doing. With -o json it prints the ID, that name, and what
 // the program is doing (activity) while it is doing something, as `discobox
-// resources -o json` and the API name a box.
+// admin box resources -o json` and the API name a box.
 // Both may have been written inside the discobox, so both are escaped for the
 // terminal.
 func (a *App) writeSandboxName(cmd *cobra.Command, sandbox *apimodel.Sandbox) error {

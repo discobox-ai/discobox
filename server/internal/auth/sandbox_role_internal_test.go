@@ -229,6 +229,27 @@ func TestSandboxRoleArchivesTheDiscoboxesItCreated(t *testing.T) {
 	})
 }
 
+// A discobox protects the discoboxes it leads, and only those within its
+// egress, as it archives them; it never protects itself, and never clears
+// protection, which is a person's (ADR 26-12-21-993 §§2-3).
+func TestSandboxRoleProtectsTheDiscoboxesItLeads(t *testing.T) {
+	sealed := Principal{Type: PrincipalTypeSandbox, SandboxID: "sbx-sealed", ProjectID: "proj-1", UserID: "user-1"}
+	noAPI := Principal{Type: PrincipalTypeSandbox, SandboxID: "sbx-noapi", ProjectID: "proj-1", UserID: "user-1"}
+	checkRole(t, []roleCase{
+		{"protect its worker", roleLead, http.MethodPost, "/api/projects/default/sandboxes/sbx-worker/protect", http.StatusOK},
+		{"protect its worker by its project", roleLead, http.MethodPost, "/api/projects/proj-1/sandboxes/sbx-worker/protect", http.StatusOK},
+		{"protect a person's discobox", roleLead, http.MethodPost, "/api/projects/default/sandboxes/sbx-persons/protect", http.StatusForbidden},
+		{"protect its creator", roleWorker, http.MethodPost, "/api/projects/default/sandboxes/sbx-lead/protect", http.StatusForbidden},
+		{"protect itself", roleWorker, http.MethodPost, "/api/projects/default/sandboxes/sbx-worker/protect", http.StatusForbidden},
+		{"protect a wider one it created", sealed, http.MethodPost, "/api/projects/default/sandboxes/sbx-sealed-wider/protect", http.StatusForbidden},
+		{"protect one it created without the API", noAPI, http.MethodPost, "/api/projects/default/sandboxes/sbx-noapi-child/protect", http.StatusForbidden},
+		{"protect nothing", roleLead, http.MethodPost, "/api/projects/default/sandboxes/sbx-none/protect", http.StatusNotFound},
+		{"unprotect its worker", roleLead, http.MethodPost, "/api/projects/default/sandboxes/sbx-worker/unprotect", http.StatusForbidden},
+		{"unprotect by its project", roleLead, http.MethodPost, "/api/projects/proj-1/sandboxes/sbx-worker/unprotect", http.StatusForbidden},
+		{"unprotect itself", roleWorker, http.MethodPost, "/api/projects/default/sandboxes/sbx-worker/unprotect", http.StatusForbidden},
+	})
+}
+
 // A discobox changes the meta of the discoboxes it created, and reaches their
 // update, where the service refuses it everything but passthrough within its
 // own (ADR 26-10-08-447, ADR 26-10-31-819 §5).

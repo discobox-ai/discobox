@@ -109,6 +109,16 @@ type ProjectService interface {
 	RemoveProjectMember(ctx context.Context, projectID, userID string) error
 }
 
+// HarnessSignInStatesQuery is which harness configs' sign-in states are asked
+// for, and for what launch.
+type HarnessSignInStatesQuery struct {
+	// Harness selects one config, by slug, name or ID; empty is every one.
+	Harness string
+	// Variables are the names, never the values, of the variables the launch
+	// itself sets, which count as delivered.
+	Variables []string
+}
+
 // HarnessConfigService manages project-scoped harness configurations.
 type HarnessConfigService interface {
 	ListHarnessConfigs(ctx context.Context, projectID string) ([]model.HarnessConfig, error)
@@ -123,6 +133,10 @@ type HarnessConfigService interface {
 	// removes the files and secrets saved harness changes created
 	// (ADR 26-11-02-152 §3).
 	ResetHarnessConfig(ctx context.Context, projectID, configID string, includeOverrides bool) (*model.HarnessConfig, error)
+	// ListHarnessSignInStates answers whether each of the project's harness
+	// configs, or the one query names, has the login its harness needs, and
+	// whether the caller may sign one in (ADR 26-12-22-640 §3).
+	ListHarnessSignInStates(ctx context.Context, projectID string, query HarnessSignInStatesQuery) (states []HarnessSignIn, maySignIn bool, err error)
 	// SignInHarnessConfig stores a login a person made from a client for
 	// one of the config's providers, bound to the config at its variable
 	// (ADR 26-12-15-359 §2).
@@ -222,6 +236,10 @@ type SandboxService interface {
 	DeleteSandbox(ctx context.Context, projectID, sandboxID string) (SandboxArchive, error)
 	UnarchiveSandbox(ctx context.Context, projectID, sandboxID string) error
 	PurgeSandbox(ctx context.Context, projectID, sandboxID string) error
+	// ProtectSandbox keeps the sandbox from archive and purge, whoever asks,
+	// and UnprotectSandbox, a person's alone, clears it (ADR 26-12-21-993).
+	ProtectSandbox(ctx context.Context, projectID, sandboxID string) error
+	UnprotectSandbox(ctx context.Context, projectID, sandboxID string) error
 	StartSandbox(ctx context.Context, projectID, sandboxID string, input StartSandboxBody) (*model.Sandbox, error)
 	StopSandbox(ctx context.Context, projectID, sandboxID string, input StopSandboxBody) (*model.Sandbox, error)
 	RestartSandbox(ctx context.Context, projectID, sandboxID string, input RestartSandboxBody) (*model.Sandbox, error)
@@ -426,6 +444,39 @@ type PoolDNSAuditQuery struct {
 	sandbox.DNSAuditQuery
 }
 
+// SOCKSAuditFilter narrows ListSOCKSAudit. Its fields mean what
+// HTTPAuditFilter's do; Host is the destination host, at any port unless written
+// host:port.
+type SOCKSAuditFilter struct {
+	// ID reads the one event with this ID, from each pool asked; IDs are only
+	// unique within a pool, so a caller wanting one record names the pool too.
+	ID        auditid.SOCKSEventID
+	SandboxID string
+	PoolID    string
+	Host      string
+	Since     time.Time
+	Until     time.Time
+	Blocked   *bool
+	Ascending bool
+	After     map[string]auditid.SOCKSEventID
+	Limit     int
+}
+
+// SOCKSAuditResult is a merged read of every pool that was asked.
+type SOCKSAuditResult struct {
+	Events []PoolSOCKSAuditEvent `json:"events"`
+	// UnavailablePools are the pools asked that did not answer. A non-empty
+	// list means events may be missing, and the caller must be told.
+	UnavailablePools []UnavailableAuditPool `json:"unavailablePools"`
+}
+
+// PoolSOCKSAuditEvent is an audited SOCKS event and the pool that recorded it.
+// Row IDs are only unique within a pool.
+type PoolSOCKSAuditEvent struct {
+	PoolID string `json:"poolId"`
+	sandbox.SOCKSAuditEvent
+}
+
 // UnavailableAuditPool is a pool whose part of the trail could not be read.
 type UnavailableAuditPool struct {
 	PoolID string `json:"poolId"`
@@ -475,6 +526,10 @@ type PoolService interface {
 	// their sandboxes, from every pool the filter allows, merged as
 	// ListHTTPAudit merges (ADR 0148).
 	ListDNSAudit(ctx context.Context, projectID string, filter DNSAuditFilter) (*DNSAuditResult, error)
+	// ListSOCKSAudit reads the SOCKS and SSH events the project's pool proxies
+	// audited, from every pool the filter allows, merged as ListHTTPAudit
+	// merges.
+	ListSOCKSAudit(ctx context.Context, projectID string, filter SOCKSAuditFilter) (*SOCKSAuditResult, error)
 	// OpenPoolPprof fetches one profile from one of the pool's processes —
 	// agent, proxy or mediator — through the pool's agent, on a pool with
 	// profiling on. The caller closes the profile's body.
@@ -567,7 +622,7 @@ type SecretService interface {
 	// narrowest use binding, and every delegate binding (ADR 26-10-27-880 §2).
 	ListBoundSecrets(ctx context.Context, projectID, targetKind, target string) ([]BoundSecret, error)
 
-	ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, sentinel, host string) (*model.SandboxSecretResolution, error)
+	ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, sentinel, host string, sshPort int) (*model.SandboxSecretResolution, error)
 	ResolveSandboxRawSecret(ctx context.Context, poolID, sandboxID, sentinel string) (*model.SandboxSecretResolution, error)
 	// RecordSandboxSecretRejection takes what an upstream made of a credential
 	// the pool's proxy swapped in, and decides whether it needs a person
@@ -613,12 +668,13 @@ type HostTrustService interface {
 // covering the sandbox, and for a use the variable its sentinel is delivered
 // in. A delegate binding has no variable: it delivers nothing to its holder.
 type SandboxCredential struct {
-	Name      string
-	EnvName   string
-	SecretID  string
-	BindingID string
-	Hosts     []string
-	Purpose   string
+	SSHIdentity bool
+	Name        string
+	EnvName     string
+	SecretID    string
+	BindingID   string
+	Hosts       []string
+	Purpose     string
 	// Raw is the binding's raw delivery, when it hands the value over (ADR
 	// 26-10-27-840).
 	Raw string

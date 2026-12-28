@@ -23,6 +23,7 @@ var regexMap = map[string]ogenregex.Regexp{
 	"^[0-9a-f]{40}$":                         ogenregex.MustCompile("^[0-9a-f]{40}$"),
 	"^[A-Za-z0-9_-]+:dns_[0-9]+$":            ogenregex.MustCompile("^[A-Za-z0-9_-]+:dns_[0-9]+$"),
 	"^[A-Za-z0-9_-]+:http_[0-9]+$":           ogenregex.MustCompile("^[A-Za-z0-9_-]+:http_[0-9]+$"),
+	"^[A-Za-z0-9_-]+:socks_[0-9]+$":          ogenregex.MustCompile("^[A-Za-z0-9_-]+:socks_[0-9]+$"),
 	"^[A-Za-z_][A-Za-z0-9_]*$":               ogenregex.MustCompile("^[A-Za-z_][A-Za-z0-9_]*$"),
 	"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$": ogenregex.MustCompile("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"),
 	"^[a-z0-9]+(?:[._-][a-z0-9]+)*$":         ogenregex.MustCompile("^[a-z0-9]+(?:[._-][a-z0-9]+)*$"),
@@ -31,6 +32,7 @@ var regexMap = map[string]ogenregex.Regexp{
 	"^dns_[0-9]+$":                           ogenregex.MustCompile("^dns_[0-9]+$"),
 	"^http_[0-9]+$":                          ogenregex.MustCompile("^http_[0-9]+$"),
 	"^sha256:[a-f0-9]{64}$":                  ogenregex.MustCompile("^sha256:[a-f0-9]{64}$"),
+	"^socks_[0-9]+$":                         ogenregex.MustCompile("^socks_[0-9]+$"),
 }
 var (
 	// Allocate option closure once.

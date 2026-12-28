@@ -171,6 +171,9 @@ func TestAuditListMergesTrailsAndLabelsTheirAttestors(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/audit/http"):
 			asked["http"] = true
 			_, _ = w.Write([]byte(`{"exchanges":[{"poolId":"pool-a","id":"http_7","createdAt":"2026-09-17T10:03:00Z","sandboxId":"` + sandboxID + `","method":"GET","url":"https://api.github.com/","host":"api.github.com","status":200,"blocked":false,"swappedSecretIds":["sec_1"]}],"unavailablePools":[]}`))
+		case strings.HasSuffix(r.URL.Path, "/audit/socks"):
+			asked["socks"] = true
+			_, _ = w.Write([]byte(`{"events":[],"unavailablePools":[]}`))
 		case strings.HasSuffix(r.URL.Path, "/audit/dns"):
 			asked["dns"] = true
 			_, _ = w.Write([]byte(`{"queries":[{"poolId":"pool-a","id":"dns_3","createdAt":"2026-09-17T10:00:00Z","sandboxId":"` + sandboxID + `","name":"api.github.com","type":"A","rcode":"NOERROR","answers":["192.0.2.1"]}],"unavailablePools":[]}`))
@@ -360,6 +363,8 @@ func TestAuditListFollowMergesEveryTrailAsItIsRecorded(t *testing.T) {
 				rows = append(rows, exchange(2, 3))
 			}
 			_, _ = w.Write([]byte(`{"exchanges":[` + strings.Join(rows, ",") + `],"unavailablePools":[]}`))
+		case strings.HasSuffix(r.URL.Path, "/audit/socks"):
+			_, _ = w.Write([]byte(`{"events":[],"unavailablePools":[]}`))
 		case strings.HasSuffix(r.URL.Path, "/audit/dns"):
 			if asc {
 				forward["dns"]++

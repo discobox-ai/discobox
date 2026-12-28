@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -250,7 +251,7 @@ func TestExecLogChunksPruneBeyondRetention(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(ctx, t, filepath.Join(t.TempDir(), "harness.db"))
 	now := time.Now().UTC()
-	if err := st.AppendExecLogChunk(ctx, "exec_1", now.Add(-defaultLogRetention-time.Hour), "zstd", []byte{1}, 1); err != nil {
+	if err := st.AppendExecLogChunk(ctx, "exec_1", now.Add(-execs.HistoryRetention-time.Hour), "zstd", []byte{1}, 1); err != nil {
 		t.Fatalf("append stale chunk: %v", err)
 	}
 	if err := st.AppendExecLogChunk(ctx, "exec_1", now, "zstd", []byte{2}, 1); err != nil {
@@ -1101,5 +1102,185 @@ func TestObserveUnchangedExecDoesNotWrite(t *testing.T) {
 	}
 	if after := dataVersion(); after != before {
 		t.Fatalf("observing an unchanged exec committed a write: data_version %d -> %d", before, after)
+	}
+}
+
+// That an exec ran is kept across the observations of later runs, which have no
+// start of their own, and across a restart of the agent.
+func TestObservedExecKeepsThatItRan(t *testing.T) {
+	ctx := context.Background()
+	dsn := filepath.Join(t.TempDir(), "agent.db")
+	st := openStore(ctx, t, dsn)
+	started := time.Now().UTC()
+	run := execs.Exec{ID: "ex_ran", Unit: "u", Status: execs.StatusExited, StartedAt: &started, CreatedAt: started}
+	if err := st.SaveExecRecord(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ObserveExec(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+
+	relaunch := run
+	relaunch.Unit, relaunch.Status, relaunch.StartedAt = "u-g2", execs.StatusFailed, nil
+	if err := st.ObserveExec(ctx, relaunch); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened := openStore(ctx, t, dsn)
+	got, ok, err := reopened.LoadExecRecord(ctx, run.ID)
+	if err != nil || !ok || !got.HasRun() || got.StartedAt != nil {
+		t.Fatalf("record = %+v, %t, %v; want a failed run of an exec that had run", got, ok, err)
+	}
+}
+
+// What is past the retention goes whichever exec it is of, in as many batches
+// as it takes, and what is not stays.
+func TestDeleteBeforeGoesByAge(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(ctx, t, filepath.Join(t.TempDir(), "harness.db"))
+	cutoff := time.Now().UTC().Add(-execs.HistoryRetention)
+	var events []ExecEvent
+	var chunks []ExecLogChunk
+	add := func(name string, at time.Time) {
+		events = append(events, ExecEvent{ID: name, ExecID: "exec_kept", Type: "exec.attach.opened", CreatedAt: at})
+		chunks = append(chunks, ExecLogChunk{ID: name, ExecID: "exec_kept", BucketStart: at, Codec: "zstd"})
+	}
+	for i := range 2*pruneBatch + 1 {
+		add(fmt.Sprintf("old_%d", i), cutoff.Add(-time.Duration(i+1)*time.Second))
+	}
+	add("recent", cutoff.Add(time.Minute))
+	if err := st.write.CreateInBatches(&events, 100).Error; err != nil {
+		t.Fatalf("create events: %v", err)
+	}
+	if err := st.write.CreateInBatches(&chunks, 100).Error; err != nil {
+		t.Fatalf("create chunks: %v", err)
+	}
+	if err := st.DeleteExecEventsBefore(ctx, cutoff); err != nil {
+		t.Fatalf("delete events: %v", err)
+	}
+	if err := st.DeleteExecLogsBefore(ctx, cutoff); err != nil {
+		t.Fatalf("delete chunks: %v", err)
+	}
+	for _, model := range []any{&ExecEvent{}, &ExecLogChunk{}} {
+		var ids []string
+		if err := st.read.Model(model).Pluck("id", &ids).Error; err != nil {
+			t.Fatalf("list %T: %v", model, err)
+		}
+		if len(ids) != 1 || ids[0] != "recent" {
+			t.Errorf("%T: %d rows left, want only the recent one", model, len(ids))
+		}
+	}
+}
+
+// A settled exec appends no more transcript, so the prune an append makes
+// never reaches it: the manager's prune takes its record, state, events and
+// transcript, and they stay gone when the store opens again.
+func TestSettledExecPastRetentionIsPruned(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "harness.db")
+	st := openStore(ctx, t, path)
+	now := time.Now().UTC()
+	created := now.Add(-execs.HistoryRetention - 2*time.Hour)
+	exited, code := created.Add(time.Hour), int64(0)
+	old := execs.Exec{ID: "exec_old", Command: []string{"true"}, Status: execs.StatusExited, CreatedAt: created, ExitedAt: &exited, ExitCode: &code}
+	if err := st.SaveExecRecord(ctx, old); err != nil {
+		t.Fatalf("save record: %v", err)
+	}
+	if err := st.ObserveExec(ctx, old); err != nil {
+		t.Fatalf("observe: %v", err)
+	}
+	if err := st.write.Model(&ExecEvent{}).Where("exec_id = ?", old.ID).Update("created_at", exited).Error; err != nil {
+		t.Fatalf("age events: %v", err)
+	}
+	if err := st.AppendExecLogChunk(ctx, old.ID, now, "zstd", []byte{1}, 1); err != nil {
+		t.Fatalf("append old chunk: %v", err)
+	}
+	// Aged after the append, which would otherwise prune its own chunk.
+	if err := st.write.Model(&ExecLogChunk{}).Where("exec_id = ?", old.ID).Update("bucket_start", created).Error; err != nil {
+		t.Fatalf("age chunk: %v", err)
+	}
+	manager, err := execs.NewManagerWithConfig(execs.ManagerConfig{WorkingRoot: t.TempDir(), RuntimeDir: t.TempDir(), Audit: st, Logs: st})
+	if err != nil {
+		t.Fatalf("new manager: %v", err)
+	}
+	pruned, err := manager.Prune(ctx, now.Add(-execs.HistoryRetention), func(execs.Exec) bool { return false })
+	if err != nil || pruned != 1 {
+		t.Fatalf("prune = %d, %v, want 1 exec", pruned, err)
+	}
+	if records, err := st.LoadExecRecords(ctx); err != nil || len(records) != 0 {
+		t.Fatalf("records in memory = %v, %v, want none", records, err)
+	}
+	st = openStore(ctx, t, path)
+	for _, model := range []any{&ExecRecord{}, &ExecState{}, &ExecEvent{}, &ExecLogChunk{}} {
+		var rows int64
+		if err := st.read.Model(model).Where("exec_id = ?", old.ID).Count(&rows).Error; err != nil {
+			t.Fatalf("count %T: %v", model, err)
+		}
+		if rows != 0 {
+			t.Errorf("%T: %d rows of an exec settled past the retention, want 0", model, rows)
+		}
+	}
+}
+
+// An earlier agent recorded some runs as ended without saying when. One that
+// started long ago is aged by when it was last observed, not by its start.
+func TestUndatedEndIsAgedByItsObservation(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "harness.db")
+	st := openStore(ctx, t, path)
+	now := time.Now().UTC()
+	cutoff := now.Add(-execs.HistoryRetention)
+	started := cutoff.Add(-7 * 24 * time.Hour)
+	for id, observed := range map[string]time.Time{"exec_yesterday": now.Add(-24 * time.Hour), "exec_old": cutoff.Add(-time.Hour)} {
+		exec := execs.Exec{ID: id, Command: []string{"true"}, Status: execs.StatusLost, CreatedAt: started, StartedAt: &started}
+		if err := st.SaveExecRecord(ctx, exec); err != nil {
+			t.Fatalf("save record: %v", err)
+		}
+		if err := st.ObserveExec(ctx, exec); err != nil {
+			t.Fatalf("observe: %v", err)
+		}
+		if err := st.write.Model(&ExecState{}).Where("exec_id = ?", id).Update("observed_at", observed).Error; err != nil {
+			t.Fatalf("age the observation: %v", err)
+		}
+	}
+	// The next agent reads what the earlier one left.
+	st = openStore(ctx, t, path)
+	manager, err := execs.NewManagerWithConfig(execs.ManagerConfig{WorkingRoot: t.TempDir(), RuntimeDir: t.TempDir(), Audit: st, Logs: st})
+	if err != nil {
+		t.Fatalf("new manager: %v", err)
+	}
+	if pruned, err := manager.Prune(ctx, cutoff, func(execs.Exec) bool { return false }); err != nil || pruned != 1 {
+		t.Fatalf("prune = %d, %v, want 1 exec", pruned, err)
+	}
+	records, err := st.LoadExecRecords(ctx)
+	if err != nil || len(records) != 1 || records[0].ID != "exec_yesterday" {
+		t.Fatalf("records = %+v, %v, want the one last observed yesterday", records, err)
+	}
+	// Reading it by ID records its end, and not as an exit that happened now.
+	yesterday := now.Add(-24 * time.Hour)
+	if exec, ok := manager.Get(ctx, "exec_yesterday"); !ok || exec.ExitedAt == nil || !exec.ExitedAt.Equal(yesterday) {
+		t.Fatalf("get = %+v, %v, want it ended at %v", exec, ok, yesterday)
+	}
+	var state ExecState
+	if err := st.read.First(&state, "exec_id = ?", "exec_yesterday").Error; err != nil || state.ExitedAt == nil || !state.ExitedAt.Equal(yesterday) {
+		t.Fatalf("recorded state = %+v, %v, want it ended at %v", state, err, yesterday)
+	}
+	exits, err := st.ListEvents(ctx, ExecEventFilter{ExecID: "exec_yesterday", Type: "exec.exited"})
+	if err != nil || len(exits) != 0 {
+		t.Fatalf("exit events = %+v, %v, want none", exits, err)
+	}
+}
+
+// The search for old chunks reads an index alone. Without that, each prune
+// reads the table, whose rows hold the transcripts themselves.
+func TestOldChunksAreFoundFromAnIndex(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(ctx, t, filepath.Join(t.TempDir(), "harness.db"))
+	var plan []struct{ Detail string }
+	if err := st.read.Raw("EXPLAIN QUERY PLAN SELECT rowid FROM exec_log_chunks WHERE bucket_start < ? LIMIT 500", time.Now().UTC()).Scan(&plan).Error; err != nil {
+		t.Fatalf("explain: %v", err)
+	}
+	if len(plan) != 1 || !strings.Contains(plan[0].Detail, "COVERING INDEX idx_exec_log_chunks_exec_bucket") {
+		t.Fatalf("plan = %+v, want a covering index", plan)
 	}
 }

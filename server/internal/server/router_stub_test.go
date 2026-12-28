@@ -358,6 +358,27 @@ func (s *routerTestServices) UnarchiveSandbox(_ context.Context, projectID, sand
 	return nil
 }
 
+func (s *routerTestServices) ProtectSandbox(_ context.Context, projectID, sandboxID string) error {
+	return s.setProtected(projectID, sandboxID, true)
+}
+
+func (s *routerTestServices) UnprotectSandbox(_ context.Context, projectID, sandboxID string) error {
+	return s.setProtected(projectID, sandboxID, false)
+}
+
+func (s *routerTestServices) setProtected(projectID, sandboxID string, protected bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if _, err := s.getSandbox(projectID, sandboxID); err != nil {
+		return err
+	}
+	sandbox := s.sandboxes[sandboxID]
+	sandbox.Protected = protected
+	s.sandboxes[sandboxID] = sandbox
+	return nil
+}
+
 func (s *routerTestServices) PurgeSandbox(_ context.Context, projectID, sandboxID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -419,6 +440,14 @@ func (s *routerTestServices) AssignSandboxHarnessSecrets(_ context.Context, proj
 		return nil, err
 	}
 	return map[string]string{}, nil
+}
+
+func (s *routerTestServices) ListHarnessSignInStates(_ context.Context, projectID string, query services.HarnessSignInStatesQuery) ([]services.HarnessSignIn, bool, error) {
+	config, err := s.harnessConfig(projectID, query.Harness)
+	if err != nil {
+		return nil, false, err
+	}
+	return []services.HarnessSignIn{services.JudgeHarnessSignIn(config, query.Variables)}, true, nil
 }
 
 func (s *routerTestServices) SignInHarnessConfig(_ context.Context, projectID, configID string, _ services.HarnessSignInBody) (*model.HarnessConfig, error) {
@@ -772,6 +801,10 @@ func (s *routerTestServices) ReconcilePool(_ context.Context, projectID, poolID 
 
 func (s *routerTestServices) ResolveDriverKey(context.Context, string, string, string) (string, error) {
 	return "", apperrors.NewStatusError(http.StatusNotImplemented, "not implemented")
+}
+
+func (s *routerTestServices) ListSOCKSAudit(context.Context, string, services.SOCKSAuditFilter) (*services.SOCKSAuditResult, error) {
+	return nil, apperrors.NewStatusError(http.StatusNotImplemented, "not implemented")
 }
 
 func (s *routerTestServices) ListDNSAudit(context.Context, string, services.DNSAuditFilter) (*services.DNSAuditResult, error) {

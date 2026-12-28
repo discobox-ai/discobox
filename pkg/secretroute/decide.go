@@ -50,6 +50,8 @@ type Request struct {
 	Body    func() ([]byte, bool)
 	At      []string
 	Message *Message
+	SSH     bool
+	Port    int // the destination port of an SSH request; unread otherwise
 }
 
 // InHeaders is a credential carried in a request's headers or query, as At
@@ -443,6 +445,9 @@ func (m *matcher) decide(lists [][]Route) (allowed bool, reason string) {
 	if len(lists) == 0 {
 		return false, "this credential has no routes"
 	}
+	if m.req.SSH {
+		return decideSSH(lists, m.req.Host, m.req.Port)
+	}
 	uses := m.req.At
 	if len(uses) == 0 {
 		if m.req.Message != nil {
@@ -508,6 +513,9 @@ func HostAllowed(lists [][]Route, host string) bool {
 
 func hostOpen(routes []Route, host string) bool {
 	return slices.ContainsFunc(routes, func(route Route) bool {
+		if route.SSH != nil {
+			return false
+		}
 		_, ok := hostScore(route.Hosts, host)
 		return ok
 	})
@@ -997,6 +1005,9 @@ func (m *matcher) hasContentType(mediaType string) bool {
 
 // route matches one reading of the path and one credential placement.
 func (m *matcher) route(route Route, requestPath []string, at string) (r rank, candidate, near bool, reason string) {
+	if route.SSH != nil {
+		return rank{}, false, false, ""
+	}
 	host, ok := hostScore(route.Hosts, m.host)
 	if !ok {
 		return rank{}, false, false, ""

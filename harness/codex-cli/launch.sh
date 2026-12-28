@@ -107,9 +107,8 @@ sudo -n flock /run/lock/discobox-codex-trust.lock \
 # was written for it is taken out. A failure is reported and the launch goes
 # on.
 mkdir -p "$HOME/.config/discobox"
-flock -x "$HOME/.config/discobox/harness-capture.lock" \
-	node /usr/local/libexec/discobox/harness-capture/signin.cjs codex \
-	/usr/local/libexec/discobox/codex-image.json /usr/local/libexec/discobox/codex-signin.cjs || :
+node /usr/local/libexec/discobox/harness-capture/signin.cjs codex \
+	/usr/local/libexec/discobox/codex-image.json /usr/local/libexec/discobox/codex-signin.cjs restore || :
 
 # Codex copies to the native clipboard first and writes OSC 52 to its terminal
 # only when it sees an SSH (or tmux) session. The image's DISPLAY=:0 gives it a

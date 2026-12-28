@@ -38,6 +38,9 @@ type httpProxy struct {
 	// destinations dials every upstream a client's request goes to, and
 	// refuses the pool's own loopback (destinationDialer).
 	destinations *destinationDialer
+	// dialUpstream dials an address through the upstream proxy, when one
+	// is configured for it: via is false when the address goes direct.
+	dialUpstream func(ctx context.Context, addr string) (conn net.Conn, via bool, err error)
 	certs        *CertificateBundle
 	filter       *filter.Filter
 	// gateways is each client's gateways (ADR 26-10-16-470), replaced whole

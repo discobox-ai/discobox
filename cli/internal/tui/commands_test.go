@@ -201,6 +201,35 @@ func TestConsoleCommandBindingCoverage(t *testing.T) {
 
 }
 
+// A box that waits for its source reads starting even when it is stopped, so
+// start is offered by what the row says is owed, not by its state.
+func TestStartIsOfferedOnABoxOwedItsSource(t *testing.T) {
+	m := newTestModel(t, newFakeSource())
+	for _, tt := range []struct {
+		box     Sandbox
+		enabled bool
+	}{
+		{Sandbox{State: StateStarting, AwaitsDelivery: true}, true},
+		{Sandbox{State: StateError, AwaitsDelivery: true}, true},
+		{Sandbox{State: StateStarting}, false},
+		{Sandbox{State: StateArchived, AwaitsDelivery: true}, false},
+	} {
+		found := false
+		for _, c := range m.consoleCommands(&tt.box) {
+			if c.id != "start" {
+				continue
+			}
+			found = true
+			if c.enabled != tt.enabled {
+				t.Errorf("start on %s, owed its source %v = %v (%s)", tt.box.State, tt.box.AwaitsDelivery, c.enabled, c.why)
+			}
+		}
+		if !found {
+			t.Error("missing command start")
+		}
+	}
+}
+
 func TestConsoleCommandEligibility(t *testing.T) {
 	m := newTestModel(t, newFakeSource())
 	tests := []struct {

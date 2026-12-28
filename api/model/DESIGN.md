@@ -5,11 +5,16 @@
 ## Responsibilities
 
 - Keep a short import path for contract-facing OpenAPI schema types.
-- Hold only generated `type X = apigen.X` aliases (`aliases_gen.go`), so this
+- Hold generated `type X = apigen.X` aliases (`aliases_gen.go`), so this
   package tracks the canonical OpenAPI contract automatically: one alias per
   `components.schemas` entry in `../openapi/server.yaml` that ogen emits as a
   named type in `../gen/oas_schemas_gen.go`. A schema ogen does not emit as a
   named type gets no alias.
+- Hold the hand-written RFC 9457 `type` values of the server's problems
+  (`errors.go`), which are contract but not schema. A client matches on one to
+  tell a refusal from the others with its status, because the detail is text for
+  a person. The server sets it with `apperrors.StatusError.Type`. The pool
+  agent's API keeps its own in `../../pool-agent/api/model/errors.go`.
 - Keep transport clients, servers, handlers, and validators in `../gen`. The
   sandbox agent scaffold (`../sandboxgen`) has no alias package.
 

@@ -428,7 +428,7 @@ func requiredPoolOperationScope(operation workerapi.OperationName) string {
 		return ScopePoolSync
 	case workerapi.PoolClearCacheOperation:
 		return ScopePoolCacheClear
-	case workerapi.PoolListHTTPAuditOperation, workerapi.PoolGetHTTPAuditOperation, workerapi.PoolListDNSAuditOperation:
+	case workerapi.PoolListHTTPAuditOperation, workerapi.PoolGetHTTPAuditOperation, workerapi.PoolListDNSAuditOperation, workerapi.PoolListSocksAuditOperation:
 		return ScopeAuditRead
 	default:
 		return ""

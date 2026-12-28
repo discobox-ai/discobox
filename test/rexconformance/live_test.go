@@ -28,15 +28,19 @@ const rexEnv = "DISCOBOX_TEST_REX"
 // Discobox relies on. What it lacks today they log, so that a release which
 // fills a gap does not turn every build red.
 
-// server is a rex server run as discobox-rex.service runs it: one private
-// Unix socket, and restore off.
+// server is a rex server run as discobox-rex-user.service runs it: one private
+// Unix socket, with restore off unless restore is set.
 type server struct {
 	binary, dir, socket string
-	cmd                 *exec.Cmd
-	log                 *bytes.Buffer
+	// restore brings saved sessions back, shell is the login shell, and
+	// config the config file, when a test needs them.
+	restore       bool
+	shell, config string
+	cmd           *exec.Cmd
+	log           *bytes.Buffer
 }
 
-func startServer(t *testing.T) *server {
+func startServer(t *testing.T, with ...func(*server)) *server {
 	t.Helper()
 	binary := os.Getenv(rexEnv)
 	if binary == "" {
@@ -48,7 +52,10 @@ func startServer(t *testing.T) *server {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	s := &server{binary: binary, dir: dir, socket: filepath.Join(dir, "server.sock")}
+	s := &server{binary: binary, dir: dir, socket: filepath.Join(dir, "server.sock"), shell: "/bin/sh"}
+	for _, set := range with {
+		set(s)
+	}
 	// Before the start, which a rex that will not run fails: its log is what
 	// says why.
 	t.Cleanup(func() {
@@ -67,8 +74,11 @@ func (s *server) start(t *testing.T) {
 	// The server outlives the test's context: stop ends it, with SIGTERM.
 	s.cmd = exec.CommandContext(context.WithoutCancel(t.Context()), s.binary, "server", "run", //nolint:gosec // The binary under test, which the caller names.
 		"--listen", "unix://"+s.socket, "--socket-mode", "0600",
-		"--state-dir", filepath.Join(s.dir, "state"), "--restore=false", "--log-level", "warn")
-	s.cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + s.dir, "XDG_RUNTIME_DIR=" + s.dir, "SHELL=/bin/sh"}
+		"--state-dir", filepath.Join(s.dir, "state"), "--restore="+strconv.FormatBool(s.restore), "--log-level", "warn")
+	if s.config != "" {
+		s.cmd.Args = append(s.cmd.Args, "--config", s.config)
+	}
+	s.cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + s.dir, "XDG_RUNTIME_DIR=" + s.dir, "SHELL=" + s.shell}
 	s.cmd.Dir = s.dir
 	s.cmd.Stdout, s.cmd.Stderr = s.log, s.log
 	if err := s.cmd.Start(); err != nil {

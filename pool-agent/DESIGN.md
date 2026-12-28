@@ -190,7 +190,8 @@ Nothing schedules on either limit. It declares too what it takes that an
 older agent's decoder would refuse — the sentinel shapes
 ([Agent Credentials](#agent-credentials)) and a git source's `defaultBranch`
 (`sourceDefaultBranch`, #245), which it forwards into `sandbox.json` for the
-sandbox's `origin/HEAD`, and a pool-sync's list age (`poolSyncListAge`,
+sandbox's `origin/HEAD`, a git source's `ssh` block (`sourceSSH`, ADR
+26-12-12-398 §3), and a pool-sync's list age (`poolSyncListAge`,
 `pool-sync` in [Sandbox State Channel](#sandbox-state-channel)) — so a control plane sends each only to an
 agent that declared it. The same platform is the runtime's
 (`DockerSandboxRuntimeConfig.Platform`), and every path the runtime names inside
@@ -324,7 +325,9 @@ Sweeps are staggered by a hash of the pool ID, because one Docker daemon hosts
 every local pool (ADR 0003) and a host reboot would otherwise start them all in
 lockstep. A hash rather than a random jitter keeps each pool's schedule
 reproducible. A canceled sweep is discarded rather than reported partially:
-half a walk reports every unvisited tree as empty.
+half a walk reports every unvisited tree as empty. A sweep that cannot list the
+pool's sandboxes walks nothing. The report keeps the last completed sweep, and
+the next one runs about a minute later.
 
 The sweep also sums the per-sandbox figures into `dataBytes`, so a reader has the
 three buckets — data, cache, free — without joining across the sandbox rows,
@@ -995,7 +998,9 @@ waits on the start gate.
 Control operations never start a sandbox. A failed start refuses the routes
 that reach into the sandbox with its error and names
 `discobox admin box repair` for when it persists, so a runtime failure such as a
-missing bind mount is not hidden behind a missing sandbox IP address. The
+missing bind mount is not hidden behind a missing sandbox IP address. A lost
+root (`ErrRootLost`, below) is refused with its error alone, since a repair
+starts the same disk. The
 worktree's Git route is one of those routes: the repository is the sandbox's
 own (ADR 0126 §4), so the work in a sandbox that cannot start cannot be fetched
 until it is repaired, and the refusal's plain-text body is what `git` — and so
@@ -1113,9 +1118,11 @@ handover covers it (`machineRecord.PoweredDown`, below). A refusal, a
 known exit and the sandbox agent's own wait (`errAgentNeverUp`) are failed
 whatever else they carry, and an error nothing classifies stays failed, so
 a new error shape joins the stalled list on purpose. A verdict that needs a
-person (`GuestRepairNeeded`) is recorded from a failed outcome only: a guest
+person (`GuestRepairNeeded`, `RootLost`) is recorded from a failed outcome only: a guest
 that kept answering that its init is not running, or an apply that exits
-on a refused bus (#2443 decides which exits count), never a guest that
+on a refused bus (#2443 decides which exits count), or a start the driver
+failed with `machine.ErrGuestInitMissing`, which is a failure and never a
+stall, and never a guest that
 stopped answering while its init was awaited. A stalled step lets go of the
 power lock when it returns, as a failed one does. Every step keeps a fixed
 bound but a placement's apply and its imported tree's copy, which are cut
@@ -1505,9 +1512,49 @@ flowchart LR
   (`machineRecord.GuestRepairNeeded`, logged with its cause), and every
   later start refuses the sandbox with the repair it needs
   ([ADR 26-12-07-469](../docs/adr/26-12-07-469-a-running-box-can-have-an-unreachable-agent.md)).
+  Every connection to the agent of a sandbox recorded as lost is refused too
+  (`GuestRepairError` from `SandboxDialer`), because a guest with no init can
+  fail a dial with a plain EOF, as it does through archil's edge. The status
+  poll reports that error as why the agent is unreachable, so the sandbox
+  reads `degraded` with the `discobox admin box repair` command to run. The
+  sandbox-agent API proxy answers it as a 409 in the API's error shape,
+  whether the refused step was a start the request asked for or the dial. The
+  worktree git route answers in plain text, which git prints.
   A caller gone during the wait records nothing. A start logs what it finds
   (status, frozen) before it acts, and a start that fails logs
   why.
+- **A root that lost its init service is reported lost, not sent to a
+  repair** (#2613). A driver start that fails with
+  `machine.ErrGuestInitMissing` means the guest no longer has the service
+  that its create set up on the root to run its init. On archil, Archil
+  losing the disk and booting a blank one does that, and so does something
+  in the guest removing the service; the driver cannot tell which, and
+  neither says the box's work is gone. Only a start of a machine whose
+  create finished gives that answer, and the start and resume paths go
+  through `machineStartFailed`. A resume that fails with it records the root
+  lost even when the machine reads running after, since archil can leave it
+  so, and its caller returns `ErrRootLost` at once rather than boot the
+  same root again. Recording the root lost clears `Frozen`, so the state
+  poll never settles such a machine as a thaw and runs its after-thaw steps
+  into a guest with no init. It records `machineRecord.RootLost`, logs
+  the cause, and fails with `ErrRootLost`. The error names both causes and
+  no repair, because a repair starts the same root, and it does not tell the
+  user to delete the box, whose root may still hold the work. Every later
+  start and restart is refused with `ErrRootLost` (`startRefusal`) without
+  asking the driver. Archil can leave such a machine running when the stop
+  after the failed start does not finish. Its state is still reported as
+  running, but a request into it is not answered as running
+  (`answersRunning`, `startUnlessRunning`): it goes to the start, which
+  refuses it with `ErrRootLost`, so a Git fetch or an exec says why instead of
+  reaching a guest where nothing answers. The pool's API carries it as a 500 typed
+  `ErrorTypeSandboxRootLost`; the Git route here and the server's action path
+  (`sandbox.ErrRootLost`) leave their repair advice off it. An archive
+  clears the flag, as it clears `GuestRepairNeeded`, so a repair's create
+  asks the driver again: a root still without the service is reported lost
+  again, and one the provider restored starts. A running guest's report can
+  also say `init-missing`, but disco-vm calls that settled only from a
+  start, so the placement path still records `GuestRepairNeeded`, and the
+  repair's start then tells the two apart.
 - **One machine per sandbox**, named by its ID in disco-vm's spelling
   (`sbx_1` → `sbx-1`), so a create that was lost is found by name. Not one
   cut short: before it asks the driver, `ensureInstance` marks the create
@@ -1682,7 +1729,9 @@ flowchart LR
   credentialed provider edge. Only the pool URL for the agent's port is used.
 - **Power is the engine's.** State is read from the driver (`Driver.State`,
   which wakes nothing); one it cannot be asked for keeps the state last seen,
-  since a lost connection is not a stop. The state channel polls (no event
+  since a lost connection is not a stop. A warning is logged when a machine's
+  reads start failing, and another line when one succeeds again, so an outage
+  can be told from a machine read as running. The state channel polls (no event
   stream), so a machine its provider stopped or paused with no call from
   discobox is reported within a poll. A machine whose state cannot be read
   (no answer and none seen since the agent started, or an unreadable record)
@@ -1690,7 +1739,22 @@ flowchart LR
   would report it gone, and a delta says nothing of it, so the rest of the
   pool is still reported (ADR 26-12-05-569). Only a poll that cannot list the
   pool at all publishes nothing. `ListSandboxes` itself still fails on an
-  unreadable machine: its other readers take an absence as no machine.
+  unreadable machine: its other readers take an absence as no machine. The
+  poll and `ListSandboxes` first ask the driver to list the pool. The driver
+  has 3 minutes to answer (`machineListTimeout`), or half of the time the caller
+  has left if that is shorter (`listLimit`). The resource report has 30 seconds
+  in all, so its list gets 15. A list that takes longer fails, so no machine is
+  reported gone because of it, and the poll logs the reason and tries again.
+  The 3 minutes are temporary. The Archil driver's list makes one request per
+  machine to read its network policy, so 3 minutes covers about 600 machines at
+  300 milliseconds each. A request that never answers holds up the state poll
+  and the status poll for that long. Lower the limit once discobox carries the
+  disco-vm version with discobox-ai/vm#417, whose list does not read network
+  policies. The poll and `ListSandboxes` then read the machines' states in
+  parallel: 32 at once in each listing (`machineListReads`), each for at most
+  5 seconds (`machineListReadTimeout`). Up to 32 machines whose state read gets no
+  answer add 5 seconds in total, and each further 32 add 5 more. The resource
+  report, which calls `ListSandboxes`, has 30 seconds for the whole report.
 - **A machine its provider paused** (Archil at a sandbox's session limit;
   disco-vm ADR 26-11-21-438) is `StatusPaused`: held with its memory,
   running nothing. The pool froze nothing, so it is not `StatusSuspended`
@@ -2063,11 +2127,12 @@ than as something not found (`server/providers/DESIGN.md`).
 
 ## Reading the Proxy's Audit
 
-`audit/http` and `audit/dns` (scope `audit:read`, `server/audit_handlers.go`)
-relay the pool proxy's HTTP audit and the DNS queries the pool answered to the
-control plane
+`audit/http`, `audit/socks` and `audit/dns` (scope `audit:read`,
+`server/audit_handlers.go`) relay the pool proxy's HTTP audit, its SOCKS and SSH
+audit, and the DNS queries the pool answered to the control plane
 ([ADR 0130](../docs/adr/0130-an-audit-record-is-read-where-it-was-written-and-names-its-attestor.md)
-§4). The control plane never reaches the proxy: this agent does, over the
+§4). A SOCKS row is relayed without the ID of the secret a key came from. The
+binding ID names the grant. The control plane never reaches the proxy: this agent does, over the
 proxy's loopback control API, with a token it signs itself.
 
 - **The key stays on the pool.** `proxyagent.PrepareControlKey` creates the
@@ -3635,6 +3700,36 @@ flowchart LR
   (`form:NAME`, #1577) go the same way once more: the agent declares
   `sentinelFormPlaces`, and a control plane sends an agent that did not each
   body route without them.
+- SSH identities travel with the sentinel policy as public keys and binding
+  handles (`secretsDoc.SSH`), sent only to an agent that declares
+  `sentinelSSH`, as is a route's `ssh` block. The proxy gets each sandbox's handles
+  (`SecretClient.SSHHandles`) and authenticates to SSH remotes with them
+  itself when it terminates the sandbox's SSH (ADR 26-12-12-398 §5). Private
+  keys resolve into the proxy's cache through the existing scoped
+  control-plane resolver. The pool sends a capable sandbox only the public
+  identities and their SSH route grants, for its hints and raw key files; a
+  raw key's routes only on the sandbox's passthrough hosts, the one place the
+  box's own key reaches a remote, since the proxy terminates SSH to any other
+  and never spends a raw key (ADR 26-12-12-398 §§7, 8). `secretroute.HostsWithin`
+  writes that overlap as route hosts, keeping a wider route host where an
+  egress entry (`git.*`, a CIDR) can't be one, so a hint errs silent. The box
+  reads the same hosts for both uses, its hint and the `Match host` block it
+  names the raw key in: every one is a host of the key's own routes, so a
+  widened one names the key only where its binding already reaches, and
+  where that is `*`, for every host; and
+  its runtime config the proxy's SSH CA (`RuntimeProxy.SSHCA`) and the
+  sandbox's SOCKS credential (`RuntimeProxy.SOCKSCredential`,
+  `proxy.SOCKSCredential` in `EnsureSandboxMaterial`, derived for the sandbox
+  under the bundle's key): the proxy spends a key of the sandbox's only on a
+  SOCKS connect that presented it. The runtime-config record leaves the
+  credential out and keeps a digest of it (`SOCKSCredentialDigest`), so a
+  credential that changed alone, the bundle's key replaced, is a new revision
+  the next poll delivers. An SSH key is resolved for the host and port the sandbox
+  dialed (`resolveRequestBody.Port`), which its routes must open. The policy
+  file keeps SSH routes under `sshRoutes`, apart from the HTTP routes, so
+  older proxies do not read them as HTTP grants. The proxy records SSH
+  remotes' host keys in the pool's `ssh_known_hosts`
+  (`layout.Root.ProxySSHKnownHosts`).
 - **Routes are written normalized** (`UpsertSandboxSentinels`).
   An invalid route makes its required list refuse every request.
 - **SecretsFile is versioned.** Before version 4, a sentinel's route lists

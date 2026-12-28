@@ -28,17 +28,16 @@ func TestInstallableCredentialLeavesOutWithheldEntries(t *testing.T) {
 		sentinels map[string]string
 		withheld  func(string) bool
 		want      map[string]any
-		partial   bool
 	}{
 		"both":                {sentinels: map[string]string{"KEY": "k", "OAUTH": "o"}, withheld: none, want: map[string]any{"OPENAI_API_KEY": "k", "tokens": map[string]any{"access_token": "o"}, "last_refresh": "2100"}},
-		"one has no sentinel": {sentinels: map[string]string{"OAUTH": "o"}, withheld: none, partial: true, want: map[string]any{"tokens": map[string]any{"access_token": "o"}, "last_refresh": "2100"}},
-		"one is withheld":     {sentinels: map[string]string{"KEY": "k", "OAUTH": "o"}, withheld: func(env string) bool { return env == "OAUTH" }, partial: true, want: map[string]any{"OPENAI_API_KEY": "k", "last_refresh": "2100"}},
-		"none is left":        {sentinels: map[string]string{"KEY": "k"}, withheld: func(env string) bool { return env == "KEY" }, partial: true},
+		"one has no sentinel": {sentinels: map[string]string{"OAUTH": "o"}, withheld: none, want: map[string]any{"tokens": map[string]any{"access_token": "o"}, "last_refresh": "2100"}},
+		"one is withheld":     {sentinels: map[string]string{"KEY": "k", "OAUTH": "o"}, withheld: func(env string) bool { return env == "OAUTH" }, want: map[string]any{"OPENAI_API_KEY": "k", "last_refresh": "2100"}},
+		"none is left":        {sentinels: map[string]string{"KEY": "k"}, withheld: func(env string) bool { return env == "KEY" }},
 	} {
 		t.Run(name, func(t *testing.T) {
-			content, partial, err := d.InstallableCredential(file, tc.sentinels, tc.withheld)
-			if err != nil || partial != tc.partial {
-				t.Fatalf("partial = %v, %v; want %v", partial, err, tc.partial)
+			content, err := d.InstallableCredential(file, tc.sentinels, tc.withheld)
+			if err != nil {
+				t.Fatal(err)
 			}
 			if tc.want == nil {
 				if content != "" {
@@ -51,23 +50,5 @@ func TestInstallableCredentialLeavesOutWithheldEntries(t *testing.T) {
 				t.Fatalf("content = %s, %v; want %v", content, err, tc.want)
 			}
 		})
-	}
-}
-
-// What is left of a document is written into the file there, whose other
-// fields stay; anything but two objects is replaced whole.
-func TestMergeCredentialKeepsTheFilesOtherFields(t *testing.T) {
-	got, err := MergeCredential(`{"mine":{"a":1},"login":"old"}`, `{"login":"new"}`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc map[string]any
-	if err := json.Unmarshal([]byte(got), &doc); err != nil || doc["login"] != "new" || doc["mine"] == nil {
-		t.Fatalf("merged = %s", got)
-	}
-	for _, existing := range []string{"not json", `["a"]`, "null"} {
-		if got, err := MergeCredential(existing, `{"login":"new"}`); err != nil || got != `{"login":"new"}` {
-			t.Fatalf("over %q = %q, %v; want the document whole", existing, got, err)
-		}
 	}
 }

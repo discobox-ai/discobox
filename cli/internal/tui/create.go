@@ -280,16 +280,19 @@ func (c *createCard) hints() []hint {
 
 // display is how a setting reads on the card, which is the option's own words
 // except for a harness nobody chose: "auto", and what that is where the
-// project says. The panel names the default outright; the card is read at the
+// project says. A harness that is not signed in says so. The panel names the default outright; the card is read at the
 // moment of creating, where what matters is that nobody has to pick.
 func (c *createCard) display(opt *option) string {
-	if opt != c.opts.opts[optHarness] || opt.idx != 0 || len(opt.choices) == 0 {
+	if opt != c.opts.opts[optHarness] {
 		return opt.display()
+	}
+	if opt.idx != 0 || len(opt.choices) == 0 {
+		return opt.display() + c.opts.harnessNote()
 	}
 	if opt.choices[0] == unsetHarness {
 		return "auto"
 	}
-	return "auto (" + opt.choices[0] + ")"
+	return "auto (" + opt.choices[0] + ")" + c.opts.harnessNote()
 }
 
 // hint is the line under the settings: what the row the keyboard is on sets,
@@ -323,6 +326,7 @@ func (c *createCard) requestFrom(source string) RunRequest {
 	if c.base != nil {
 		req.Prompt = append([]string(nil), c.base.Prompt...)
 		req.Bind, req.Delegate, req.DiscoboxAPI = c.base.Bind, c.base.Delegate, c.base.DiscoboxAPI
+		req.Protected = c.base.Protected
 		req.CPUVCPUs, req.MemoryBytes = c.base.CPUVCPUs, c.base.MemoryBytes
 		req.Name, req.Description, req.Tags = c.base.Name, c.base.Description, c.base.Tags
 		req.SkipDeclaredSources = c.base.SkipDeclaredSources

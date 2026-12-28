@@ -93,7 +93,7 @@ func TestHarnessLoginRefusesAProviderWithoutAFixedDestination(t *testing.T) {
 	server := signInTestServer(t, &got, &body)
 
 	_, err := runHarnessSignInCommand(t, server, "sk-test\n", "login", "codex", "custom", "--key-stdin")
-	if err == nil || !strings.Contains(err.Error(), "discobox admin secret bind SECRET --harness codex --as CUSTOM_API_KEY") {
+	if err == nil || !strings.Contains(err.Error(), "discobox secret bind SECRET --harness codex --as CUSTOM_API_KEY") {
 		t.Fatalf("err = %v, want the bind hint", err)
 	}
 	if len(got) != 0 {

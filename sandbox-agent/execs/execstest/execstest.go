@@ -96,8 +96,11 @@ func (f *Units) Status(_ context.Context, unit string) (execs.UnitStatus, error)
 
 func (f *Units) List(context.Context) ([]execs.UnitStatus, error) { return nil, nil }
 
-// Adopt accepts every adoption: nothing here starts a rex run's launcher.
+// Keep, Adopt, Release and Contain accept everything: nothing here starts a
+// rex run.
+func (f *Units) Keep(context.Context, execs.KeepRequest) error       { return nil }
 func (f *Units) Adopt(context.Context, execs.AdoptRequest) error     { return nil }
+func (f *Units) Release(context.Context, string) error               { return nil }
 func (f *Units) Contain(context.Context, execs.ContainRequest) error { return nil }
 
 // Watch reports no unit changes: these tests drive the manager directly rather
@@ -239,10 +242,11 @@ func (r *Trail) RecordExecEvent(_ context.Context, execID string, caller execcal
 	return nil
 }
 
-func (*Trail) ObserveExec(context.Context, execs.Exec) error         { return nil }
-func (*Trail) SaveExecRecord(context.Context, execs.Exec) error      { return nil }
-func (*Trail) LoadExecRecords(context.Context) ([]execs.Exec, error) { return nil, nil }
-func (*Trail) DeleteExecRecord(context.Context, string) error        { return nil }
+func (*Trail) ObserveExec(context.Context, execs.Exec) error           { return nil }
+func (*Trail) SaveExecRecord(context.Context, execs.Exec) error        { return nil }
+func (*Trail) LoadExecRecords(context.Context) ([]execs.Exec, error)   { return nil, nil }
+func (*Trail) DeleteExecRecord(context.Context, string) error          { return nil }
+func (*Trail) DeleteExecEventsBefore(context.Context, time.Time) error { return nil }
 func (*Trail) LoadExecRecord(context.Context, string) (execs.Exec, bool, error) {
 	return execs.Exec{}, false, nil
 }

@@ -36,3 +36,9 @@
   a slice filled in a loop walks only what was filled (`readAll` appends
   its sources as it opens them); a `defer` over a pre-sized slice once read
   a nil entry when an earlier log failed to open.
+- **A feature with `adopt` marks `install: true` only on the step that
+  installs the tool.** A record of any such step means the feature's copy is
+  ours, and `adopt` is not checked again. Install what that step itself needs
+  from inside it, under `apt: true`. A separate `unzip` step marked
+  `install: true` once recorded Go as ours before Go was downloaded, so a
+  later run would have replaced a Go the user installed after that failure.

@@ -85,6 +85,12 @@ func (f *fakeSandboxService) UpgradeBasis(context.Context, string) (services.San
 func (f *fakeSandboxService) PurgeSandbox(context.Context, string, string) error {
 	panic("not implemented")
 }
+func (f *fakeSandboxService) ProtectSandbox(context.Context, string, string) error {
+	panic("not implemented")
+}
+func (f *fakeSandboxService) UnprotectSandbox(context.Context, string, string) error {
+	panic("not implemented")
+}
 func (f *fakeSandboxService) ListSandboxes(context.Context, string, string, []string, []sandboxmeta.Selector, string) ([]model.Sandbox, error) {
 	panic("not implemented")
 }

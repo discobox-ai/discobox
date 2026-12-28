@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -772,6 +773,7 @@ func (h *handler) agentStatus(ctx context.Context, _ func() bool) (*sandboxapi.S
 	// And what that metadata says of sign-ins (ADR 26-12-15-359 §5), as
 	// /healthz says too.
 	response.SignIns = sandboxapi.NewOptBool(true)
+	response.SshIdentities = sandboxapi.NewOptBool(runtime.GOOS == "linux")
 	if kills, ok := sandboxAgentOOMKills(h.oomKills.Kills(), terminals); ok {
 		response.OomKills = sandboxapi.NewOptSandboxAgentOOMKills(kills)
 	}

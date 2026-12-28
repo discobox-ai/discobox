@@ -865,11 +865,13 @@ func transientFetchError(err error) bool {
 // The convention is resolved here, at registration, because this is where the
 // reserved shell slug is known. The sandbox knows its harness by the config's
 // generated id, so it cannot tell a login shell from an image that declared
-// nothing — and those two must not resolve alike. Snapshotting the resolved
-// commands also keeps them visible in `discobox harness show` and overridable
-// through the config, which is what makes the manifest's copy an override.
+// nothing — and those two must not resolve alike.
 //
-// `shell` gets neither command. It is the one harness whose terminal *is* the
+// A command the image's manifest declares replaces the convention. The harness
+// config only records the result, which `discobox admin harness get -o json`
+// shows. Neither the API nor the CLI can set either command.
+//
+// `shell` gets neither default. It is the one harness whose terminal *is* the
 // shell being launched, so a command typed into it would be a second shell
 // inside the first (ADR 0043 §1's reserved slug is the whole test).
 func conventionCommands(slug string, image harness.Image) (runCommand, relaunchCommand []string) {
@@ -906,6 +908,7 @@ func snapshotImageMetadata(config *model.HarnessConfig, inspected imageMetadata)
 	config.Credentials = &image.Declaration
 	config.Presentation = image.Presentation
 	config.Providers = image.Providers
+	config.SignInOptional = image.SignInOptional
 	config.RunCommand, config.RelaunchCommand = conventionCommands(config.Slug, *image)
 	config.Files = bundleFiles(inspected)
 	config.Secrets = declaredSecrets(image)
@@ -1143,7 +1146,7 @@ func sameClientDeclarations(config *model.HarnessConfig, image *harness.Image) b
 	if image == nil {
 		image = &harness.Image{}
 	}
-	if config.Presentation != image.Presentation {
+	if config.Presentation != image.Presentation || config.SignInOptional != image.SignInOptional {
 		return false
 	}
 	for _, pair := range [][2]any{{config.Credentials, &image.Declaration}, {config.Providers, image.Providers}} {

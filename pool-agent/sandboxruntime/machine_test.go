@@ -1660,6 +1660,15 @@ type agentDriver struct {
 	// initGone has every command in a guest fail with
 	// machine.ErrGuestNotRunning, as a guest whose init stays gone does.
 	initGone atomic.Bool
+	// initMissing has every start fail with machine.ErrGuestInitMissing and
+	// leave the machine stopped, as archil's does for a guest whose root no
+	// longer has the service that runs systemd. A paused machine is resumed
+	// for the check, and stopped after it.
+	initMissing atomic.Bool
+	// initMissingLeavesRunning has a start that fails with initMissing leave
+	// the machine reading running from then on (leftRunning), as archil's
+	// does when the stop after its failed check does not finish.
+	initMissingLeavesRunning, leftRunning atomic.Bool
 	// guestSilent has the guest's liveness check (true, run by
 	// awaitGuestInit) fail with machine.ErrUnreachable, as a guest that has
 	// stopped answering does.
@@ -1708,9 +1717,22 @@ type agentDriver struct {
 	// stopped, as a host restart or a provider that expired the pause, or
 	// the engine stopping a resume it could not finish, leaves it.
 	resumeLost atomic.Bool
+	// listHangs has every list of the pool's machines wait until its caller
+	// gives up, as a driver with one request its provider never answers does.
+	listHangs atomic.Bool
+	// listTakes is how long, in nanoseconds, every list takes to answer.
+	listTakes atomic.Int64
+	// listsGivenUp is how many such lists their callers gave up on, and
+	// listsAnswered how many lists were answered.
+	listsGivenUp, listsAnswered atomic.Int32
 	// stateHangs has every power-state read wait until its caller gives up,
 	// as a driver whose provider stops answering does.
 	stateHangs atomic.Bool
+	// stateHangsFor does the same for the machines whose names it holds.
+	stateHangsFor sync.Map
+	// hungReads is how many state reads are waiting now, and hungReadsPeak
+	// the most that waited at once.
+	hungReads, hungReadsPeak atomic.Int32
 	// stateHangsAfterLoss sets stateHangs once a resume is lost
 	// (resumeLost): the provider stops answering just as the pool reads
 	// what the lost resume left.
@@ -1831,6 +1853,22 @@ func (d *agentDriver) Listen(ctx context.Context, inst machine.Instance) (string
 func (d *agentDriver) Start(ctx context.Context, inst machine.Instance, opts machine.BootOptions) (machine.Machine, error) {
 	if d.startRefused.Load() {
 		return nil, fmt.Errorf("start %s: refused: %w", inst.Name, machine.ErrUnavailable)
+	}
+	if d.initMissing.Load() {
+		d.record(inst.Name, "start without an init service")
+		if d.initMissingLeavesRunning.Load() {
+			d.leftRunning.Store(true)
+		} else if state, err := d.Driver.State(ctx, inst); err == nil && state == machine.StatePaused {
+			m, err := d.Driver.Start(ctx, inst, opts)
+			if err != nil {
+				return nil, err
+			}
+			d.agents.stop(inst.Name)
+			if err := m.Kill(ctx); err != nil {
+				return nil, err
+			}
+		}
+		return nil, fmt.Errorf("archil: systemd was not launched in %s: %w", inst.Name, machine.ErrGuestInitMissing)
 	}
 	// A paused machine is resumed, booting nothing: its guest, its /run and
 	// its agent carry on as they were.
@@ -2098,16 +2136,42 @@ func (m *agentMachine) Pause(ctx context.Context) error {
 	return nil
 }
 
+func (d *agentDriver) Instances(ctx context.Context) ([]machine.Instance, error) {
+	if d.listHangs.Load() {
+		<-ctx.Done()
+		d.listsGivenUp.Add(1)
+		return nil, ctx.Err()
+	}
+	if takes := time.Duration(d.listTakes.Load()); takes > 0 {
+		select {
+		case <-ctx.Done():
+			d.listsGivenUp.Add(1)
+			return nil, ctx.Err()
+		case <-time.After(takes):
+		}
+	}
+	defer d.listsAnswered.Add(1)
+	return d.Driver.Instances(ctx)
+}
+
 func (d *agentDriver) State(ctx context.Context, inst machine.Instance) (machine.State, error) {
 	if d.stateUnknown.Load() {
 		return "", fmt.Errorf("state of %s: %w", inst.Name, machine.ErrUnavailable)
 	}
-	if d.stateHangs.Load() {
+	if _, hangs := d.stateHangsFor.Load(inst.Name); hangs || d.stateHangs.Load() {
+		waiting := d.hungReads.Add(1)
+		defer d.hungReads.Add(-1)
+		for peak := d.hungReadsPeak.Load(); waiting > peak && !d.hungReadsPeak.CompareAndSwap(peak, waiting); {
+			peak = d.hungReadsPeak.Load()
+		}
 		<-ctx.Done()
 		return "", ctx.Err()
 	}
 	if d.readsPaused.Load() {
 		return machine.StatePaused, nil
+	}
+	if d.leftRunning.Load() {
+		return machine.StateRunning, nil
 	}
 	if d.pending.Load() {
 		if d.pendingReadsRunning.Load() {

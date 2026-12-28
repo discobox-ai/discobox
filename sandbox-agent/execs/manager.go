@@ -3,10 +3,12 @@ package execs
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path"
@@ -70,11 +72,14 @@ type Exec struct {
 	// so the kernel actually stops it and the shell is left to hand back a
 	// prompt. It is reported separately from Command because Command must stay
 	// the literal argv actually executed.
-	StartupCommand []string          `json:"startupCommand,omitempty"`
-	Workdir        string            `json:"workdir"`
-	Env            map[string]string `json:"env,omitempty"`
-	User           *User             `json:"user,omitempty"`
-	TTY            bool              `json:"tty"`
+	StartupCommand []string `json:"startupCommand,omitempty"`
+	// HarnessRunner is a run whose harness a runner starts, which says when it
+	// does (the terminal layer's, ADR 26-12-12-338 §5).
+	HarnessRunner bool              `json:"harnessRunner,omitempty"`
+	Workdir       string            `json:"workdir"`
+	Env           map[string]string `json:"env,omitempty"`
+	User          *User             `json:"user,omitempty"`
+	TTY           bool              `json:"tty"`
 	// Unit is the run's unit, by its bare name: a shim run's transient
 	// service, or a rex run's scope (unitName).
 	Unit string `json:"unit,omitempty"`
@@ -83,7 +88,10 @@ type Exec struct {
 	Runtime Runtime `json:"runtime,omitempty"`
 	// BlockID is a rex run's block in the box's rex session, once it has one.
 	BlockID string `json:"blockId,omitempty"`
-	PID     int64  `json:"pid,omitempty"`
+	// Kept is a rex run held by a keeper (ADR 26-12-12-338 §2): every run
+	// since keepers. One from before has a launcher as its program's parent.
+	Kept bool  `json:"kept,omitempty"`
+	PID  int64 `json:"pid,omitempty"`
 	// ProcessIdentity is the kernel's own identity for the process PID names,
 	// recorded by the shim as the command starts: its start time as the kernel
 	// counts it, exact rather than read off a clock. Nothing signals PID's
@@ -98,8 +106,11 @@ type Exec struct {
 	// it cannot be inferred afterwards: a stopped process and a process killed
 	// by a signal it did not choose leave the same record behind. Cleared by
 	// the next run.
-	Stopped   bool              `json:"stopped,omitempty"`
-	CreatedAt time.Time         `json:"createdAt"`
+	Stopped   bool      `json:"stopped,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+	// Ran records that an earlier launch ran something (HasRun). Only the
+	// agent sets it.
+	Ran       bool              `json:"ran,omitempty"`
 	StartedAt *time.Time        `json:"startedAt,omitempty"`
 	ExitedAt  *time.Time        `json:"exitedAt,omitempty"`
 	Metadata  map[string]string `json:"metadata,omitempty"`
@@ -146,6 +157,19 @@ type Exec struct {
 	LastAccessedAt *time.Time `json:"lastAccessedAt,omitempty"`
 }
 
+// HasRun reports whether any launch of the exec ran something. NeverRan is only
+// about the last one, and a relaunch clears StartedAt.
+func (e Exec) HasRun() bool {
+	return e.Ran || e.StartedAt != nil
+}
+
+// NeverRan reports whether the exec's last launch failed before it ran
+// anything: a run that started records when. Nothing of it happened, so
+// launching it again repeats nothing.
+func (e Exec) NeverRan() bool {
+	return e.Status == StatusFailed && e.StartedAt == nil
+}
+
 type CreateRequest struct {
 	// ID, when set, is used as the exec ID instead of generating a new one. It
 	// lets a caller (such as the terminal layer) correlate the exec with state
@@ -161,6 +185,7 @@ type CreateRequest struct {
 	// as if the caller had typed it themselves. It requires Shell and is
 	// mutually exclusive with Command. See Exec.StartupCommand for why.
 	StartupCommand []string
+	HarnessRunner  bool
 	// ShellCommandLine, when set alongside Shell, runs the resolved login
 	// shell with `-lc <ShellCommandLine>` instead of an interactive login
 	// shell. It exists for callers outside the sandbox — the SSH ingress's
@@ -185,6 +210,11 @@ type UnitManager interface {
 	Start(context.Context, StartRequest) (StartResult, error)
 	Stop(context.Context, string) error
 	Status(context.Context, string) (UnitStatus, error)
+	// Release lets go of the hold Start took on a unit, once its run has
+	// answered or been given up on. Until then Status reports how the run
+	// ended, where the unit manager can tell, rather than a unit already
+	// collected. A unit it holds nothing on is not an error.
+	Release(context.Context, string) error
 	List(context.Context) ([]UnitStatus, error)
 	// Watch delivers the name of every exec unit whose state changed, until
 	// ctx ends or the subscription does, when the channel closes. An empty
@@ -202,6 +232,10 @@ type UnitManager interface {
 	// List and Watch then treat as they treat a unit Start made. A manager
 	// that has no rex runs refuses with errors.ErrUnsupported.
 	Adopt(context.Context, AdoptRequest) error
+	// Keep starts a rex run's keeper as a service of its own, and returns
+	// once it says it is ready (ADR 26-12-12-338 §2). A manager that has no
+	// rex runs refuses with errors.ErrUnsupported.
+	Keep(context.Context, KeepRequest) error
 	// Contain puts a process the agent started, which runs the box's code,
 	// into a scope of its own in the box's workload (UnitSlice), bound to the
 	// agent's unit so that stopping the agent ends it (ADR 26-12-12-200 §2).
@@ -209,6 +243,14 @@ type UnitManager interface {
 	// returns (workload.Start), so nothing it forks is left outside. A
 	// manager with no slices to put it in has nothing to do.
 	Contain(context.Context, ContainRequest) error
+}
+
+// KeepRequest is a rex run's keeper to start.
+type KeepRequest struct {
+	ID string
+	// Unit is the keeper's service, named in full.
+	Unit    string
+	Command []string
 }
 
 // ContainRequest is a process the agent started to put in the workload.
@@ -225,6 +267,9 @@ type AdoptRequest struct {
 	// Unit is the run's unit, bare: the manager names its scope.
 	Unit string
 	PID  int
+	// With are more processes adopted with it: a restored shell's hook
+	// helper.
+	With []int
 }
 
 type StartRequest struct {
@@ -232,6 +277,7 @@ type StartRequest struct {
 	Unit           string
 	Command        []string
 	StartupCommand []string
+	HarnessRunner  bool
 	Workdir        string
 	User           *User
 	TTY            bool
@@ -302,8 +348,12 @@ type AuditRecorder interface {
 	// behind is indistinguishable from an exec a reboot stranded, so it would
 	// be listed again as lost, and it would keep its identity for a later
 	// exec created under the same id: SaveExecRecord never overwrites. The
-	// exec's lifecycle events are history and stay.
+	// exec's lifecycle events are history and stay until they are old
+	// (DeleteExecEventsBefore).
 	DeleteExecRecord(context.Context, string) error
+	// DeleteExecEventsBefore removes every event recorded before a time,
+	// whichever exec it is of.
+	DeleteExecEventsBefore(context.Context, time.Time) error
 }
 
 // LogChunk is one compressed batch of an exec's stdin/stdout/stderr
@@ -327,6 +377,10 @@ type LogSink interface {
 	AppendExecLogChunk(ctx context.Context, execID string, bucketStart time.Time, codec string, data []byte, rawSize int) error
 	ListExecLogChunks(ctx context.Context, execID string) ([]LogChunk, error)
 	DeleteExecLog(ctx context.Context, execID string) error
+	// DeleteExecLogsBefore removes every chunk that started before a time,
+	// whichever exec it is of. An append prunes only its own exec's, so a
+	// settled exec's last chunks go here.
+	DeleteExecLogsBefore(ctx context.Context, before time.Time) error
 }
 
 type Manager struct {
@@ -349,6 +403,10 @@ type Manager struct {
 	// rex runs terminals in rex blocks once the box's rex feature is ready;
 	// nil runs everything on the shim.
 	rex RexRuntime
+	// rexStore keeps each exec's latest rex run, and agentPath is the agent
+	// binary a keeper's unit runs.
+	rexStore  RexRunStore
+	agentPath func() (string, error)
 
 	// records serializes the writes to each exec's runtime file, and carries
 	// whether the exec was deleted (recordLock). Every writer in this process
@@ -356,7 +414,7 @@ type Manager struct {
 	// and write, which is what makes the refresh a compare-and-swap rather
 	// than a check followed by a clobber. It holds the record's file lock too
 	// (lockRuntime) for a holder that writes or removes the file, which the
-	// shim and the rex launcher take from their own processes, so the
+	// shim and the rex keeper take from their own processes, so the
 	// compare-and-swap holds against them. The exec's observed status row is
 	// written under it too, so a deletion removes that
 	// row after every write already in flight and before any that follows. It
@@ -376,6 +434,11 @@ type Manager struct {
 	rexRuns     map[string]*rexRun
 	rexSizes    map[string][2]uint16
 	rexStarting map[string]chan struct{}
+	// restorer is the terminal layer's side of a restore, and rexInstance the
+	// rex instance new runs are in, restoring or not. Guarded by recordsMu.
+	restorer    Restorer
+	rexInstance string
+	rexRestores bool
 }
 
 // recordLock is the lock over one exec's runtime file, and what it guards
@@ -437,6 +500,12 @@ type ManagerConfig struct {
 	// Rex is the box's rex-server, which terminals run in once its feature
 	// is ready (ADR 26-12-08-817); nil runs every exec on the shim.
 	Rex RexRuntime
+	// RexStore keeps what a restore is decided from; nil keeps nothing, and
+	// restores nothing.
+	RexStore RexRunStore
+	// AgentPath is the agent binary a rex run's keeper runs; nil is this
+	// process's own.
+	AgentPath func() (string, error)
 }
 
 func NewManagerWithConfig(cfg ManagerConfig) (*Manager, error) {
@@ -452,6 +521,10 @@ func NewManagerWithConfig(cfg ManagerConfig) (*Manager, error) {
 	runtimeDir = filepath.Clean(runtimeDir)
 	if units == nil {
 		units = NewUnitManager(runtimeDir)
+	}
+	agentPath := cfg.AgentPath
+	if agentPath == nil {
+		agentPath = os.Executable
 	}
 	return &Manager{
 		// A workdir is a guest path, so it is cleaned and joined with "path"
@@ -474,6 +547,8 @@ func NewManagerWithConfig(cfg ManagerConfig) (*Manager, error) {
 		audit:          cfg.Audit,
 		logs:           cfg.Logs,
 		rex:            cfg.Rex,
+		rexStore:       cfg.RexStore,
+		agentPath:      agentPath,
 		records:        map[string]*recordLock{},
 		rexRetired:     map[string]bool{},
 		rexAttached:    map[string]int{},
@@ -702,19 +777,21 @@ func (m *Manager) Create(ctx context.Context, caller execcaller.Caller, req Crea
 	unit := "discobox-exec-" + id
 	socketPath := m.socketPath(id)
 	runtimePath := m.runtimePath(id)
-	runtime := m.placeRun(ctx, req.TTY)
+	runtime := m.placeRun(ctx, req.TTY, user)
 	now := time.Now().UTC()
 	exec := Exec{
 		ID:             id,
 		Status:         StatusStarting,
 		Command:        command,
 		StartupCommand: append([]string{}, req.StartupCommand...),
+		HarnessRunner:  req.HarnessRunner,
 		Workdir:        workdir,
 		Env:            cloneMap(env),
 		User:           user.Clone(),
 		TTY:            req.TTY,
 		Unit:           unit,
 		Runtime:        runtime,
+		Kept:           runtime == RuntimeRex,
 		CreatedAt:      now,
 		Metadata:       cloneMap(req.Metadata),
 		Caller:         caller,
@@ -777,7 +854,19 @@ func (m *Manager) Create(ctx context.Context, caller execcaller.Caller, req Crea
 	if result.Unit != "" {
 		current.Unit = result.Unit
 	}
-	_ = m.writeRecord(ctx, current)
+	// The unit can fail before Start returns, and the reconcile records it and
+	// releases the unit. That end is not written back to starting.
+	record = m.lockRecord(id)
+	if latest, ok := m.readRuntime(id); ok && latest.Status.Ended() {
+		record.Unlock()
+		return cloneExec(latest), nil
+	}
+	if !record.deleted {
+		if err := writeRuntime(current.RuntimePath, current); err == nil {
+			_ = m.observe(ctx, current)
+		}
+	}
+	record.Unlock()
 	_ = m.recordEvent(ctx, current, noCaller, "exec.prepared", "prepared", map[string]any{"unit": current.Unit})
 	return current, nil
 }
@@ -797,7 +886,7 @@ func (m *Manager) List(ctx context.Context) []Exec {
 	seen := make(map[string]bool, len(execs))
 	byUnit := m.unitsByName(ctx)
 	for i := range execs {
-		execs[i] = m.refreshExecWithUnit(ctx, execs[i], true, lookupUnit(byUnit, execs[i].Unit))
+		execs[i] = m.refreshExecWithUnit(ctx, execs[i], true, lookupUnit(byUnit, observedUnit(execs[i])))
 		execs[i].CurrentBoot = true
 	}
 	for i := range execs {
@@ -814,7 +903,7 @@ func (m *Manager) List(ctx context.Context) []Exec {
 		case settled(record):
 			execs = append(execs, m.withRuntimePaths(record))
 		default:
-			execs = append(execs, m.refreshExecWithUnit(ctx, m.withRuntimePaths(record), false, lookupUnit(byUnit, record.Unit)))
+			execs = append(execs, m.refreshExecWithUnit(ctx, m.withRuntimePaths(record), false, lookupUnit(byUnit, observedUnit(record))))
 		}
 	}
 	sort.Slice(execs, func(i, j int) bool {
@@ -872,17 +961,22 @@ func (m *Manager) Live(ctx context.Context, list []Exec) []Exec {
 //
 // It is not a poll. Nothing schedules it while notifications are arriving.
 func (m *Manager) Sweep(ctx context.Context) {
+	// The records are read before the runtime files are listed, as List reads
+	// them. A new exec writes its runtime file before its record, so one
+	// created during the sweep is never taken for one a reboot left with a
+	// record only, and judged lost before its unit has started.
+	records := m.loadRecords(ctx)
 	byUnit := m.unitsByName(ctx)
 	seen := make(map[string]bool)
 	for _, exec := range m.runtimeExecs() {
 		seen[exec.ID] = true
-		_ = m.refreshExecWithUnit(ctx, exec, true, lookupUnit(byUnit, exec.Unit))
+		_ = m.refreshExecWithUnit(ctx, exec, true, lookupUnit(byUnit, observedUnit(exec)))
 	}
-	for id, record := range m.loadRecords(ctx) {
+	for id, record := range records {
 		if seen[id] || settled(record) {
 			continue
 		}
-		_ = m.refreshExecWithUnit(ctx, m.withRuntimePaths(record), false, lookupUnit(byUnit, record.Unit))
+		_ = m.refreshExecWithUnit(ctx, m.withRuntimePaths(record), false, lookupUnit(byUnit, observedUnit(record)))
 	}
 }
 
@@ -1040,7 +1134,8 @@ func (m *Manager) Logs(ctx context.Context, id string) ([]LogEntry, error) {
 // Delete stops the exec's unit, removes its runtime and socket files, and
 // deletes its durable record and transcript. It is used for long-lived execs
 // (such as harness terminals) that outlive a single command and must be
-// explicitly torn down. Its lifecycle events are kept: they are history.
+// explicitly torn down. Its lifecycle events are kept: they are history, and go
+// when they are old (Prune).
 //
 // The durable record is the one removal that can fail and must be reported,
 // so it is removed before anything that would make the exec look gone: a
@@ -1053,26 +1148,16 @@ func (m *Manager) Delete(ctx context.Context, caller execcaller.Caller, id strin
 	if !ok {
 		return ErrNotFound
 	}
-	if err := m.units.Stop(ctx, unitName(exec)); err != nil {
+	if err := m.release(ctx, exec); err != nil {
 		return err
-	}
-	if exec.onRex() && m.rex != nil {
-		m.rex.CloseBlock(unitName(exec), exec.BlockID, 0)
-		m.forgetRexRun(exec)
 	}
 	_ = m.recordEvent(ctx, exec, caller, "exec.stop.requested", "stop requested", map[string]any{"unit": exec.Unit})
 	record := m.lockRecord(id)
-	if m.audit != nil {
-		if err := m.audit.DeleteExecRecord(ctx, id); err != nil {
-			record.Unlock()
-			return fmt.Errorf("delete exec %s record: %w", id, err)
-		}
-	}
-	record.deleted = true
-	_ = os.Remove(exec.RuntimePath)
-	_ = os.Remove(m.rexRunPath(id))
+	err := m.discard(ctx, record, exec)
 	record.Unlock()
-	_ = os.Remove(exec.SocketPath)
+	if err != nil {
+		return fmt.Errorf("delete exec %s record: %w", id, err)
+	}
 	if m.logs != nil {
 		_ = m.logs.DeleteExecLog(ctx, id)
 	}
@@ -1147,6 +1232,7 @@ func (m *Manager) Stop(ctx context.Context, caller execcaller.Caller, id string)
 	}
 	_ = m.observe(ctx, current)
 	record.Unlock()
+	m.endRexRun(ctx, current, RexStopped)
 	m.retireRex(ctx, current, 0)
 	_ = m.recordEvent(ctx, current, caller, "exec.stopped", "stopped", map[string]any{"unit": current.Unit})
 	return cloneExec(current), nil
@@ -1155,11 +1241,16 @@ func (m *Manager) Stop(ctx context.Context, caller execcaller.Caller, id string)
 // Start runs a prepared exec's command for caller. A run already started is
 // answered as it is, and stays the caller's that started it.
 func (m *Manager) Start(ctx context.Context, caller execcaller.Caller, id string) (Exec, error) {
+	if err := m.AwaitRestore(ctx, id); err != nil {
+		return Exec{}, err
+	}
 	exec, ok := m.readRuntime(id)
 	if !ok {
 		return Exec{}, ErrNotFound
 	}
 	if exec.Status != StatusStarting {
+		// Nothing will ask how this unit ended, so it need not be held.
+		_ = m.units.Release(context.WithoutCancel(ctx), unitName(exec))
 		return cloneExec(exec), nil
 	}
 	if exec.onRex() {
@@ -1168,14 +1259,36 @@ func (m *Manager) Start(ctx context.Context, caller execcaller.Caller, id string
 		}
 		return m.startRexOnce(ctx, caller, exec)
 	}
-	started, err := shimproxy.StartJSON[Exec](ctx, exec.SocketPath)
+	started, err := m.startShim(ctx, exec)
+	if err != nil {
+		// The answer can be lost after the shim has started the command. Its
+		// own record says so, and must not be replaced by a failure that reads
+		// as a run that never was (Exec.NeverRan).
+		if latest, ok := m.readRuntime(exec.ID); ok && latest.Unit == exec.Unit && latest.StartedAt != nil {
+			_ = m.units.Release(context.WithoutCancel(ctx), unitName(exec))
+			slog.WarnContext(ctx, "exec started, but its shim's answer was lost", "exec", exec.ID, "unit", exec.Unit, "error", err)
+			_ = m.observe(ctx, latest)
+			_ = m.recordEvent(ctx, latest, caller, "exec.started", "started", map[string]any{"unit": latest.Unit, "pid": latest.PID})
+			return cloneExec(latest), nil
+		}
+		err = m.startFailure(context.WithoutCancel(ctx), exec, err)
+	}
+	// Answered or given up on, so the unit may be collected. A release that
+	// fails leaves it loaded until the agent's connection ends, and changes
+	// nothing about the run.
+	_ = m.units.Release(context.WithoutCancel(ctx), unitName(exec))
 	if err != nil {
 		exec.Status = StatusFailed
 		exec.Error = err.Error()
 		exitedAt := time.Now().UTC()
 		exec.ExitedAt = &exitedAt
 		recorded := m.writeStartAnswer(ctx, exec)
-		_ = m.recordEvent(ctx, exec, noCaller, "exec.start.failed", "start failed ("+err.Error()+")", map[string]any{"error": err.Error()})
+		// The reconcile logs and records a dead shim it finds first. Every
+		// other failure, a shim's own included, is recorded only here.
+		if recorded.Error == exec.Error || !strings.HasPrefix(recorded.Error, shimEndedText) {
+			slog.ErrorContext(ctx, "start exec", "exec", exec.ID, "unit", exec.Unit, "error", err)
+			_ = m.recordEvent(ctx, exec, noCaller, "exec.start.failed", "start failed ("+err.Error()+")", map[string]any{"error": err.Error()})
+		}
 		return cloneExec(recorded), err
 	}
 	current := mergeExecStatus(exec, started)
@@ -1183,6 +1296,7 @@ func (m *Manager) Start(ctx context.Context, caller execcaller.Caller, id string
 	if current.StartedAt == nil && current.ExitedAt != nil {
 		// The shim ended it without running anything: its command could not
 		// be run, which the exec reports as that command's exit (#1542).
+		slog.WarnContext(ctx, "exec could not be run", "exec", current.ID, "unit", current.Unit, "error", current.Error)
 		details := map[string]any{"unit": current.Unit, "error": current.Error}
 		if current.ExitCode != nil {
 			details["exitCode"] = *current.ExitCode
@@ -1192,6 +1306,71 @@ func (m *Manager) Start(ctx context.Context, caller execcaller.Caller, id string
 	}
 	_ = m.recordEvent(ctx, current, caller, "exec.started", "started", map[string]any{"unit": current.Unit, "pid": current.PID})
 	return cloneExec(recorded), nil
+}
+
+// shimListenLimit is how long a start waits for a shim whose unit is alive to
+// listen. A loaded box can take longer than one dial's timeout.
+const shimListenLimit = 30 * time.Second
+
+// startShim asks the exec's shim to start, dialing again while the shim is not
+// listening yet and its unit is still alive.
+func (m *Manager) startShim(ctx context.Context, exec Exec) (Exec, error) {
+	deadline := time.Now().Add(shimListenLimit)
+	for {
+		started, err := shimproxy.StartJSON[Exec](ctx, exec.SocketPath)
+		var unreached *shimproxy.UnreachedError
+		if !errors.As(err, &unreached) || ctx.Err() != nil || !time.Now().Before(deadline) {
+			return started, err
+		}
+		if unit, statusErr := m.units.Status(ctx, unitName(exec)); statusErr != nil || !unit.Active {
+			return started, err
+		}
+	}
+}
+
+// startFailure says why a shim did not answer a start: what became of its unit,
+// when the unit has ended, ahead of err, which is only that its socket could
+// not be reached. A shim that dies before it listens (in the dynamic loader,
+// say) can record nothing itself.
+func (m *Manager) startFailure(ctx context.Context, exec Exec, err error) error {
+	// An end already on record is the shim's own or the reconcile's, which
+	// released the unit: there is nothing left to ask it. The shim's own is
+	// what err already says.
+	if latest, ok := m.readRuntime(exec.ID); ok && latest.Unit == exec.Unit && latest.Status.Ended() {
+		if strings.HasPrefix(latest.Error, shimEndedText) {
+			return fmt.Errorf("%s: %w", latest.Error, err)
+		}
+		return err
+	}
+	unit, statusErr := m.units.Status(ctx, unitName(exec))
+	if statusErr != nil || !unit.Loaded {
+		return err
+	}
+	if unit.Active {
+		// A shim given up on before it listened is stopped: one that came up
+		// later would write starting over the failure recorded here.
+		var unreached *shimproxy.UnreachedError
+		if !errors.As(err, &unreached) {
+			return err
+		}
+		if stopErr := m.units.Stop(ctx, unitName(exec)); stopErr != nil {
+			return errors.Join(err, fmt.Errorf("stop the shim that did not listen: %w", stopErr))
+		}
+		return fmt.Errorf("the exec's shim did not listen in time and was stopped: %w", err)
+	}
+	return fmt.Errorf("%s: %w", shimEnded(unit), err)
+}
+
+// shimEndedText opens what is recorded of a shim that never answered.
+const shimEndedText = "the exec's shim ended before it answered"
+
+// shimEnded says what became of the unit of a shim that never answered.
+func shimEnded(unit UnitStatus) string {
+	var code int64
+	if unit.ExitCode != nil {
+		code = *unit.ExitCode
+	}
+	return fmt.Sprintf("%s (result %s, status %d)", shimEndedText, cmp.Or(unit.Error, "success"), code)
 }
 
 // writeStartAnswer records what a shim's answer to a start says became of the
@@ -1225,6 +1404,7 @@ type RelaunchRequest struct {
 	Env            map[string]string
 	User           *User
 	StartupCommand []string
+	HarnessRunner  bool
 	Rows           uint16
 	Cols           uint16
 }
@@ -1237,6 +1417,9 @@ type RelaunchRequest struct {
 // A record that is still starting or running is returned untouched.
 // The run is caller's; the record keeps the caller that created the exec.
 func (m *Manager) Relaunch(ctx context.Context, caller execcaller.Caller, req RelaunchRequest) (Exec, error) {
+	if err := m.AwaitRestore(ctx, req.ID); err != nil {
+		return Exec{}, err
+	}
 	exec, ok := m.Get(ctx, req.ID)
 	if !ok {
 		return Exec{}, ErrNotFound
@@ -1258,7 +1441,7 @@ func (m *Manager) Relaunch(ctx context.Context, caller execcaller.Caller, req Re
 	// Fence the previous run: the shim outlives its command to serve replay,
 	// and it holds the socket path the new generation must bind. Only an ended
 	// run is ever fenced — the status switch above returns live ones untouched.
-	if err := m.units.Stop(ctx, unitName(exec)); err != nil {
+	if err := m.stopRun(ctx, exec); err != nil {
 		return Exec{}, err
 	}
 	if exec.onRex() && m.rex != nil {
@@ -1266,27 +1449,10 @@ func (m *Manager) Relaunch(ctx context.Context, caller execcaller.Caller, req Re
 		m.forgetRexRun(exec)
 	}
 	_ = os.Remove(exec.SocketPath)
-	runtime := m.placeRun(ctx, exec.TTY)
-	current := m.withRuntimePaths(exec)
-	current.Status = StatusStarting
-	current.Runtime = runtime
-	current.BlockID = ""
-	current.Stopped = false
+	runtime := m.placeRun(ctx, exec.TTY, user)
+	current := m.nextRun(exec, env, user, runtime)
 	current.StartupCommand = append([]string{}, req.StartupCommand...)
-	current.Env = cloneMap(env)
-	current.User = user.Clone()
-	current.Unit = nextUnitGeneration(exec.ID, exec.Unit)
-	current.PID = 0
-	current.ProcessIdentity = ""
-	current.ExitCode = nil
-	current.Error = ""
-	current.StartedAt = nil
-	current.ExitedAt = nil
-	current.AttacherCount = 0
-	current.Title = ""
-	current.ScreenChangedAt = nil
-	current.ProgramStatus = nil
-	current.LastAccessedAt = nil
+	current.HarnessRunner = req.HarnessRunner
 	if err := m.writeRecord(ctx, current); err != nil {
 		return Exec{}, err
 	}
@@ -1381,12 +1547,71 @@ func nextUnitGeneration(id, current string) string {
 	return base + "-g" + strconv.Itoa(generation)
 }
 
+// release ends an exec's run and lets go of what it holds outside its record
+// and files: its unit and a kept run's keeper, its rex run, and its block.
+// Delete and the prune both remove an exec through it, then through discard,
+// so neither leaves behind what the other cleans up.
+func (m *Manager) release(ctx context.Context, exec Exec) error {
+	if err := m.stopRun(ctx, exec); err != nil {
+		return err
+	}
+	if err := m.deleteRexRun(ctx, exec); err != nil {
+		return err
+	}
+	if exec.onRex() && m.rex != nil {
+		m.rex.CloseBlock(unitName(exec), exec.BlockID, 0)
+		m.forgetRexRun(exec)
+	}
+	return nil
+}
+
+// deleteRexRun removes an exec's rex run, which restore would otherwise list
+// at every start of the agent.
+func (m *Manager) deleteRexRun(ctx context.Context, exec Exec) error {
+	if m.rexStore == nil || !exec.onRex() {
+		return nil
+	}
+	if err := m.rexStore.DeleteRexRun(ctx, exec.ID); err != nil {
+		return fmt.Errorf("delete exec %s rex run: %w", exec.ID, err)
+	}
+	return nil
+}
+
 // forgetRexRun drops what the attaches to a run share, for a run that will
 // not be attached to again.
 func (m *Manager) forgetRexRun(exec Exec) {
 	m.recordsMu.Lock()
 	delete(m.rexRuns, unitBaseName(exec.Unit))
 	m.recordsMu.Unlock()
+}
+
+// nextRun is exec's record as its next run starts: a fresh unit generation,
+// with nothing of the last run's.
+func (m *Manager) nextRun(exec Exec, env map[string]string, user *User, runtime Runtime) Exec {
+	current := m.withRuntimePaths(exec)
+	if exec.HasRun() {
+		current.Ran = true
+	}
+	current.Status = StatusStarting
+	current.Runtime = runtime
+	current.Kept = runtime == RuntimeRex
+	current.BlockID = ""
+	current.Stopped = false
+	current.Env = cloneMap(env)
+	current.User = user.Clone()
+	current.Unit = nextUnitGeneration(exec.ID, exec.Unit)
+	current.PID = 0
+	current.ProcessIdentity = ""
+	current.ExitCode = nil
+	current.Error = ""
+	current.StartedAt = nil
+	current.ExitedAt = nil
+	current.AttacherCount = 0
+	current.Title = ""
+	current.ScreenChangedAt = nil
+	current.ProgramStatus = nil
+	current.LastAccessedAt = nil
+	return current
 }
 
 // Attach serves caller's websocket attach to an exec. left is called once, when the
@@ -1399,6 +1624,15 @@ func (m *Manager) Attach(ctx context.Context, caller execcaller.Caller, w http.R
 	exec, ok := m.Get(ctx, id)
 	if !ok {
 		return ErrNotFound
+	}
+	// A terminal rex is restoring is attached to as what the restore left.
+	if exec.onRex() {
+		if err := m.AwaitRestore(ctx, id); err != nil {
+			return err
+		}
+		if exec, ok = m.Get(ctx, id); !ok {
+			return ErrNotFound
+		}
 	}
 	if err := checkAttachable(exec); err != nil {
 		return err
@@ -1855,11 +2089,12 @@ func (m *Manager) refreshExecWithUnit(ctx context.Context, exec Exec, runtimePre
 	var (
 		status    UnitStatus
 		statusErr error
+		shimDied  bool
 	)
 	if unit != nil {
 		status = *unit
 	} else {
-		status, statusErr = m.units.Status(ctx, unitName(exec))
+		status, statusErr = m.units.Status(ctx, observedUnit(exec))
 	}
 	// A failure to *ask* is not an answer, so an error leaves the exec's status
 	// alone. Only Loaded reports a unit as gone — the rule DESIGN.md states:
@@ -1876,14 +2111,25 @@ func (m *Manager) refreshExecWithUnit(ctx context.Context, exec Exec, runtimePre
 		// exec at starting forever: a phantom starting primary terminal makes
 		// EnsurePrimary skip the relaunch and every attach dial a socket that will
 		// never exist.
-		if !unit.Loaded && !notYetLaunched {
+		// A unit that failed under a start nothing recorded is a shim that
+		// died before it could say so. Only the unit knows how, and nothing
+		// may ask it to start: an attach that cannot reach the shim never
+		// does.
+		shimDied = notYetLaunched && !exec.onRex() && unit.Loaded && !unit.Active && unit.Status == StatusFailed
+		if shimDied {
+			exec.Status = StatusFailed
+			exec.Error = shimEnded(unit)
+			exitedAt := time.Now().UTC()
+			exec.ExitedAt = &exitedAt
+		} else if !unit.Loaded && !notYetLaunched {
 			exec.Status = StatusLost
 			exec.Error = "exec unit is no longer loaded"
 			if exec.ExitedAt == nil {
 				exitedAt := time.Now().UTC()
 				exec.ExitedAt = &exitedAt
 			}
-		} else {
+		} else if !exec.onRex() || !exec.Kept {
+			// A kept run's state is its keeper's, which writes the record.
 			exec = applyUnitStatus(exec, unit)
 		}
 	}
@@ -1896,7 +2142,7 @@ func (m *Manager) refreshExecWithUnit(ctx context.Context, exec Exec, runtimePre
 	// early-return above then pins it.
 	if (exec.Status == StatusStarting || exec.Status == StatusRunning) && exec.onRex() {
 		// A rex run's live state is the agent's own, from rex's events and its
-		// launcher; its exit is the launcher's write to this file.
+		// keeper; its exit is the keeper's write to this file.
 		exec = m.rexLive(exec)
 	} else if exec.Status == StatusStarting || exec.Status == StatusRunning {
 		// The stat gate keeps refresh cheap on hot paths: no socket file means no
@@ -1915,6 +2161,12 @@ func (m *Manager) refreshExecWithUnit(ctx context.Context, exec Exec, runtimePre
 	// file, where endOrphanedCommand looks for the command's.
 	if ctx.Err() != nil {
 		return observed
+	}
+	if exec.Status.Ended() && exec.ExitedAt == nil {
+		// Nothing said when it ended, so it ended when this found it. A record
+		// needs an end for its age to be told (endedBefore).
+		exitedAt := time.Now().UTC()
+		exec.ExitedAt = &exitedAt
 	}
 	// An observation is a read-modify-write over a record other callers write
 	// too, and the question it answers — what became of the unit — costs a
@@ -1948,6 +2200,11 @@ func (m *Manager) refreshExecWithUnit(ctx context.Context, exec Exec, runtimePre
 	_ = writeRuntimeIfChanged(exec.RuntimePath, exec)
 	_ = m.observe(ctx, exec)
 	record.Unlock()
+	if shimDied {
+		slog.ErrorContext(ctx, "exec shim ended before it answered", "exec", exec.ID, "unit", exec.Unit, "error", exec.Error)
+		_ = m.recordEvent(ctx, exec, noCaller, "exec.start.failed", "start failed ("+exec.Error+")", map[string]any{"error": exec.Error})
+		_ = m.units.Release(context.WithoutCancel(ctx), unitName(exec))
+	}
 	if exec.Status.Ended() {
 		m.retireRexInBackground(ctx, exec, retireLinger)
 	}
@@ -1957,7 +2214,7 @@ func (m *Manager) refreshExecWithUnit(ctx context.Context, exec Exec, runtimePre
 // settled reports whether a record already says the run is over. Nothing
 // systemd reports brings one back — only a relaunch starts another — so a
 // settled record is the last word on that run, and an observation neither
-// refreshes it nor overwrites it. Lost is one: a rex run's launcher writes it
+// refreshes it nor overwrites it. Lost is one: a rex run's keeper writes it
 // while still in the run's scope, which systemd then reports as live.
 func settled(exec Exec) bool {
 	return exec.Status.Ended()
@@ -2114,7 +2371,7 @@ var noCaller execcaller.Caller
 // describeExecMaxCommand and describeExecMaxTitle bound what an event message
 // quotes. The whole argv is in the exec's record; the message only has to tell
 // execs apart. The title is whatever the program set, and every event row
-// keeps its copy for good.
+// keeps its copy.
 const (
 	describeExecMaxCommand = 80
 	describeExecMaxTitle   = 60
@@ -2200,6 +2457,8 @@ func (m *Manager) loadRecord(ctx context.Context, id string) (Exec, bool) {
 // so it is safe to treat as authoritative.
 func hydrateMetadata(exec, record Exec) Exec {
 	exec.Caller = record.Caller
+	// The shim rewrites the runtime file without it.
+	exec.Ran = exec.Ran || record.Ran
 	if len(exec.Metadata) == 0 && len(record.Metadata) > 0 {
 		exec.Metadata = cloneMap(record.Metadata)
 	}

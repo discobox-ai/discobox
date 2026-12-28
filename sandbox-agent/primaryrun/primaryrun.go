@@ -1,9 +1,11 @@
-// Package primaryrun is `discobox-primary-run`, the foreground job a Linux
-// primary terminal's login shell runs its harness under: it runs the source's
-// pre-harness gate (ADR 26-11-05-719), then the harness as its own child, and
-// reports how the harness ended over OSC 7501 on the terminal, so a harness
-// that ends without saying so is still seen to have ended
-// (ADR 26-12-01-895).
+// Package primaryrun is the agent's half of `discobox-primary-run`, the shell
+// script every Linux harness terminal runs its harness under, and of the hook
+// that takes back a shell rex restored (ADR 26-12-12-338 §§3-4): the steps
+// those scripts cannot do themselves. The script runs the harness as its own
+// child, so that rex sees the program that reports; it calls here to run the
+// source's pre-harness gate (ADR 26-11-05-719), to say the harness started, and
+// to report how it ended over OSC 7501, so a harness that ends without saying
+// so is still seen to have ended (ADR 26-12-01-895).
 package primaryrun
 
 import (
@@ -15,86 +17,87 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 
 	"github.com/discobox-ai/discobox/pkg/programstatus"
 )
 
+// Command is the subcommand of the agent binary the two scripts run.
+const Command = "runner"
+
 // App is the app the runner's reports name: the platform's, not the
 // harness's.
 const App = "discobox"
 
-// Run is the runner: args are the source root, then the harness argv, if any.
-// It returns the status the shell's job exits with, which is the harness's own
-// when one ran. Its reports go to stdout, the terminal; its messages to
-// stderr.
+// Run is one step of the runner or the restore hook: args name it. Reports go
+// to stdout, the terminal; messages go to stderr.
 func Run(args []string) int {
 	return run(args, os.Stdout, os.Stderr)
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		fmt.Fprintln(stderr, "discobox-primary-run: missing source root")
-		return 2
+	var verb string
+	if len(args) > 0 {
+		verb, args = args[0], args[1:]
 	}
+	switch {
+	case verb == "gate" && len(args) > 0:
+		return gate(args[0], len(args) > 1 && args[1] == "--harness", stdout, stderr)
+	case verb == "report" && len(args) == 1:
+		status, err := strconv.Atoi(args[0])
+		if err != nil {
+			break
+		}
+		reportExit(stdout, status)
+		return 0
+	case verb == "started" && len(args) == 0:
+		started()
+		return 0
+	case verb == "takeover":
+		return takeover(len(args) == 1 && args[0] == "--fish", stdout, stderr)
+	case verb == "confirm" && len(args) == 1:
+		return confirm(args[0] == "true", stderr)
+	}
+	fmt.Fprintln(stderr, "usage: discobox-sandbox-agent runner gate <source> [--harness] | started | report <status> | takeover [--fish] | confirm <true|false>")
+	return 2
+}
+
+// gate runs the source's pre-harness hook, if it has one. A failure is
+// reported as the harness not starting where one was to start.
+func gate(root string, harness bool, stdout, stderr io.Writer) int {
 	// The signals a shell keeps from ending it while its foreground child
-	// runs. The terminal sends them to the job's whole group, so the hook or
-	// the harness gets them itself; the runner stays to say how it ended.
+	// runs. The terminal sends them to the job's whole group, so the hook gets
+	// them itself; this process stays to say how it ended.
 	signals := make(chan os.Signal, 8)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGHUP, syscall.SIGTERM)
 	defer signal.Stop(signals)
 
-	hook := filepath.Join(args[0], ".discobox", "scripts", "pre-harness")
-	if code, err := primaryGate(args[0], hook, signals); err != nil {
+	hook := filepath.Join(root, ".discobox", "scripts", "pre-harness")
+	code, err := primaryGate(root, hook, signals)
+	if err != nil {
 		fmt.Fprintf(stderr, "discobox: %s failed (status %d): %v\n", hook, code, err)
-		if len(args) > 1 {
+		if harness {
 			report(stdout, programstatus.Error, fmt.Sprintf("the harness did not start: %s failed (status %d)", hook, code))
 		}
-		return code
-	}
-	if len(args) == 1 {
-		return 0 // Return to the existing login shell, without nesting one.
-	}
-	code, msg := runHarness(args[1], args[2:], stderr)
-	if code == 0 {
-		report(stdout, programstatus.Done, msg)
-	} else {
-		report(stdout, programstatus.Error, msg)
 	}
 	return code
 }
 
-// runHarness runs the harness, name and its args, as this process's child, on
-// the same terminal and in the same process group, and returns the status the
-// shell would report for it with what the runner reports of it.
-func runHarness(name string, args []string, stderr io.Writer) (int, string) {
-	path, err := exec.LookPath(name)
-	if err != nil {
-		fmt.Fprintf(stderr, "discobox: start harness %q: %v\n", name, err)
-		return 127, fmt.Sprintf("the harness did not start: %v", err)
-	}
-	cmd := exec.CommandContext(context.Background(), path, args...)
-	cmd.Args[0] = name
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if err := cmd.Start(); err != nil {
-		fmt.Fprintf(stderr, "discobox: start harness %q: %v\n", name, err)
-		return 126, fmt.Sprintf("the harness did not start: %v", err)
-	}
-	err = cmd.Wait()
-	var exited *exec.ExitError
+// reportExit reports the status the runner's shell has for its harness.
+func reportExit(stdout io.Writer, status int) {
 	switch {
-	case err == nil:
+	case status == 0:
 		// A clean end says nothing beside done: the msg follows the box's
 		// name in every listing, and a finished session's has none.
-		return 0, ""
-	case errors.As(err, &exited):
-		status, _ := exited.Sys().(syscall.WaitStatus)
-		if status.Signaled() {
-			return 128 + int(status.Signal()), fmt.Sprintf("the harness was killed by signal %d (%s)", int(status.Signal()), status.Signal())
-		}
-		return exited.ExitCode(), fmt.Sprintf("the harness exited with status %d", exited.ExitCode())
+		report(stdout, programstatus.Done, "")
+	case status == 126 || status == 127:
+		report(stdout, programstatus.Error, fmt.Sprintf("the harness did not start: status %d", status))
+	case status > 128:
+		sig := syscall.Signal(status - 128)
+		report(stdout, programstatus.Error, fmt.Sprintf("the harness was killed by signal %d (%s)", int(sig), sig))
 	default:
-		return 1, fmt.Sprintf("the harness could not be waited on: %v", err)
+		report(stdout, programstatus.Error, fmt.Sprintf("the harness exited with status %d", status))
 	}
 }
 
@@ -133,7 +136,7 @@ func primaryGate(root, hook string, signals <-chan os.Signal) (int, error) {
 		return 126, fmt.Errorf("the hook must be a regular executable file")
 	}
 	// Both processes share the shell's foreground process group. The child
-	// receives terminal signals; the runner, kept alive by Run, prints the
+	// receives terminal signals; this process, which catches them, prints the
 	// failure and prevents continuation even if the hook catches an interrupt.
 	cmd := exec.CommandContext(context.Background(), resolved)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr

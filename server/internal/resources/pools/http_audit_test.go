@@ -30,6 +30,19 @@ type auditPoolProvider struct {
 
 	dnsRows    map[string][]sandbox.DNSAuditQuery
 	dnsFilters map[string]sandbox.DNSAuditFilter
+
+	socksRows    map[string][]sandbox.SOCKSAuditEvent
+	socksFilters map[string]sandbox.SOCKSAuditFilter
+}
+
+func (p *auditPoolProvider) ListSOCKSAudit(_ context.Context, pool *model.Pool, filter sandbox.SOCKSAuditFilter) ([]sandbox.SOCKSAuditEvent, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.socksFilters[pool.ID] = filter
+	if err := p.errs[pool.ID]; err != nil {
+		return nil, err
+	}
+	return p.socksRows[pool.ID], nil
 }
 
 func (p *auditPoolProvider) ListDNSAudit(_ context.Context, pool *model.Pool, filter sandbox.DNSAuditFilter) ([]sandbox.DNSAuditQuery, error) {
@@ -112,6 +125,11 @@ func newAuditServiceWith(t *testing.T, shape func(*model.Pool)) (*Service, *audi
 			},
 		},
 		dnsFilters: map[string]sandbox.DNSAuditFilter{},
+		socksRows: map[string][]sandbox.SOCKSAuditEvent{
+			"pool-a": {{ID: 4, CreatedAt: at(2), SandboxID: "sandbox-gone", Operation: "connect"}},
+			"pool-b": {{ID: 7, CreatedAt: at(1), SandboxID: "sandbox-live", Operation: "ssh-exec"}},
+		},
+		socksFilters: map[string]sandbox.SOCKSAuditFilter{},
 	}
 	manager := sandbox.NewProviderManager(appStore)
 	manager.RegisterProvider("audit", provider)
@@ -467,6 +485,36 @@ func TestListDNSAuditAsksOnlyTheLiveSandboxesPool(t *testing.T) {
 	defer provider.mu.Unlock()
 	if len(provider.dnsFilters) != 1 || provider.dnsFilters["pool-b"].SandboxID != "sandbox-live" {
 		t.Fatalf("asked %v, want only pool-b for sandbox-live", provider.dnsFilters)
+	}
+}
+
+// SOCKS events merge as the other trails do, and a pool whose agent predates the
+// listing is named beside what the others answered.
+func TestListSOCKSAuditMergesPoolsAndNamesAnOldAgent(t *testing.T) {
+	svc, provider := newAuditService(t)
+	blocked := true
+	result, err := svc.ListSOCKSAudit(context.Background(), "project-1", services.SOCKSAuditFilter{
+		Blocked: &blocked,
+		After:   map[string]auditid.SOCKSEventID{"pool-b": 5},
+		Limit:   100,
+	})
+	if err != nil {
+		t.Fatalf("ListSOCKSAudit() error = %v", err)
+	}
+	var got []string
+	for _, e := range result.Events {
+		got = append(got, e.PoolID+"/"+e.ID.String())
+	}
+	if want := []string{"pool-b/socks_7", "pool-a/socks_4"}; !slices.Equal(got, want) {
+		t.Fatalf("merged = %v, want %v", got, want)
+	}
+	if len(result.UnavailablePools) != 1 || result.UnavailablePools[0].PoolID != "pool-c" || !strings.Contains(result.UnavailablePools[0].Reason, "predates") {
+		t.Fatalf("unavailable = %+v, want pool-c named", result.UnavailablePools)
+	}
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	if f := provider.socksFilters["pool-b"]; f.AfterID != 5 || f.Blocked == nil || !*f.Blocked {
+		t.Fatalf("pool-b filter = %+v, want its own cursor and the verdict", f)
 	}
 }
 

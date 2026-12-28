@@ -21,11 +21,11 @@ func TestImportCaptureSentinelsKeepsWhatAnOlderAgentDelivered(t *testing.T) {
 	}
 	history := LoadSentinelHistory(path)
 	for name, value := range map[string]string{"TOKEN": "sentinel-a", "OTHER": "sentinel-c"} {
-		if !history.Delivered(name, value) {
+		if !history.DeliveredAny(value) {
 			t.Fatalf("%s=%s not in the history", name, value)
 		}
 	}
-	if !history.Delivered("TOKEN", "sentinel-b") {
+	if !history.DeliveredAny("sentinel-b") {
 		t.Fatal("the sentinel delivered last is not in the history")
 	}
 	if err := ImportCaptureSentinels(path, filepath.Join(dir, "missing.json")); err != nil {

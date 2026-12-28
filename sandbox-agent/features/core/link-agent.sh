@@ -11,16 +11,15 @@
 # and wake, ADR 0108 §4), `discobox-ca-anchor` (discobox-trust-ca.service
 # runs it from /opt/discobox/current under that name, since it starts before
 # core is provisioned), `discobox-hook-publish` (the harnesses' hooks),
-# `discobox-monitor` (event monitors, ADR 26-10-31-073) and `discobox-provision` (a
-# feature's placeholders, and waiting on one), plus `discobox-primary-run`
-# (the runner every Linux primary harness runs under: the source's gate, then
-# the harness, then a report of how it ended). The docker feature lays its own.
+# `discobox-monitor` (event monitors, ADR 26-10-31-073), `discobox-provision` (a
+# feature's placeholders, and waiting on one) and `discobox-ssh-proxy` (the
+# pool's SSH to the box). The docker feature lays its own.
 set -eu
 
 dir="${DISCOBOX_PROVISION_FEATURE_DIR:?}"
 install -d -m 0755 /usr/local/bin
 ln -sfn /opt/discobox/current/features/core/discobox-sandbox-agent /usr/local/bin/discobox-sandbox-agent
 ln -sfn "$dir/discobox-access" /usr/local/bin/discobox-access
-for c in discobox-power discobox-ca-anchor discobox-hook-publish discobox-monitor discobox-provision discobox-primary-run; do
+for c in discobox-power discobox-ca-anchor discobox-hook-publish discobox-monitor discobox-provision discobox-ssh-proxy; do
   ln -sf /usr/local/bin/discobox-sandbox-agent "/usr/local/bin/$c"
 done

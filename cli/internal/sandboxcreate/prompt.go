@@ -68,6 +68,9 @@ type PromptOptions struct {
 	// .discobox/settings.json replaces. Leave it nil when there is nowhere to
 	// show it.
 	Warn func(string)
+	// AnsweredWarning is a warning the person answered before the create, which
+	// is dropped from the server's answer: they chose to go on.
+	AnsweredWarning string
 	// ReportInlineSecret is told, once the create has succeeded, for each
 	// value it stored as a secret of its own, where it is sent ("DB_PASS: stored, sent to
 	// corp.example"), so an @ read as a host is seen rather than discovered.
@@ -100,6 +103,9 @@ type PromptOptions struct {
 	// DiscoboxAPI lets the new discobox call the discobox API through its
 	// pool (ADR 26-10-27-880 §9).
 	DiscoboxAPI bool
+	// Protected creates the discobox protected from archive and purge until
+	// a person clears it (ADR 26-12-21-993 §2).
+	Protected bool
 	// CPUVCPUs and MemoryBytes are --cpu-vcpus and --memory: the discobox's
 	// size, each overriding its pool's; zero leaves it to the pool (ADR
 	// 26-11-23-445 §1).
@@ -221,6 +227,9 @@ func BuildPromptSandboxBody(ctx context.Context, opts PromptOptions) (*apimodel.
 	body.Bindings = opts.Bindings
 	if opts.DiscoboxAPI {
 		body.SetDiscoboxApi(apiclientgen.NewOptBool(true))
+	}
+	if opts.Protected {
+		body.SetProtected(apiclientgen.NewOptBool(true))
 	}
 	SetCreateSandboxSize(&body.Config.Value, opts.CPUVCPUs, opts.MemoryBytes)
 	if opts.Egress != nil {
@@ -640,6 +649,9 @@ func CreatePromptSandbox(ctx context.Context, client promptSandboxCreator, proje
 				for _, secret := range body.Config.Value.Secrets {
 					opts.ReportInlineSecret(InlineSecretLine(secret))
 				}
+			}
+			if opts.AnsweredWarning != "" {
+				sandbox.Warnings = slices.DeleteFunc(sandbox.Warnings, func(w string) bool { return w == opts.AnsweredWarning })
 			}
 			if opts.Warn != nil {
 				for _, warning := range sandbox.Warnings {

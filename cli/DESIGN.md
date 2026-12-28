@@ -162,7 +162,9 @@ transport helpers where OpenAPI does not model the stream.
   program drives the run with `--machine`: then both are asked of it as
   events (`canAsk`), whatever the streams are. The
   [inline harness picker](internal/cli/DESIGN.md#harness-selection-for-inline-runs)
-  uses stdin and stderr. Uncommitted work is never a question for `run`:
+  uses stdin and stderr. The
+  [sign-in offer](internal/cli/DESIGN.md#the-sign-in-a-run-offers) follows it,
+  under `canAskInline`. Uncommitted work is never a question for `run`:
   `--include-dirty` is off unless given (see "Uncommitted Work at Create").
 - Such a window *is* the attach on what it opened or made, so leaving it leaves
   the window: the leader's `d`, and the primary session ending, close it
@@ -1258,7 +1260,7 @@ once every argument has run, `{"results": [...]}`, an entry per argument in
 order: its `argument`, then `id` and `result` (the done word) or `error`. A
 failure is also said on stderr and still fails the command, so the exit status
 means the same under either format. Every caller of `runActionMany` writes
-that shape — `rm`, `start|stop|restart|pause`, and under `admin` the box
+that shape — `rm`, `protect`, `unprotect`, `start|stop|restart|pause`, and under `admin` the box
 archive, unarchive and purge, the skills add and remove, and every other
 multi-argument delete, remove and revoke — and its help says so
 (`actionManyJSONHelp`). `id` is what names the resource back to the CLI: for a
@@ -1285,6 +1287,17 @@ sandbox role (ADR 26-10-02-478 §1, ADR 26-10-27-880 §9); when every argument
 is a full ID the listing is not fetched, and the command makes only the call
 it needs. The in-box skills teach these forms, all but pause, which the sandbox
 role is refused.
+
+`discobox protect|unprotect DISCOBOX...` (`internal/cli/protect.go`) set and
+clear a discobox's protection from archive and purge
+([ADR 26-12-21-993](../docs/adr/26-12-21-993-a-protected-box-is-archived-by-no-one-until-a-person-clears-it.md)).
+They resolve arguments by `rm`'s rule over the same listing and report through
+`runActionMany`. The server decides who may do either. A discobox may protect
+a discobox it leads, and the server refuses its unprotect. `rm` of a protected
+discobox fails that argument with the server's 409, which names `discobox
+unprotect`, and the other arguments still run. `discobox ls` has a PROTECTED
+column, `yes` for a protected discobox and `-` otherwise, and `discobox events`
+adds the word `protected` to the line of a protected one.
 
 **Pause is the CLI's word for the API's suspend** (ADR 26-10-20-317). `pause`
 posts `.../suspend`, `admin box suspend` stays as a hidden second registration of `admin box pause`,
@@ -2585,6 +2598,7 @@ per ADR 0112. Each trail is read where it is kept, through the control plane:
 | Command | Trail | Kept | Record ID | Cursor |
 | --- | --- | --- | --- | --- |
 | `http` | `list-http-audit`, `get-http-audit`, and the hand-wired recording route for `--body` | each pool | `http_<row>` | row id, per pool |
+| `socks` | `list-socks-audit`; `get` reads one row through it by `id` | each pool | `socks_<row>` | row id, per pool |
 | `dns` | `list-dns-audit`; `get` reads one row through it by `id` | each pool | `dns_<row>` | row id, per pool |
 | `refresh` | `list-secret-refreshes`; `get` reads a request's events through it by `id` | control plane | `sreq_…` | time |
 | `hooks` | `list-harness-hooks` | inside the discobox | `evt_…` | time |
@@ -2649,7 +2663,7 @@ records.
   whole `--limit`, since the newest records across trails can all be one
   trail's. `-o json` reads the same way (`readAuditAll`), and a pool or trail
   every page reports as unreadable is reported once.
-- **A merged batch is never cut.** Each trail is bounded by `--limit` on its
+- **A merged batch is never cut.** Each trail is bounded by a page on its
   own, and a record dropped from a merged batch would already have moved its
   trail's position — lost, with nothing to say so. Where a cut is real, in the
   backlog and in a one-off read, it is made by taking heads from each page
@@ -2660,7 +2674,7 @@ records.
 - **`list` prints time, source, ID and the record.** Not the discobox, because
   every record in the listing is that one discobox's, and not the pool, because
   a discobox runs on one. `SOURCE` is also what says how much a record is worth
-  (ADR 0130 §2): `http` is the proxy's own observation, `hooks` and `execs` are
+  (ADR 0130 §2): `http` and `socks` are the proxy's own observation, `hooks` and `execs` are
   the discobox's account of itself, and a `refresh` record reads `answered` with how the client says it made the value.
   The attestor stays a field in `-o json`.
 - **`get DISCOBOX RECORD_ID` routes on the ID.** `http_…` is read from
@@ -2675,7 +2689,7 @@ records.
   exist, and a line on stderr says how to read them.
 - **`--follow` reads forward from a cursor** (`readAudit`). It prints the last
   `--limit` oldest first, then reads forward, printing only what it has not
-  printed. The pool trail is read by row id per pool, which is the write order;
+  printed. The pool trails are read by row id per pool, which is the write order;
   the other three number their records at random, so each is read by time from
   its own `auditWriterLookback` behind its own newest record. That lookback is
   not caution — a single writer committing as it records can still interleave
@@ -2686,7 +2700,13 @@ records.
   — a poll pages through its window, and the last page is only a sub-window, so
   a record an earlier page held with a higher ID would be handed back as new. A full page is read past at once, from its
   last record; a full page that nothing can get past (more records than a page
-  holds share one instant) waits instead of spinning.
+  holds share one instant) waits instead of spinning. Every poll asks for full
+  pages (`auditFollowPageSize`), and `--limit` sizes only the first records
+  printed. The API gives times in whole seconds, so records share a second
+  often, and a page as small as `--limit` could be one that nothing gets past.
+  For the same reason the first read takes at least a full page and prints the
+  last `--limit` of it: a poll reads again from the second those records began
+  in, and would print as new any record of that second it had not read.
 - **Nothing is read from before the tail began.** A trail is anchored on its own
   newest backlog record and floored at its own oldest — everything it answered
   is admitted, printed or cut, so a trail the cut left out still has a position
@@ -2695,7 +2715,7 @@ records.
   in it older than the backlog as new. A trail that answered with nothing takes
   the backlog's oldest printed record as its floor instead, because it has no
   time of its own to start from; a trail with no bound
-  at all is read as "the oldest `--limit` records I hold", and one busy pool can
+  at all is read as "the oldest page of records I hold", and one busy pool can
   fill the whole backlog, so that is ordinary rather than exotic. The floor is
   deliberately not shared any wider than that: one time for every trail is a
   foreign clock to all but one of them, which is the thing the per-trail
@@ -3299,7 +3319,8 @@ So when the discobox is **owed** its delivery — push-delivered sources and no
 of the rebase-time one: each source is pushed at
 the commit it was pinned to at create — not whatever the local branch points at
 now — along with the workspace snapshot the create captured, and the whole set
-is reported complete, which starts the discobox. `sandboxcreate.DeliverSource`
+is reported complete. That starts a discobox that has never run, and leaves
+one that ran and went down as it is. `sandboxcreate.DeliverSource`
 does the work in both directions; what a later delivery has to rebuild is the
 `LocalSources` a create carried in memory, which `NewLocalSources` files from
 each source's recorded `localDirectory` (or a `--dir` override, as a
@@ -3355,10 +3376,33 @@ reconciler acts on the report, which is exactly what `new --raw` attaches to. Th
 field ends `DeliverSource`'s wait early when somebody else's delivery was
 reported.
 
-`discobox start` and the console's start deliver in place of the start when
-the discobox is owed and this machine's to deliver (`deliverInsteadOfStart`):
-the server refuses a start for an owed discobox, and the delivery is what
-starts it.
+`discobox start` and the console's start deliver first when the discobox is
+owed and this machine's to deliver (`deliverAndStart`), because the server
+refuses to start a discobox that is owed its source. The delivery runs a
+discobox that has never run. A discobox that ran and went down stays down, so
+the client then starts it
+([ADR 26-12-22-301](../docs/adr/26-12-22-301-a-start-that-delivers-a-stopped-boxs-source-also-starts-the-box.md)):
+
+- **It decides from a read made after the delivery.** It starts a discobox
+  whose `runtimeState` is `stopping`, `stopped`, or `suspended`. It sends no
+  start for any other value, or when the value is absent.
+- **It waits for the create that the delivery caused**
+  (`sandboxcreate.AwaitCreateFinished`). A start sent earlier would queue
+  behind that create on the pool and run out of the server's time for a start.
+  The wait ends with an error if the create fails, or if the create reports
+  nothing new for five minutes.
+- **A stop made in the meantime wins.** The start carries the `powerRevision`
+  that the client read before the delivery (`ifPowerRevision`), or the one that
+  its own repair answered with (`deliveryOutcome.startRevision`). The server
+  answers 409 if the value has changed, with the problem type
+  `apimodel.ErrorTypeStartSuperseded`. The command then succeeds only if the discobox
+  reads `running` within ten seconds, because somebody else started it. A pool
+  reports a start a moment after it happens, so one read is too early.
+- **Every other refusal fails the command**, even when the discobox then reads
+  `starting` or `running`. The server also answers 409 when it accepted this
+  start and stopped waiting for it, and that start can still fail.
+
+`discobox push` and an attach's delivery send no start.
 
 The console's workspace delivers when the row says `AwaitsDelivery`
 (`DataSource.DeliverSource`), and a raw attach delivers from
@@ -3932,6 +3976,11 @@ call the discobox API through its pool, acting only on the discoboxes it
 leads (ADR 26-11-03-970; created or adopted). A person sets or clears it on an existing one
 with `admin box update DISCOBOX --discobox-api[=false]`.
 
+`--protect` on both creates sets the new discobox's `protected`, so archive
+and purge are refused for it from the start. Any caller allowed to create the
+discobox may set it. `run --from-json` takes it as `"protected"`, and the
+console carries it on `run`'s request.
+
 `--egress-allow`, `--egress-deny-by-default` and `--egress-passthrough` on both
 creates (`addEgressFlags`) set the new discobox's own egress level in its
 create request, so a restricted box is restricted from its first request
@@ -4128,7 +4177,8 @@ is a server only half the CLI can reach.
 
 There is no configure step (ADR 26-11-02-152). Every registered harness runs.
 Nothing reads a harness's files out of a box (ADR 26-12-18-506), so a login
-made inside a discobox stays in that discobox. A login reaches every discobox
+made inside a discobox is never saved, and a login delivered from the harness
+config is put back over it (ADR 26-12-23-117). A login reaches every discobox
 on a harness config in one of two ways: a sign-in from here (see below), or a
 bound secret. A file reaches every discobox on the config as an override,
 which `harnesses update --file` and `harnesses edit` write.

@@ -461,6 +461,13 @@ outside the set it answers (`WatchSandboxVolumes`, ADR 26-10-01-876), and an
 unanswered ask is never an empty set. A new path that reclaims per-sandbox
 durable state asks the same question.
 
+## A failed list of the pool is not an empty pool
+
+- **A caller of `ListSandboxes` that gets an error skips its work.** It never
+  goes on with no sandboxes. Why: the storage scanner did. One list that timed
+  out would have recorded a walk with no sandboxes, and the resource reports
+  would have said that the pool's boxes hold no storage (#2798).
+
 ## A removed container takes its anonymous volumes
 
 Every `ContainerRemove` passes `RemoveVolumes`: a sandbox's, one replaced for
@@ -871,6 +878,48 @@ rule set per restart.
   and records it lost, or refuses a start, on one `ErrGuestNotRunning` must
   wait the same way. Why: recording it on first sight left healed guests
   refused until a manual repair (#2276), the same mistake as #1240's bus.
+- **A start that fails with `machine.ErrGuestInitMissing` goes through
+  `machineStartFailed`, and nothing that reports it names a repair.** That
+  error means the guest's root lost the service its create set up, and a
+  repair starts the same root. A new path that starts or resumes a machine
+  through the engine records the lost root the same way, whatever state the
+  machine reads after: `resumeLocked` once read a machine archil left
+  running as "resumed by something else" and returned success. A caller that falls back to a fresh boot returns `ErrRootLost`
+  first. A layer that adds
+  repair advice to a failed start (`startOnUse`, the server's `ensureRunning`)
+  checks `ErrRootLost` first, so check the outermost message a person reads,
+  not only where the error is built. Don't tell the user the work is gone or
+  to delete the box: the driver cannot tell a lost disk from a service
+  removed in the guest. Don't read `init-missing` from a running guest's
+  report as the same verdict: disco-vm says the reason can be temporary
+  while a machine is created or started. Why: advising a repair that
+  restarts a blank root sent the user around the same repair again (#2613).
+- **A request into a machine with `RootLost` is never answered as running.**
+  Archil left one up after the stop that followed its failed start. The pool
+  answered `EnsureSandboxRunning` from its power state, so `discobox pull`
+  went straight into a guest with no init and the user saw "could not be
+  reached" instead of the lost root (#2613, found on Archil). A new path that
+  answers a request as running checks `RootLost` as `answersRunning` and
+  `startUnlessRunning` do. Leave the power state itself alone: `status`
+  reports what the provider reads, and the stop paths (`stopContradicted`,
+  `stopConfirmed`) must see the machine still running to try again.
+- **A sandbox recorded as needing repair is reached for no agent.**
+  `SandboxDialer` answers `GuestRepairError` for it. Don't cache an endpoint
+  or dial around that check. Why: a dead guest behind archil's edge fails with
+  a plain EOF, which replaced the repair message on the sandbox's record
+  (#2610).
+- **Answer that refusal by route, not by header.** It is answered in two
+  places, `startOnUse` and `forwardToSandboxAgent`. The sandbox-agent API gets
+  JSON. The worktree git route and a sandbox's ports get plain text. The
+  worktree git route carries the sandbox-agent authorization header too, and
+  git prints no JSON body, so a header check hides the repair command from the
+  person fetching their work off the box (#2610).
+- **A new error from `SandboxDialer` gets its pool API answer in the same
+  change.** Answer it in the API's error shape on the sandbox-agent proxy.
+  Why: unanswered, it is a plain-text 500 that a generated client cannot
+  decode. Don't give it an untyped 409 in `mapRuntimeError`: the server reads
+  an untyped 409 on a lifecycle route as "already exists" and drops the
+  message.
 
 ## A provider's pause is not a sleep
 
@@ -1127,6 +1176,11 @@ is #2285 again.
   `startLocked`). Why: a driver may answer a cancelled read with what it last
   knew (disco-vm's fake driver reads stopped), which made an abandoned stop
   read as done and let a start follow it. The second site was missed once.
+- **Check `ctx.Err()` before recording a state read with `observe`**, as
+  `status` does. Why: `readSandboxes` cancels the reads still running when one
+  fails. A driver that answers a cancelled read "stopped" would make stopped
+  the state last seen of a running machine, and the next read that gets no
+  answer would report it.
 - **Both stop sites classify a failed driver stop the same way**
   (`stopConfirmed`, then `outcomeUnknown`, ADR 26-12-12-853 §1): a change to
   how one reads or marks a failed stop is made at the other in the same
@@ -1641,6 +1695,13 @@ the reclaim's, so a slow reclaim list cannot starve it (#1699).
   beside the create (the handler's source pulls, `WithSourcePull`) starts only
   once the create is accepted, after its early wait question. A new write at the top of `CreateSandbox` goes after the wait decision
   or is undone by it.
+- Derive what a box's runtime document takes from the proxy's policy (a raw
+  SSH key's routes on its passthrough hosts, say) inside `decideRuntimeConfig`,
+  which every status poll reruns through `ConvergeRuntimeConfig`, so a changed
+  egress or secret policy is a new revision the next poll delivers. Never
+  compute it only in a one-off delivery: a policy update doesn't redeliver the
+  document itself, and the box keeps acting on the old policy (#2158).
+
 - **A deadline shared by a loop over sorted sandboxes rotates where it
   starts.** The resource report's model usage reads share one deadline
   (`attachModelUsage`), and each tick starts after the read the last one
@@ -1703,3 +1764,9 @@ route's own would land inside the helper's.
   upstream hop is not such a rule (`proxy/REVIEW.md`). Why: an upstream
   exempted automatically let a build step, and then `buildkitd`, ask it for any
   private address.
+
+## Request parameters
+
+- **Never key a map by parameter values to parse them.** Two parameters with
+  one value become one entry, and the other is silently dropped, as `afterId`
+  was when `id` equalled it. Range over pairs.

@@ -7,10 +7,12 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 
@@ -441,6 +443,9 @@ func (s *Service) CreateSandbox(ctx context.Context, projectID string, input ser
 				"a discobox gives the discobox API only when it has it itself")
 		}
 	}
+	// Any caller allowed to create the sandbox may create it protected
+	// (ADR 26-12-21-993 §2): a discobox creating one would be its parent.
+	sandbox.Protected = input.Protected.Or(false)
 	if createdBySandboxID != nil {
 		if err := s.refuseWiderThanCreator(ctx, *createdBySandboxID, sandbox); err != nil {
 			return nil, err
@@ -460,7 +465,7 @@ func (s *Service) CreateSandbox(ctx context.Context, projectID string, input ser
 	// (ADR 26-10-27-880 §2).
 	ownEnvs := map[string]struct{}{}
 	for _, binding := range prepared.Bindings {
-		if binding.Use {
+		if binding.Use && !binding.SSHIdentity {
 			ownEnvs[binding.EnvName] = struct{}{}
 		}
 	}
@@ -503,6 +508,7 @@ func (s *Service) CreateSandbox(ctx context.Context, projectID string, input ser
 		if !errors.Is(err, store.ErrSandboxNameTaken) {
 			if err == nil {
 				err = s.warnRawWithheld(ctx, created)
+				created.Warnings = append(created.Warnings, s.signedOutWarnings(ctx, created, harnessConfig)...)
 			}
 			return created, err
 		}
@@ -538,6 +544,33 @@ func (s *Service) warnRawWithheld(ctx context.Context, created *model.Sandbox) e
 			created.Warnings = append(created.Warnings, assignment.EnvName+" is left out: a discobox of a project member is never given a secret's value itself")
 		}
 	}
+	return nil
+}
+
+// signedOutWarnings is what the answer to a create or an import says when the
+// new discobox's harness needs a sign-in and nothing delivers it one (ADR
+// 26-12-22-640 §5): one warning, or none. It is not stored. The discobox
+// exists by now, so a check that fails is logged, never the request's failure.
+func (s *Service) signedOutWarnings(ctx context.Context, created *model.Sandbox, config *model.HarnessConfig) []string {
+	primary := s.store.WithPrimaryRead()
+	bindings, err := primary.ResolveSandboxBindings(ctx, created, time.Now())
+	if err == nil {
+		var mayHoldRaw bool
+		if mayHoldRaw, err = primary.MayHoldRawValue(ctx, created); err == nil {
+			delivered := services.DeliveredVariables(bindings, mayHoldRaw)
+			for name, value := range created.Env {
+				if value != "" {
+					delivered = append(delivered, name)
+				}
+			}
+			if signIn := services.JudgeHarnessSignIn(config, delivered); signIn.SignedOut() {
+				return []string{signIn.Warning()}
+			}
+			return nil
+		}
+	}
+	slog.WarnContext(ctx, "cannot tell whether a new discobox's harness has a login",
+		"sandboxId", created.ID, "harnessConfigId", config.ID, "error", err)
 	return nil
 }
 
@@ -592,22 +625,6 @@ func refuseOtherPlatform(sandboxPlatform platform.Platform, pool *model.Pool) er
 // project with a harness configured and no default set with a shell, which is
 // indistinguishable from a working setup until you are inside the sandbox
 // wondering where the harness went.
-// harnessConfigBySelector is the harness config a `--harness` selector names,
-// wherever one is taken — create's harnessName, an import's --harness: its
-// stable slug (e.g. "codex"), then its display name, then its ID. None
-// answering is store.ErrNotFound.
-func (s *Service) harnessConfigBySelector(ctx context.Context, projectID, selector string) (*model.HarnessConfig, error) {
-	config, err := s.store.GetHarnessConfigBySlug(ctx, projectID, selector)
-	if !errors.Is(err, store.ErrNotFound) {
-		return config, err
-	}
-	config, err = s.store.GetHarnessConfigByName(ctx, projectID, selector)
-	if !errors.Is(err, store.ErrNotFound) {
-		return config, err
-	}
-	return s.store.GetHarnessConfig(ctx, projectID, selector)
-}
-
 func (s *Service) resolveHarnessConfigID(ctx context.Context, project *model.Project, harnessConfigID, harnessName services.OptString) (string, error) {
 	if project == nil {
 		return "", fmt.Errorf("project is required")
@@ -621,7 +638,7 @@ func (s *Service) resolveHarnessConfigID(ctx context.Context, project *model.Pro
 	}
 	name, ok := harnessName.Get()
 	if ok && strings.TrimSpace(name) != "" {
-		config, err := s.harnessConfigBySelector(ctx, project.ID, strings.TrimSpace(name))
+		config, err := s.store.GetHarnessConfigBySelector(ctx, project.ID, strings.TrimSpace(name))
 		if err != nil {
 			return "", apperrors.NotFound(err, "harness config not found")
 		}
@@ -644,8 +661,11 @@ func (s *Service) resolveHarnessConfigID(ctx context.Context, project *model.Pro
 		"no harness given and this project has no default; pass --harness, or set one with `discobox admin harness set-default <harness>`")
 }
 
+// GetSandbox reads every committed write, never a lagging replica: the answer
+// carries the power revision a later start is conditional on, and an old one
+// would have that start refused over an instruction older than the read.
 func (s *Service) GetSandbox(ctx context.Context, projectID, sandboxID string) (*model.Sandbox, error) {
-	sandbox, err := s.store.GetSandbox(ctx, projectID, sandboxID)
+	sandbox, err := s.store.GetSandbox(ctx, projectID, sandboxID, store.SandboxFromCurrentRead())
 	if err != nil {
 		return nil, apperrors.NotFound(err, "sandbox not found")
 	}
@@ -1101,16 +1121,27 @@ func purgePending(cause string, err error) error {
 // results arrives on the pool agent's reporting channel a moment later. A
 // caller that needs to know the outcome re-reads the sandbox rather than
 // believing this response (ADR 0017 §§9–10).
-func (s *Service) StartSandbox(ctx context.Context, projectID, sandboxID string, _ services.StartSandboxBody) (*model.Sandbox, error) {
-	return s.instructSandbox(ctx, projectID, sandboxID, sandboxStart, nil)
+//
+// A start that names the power revision its caller read is taken only while
+// nobody has asked for anything else since (ADR 26-12-22-301 §3).
+func (s *Service) StartSandbox(ctx context.Context, projectID, sandboxID string, input services.StartSandboxBody) (*model.Sandbox, error) {
+	var expected *int64
+	if revision, ok := input.IfPowerRevision.Get(); ok {
+		epoch, err := strconv.ParseInt(revision, 10, 64)
+		if err != nil {
+			return nil, apperrors.NewStatusError(http.StatusBadRequest, "ifPowerRevision is not a powerRevision read from a sandbox")
+		}
+		expected = &epoch
+	}
+	return s.instructSandbox(ctx, projectID, sandboxID, sandboxStart, nil, expected)
 }
 
 func (s *Service) StopSandbox(ctx context.Context, projectID, sandboxID string, _ services.StopSandboxBody) (*model.Sandbox, error) {
-	return s.instructSandbox(ctx, projectID, sandboxID, sandboxStop, nil)
+	return s.instructSandbox(ctx, projectID, sandboxID, sandboxStop, nil, nil)
 }
 
 func (s *Service) RestartSandbox(ctx context.Context, projectID, sandboxID string, _ services.RestartSandboxBody) (*model.Sandbox, error) {
-	return s.instructSandbox(ctx, projectID, sandboxID, sandboxRestart, nil)
+	return s.instructSandbox(ctx, projectID, sandboxID, sandboxRestart, nil, nil)
 }
 
 // SuspendSandbox has the pool freeze the sandbox whole (ADR 26-10-16-420 §3).
@@ -1118,7 +1149,7 @@ func (s *Service) RestartSandbox(ctx context.Context, projectID, sandboxID strin
 // cannot freeze the sandbox refuses it, and nothing changes. Any start, or any
 // use, thaws it.
 func (s *Service) SuspendSandbox(ctx context.Context, projectID, sandboxID string, _ services.SuspendSandboxBody) (*model.Sandbox, error) {
-	return s.instructSandbox(ctx, projectID, sandboxID, sandboxSuspend, nil)
+	return s.instructSandbox(ctx, projectID, sandboxID, sandboxSuspend, nil, nil)
 }
 
 // RepairSandbox rebuilds the sandbox in place, on its harness config's current
@@ -1202,12 +1233,16 @@ func (s *Service) RepairSandbox(ctx context.Context, projectID, sandboxID string
 	// A sandbox still owed its client's delivery is parked again by the
 	// rebuild, with a fresh deadline, and stays parked: starting it would run
 	// the harness on a workspace missing its source (ADR 26-11-03-618 §2).
-	// The delivery starts it — an attach from its origin host, or `discobox
-	// push` there.
+	// Its delivery comes first, from an attach or `discobox push` on its origin
+	// host. If the sandbox is still down after that, it needs a start.
 	if awaitingSourcePush(sandbox) {
+		// The answer carries this repair's own epoch, not the one the row has
+		// now: a stop taken while the rebuild ran must still win over the
+		// start a client sends once it has delivered (ADR 26-12-22-301 §3).
+		sandbox.WakeEpoch = admitted.WakeEpoch
 		return sandbox, nil
 	}
-	return s.instructSandbox(ctx, projectID, sandboxID, sandboxStart, &admitted.WakeEpoch)
+	return s.instructSandbox(ctx, projectID, sandboxID, sandboxStart, &admitted.WakeEpoch, nil)
 }
 
 // reconcileInline runs the sandbox's reconcile in this request, outside the
@@ -1281,7 +1316,19 @@ func (s *Service) powerLock(projectID, sandboxID string) *semaphore.Weighted {
 	return gate
 }
 
-func (s *Service) instructSandbox(ctx context.Context, projectID, sandboxID string, instruction sandboxInstruction, epoch *int64) (*model.Sandbox, error) {
+// errStartSuperseded refuses a start that a newer instruction replaced. Its
+// type is what a client tells it from a start's other conflicts by.
+var errStartSuperseded error = apperrors.StatusError{
+	Status:  http.StatusConflict,
+	Type:    apimodel.ErrorTypeStartSuperseded,
+	Message: "start was superseded by a later instruction",
+}
+
+// instructSandbox sends one power instruction. epoch is the wake epoch of an
+// instruction admitted already (a repair's start), which is not admitted
+// again. expected is the epoch a start's caller read, which admission requires
+// the row to still have.
+func (s *Service) instructSandbox(ctx context.Context, projectID, sandboxID string, instruction sandboxInstruction, epoch, expected *int64) (*model.Sandbox, error) {
 	suspendID := ""
 	if instruction == sandboxSuspend {
 		var err error
@@ -1310,7 +1357,7 @@ func (s *Service) instructSandbox(ctx context.Context, projectID, sandboxID stri
 			return nil, apperrors.NotFound(err, "sandbox not found")
 		}
 		if epoch != nil && sb.WakeEpoch != *epoch {
-			return sb, apperrors.NewStatusError(http.StatusConflict, "start was superseded by a later instruction")
+			return sb, errStartSuperseded
 		}
 		if sb.DesiredState != model.DesiredStatePresent {
 			return sb, apperrors.NewStatusError(http.StatusConflict, "sandbox is archived or being deleted")
@@ -1323,7 +1370,7 @@ func (s *Service) instructSandbox(ctx context.Context, projectID, sandboxID stri
 		// Admission happens once, even when provider resolution finds an absent
 		// pool. A failed later stop still supersedes this request.
 		if epoch == nil && instruction != sandboxSuspend {
-			token, err := s.cancelSandboxWake(ctx, projectID, sandboxID)
+			token, err := s.cancelSandboxWake(ctx, projectID, sandboxID, expected)
 			if err != nil {
 				return sb, err
 			}
@@ -1337,7 +1384,7 @@ func (s *Service) instructSandbox(ctx context.Context, projectID, sandboxID stri
 			}
 			checkedAutomaticUpgrade = true
 			if sb.WakeEpoch != *epoch {
-				return sb, apperrors.NewStatusError(http.StatusConflict, "start was superseded by a later instruction")
+				return sb, errStartSuperseded
 			}
 			if sb.DesiredState != model.DesiredStatePresent {
 				return sb, apperrors.NewStatusError(http.StatusConflict, "sandbox is archived or being deleted")
@@ -1374,6 +1421,15 @@ func (s *Service) instructSandbox(ctx context.Context, projectID, sandboxID stri
 			startEpoch = epoch
 		}
 		if err := instructSandbox(ctx, s.store, provider, sb, instruction, startEpoch, nil, suspendID); err != nil {
+			// The pool asks again whether a start is still current just before
+			// it runs it. It gives one refusal for a start that is not and for
+			// a check that failed, so the row says which this was.
+			if instruction == sandboxStart && errors.Is(err, sandbox.ErrStartNotAuthorized) {
+				current, readErr := s.store.GetSandbox(ctx, projectID, sandboxID, store.SandboxFromPrimary())
+				if readErr == nil && current.WakeEpoch != *epoch {
+					return current, errStartSuperseded
+				}
+			}
 			return sb, runtimeRefusal(err, instruction.String(), sb)
 		}
 		if instruction == sandboxSuspend {

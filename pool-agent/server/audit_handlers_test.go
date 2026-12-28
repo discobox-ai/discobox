@@ -39,6 +39,15 @@ type recordingAuditReader struct {
 
 	dnsQuery proxy.AuditDNSQueryOptions
 	dnsRows  []proxy.AuditDNSQuery
+
+	socksQuery proxy.AuditSOCKSQueryOptions
+	socksRows  []proxy.AuditSOCKSEvent
+}
+
+func (r *recordingAuditReader) ListSOCKS(_ context.Context, sandboxID string, query proxy.AuditSOCKSQueryOptions) ([]proxy.AuditSOCKSEvent, error) {
+	r.calls++
+	r.sandboxID, r.socksQuery = sandboxID, query
+	return r.socksRows, r.err
 }
 
 func (r *recordingAuditReader) ListDNS(_ context.Context, sandboxID string, query proxy.AuditDNSQueryOptions) ([]proxy.AuditDNSQuery, error) {
@@ -535,6 +544,76 @@ func TestPoolListDNSAuditPassesFiltersAndMapsRows(t *testing.T) {
 		t.Fatalf("failed query = %+v; body = %s", body.Queries[1], resp.Body.String())
 	}
 	if resp := dnsAuditRequest(router, "?afterId=http_6", sign("project-1", "pool-1", "", ScopeAuditRead)); resp.Code != http.StatusBadRequest {
+		t.Fatalf("an HTTP cursor: status = %d, want 400", resp.Code)
+	}
+}
+
+func socksAuditRequest(router http.Handler, query, token string) *httptest.ResponseRecorder {
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/project/project-1/pool/pool-1/audit/socks"+query, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp := httptest.NewRecorder()
+	router.ServeHTTP(resp, req)
+	return resp
+}
+
+// Commands and hosts are as telling as URLs, so the read takes the same scope.
+func TestPoolListSocksAuditRequiresAuditReadAndNarrows(t *testing.T) {
+	reader := &recordingAuditReader{}
+	router, sign := newAuditRouter(t, reader)
+	if resp := socksAuditRequest(router, "", sign("project-1", "pool-1", "", ScopeSandboxRead)); resp.Code != http.StatusForbidden {
+		t.Fatalf("without audit:read: status = %d, want 403", resp.Code)
+	}
+	if resp := socksAuditRequest(router, "?sandboxId=sandbox-2", sign("project-1", "pool-1", "sandbox-1", ScopeAuditRead)); resp.Code != http.StatusForbidden {
+		t.Fatalf("naming another sandbox: status = %d, want 403", resp.Code)
+	}
+	if reader.calls != 0 {
+		t.Fatal("the proxy was read for a refused request")
+	}
+	if resp := socksAuditRequest(router, "", sign("project-1", "pool-1", "sandbox-1", ScopeAuditRead)); resp.Code != http.StatusOK || reader.sandboxID != "sandbox-1" {
+		t.Fatalf("token's sandbox: status = %d, read for %q", resp.Code, reader.sandboxID)
+	}
+}
+
+func TestPoolListSocksAuditPassesFiltersAndMapsRows(t *testing.T) {
+	createdAt := time.Date(2026, 9, 24, 10, 0, 0, 0, time.UTC)
+	reader := &recordingAuditReader{socksRows: []proxy.AuditSOCKSEvent{
+		// Equal texts in two fields must both arrive.
+		{ID: 7, CreatedAt: createdAt, ClientID: "sandbox-1", Operation: "ssh-exec", Destination: "github.com", Port: 22, Allowed: true, Detail: "same", BindingID: "same", HostKeyFingerprint: "SHA256:abc", ConnectionID: "c1", SecretID: "secret-1"},
+		{ID: 8, CreatedAt: createdAt, ClientID: "sandbox-1", Destination: "example.com", Port: 22, BlockedReason: "no binding"},
+	}}
+	router, sign := newAuditRouter(t, reader)
+	resp := socksAuditRequest(router, "?host=github.com&blocked=false&since=2026-09-24T09:00:00Z&limit=5&order=asc&afterId=socks_6&id=socks_7", sign("project-1", "pool-1", "", ScopeAuditRead))
+	if resp.Code != http.StatusOK {
+		t.Fatalf("status = %d; body = %s", resp.Code, resp.Body.String())
+	}
+	if q := reader.socksQuery; q.Host != "github.com" || q.Blocked == nil || *q.Blocked || q.Limit != 5 || !q.Ascending || q.AfterID != 6 || q.ID != 7 || !q.Since.Equal(time.Date(2026, 9, 24, 9, 0, 0, 0, time.UTC)) {
+		t.Fatalf("proxy query = %+v, want the request's filters", q)
+	}
+	var body struct {
+		Events []map[string]any `json:"events"`
+	}
+	if err := json.Unmarshal(resp.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(body.Events) != 2 {
+		t.Fatalf("events = %+v", body.Events)
+	}
+	first := body.Events[0]
+	if first["id"] != "socks_7" || first["detail"] != "same" || first["bindingId"] != "same" || first["hostKeyFingerprint"] != "SHA256:abc" || first["connectionId"] != "c1" {
+		t.Fatalf("event = %+v", first)
+	}
+	if strings.Contains(resp.Body.String(), "secret-1") {
+		t.Fatalf("the secret ID was relayed: %s", resp.Body.String())
+	}
+	// A row with no operation recorded is a connect.
+	if second := body.Events[1]; second["operation"] != "connect" || second["allowed"] != false || second["blockedReason"] != "no binding" {
+		t.Fatalf("event = %+v", second)
+	}
+	// A cursor and an ID with one value are both passed on.
+	if resp := socksAuditRequest(router, "?afterId=socks_7&id=socks_7", sign("project-1", "pool-1", "", ScopeAuditRead)); resp.Code != http.StatusOK || reader.socksQuery.AfterID != 7 || reader.socksQuery.ID != 7 {
+		t.Fatalf("same cursor and ID: status = %d, query = %+v", resp.Code, reader.socksQuery)
+	}
+	if resp := socksAuditRequest(router, "?afterId=http_6", sign("project-1", "pool-1", "", ScopeAuditRead)); resp.Code != http.StatusBadRequest {
 		t.Fatalf("an HTTP cursor: status = %d, want 400", resp.Code)
 	}
 }

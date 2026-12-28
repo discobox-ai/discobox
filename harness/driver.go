@@ -77,6 +77,10 @@ type Image struct {
 	// 26-12-15-359 §1): what a client outside any box signs in with, and
 	// where each login may be sent. Never sent to a pool.
 	Providers []Provider `json:"providers,omitempty"`
+	// SignInOptional is whether the harness works with no login, though it
+	// declares secrets or providers (ADR 26-12-22-640 §1). Without it, a
+	// launch on a harness that has no login offers a sign-in or warns.
+	SignInOptional bool `json:"signInOptional,omitempty"`
 	// EgressHosts are the destinations the harness needs to work at all — its
 	// model API, chiefly — in the egress allow-entry form ("api.anthropic.com",
 	// "*.example.com"). They join the harness level's allow list of every

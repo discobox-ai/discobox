@@ -78,7 +78,7 @@ func StartJSON[T any](ctx context.Context, socketPath string) (T, error) {
 	var zero T
 	shimConn, err := Dial(ctx, socketPath, defaultDialTimeout)
 	if err != nil {
-		return zero, err
+		return zero, &UnreachedError{Err: err}
 	}
 	defer shimConn.Close()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://unix/start", nil)
@@ -103,6 +103,13 @@ func StartJSON[T any](ctx context.Context, socketPath string) (T, error) {
 	}
 	return out, nil
 }
+
+// UnreachedError is a start that never got to its shim: nothing was asked of it.
+type UnreachedError struct{ Err error }
+
+func (e *UnreachedError) Error() string { return e.Err.Error() }
+
+func (e *UnreachedError) Unwrap() error { return e.Err }
 
 // ShimError is a shim answering a call with an error status.
 type ShimError struct {

@@ -139,6 +139,7 @@
         }
       }
     ],
+    "credentialRestoreCommand": ["node", "/usr/local/libexec/discobox/harness-capture/signin.cjs", "claude-code", "/usr/local/libexec/discobox/claude-code-image.json", "/usr/local/libexec/discobox/claude-code-signin.cjs", "restore"],
     "credentialFiles": [
       ".claude/.credentials.json",
       ".claude.json"
@@ -147,6 +148,7 @@
       {
         "path": ".claude/.credentials.json",
         "format": "json",
+        "competing": ["claudeAiOauth"],
         "fields": {
           "claudeAiOauth.accessToken": "secret",
           "claudeAiOauth.refreshToken": "placeholder",
@@ -158,6 +160,7 @@
       {
         "path": ".claude.json",
         "format": "json",
+        "competing": ["primaryApiKey"],
         "fields": {
           "primaryApiKey": "secret",
           "hasCompletedOnboarding": "boolean"

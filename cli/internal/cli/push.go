@@ -477,7 +477,7 @@ func (a *App) deliverAwaitedSource(ctx context.Context, cmd *cobra.Command, clie
 	status := newStatusLine(cmd.ErrOrStderr(), a.color)
 	defer status.clear()
 	step := func(step sandboxcreate.Step) { status.set(string(step)) }
-	sources, err := a.deliverParkedSource(ctx, client, projectID, sandbox, pending, hostID, gitServerURL, dirOverrides, step, credentialDeliveryOptions(cmd, status))
+	sources, _, err := a.deliverParkedSource(ctx, client, projectID, sandbox, pending, hostID, gitServerURL, dirOverrides, step, credentialDeliveryOptions(cmd, status))
 	status.clear()
 	if err != nil {
 		return err
@@ -506,8 +506,9 @@ func (a *App) deliverAwaitedSource(ctx context.Context, cmd *cobra.Command, clie
 // takes a delivery only from a discobox that has never run, and the repair
 // parks it as one again, with a fresh deadline and without starting it. The
 // checks come first so that a discobox this machine cannot deliver is not
-// rebuilt for a delivery that will not follow.
-func (a *App) deliverParkedSource(ctx context.Context, client *apiclientgen.Client, projectID string, sandbox *apimodel.Sandbox, pending []sandboxcreate.PendingSourcePush, hostID, gitServerURL string, dirOverrides map[string]string, step sandboxcreate.Report, options sandboxcreate.DeliveryOptions) ([]pushSourceReport, error) {
+// rebuilt for a delivery that will not follow. The discobox as that repair
+// answered it is returned, and nil when there was no repair.
+func (a *App) deliverParkedSource(ctx context.Context, client *apiclientgen.Client, projectID string, sandbox *apimodel.Sandbox, pending []sandboxcreate.PendingSourcePush, hostID, gitServerURL string, dirOverrides map[string]string, step sandboxcreate.Report, options sandboxcreate.DeliveryOptions) ([]pushSourceReport, *apimodel.Sandbox, error) {
 	local := sandboxcreate.NewLocalSources(nil)
 	defer local.Close()
 	sources := make([]pushSourceReport, 0, len(pending))
@@ -521,16 +522,16 @@ func (a *App) deliverParkedSource(ctx context.Context, client *apiclientgen.Clie
 		}
 		if entry.Source.NoLocalRepository.Or(false) {
 			if sandbox.Origin.Value.HostId != hostID || hostID == "" || sandbox.CreatedBySandboxId.Or("") != "" {
-				return nil, fmt.Errorf("source %q must be delivered from its original client", entry.Slug)
+				return nil, nil, fmt.Errorf("source %q must be delivered from its original client", entry.Slug)
 			}
 			repoRoot, err := local.RecoverSource(ctx, a.serverURL, sandbox, entry)
 			if err != nil {
 				// Cleanup may have won the lock after this attempt read an owed record.
 				if current, readErr := getSandbox(ctx, client, projectID, sandbox.ID); readErr == nil && current.Runtime.SourceDeliveredAt.IsSet() {
 					local.Close()
-					return sources, sandboxcreate.CleanupConfirmedSources(ctx, a.serverURL, current)
+					return sources, nil, sandboxcreate.CleanupConfirmedSources(ctx, a.serverURL, current)
 				}
-				return nil, err
+				return nil, nil, err
 			}
 			commit, branch := deliveredRefs(entry.Source)
 			sources = append(sources, pushSourceReport{Slug: entry.Slug, Status: pushStatusDelivered, HostPath: repoRoot, Branch: branch, Commit: commit})
@@ -538,17 +539,17 @@ func (a *App) deliverParkedSource(ctx context.Context, client *apiclientgen.Clie
 		}
 		hostDir, err := resolveSourceHostDir(sandbox, hostID, sourceEntry{slug: entry.Slug, source: entry.Source}, dirOverrides)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		repoRoot, err := gitutil.Root(ctx, hostDir)
 		if errors.Is(err, gitutil.ErrNotARepository) {
-			return nil, fmt.Errorf("source %q came from %s, which is not a Git repository now, so the commit the discobox is waiting for is not there to send", entry.Slug, hostDir)
+			return nil, nil, fmt.Errorf("source %q came from %s, which is not a Git repository now, so the commit the discobox is waiting for is not there to send", entry.Slug, hostDir)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("read the Git repository at %s: %w", hostDir, err)
+			return nil, nil, fmt.Errorf("read the Git repository at %s: %w", hostDir, err)
 		}
 		if err := sandboxcreate.CheckDeliverable(ctx, repoRoot, entry.Source); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		local.AddRepository(entry.Key, repoRoot)
 		commit, deliveredBranch := deliveredRefs(entry.Source)
@@ -560,21 +561,23 @@ func (a *App) deliverParkedSource(ctx context.Context, client *apiclientgen.Clie
 			Commit:   commit,
 		})
 	}
+	var repaired *apimodel.Sandbox
 	if sandboxFailed(*sandbox) {
-		repaired, err := repairOwedSandbox(ctx, client, projectID, sandbox.ID, step)
+		var err error
+		repaired, err = repairOwedSandbox(ctx, client, projectID, sandbox.ID, step)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		sandbox = repaired
 	}
 	token, err := readBearerToken(a.token, a.tokenFile)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := sandboxcreate.DeliverSource(ctx, client, projectID, sandbox, local, gitServerURL, token, step, options); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return sources, nil
+	return sources, repaired, nil
 }
 
 // repairOwedSandbox repairs a failed discobox that is owed its delivery, so

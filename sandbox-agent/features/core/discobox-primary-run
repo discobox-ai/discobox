@@ -1,0 +1,34 @@
+#!/bin/sh
+# The foreground job every Linux harness terminal's login shell runs its harness
+# under (ADR 26-12-12-338 §4). The harness is this script's own child, so rex
+# sees the program that reports to it, and a restart runs the script again with
+# --resume. What the script cannot do itself is the agent's `runner` command.
+#
+# The environment names the harness's command and relaunch command, each quoted
+# for this shell, and, for a primary, the source whose pre-harness gate runs
+# first.
+#
+# The terminal sends these signals to the whole job, so the gate and the harness
+# get them themselves; the script stays to say how the harness ended. Handlers
+# that do nothing, never '', which the harness would inherit.
+trap : INT QUIT HUP TERM
+
+mode=${DISCOBOX_HARNESS_COMMAND-}
+if [ "${1-}" = --resume ]; then
+  mode=${DISCOBOX_HARNESS_RELAUNCH-}
+fi
+
+if [ -n "${DISCOBOX_HARNESS_GATE-}" ]; then
+  discobox-sandbox-agent runner gate "$DISCOBOX_HARNESS_GATE" ${mode:+--harness} || exit
+fi
+# A primary with no harness runs the gate alone, and returns to its shell.
+[ -n "$mode" ] || exit 0
+
+discobox-sandbox-agent runner started
+eval "set -- $mode"
+"$@"
+status=$?
+if [ -n "${DISCOBOX_HARNESS_GATE-}" ]; then
+  discobox-sandbox-agent runner report "$status"
+fi
+exit "$status"

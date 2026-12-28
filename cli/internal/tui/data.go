@@ -302,6 +302,12 @@ type Sandbox struct {
 	// in the box's meta, which Name then shows (ADR 26-10-12-026).
 	ConfigName string
 
+	// Protected is that neither an archive nor a purge reaches the box, from
+	// anyone, until a person clears it (ADR 26-12-21-993). The status line
+	// says it under the cursor, and archive and purge say why they cannot
+	// proceed.
+	Protected bool
+
 	// Activity is what the box's program last said it was doing, as the
 	// server sends it beside the name (ADR 26-11-19-075 §3): present only
 	// while the box runs and its program has said something. The row draws
@@ -405,7 +411,8 @@ type Sandbox struct {
 	// can deliver: its create stopped before the delivery was reported, it is
 	// parked for it or has failed waiting, and this machine is the one it was
 	// created on. Opening the workspace delivers it first, repairing a failed
-	// one (ADR 26-09-24-005, ADR 26-11-03-618 §3).
+	// one (ADR 26-09-24-005, ADR 26-11-03-618 §3), and so does starting it
+	// (startable).
 	AwaitsDelivery bool
 
 	// Git is where the work sits now, when the sandbox's agent has reported;
@@ -801,6 +808,9 @@ type Harness struct {
 	// Providers are the credential providers its bundle declares, in its
 	// order.
 	Providers []HarnessProvider
+	// SignIn is whether it has the login it needs, for a discobox that sets
+	// none itself; on LaunchHarness's answer, for the one being launched.
+	SignIn sandboxcreate.SignInState
 
 	Updated time.Time
 }
@@ -979,8 +989,15 @@ func (s Sandbox) attachable() bool {
 
 // startable reports whether start is offered for this box: powered off, or
 // frozen whole. Attaching to one starts it too (attachable).
+//
+// A box owed a source this machine can deliver takes a start as well, which
+// delivers the source first (ADR 26-12-22-301). Its State does not say that it
+// is down: a box waiting for its source reads starting, whatever its power is.
 func (s Sandbox) startable() bool {
-	return s.State == StateStopped || s.State == StatePaused
+	if s.State == StateArchived {
+		return false
+	}
+	return s.State == StateStopped || s.State == StatePaused || s.AwaitsDelivery
 }
 
 // pausable reports whether pause is offered for this box: only a running one
@@ -1451,13 +1468,14 @@ type RunRequest struct {
 	Include []string
 
 	// Bind and Delegate are `--bind` and `--delegate`, as given: the secrets
-	// bound to the new discobox, and DiscoboxAPI `--discobox-api`. The window
-	// offers no way to name them; it carries them because `discobox run` opens
-	// the window on its own request and that request is the whole command
-	// (WithRun).
+	// bound to the new discobox, DiscoboxAPI `--discobox-api`, and Protected
+	// `--protect`. The window offers no way to name them; it carries them
+	// because `discobox run` opens the window on its own request and that
+	// request is the whole command (WithRun).
 	Bind        []string
 	Delegate    []string
 	DiscoboxAPI bool
+	Protected   bool
 	// CPUVCPUs and MemoryBytes are `--cpu-vcpus` and `--memory`, carried from
 	// `discobox run`'s own request as Bind is.
 	CPUVCPUs    float64
@@ -1502,6 +1520,11 @@ type RunRequest struct {
 	// Server is the server to create the discobox on, by name: one of
 	// Session.Servers. Empty is the primary, which is `--server` unset.
 	Server string
+
+	// AnsweredWarning is the create's warning of a harness that is not signed
+	// in, once the person has been asked and launched anyway: it is not said
+	// to them again.
+	AnsweredWarning string
 }
 
 // SourceWorkspace is what a create would carry into a discobox from the source
@@ -1547,6 +1570,10 @@ const (
 	VerbArchive   Verb = "archive"
 	VerbUnarchive Verb = "unarchive"
 	VerbPurge     Verb = "purge"
+	// VerbProtect and VerbUnprotect set and clear a box's protection from
+	// archive and purge (ADR 26-12-21-993). Clearing is a person's alone.
+	VerbProtect   Verb = "protect"
+	VerbUnprotect Verb = "unprotect"
 )
 
 // Interaction identifies a terminal or workspace action.
@@ -1695,8 +1722,9 @@ type AuditUpdate struct {
 // with Refresh or Trust set, an ask for a new value or for a host's
 // certificate to be trusted.
 type CredentialRequest struct {
-	ID        string
-	SandboxID string
+	SSHIdentity bool
+	ID          string
+	SandboxID   string
 	// Server is the server the request is waiting on, by the name the window
 	// lists it under, and where everything that answers it goes (ADR 0131
 	// §1): a request is answered with one of its own server's secrets. Empty
@@ -1959,11 +1987,12 @@ type NewBinding struct {
 // SecretBinding is a secret made available to a target: existing and
 // unexpired, it is the whole of the permission (ADR 26-10-27-880 §1).
 type SecretBinding struct {
-	ID         string
-	SecretID   string
-	SecretName string
-	TargetKind string
-	TargetID   string
+	SSHIdentity bool
+	ID          string
+	SecretID    string
+	SecretName  string
+	TargetKind  string
+	TargetID    string
 	// Use is delivered in EnvVar; Delegate may be given on to the discoboxes
 	// a discobox the binding covers creates.
 	Use      bool
@@ -2584,6 +2613,12 @@ type DataSource interface {
 	// wrote back, reporting whether anything changed. The window is
 	// suspended for it.
 	EditHarnessEnv(ctx context.Context, server, harnessID string, stdin io.Reader, stdout, stderr io.Writer) (bool, error)
+
+	// LaunchHarness is the harness a run would land on, on the run's own
+	// server, and whether that discobox would have the login it needs, counting
+	// the variables the run sets. A harness that is not signed out may come back
+	// as its SignIn alone.
+	LaunchHarness(ctx context.Context, req RunRequest) (Harness, error)
 
 	// SignInHarness signs the harness in to one of its providers, with an
 	// API key when key is set or the provider has no login of its own, and

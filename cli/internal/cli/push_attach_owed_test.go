@@ -123,7 +123,7 @@ func TestDeliverBeforeAttachRepairsAFailedDiscoboxBeforePushing(t *testing.T) {
 	var steps []string
 	// The stub has no Git origin, so the push itself is refused: what is
 	// asserted is everything before it.
-	_ = app.deliverBeforeAttach(t.Context(), client, "project-1", "sbx_1", func(step string) { steps = append(steps, step) }, sandboxcreate.DeliveryOptions{})
+	_, _ = app.deliverBeforeAttach(t.Context(), client, "project-1", "sbx_1", func(step string) { steps = append(steps, step) }, sandboxcreate.DeliveryOptions{})
 
 	all := paths.all()
 	repair := slices.Index(all, "POST /projects/project-1/sandboxes/sbx_1/repair")
@@ -149,7 +149,7 @@ func TestDeliverBeforeAttachDoesNotRepairWhatItCannotDeliver(t *testing.T) {
 	dir, _ := pushRepo(t)
 	const gone = "0123456789abcdef0123456789abcdef01234567"
 	app, client, paths := failedOwedServer(t, dir, gone)
-	err := app.deliverBeforeAttach(t.Context(), client, "project-1", "sbx_1", nil, sandboxcreate.DeliveryOptions{})
+	_, err := app.deliverBeforeAttach(t.Context(), client, "project-1", "sbx_1", nil, sandboxcreate.DeliveryOptions{})
 	if err == nil || !strings.Contains(err.Error(), gone) {
 		t.Fatalf("deliverBeforeAttach = %v, want the missing commit named", err)
 	}
@@ -163,7 +163,7 @@ func TestDeliverBeforeAttachDoesNotRepairWhatItCannotDeliver(t *testing.T) {
 func TestDeliverBeforeAttachAcceptsARepairThatDelivered(t *testing.T) {
 	dir, commit := pushRepo(t)
 	app, client, paths := failedOwedServerRepairing(t, dir, commit, true)
-	if err := app.deliverBeforeAttach(t.Context(), client, "project-1", "sbx_1", nil, sandboxcreate.DeliveryOptions{}); err != nil {
+	if _, err := app.deliverBeforeAttach(t.Context(), client, "project-1", "sbx_1", nil, sandboxcreate.DeliveryOptions{}); err != nil {
 		t.Fatalf("deliverBeforeAttach = %v, want the settled repair accepted", err)
 	}
 	if !paths.touched("/repair") || paths.touched("git-origins") {
@@ -171,15 +171,16 @@ func TestDeliverBeforeAttachAcceptsARepairThatDelivered(t *testing.T) {
 	}
 }
 
-// Starting a failed discobox owed its delivery from its origin host delivers
-// it, repairing it first, in place of the start the server would refuse
-// (ADR 26-11-03-618 §2).
-func TestAStartDeliversADiscoboxStillOwedItsSource(t *testing.T) {
+// Starting a failed discobox owed its delivery from its origin host repairs and
+// delivers it first. While the delivery has not been made, no start is sent:
+// the server would refuse it (ADR 26-11-03-618 §2).
+func TestAStartIsNotSentWhenTheDeliveryFails(t *testing.T) {
 	dir, commit := pushRepo(t)
 	app, client, paths := failedOwedServer(t, dir, commit)
-	delivered, _ := app.deliverInsteadOfStart(t.Context(), client, "project-1", "sbx_1", nil, sandboxcreate.DeliveryOptions{})
-	if !delivered {
-		t.Fatal("delivered = false, want the owed discobox delivered in place of its start")
+	// The stub has no Git origin, so the push is refused.
+	handled, err := app.deliverAndStart(t.Context(), client, "project-1", "sbx_1", nil, sandboxcreate.DeliveryOptions{})
+	if !handled || err == nil {
+		t.Fatalf("handled = %v, err = %v, want the owed discobox's failed delivery reported", handled, err)
 	}
 	if !paths.touched("/repair") || paths.touched("/start") {
 		t.Fatalf("requests = %v, want it repaired for its delivery and never sent a start", paths.all())
