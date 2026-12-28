@@ -98,23 +98,24 @@ func maySignIn(ctx context.Context) bool {
 
 // ListHarnessSignInStates answers, for each of the project's harness configs
 // or the one query names, whether a discobox the caller creates on it would
-// have the login its harness needs (ADR 26-12-22-640 §3). It reads the
-// primary: a client reads it again right after a sign-in.
+// have the login its harness needs (ADR 26-12-22-640 §3). It reads
+// current rows, never a lagging replica: a client reads it again right after a
+// sign-in.
 func (s *Service) ListHarnessSignInStates(ctx context.Context, projectID string, query services.HarnessSignInStatesQuery) ([]services.HarnessSignIn, bool, error) {
-	primary := s.store.WithPrimaryRead()
-	if _, err := primary.GetProject(ctx, projectID); err != nil {
+	current := s.store.OnCurrentRead()
+	if _, err := current.GetProject(ctx, projectID); err != nil {
 		return nil, false, apperrors.NotFound(err, "project not found")
 	}
 	var configs []model.HarnessConfig
 	if selector := strings.TrimSpace(query.Harness); selector != "" {
-		config, err := primary.GetHarnessConfigBySelector(ctx, projectID, selector)
+		config, err := current.GetHarnessConfigBySelector(ctx, projectID, selector)
 		if err != nil {
 			return nil, false, apperrors.NotFound(err, "harness config not found")
 		}
 		configs = append(configs, *config)
 	} else {
 		var err error
-		if configs, err = primary.ListHarnessConfigs(ctx, projectID); err != nil {
+		if configs, err = current.ListHarnessConfigs(ctx, projectID); err != nil {
 			return nil, false, err
 		}
 	}
@@ -132,7 +133,7 @@ func (s *Service) ListHarnessSignInStates(ctx context.Context, projectID string,
 			unmet = append(unmet, configs[i])
 		}
 	}
-	resolved, err := primary.ResolveHarnessConfigBindings(ctx, projectID, unmet, now)
+	resolved, err := current.ResolveHarnessConfigBindings(ctx, projectID, unmet, now)
 	if err != nil {
 		return nil, false, err
 	}
