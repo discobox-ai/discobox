@@ -78,6 +78,12 @@ func stubPlatformBundle(env map[string]string) bundleInspection {
 
 func newTestStore(t *testing.T, opts ...store.Option) *store.Store {
 	t.Helper()
+	st, _ := newTestStoreWithDB(t, opts...)
+	return st
+}
+
+func newTestStoreWithDB(t *testing.T, opts ...store.Option) (*store.Store, *database.DB) {
+	t.Helper()
 	ctx := context.Background()
 	db, err := database.New(database.Config{DSN: ":memory:"})
 	if err != nil {
@@ -92,7 +98,7 @@ func newTestStore(t *testing.T, opts ...store.Option) *store.Store {
 	}).Error; err != nil {
 		t.Fatalf("create project: %v", err)
 	}
-	return store.New(db.Write, db.Read, opts...)
+	return store.New(db.Write, db.Read, opts...), db
 }
 
 // stubSandboxRuntime records the fan-outs a config change asks for.

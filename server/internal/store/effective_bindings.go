@@ -127,17 +127,7 @@ func (s *Store) ResolveBindings(ctx context.Context, projectID string, targets [
 // resolveBindings reads what applies at targets, or, with signIns false, what
 // would were every sign-in that applies signed out.
 func (s *Store) resolveBindings(ctx context.Context, projectID string, targets []BindingTarget, now time.Time, signIns bool) (EffectiveBindings, error) {
-	bindings, err := s.ListBindingsOnTargets(ctx, projectID, targets)
-	if err != nil {
-		return EffectiveBindings{}, err
-	}
-	var parentIDs []string
-	for _, binding := range bindings {
-		if binding.ParentID != "" {
-			parentIDs = append(parentIDs, binding.ParentID)
-		}
-	}
-	parents, err := s.ListBindingsByIDs(ctx, projectID, parentIDs)
+	bindings, parents, err := s.bindingsAndParents(ctx, projectID, targets)
 	if err != nil {
 		return EffectiveBindings{}, err
 	}
@@ -154,10 +144,67 @@ func (s *Store) resolveBindings(ctx context.Context, projectID string, targets [
 	return resolveBindings(bindings, parents, targets, applied, now), nil
 }
 
-// appliedSignIns are the sign-ins that apply at targets. For each oneOfGroup
-// the first harness config, in the targets' order, that binds any variable of
-// it decides: its sign-in applies when that is what it binds there, so a
-// sign-in on an attached config never overrides what the box's own binds.
+// ResolveHarnessConfigBindings reads what applies at each of a project's
+// harness configs at now, in configs' order: what ResolveBindings answers for
+// each one's BindingTargetsAt. It makes the same few reads however many
+// configs there are, for a listing that is polled.
+func (s *Store) ResolveHarnessConfigBindings(ctx context.Context, projectID string, configs []model.HarnessConfig, now time.Time) ([]EffectiveBindings, error) {
+	if len(configs) == 0 {
+		return nil, nil
+	}
+	configIDs := make([]string, 0, len(configs))
+	targets := make([]BindingTarget, 0, len(configs)+1)
+	for _, config := range configs {
+		configIDs = append(configIDs, config.ID)
+		targets = append(targets, BindingTarget{Kind: model.SecretBindingTargetHarnessConfig, ID: config.ID})
+	}
+	targets = append(targets, BindingTarget{Kind: model.SecretBindingTargetProject, ID: projectID})
+	bindings, parents, err := s.bindingsAndParents(ctx, projectID, targets)
+	if err != nil {
+		return nil, err
+	}
+	secrets, err := s.signInSecrets(ctx, projectID, configIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]EffectiveBindings, 0, len(configs))
+	for _, config := range configs {
+		at := BindingTargetsAt(projectID, model.SecretBindingTargetHarnessConfig, config.ID)
+		applied := signInsAmong([]string{config.ID}, configs, secrets, bindings, now)
+		out = append(out, resolveBindings(bindings, parents, at, applied, now))
+	}
+	return out, nil
+}
+
+// bindingsAndParents reads the bindings on targets, and by ID the delegate
+// bindings they were handed on under.
+func (s *Store) bindingsAndParents(ctx context.Context, projectID string, targets []BindingTarget) ([]model.SecretBinding, map[string]model.SecretBinding, error) {
+	bindings, err := s.ListBindingsOnTargets(ctx, projectID, targets)
+	if err != nil {
+		return nil, nil, err
+	}
+	var parentIDs []string
+	for _, binding := range bindings {
+		if binding.ParentID != "" {
+			parentIDs = append(parentIDs, binding.ParentID)
+		}
+	}
+	parents, err := s.ListBindingsByIDs(ctx, projectID, parentIDs)
+	return bindings, parents, err
+}
+
+// signInSecrets reads the secrets that sign-ins on the harness configs made.
+func (s *Store) signInSecrets(ctx context.Context, projectID string, configIDs []string) ([]model.Secret, error) {
+	read, err := s.getRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var secrets []model.Secret
+	err = read.Where("project_id = ? AND sign_in_harness_config_id IN ?", projectID, configIDs).Find(&secrets).Error
+	return secrets, err
+}
+
+// appliedSignIns reads the sign-ins that apply at targets.
 func (s *Store) appliedSignIns(ctx context.Context, projectID string, targets []BindingTarget, bindings []model.SecretBinding, now time.Time) ([]AppliedSignIn, error) {
 	var configIDs []string
 	for _, target := range targets {
@@ -168,21 +215,27 @@ func (s *Store) appliedSignIns(ctx context.Context, projectID string, targets []
 	if len(configIDs) == 0 {
 		return nil, nil
 	}
+	secrets, err := s.signInSecrets(ctx, projectID, configIDs)
+	if err != nil || len(secrets) == 0 {
+		return nil, err
+	}
 	read, err := s.getRead(ctx)
 	if err != nil {
 		return nil, err
-	}
-	var secrets []model.Secret
-	if err := read.Where("project_id = ? AND sign_in_harness_config_id IN ?", projectID, configIDs).Find(&secrets).Error; err != nil {
-		return nil, err
-	}
-	if len(secrets) == 0 {
-		return nil, nil
 	}
 	var configs []model.HarnessConfig
 	if err := read.Where("project_id = ? AND id IN ?", projectID, configIDs).Find(&configs).Error; err != nil {
 		return nil, err
 	}
+	return signInsAmong(configIDs, configs, secrets, bindings, now), nil
+}
+
+// signInsAmong picks the sign-ins that apply where configIDs, narrowest
+// first, are the harness configs. For each oneOfGroup the first config that
+// binds any variable of it decides: its sign-in applies when that is what it
+// binds there, so a sign-in on an attached config never overrides what the
+// box's own binds.
+func signInsAmong(configIDs []string, configs []model.HarnessConfig, secrets []model.Secret, bindings []model.SecretBinding, now time.Time) []AppliedSignIn {
 	// The variables the configs read so far bind, narrowest config first.
 	var bound []string
 	var out []AppliedSignIn
@@ -210,7 +263,7 @@ func (s *Store) appliedSignIns(ctx context.Context, projectID string, targets []
 		}
 		bound = append(bound, mine...)
 	}
-	return out, nil
+	return out
 }
 
 // ResolveSandboxBindings reads what applies to a sandbox at now.
@@ -333,7 +386,7 @@ func resolveBindings(bindings []model.SecretBinding, parents map[string]model.Se
 
 // beatenBySignIn is the sign-in that beats binding: a sign-in beats every use
 // binding at its variable outside the harness configs, whatever its level or
-// delivery (ADR 26-12-15-359 §3). The configs were ordered by appliedSignIns.
+// delivery (ADR 26-12-15-359 §3). The configs were ordered by signInsAmong.
 func beatenBySignIn(signIns []AppliedSignIn, binding model.SecretBinding) (AppliedSignIn, bool) {
 	if !binding.Use || binding.TargetKind == model.SecretBindingTargetHarnessConfig {
 		return AppliedSignIn{}, false

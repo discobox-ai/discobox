@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"testing"
 
+	"gorm.io/gorm"
+
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	services "github.com/discobox-ai/discobox/server/internal/services"
@@ -111,5 +113,84 @@ func TestSignInStatesSayWhoMaySignIn(t *testing.T) {
 		if err != nil || may != tt.want {
 			t.Errorf("%s: may sign in = %v, %v; want %v", name, may, err, tt.want)
 		}
+	}
+}
+
+// The console polls the listing, so it reads as much for many harnesses as for
+// one, and no bindings at all when every harness is settled without them.
+func TestSignInStatesReadBindingsOnceForEveryHarness(t *testing.T) {
+	ctx := context.Background()
+	st, db := newTestStoreWithDB(t)
+	s := &Service{store: st, sandboxes: &stubSandboxRuntime{}, harnesses: testReferences, servers: olderServers{}}
+	secret := &model.Secret{
+		ProjectID: "project-1", Name: "key", Type: model.SecretTypeToken,
+		Routes: []model.SecretRoute{{Hosts: []string{"api.example.com"}}}, EncryptedValue: []byte(`{"token":"k"}`),
+	}
+	if err := st.CreateSecret(ctx, secret); err != nil {
+		t.Fatal(err)
+	}
+	add := func(slug string, needs, bound bool) {
+		cfg := &model.HarnessConfig{ProjectID: "project-1", Slug: slug, Name: slug, Bundle: signInBundle, BundleDigest: "sha256:one"}
+		if needs {
+			cfg.Secrets, cfg.Providers = signInSecrets(), signInProviders(declaredRenewalURL, "api.example.com")
+		}
+		if err := st.CreateHarnessConfig(ctx, cfg); err != nil {
+			t.Fatal(err)
+		}
+		if !bound {
+			return
+		}
+		if err := st.CreateSecretBinding(ctx, &model.SecretBinding{
+			ProjectID: "project-1", SecretID: secret.ID, TargetKind: model.SecretBindingTargetHarnessConfig, TargetID: cfg.ID,
+			Use: true, EnvName: "ACME_API_KEY",
+		}, store.BindingChange{Actor: "user-1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reads := map[string]int{}
+	if err := db.Write.Callback().Query().After("gorm:query").Register("test:count_reads", func(tx *gorm.DB) {
+		reads[tx.Statement.Table]++
+	}); err != nil {
+		t.Fatal(err)
+	}
+	list := func(query services.HarnessSignInStatesQuery) (map[string]bool, map[string]int) {
+		t.Helper()
+		reads = map[string]int{}
+		states, _, err := s.ListHarnessSignInStates(asOperator(), "project-1", query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signedOut := map[string]bool{}
+		for _, state := range states {
+			signedOut[state.Config.Slug] = state.SignedOut()
+		}
+		// The fixtures added after this read too, and are not counted in it.
+		listed := reads
+		reads = map[string]int{}
+		return signedOut, listed
+	}
+
+	add("plain", false, false)
+	if _, got := list(services.HarnessSignInStatesQuery{}); got["secret_bindings"] != 0 || got["secrets"] != 0 {
+		t.Errorf("reads with no harness that needs a login = %v, want no bindings or secrets", got)
+	}
+	add("out-1", true, false)
+	_, one := list(services.HarnessSignInStatesQuery{})
+	if one["secret_bindings"] == 0 {
+		t.Fatalf("reads with one signed-out harness = %v, want its bindings among them", one)
+	}
+	add("in-1", true, true)
+	add("plain-2", false, false)
+	add("out-2", true, false)
+	add("in-2", true, true)
+	states, many := list(services.HarnessSignInStatesQuery{})
+	if want := map[string]bool{"plain": false, "out-1": true, "in-1": false, "plain-2": false, "out-2": true, "in-2": false}; !reflect.DeepEqual(states, want) {
+		t.Errorf("signed out = %v, want %v", states, want)
+	}
+	if !reflect.DeepEqual(many, one) {
+		t.Errorf("reads with six harnesses = %v, want the %v one takes", many, one)
+	}
+	if _, got := list(services.HarnessSignInStatesQuery{Variables: []string{"ACME_API_KEY"}}); got["secret_bindings"] != 0 {
+		t.Errorf("reads with the key in the launch's own variables = %v, want no bindings", got)
 	}
 }
