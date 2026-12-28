@@ -66,11 +66,13 @@ type StreamSession struct {
 	onMessage func(position int64, record wsrecord.Record)
 	// written counts the WebSocket records written.
 	written int64
-	// patterns are the client's raw secrets (Recorder.SetRedactor), and any
-	// value Redact adds, kept out of everything run writes; read through
-	// redactions.
-	patternsMu  sync.RWMutex
-	patterns    [][]byte
+	// patterns are the client's raw secrets (Recorder.SetRedactor) and the
+	// values swapped into the stream, kept out of everything run writes. Only
+	// Redact writes them; read them through redactions.
+	patternsMu sync.RWMutex
+	patterns   [][]byte
+	// held is what patterns holds, so Redact adds each one once.
+	held        map[string]struct{}
 	websocket   bool
 	extensions  string
 	queuedBytes atomic.Int64
@@ -140,6 +142,7 @@ func newStreamSession(writer io.WriteCloser, queueSize int, wg *sync.WaitGroup) 
 		events: make(chan streamEvent, queueSize),
 		done:   make(chan struct{}),
 		wg:     wg,
+		held:   map[string]struct{}{},
 	}
 	return session
 }
@@ -148,14 +151,31 @@ func newStreamSession(writer io.WriteCloser, queueSize int, wg *sync.WaitGroup) 
 // a value the proxy put into the stream, which the other end may send back
 // (ADR 26-11-06-442 §4). A chunk queued before is written after, so it is
 // kept out of that too. Longer patterns are replaced first, so a form that
-// holds another is not left half redacted.
+// holds another is not left half redacted. A pattern already held is not
+// added again: a WebSocket connection redacts the same echoes on every
+// message it swaps a value into.
 func (s *StreamSession) Redact(patterns [][]byte) {
 	if s == nil || len(patterns) == 0 {
 		return
 	}
 	s.patternsMu.Lock()
 	defer s.patternsMu.Unlock()
-	next := append(slices.Clone(s.patterns), patterns...)
+	// Cloned on the first new pattern: redactions' callers keep reading the
+	// old list, and a call that adds nothing copies and sorts nothing.
+	var next [][]byte
+	for _, pattern := range patterns {
+		if _, ok := s.held[string(pattern)]; ok {
+			continue
+		}
+		s.held[string(pattern)] = struct{}{}
+		if next == nil {
+			next = slices.Clone(s.patterns)
+		}
+		next = append(next, pattern)
+	}
+	if next == nil {
+		return
+	}
 	slices.SortStableFunc(next, func(a, b []byte) int { return len(b) - len(a) })
 	s.patterns = next
 }

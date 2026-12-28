@@ -1313,7 +1313,9 @@ connection carries no audit row per message, only its capture, so the
 handshake's echoes, a 401 retry's included, are added to the connection's
 capture redactions as its stream opens, before it carries anything
 (`StreamSession.Redact`); a message swap's are added before that message is
-sent. An origin that repeats the handshake's credential in a message (an
+sent. The connection's redaction list holds each form once, however many
+messages swap it, so the list grows with the distinct forms and not with the
+messages. An origin that repeats the handshake's credential in a message (an
 echo, a "connected as …" frame) reaches the sandbox unchanged and the capture
 without it.
 
