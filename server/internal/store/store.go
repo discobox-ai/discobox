@@ -60,8 +60,8 @@ func WithReclaim(reclaim func(context.Context) error) Option {
 	}
 }
 
-// WithCurrentRead gives the store the handle SandboxFromCurrentRead reads
-// (database.DB.CurrentRead).
+// WithCurrentRead gives the store the handle that OnCurrentRead and
+// SandboxFromCurrentRead read (database.DB.CurrentRead).
 func WithCurrentRead(read *gorm.DB) Option {
 	return func(s *Store) {
 		s.currentRead = read
@@ -152,4 +152,15 @@ func (s *Store) WithPrimaryRead() *Store {
 	current.read = s.write
 	current.txRead = s.txWrite
 	return &current
+}
+
+// OnCurrentRead is the store with every read on the current-read handle. Like
+// WithPrimaryRead it sees every committed write, but on SQLite it does not
+// wait for the write connection, so it is the one for a read that is polled.
+func (s *Store) OnCurrentRead() *Store {
+	current := s.WithPrimaryRead()
+	if s.currentRead != nil {
+		current.read = s.currentRead
+	}
+	return current
 }

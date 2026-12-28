@@ -3,12 +3,15 @@ package harnessconfigs
 import (
 	"context"
 	"net/http"
+	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 
 	"github.com/discobox-ai/discobox/server/internal/auth"
+	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	services "github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -192,5 +195,47 @@ func TestSignInStatesReadBindingsOnceForEveryHarness(t *testing.T) {
 	}
 	if _, got := list(services.HarnessSignInStatesQuery{Variables: []string{"ACME_API_KEY"}}); got["secret_bindings"] != 0 {
 		t.Errorf("reads with the key in the launch's own variables = %v, want no bindings", got)
+	}
+}
+
+// The console polls the listing and reads it again right after a sign-in, so it
+// neither waits for SQLite's write connection nor reads a replica that lags.
+func TestSignInStatesReadCurrentRowsDuringAWriteTransaction(t *testing.T) {
+	ctx, cancel := context.WithTimeout(asOperator(), 10*time.Second)
+	defer cancel()
+	db, err := database.New(database.Config{DSN: "sqlite3://" + filepath.Join(t.TempDir(), "discobox.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Write.WithContext(ctx).Create(&model.Project{ID: "project-1", OwnerUserID: "user-1", Name: "Project"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// The replica has the project and none of its harness configs yet.
+	_, replica := newTestStoreWithDB(t)
+	st := store.New(db.Write, replica.Read, store.WithCurrentRead(db.CurrentRead()))
+	cfg := &model.HarnessConfig{
+		ProjectID: "project-1", Slug: "acme", Name: "acme", Bundle: signInBundle, BundleDigest: "sha256:one",
+		Secrets: signInSecrets(), Providers: signInProviders(declaredRenewalURL, "api.example.com"),
+	}
+	if err := st.CreateHarnessConfig(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	tx := db.Write.WithContext(ctx).Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	defer tx.Rollback()
+
+	s := &Service{store: st, sandboxes: &stubSandboxRuntime{}, harnesses: testReferences, servers: olderServers{}}
+	states, _, err := s.ListHarnessSignInStates(ctx, "project-1", services.HarnessSignInStatesQuery{})
+	if err != nil {
+		t.Fatalf("listing during a write transaction: %v", err)
+	}
+	if len(states) != 1 || !states[0].SignedOut() {
+		t.Errorf("states = %+v, want acme signed out", states)
 	}
 }

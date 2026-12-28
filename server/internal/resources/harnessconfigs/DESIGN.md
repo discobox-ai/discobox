@@ -413,7 +413,9 @@ flowchart LR
   console's harnesses screen asks for it every 5 seconds. The bindings, their
   parents, and the sign-in secrets are each read once
   (`store.ResolveHarnessConfigBindings`), and only for the harnesses that need
-  a login that the client's variables do not meet.
+  a login that the client's variables do not meet. The reads use the store's
+  current-read handle (`OnCurrentRead`), which shows a sign-in as soon as it is
+  committed and does not wait for SQLite's one write connection.
 - **Whoever lists harness configs may read the states**, a workload included.
   A discobox may not: its creates are never asked about, and the answer to
   each carries the warning. `maySignIn` in each state is what the sign-in route
