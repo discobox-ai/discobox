@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -154,6 +155,34 @@ func TestRawStreamRedactsAcrossReads(t *testing.T) {
 		if got[byte(StreamClientToServer)] != redact(client) || got[byte(StreamServerToClient)] != redact(server) {
 			t.Fatalf("split %d: spooled %q, want %q and %q", split, got, redact(client), redact(server))
 		}
+	}
+}
+
+// Redact keeps a pattern once, however many times it is given: a WebSocket
+// connection redacts the same echoes on every message it swaps a value into.
+func TestStreamRedactKeepsEachPatternOnce(t *testing.T) {
+	session := newStreamSession(nopWriteCloser{io.Discard}, 1, nil)
+	echoes := [][]byte{[]byte("SECRET-VALUE"), []byte("U0VDUkVULVZBTFVF"), []byte("SECRET%2DVALUE")}
+	for range 1000 {
+		session.Redact(echoes)
+	}
+	if got := len(session.redactions()); got != len(echoes) {
+		t.Fatalf("after 1000 calls with the same %d patterns, the session holds %d", len(echoes), got)
+	}
+}
+
+// A pattern the session already holds, such as the client's raw secret, is
+// not added again, and a later new pattern still takes its place, longest
+// first.
+func TestStreamRedactAddsOnlyNewPatterns(t *testing.T) {
+	session := newStreamSession(nopWriteCloser{io.Discard}, 1, nil)
+	session.Redact(fixedRedactor{}.Patterns())
+	longer := []byte(redactSecret + "-and-more")
+	session.Redact([][]byte{[]byte(redactSecret), []byte("short"), []byte("short")})
+	session.Redact([][]byte{longer, []byte("short")})
+	want := [][]byte{longer, []byte(redactSecret), []byte("short")}
+	if got := session.redactions(); !slices.EqualFunc(got, want, bytes.Equal) {
+		t.Fatalf("redactions() = %q, want %q", got, want)
 	}
 }
 

@@ -572,7 +572,7 @@ func (r *Recorder) BeginUpgradeStream(clientID, upgradeType, extensions, usageFo
 		return record, session, err
 	}
 	if redactor := r.redactorFor(clientID); redactor != nil {
-		session.patterns = redactor.Patterns()
+		session.Redact(redactor.Patterns())
 	}
 	session.onClose = r.trackSpool(record.File, session)
 	session.onWrite = r.addSpoolBytes
