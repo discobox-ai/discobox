@@ -17,6 +17,7 @@ import (
 	"github.com/creack/pty"
 
 	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
+	"github.com/discobox-ai/discobox/cli/internal/tui"
 )
 
 const (
@@ -337,5 +338,36 @@ func TestLaunchVariablesAreNames(t *testing.T) {
 	}
 	if want := "API_KEY FROM_SHELL GH_TOKEN PLAIN STORED"; strings.Join(got, " ") != want {
 		t.Fatalf("variables = %v, want %s", got, want)
+	}
+}
+
+// The console asks the server the run names about the harness and the
+// variables the run names, and answers with that harness and its state.
+func TestConsoleLaunchHarnessAsksAsTheRunIsGiven(t *testing.T) {
+	fake := &signInServer{maySignIn: true}
+	url := fake.start(t)
+	client, err := (&App{serverURL: url}).apiClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := &apiDataSource{app: &App{serverURL: url}, client: client, projectID: "project-1"}
+	ds := &apiDataSource{app: &App{}, projectID: "wrong-project", servers: []*tuiServer{{server: &server{name: "work-server"}, source: work}}}
+
+	harness, err := ds.LaunchHarness(t.Context(), tui.RunRequest{Server: "work-server", Harness: " codex ", Env: []string{"SOME_VAR=private"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if harness.ID != "hc_default" || !harness.SignIn.SignedOut() || !harness.SignIn.MaySignIn || harness.SignIn.Warning != signedOutWarning {
+		t.Errorf("harness = %+v, want codex signed out, with the server's warning", harness)
+	}
+	harness, err = ds.LaunchHarness(t.Context(), tui.RunRequest{Server: "work-server", Harness: "codex", Secret: []string{"OPENAI_API_KEY=private"}})
+	if err != nil || harness.SignIn.SignedOut() {
+		t.Errorf("with its key among the run's secrets = %+v, %v; want signed in", harness, err)
+	}
+	if want := []string{"harness=codex&variable=SOME_VAR", "harness=codex&variable=OPENAI_API_KEY"}; !slices.Equal(fake.asked, want) {
+		t.Errorf("asked = %q, want %q: names, never values", fake.asked, want)
+	}
+	if _, err := ds.LaunchHarness(t.Context(), tui.RunRequest{Server: "another"}); err == nil {
+		t.Error("a server the window does not list was answered for")
 	}
 }
