@@ -19,6 +19,8 @@ import urllib.request
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
+# test/cli-e2e/ci.py boots the same stack under a name of its own.
+NAME = os.environ.get("UX_SMOKE_NAME", "ux-smoke")
 # Taskfile's ci:ux-smoke bounds the whole run, and passes its bound here.
 STARTED = time.monotonic()
 RUN_LIMIT = int(os.environ.get("UX_SMOKE_LIMIT", "1500"))
@@ -26,7 +28,7 @@ RUN_LIMIT = int(os.environ.get("UX_SMOKE_LIMIT", "1500"))
 # and teardown after it take about two and a half minutes, and a build that
 # times out still has its log tails printed and the stack torn down.
 AFTER_BUILDS = 300
-ARTIFACTS = ROOT / "build/ux-smoke" / uuid.uuid4().hex[:12]
+ARTIFACTS = ROOT / "build" / NAME / uuid.uuid4().hex[:12]
 ARTIFACTS.mkdir(parents=True)
 # Never inherit the enclosing box's identity or a developer's server configuration.
 ENV = {k: v for k, v in os.environ.items()
@@ -39,7 +41,7 @@ ENV["DISCOBOX_CONFIG_FILE"] = ""
 for name in ("CONFIG", "DATA", "CACHE", "STATE"):
     ENV[f"XDG_{name}_HOME"] = str(ARTIFACTS / ("xdg-" + name.lower()))
 RUN = ARTIFACTS.name
-BUILDER = "ux-smoke-" + RUN
+BUILDER = NAME + "-" + RUN
 BASE = "discobox-ux-base:" + RUN
 BOXES = []
 POOLS = []
@@ -160,7 +162,16 @@ def base_image_limit():
     return max(60, int(RUN_LIMIT - (time.monotonic() - STARTED) - AFTER_BUILDS))
 
 
-def build_stack():
+def harness_bundle(name, directory):
+    """The arguments that build the bundle of the harness in directory."""
+    metadata = json.dumps(json.loads((ROOT / directory / "image.json").read_text()))
+    return {"name": name, "dockerfile": directory + "/Dockerfile", "metadata": "HARNESS_METADATA=" + metadata}
+
+
+def build_stack(harnesses):
+    """Build the binaries, the sandbox base image and the bundles. The bundles
+    are pool, agent, platform and the synthetic harness, then one for each of
+    harnesses, a slug to its directory."""
     ENV["BUILDKIT_PROGRESS"] = "plain"
     started = time.monotonic()
     # A single Go invocation shares compilation across both binaries. Overlap it
@@ -182,9 +193,9 @@ def build_stack():
             builds.submit(bundle, "agent", "sandbox-agent/Dockerfile", target="agent"),
             builds.submit(bundle, "platform", "sandbox-agent/Dockerfile", target="platform",
                           metadata="IMAGE_LAYER_METADATA=" + json.dumps(json.loads((ROOT / "sandbox-agent/image.json").read_text()))),
-            builds.submit(bundle, "harness", "test/ux-smoke/image/Dockerfile", context="test/ux-smoke/image",
-                          metadata="HARNESS_METADATA=" + json.dumps(json.loads((ROOT / "test/ux-smoke/image/image.json").read_text()))),
-        ]
+            builds.submit(bundle, context="test/ux-smoke/image",
+                          **harness_bundle("harness", "test/ux-smoke/image")),
+        ] + [builds.submit(bundle, **harness_bundle(slug, directory)) for slug, directory in harnesses.items()]
         try:
             for build in as_completed(prerequisites + bundles):
                 build.result()
@@ -433,8 +444,13 @@ def configure_server():
                 "DATABASE_DSN": str(ARTIFACTS / "db.sqlite")})
 
 
-def main():
-    global SERVER, BUILDER_CREATED, BUILDER, CLI, URL
+def boot(harnesses=None):
+    """Build this checkout and start its server, and return the bundles once
+    the server's pool is ready. Each harness named in harnesses, a slug to its
+    directory, is served from its real bundle; the other built-ins are
+    synthetic."""
+    global BUILDER_CREATED, BUILDER, CLI
+    harnesses = harnesses or {}
     for tool in ("docker", "go", "jq"):
         if not shutil.which(tool):
             raise RuntimeError(tool + " is required; missing prerequisites are missing coverage")
@@ -454,7 +470,7 @@ def main():
     # Bootstrap once before concurrent clients connect. A running container is
     # not necessarily ready to serve its BuildKit socket yet.
     command(["docker", "buildx", "inspect", "--bootstrap", BUILDER], limit=180)
-    bundles = build_stack()
+    bundles = build_stack(harnesses)
     image_id = command(["docker", "image", "inspect", BASE, "--format", "{{.Id}}"]).strip()
     manifest = ARTIFACTS / "manifest.json"
     manifest.write_text(json.dumps({"version": 1, "images": [{"reference": BASE, "id": image_id}], "bundles": bundles}))
@@ -468,6 +484,8 @@ def main():
     # harness before opening its listeners, and must not pull released agents.
     for slug in ("CLAUDE_CODE", "CODEX", "OPENCODE", "COPILOT", "OMP", "PI", "SHELL"):
         ENV[f"DISCOBOX_HARNESS_{slug}_BUNDLE"] = bundles[3]["reference"]
+    for slug, built in zip(harnesses, bundles[4:]):
+        ENV[f"DISCOBOX_HARNESS_{slug.upper()}_BUNDLE"] = built["reference"]
     CLI = [str(ARTIFACTS / "discobox"), "--server", URL, "--project", "default",
            "--auto-start-server=false", "--output", "json"]
     start_server()
@@ -477,6 +495,11 @@ def main():
     (ARTIFACTS / "pools.json").write_text(json.dumps(POOLS))
     eventually("pool ready", lambda: any(p.get("ready") and p.get("schedulable")
                                          for p in obj("admin", "pool", "ls")["pools"]), seconds=180)
+    return bundles
+
+
+def main():
+    bundles = boot()
     cli("admin", "harness", "create", "--bundle", bundles[3]["reference"], "--slug", "ux-smoke")
     started = time.monotonic()
     smoke()
@@ -609,8 +632,8 @@ def cleanup(failed):
     except Exception as exc:
         errors.append(str(exc))
     # OCI archives and compiled binaries are build inputs, not diagnostics.
-    for name in ("pool.tar", "agent.tar", "platform.tar", "harness.tar", "discobox", "discobox-server"):
-        (ARTIFACTS / name).unlink(missing_ok=True)
+    for path in [*ARTIFACTS.glob("*.tar"), ARTIFACTS / "discobox", ARTIFACTS / "discobox-server"]:
+        path.unlink(missing_ok=True)
     if diagnostic_errors:
         (ARTIFACTS / "diagnostic-errors.log").write_text("\n".join(diagnostic_errors))
         print("WARNING: diagnostic collection incomplete: " + "; ".join(diagnostic_errors), flush=True)

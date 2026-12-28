@@ -44,7 +44,8 @@ class BuilderReadinessTest(unittest.TestCase):
                 raise RuntimeError("builder unavailable")
             return ""
 
-        def build_stack():
+        def build_stack(harnesses):
+            self.assertEqual(harnesses, {})
             expected = "host-context" if containerd else "ux-smoke-test"
             self.assertEqual(calls[-1], ["docker", "buildx", "inspect", "--bootstrap", expected])
             self.assertEqual(runner.BUILDER_CREATED, not containerd)
