@@ -1,6 +1,7 @@
 package sandboxruntime
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -63,7 +64,7 @@ func TestARawKeysRoutesFollowThePassthroughHosts(t *testing.T) {
 	r.sshIdentitiesTaken.Store("sbx_1", true)
 	grants := map[string][]secretroute.Grant{"RAW": {{Lists: [][]secretroute.Route{{{Hosts: []string{"pass.example"}, SSH: &secretroute.SSH{}}}}}}}
 	ssh := map[string]sandboxconfig.SSHIdentity{"RAW": {PublicKey: "ssh-ed25519 RAW", BindingID: "sbd_raw", RawFile: "DEPLOY_KEY"}}
-	if err := proxyagent.UpsertSandboxSentinels(r.root, r.projectID, r.poolID, "sbx_1", nil, nil, grants, nil, ssh); err != nil {
+	if err := proxyagent.UpdateSandboxPolicy(context.Background(), r.root, r.projectID, r.poolID, "sbx_1", proxyagent.SandboxPolicy{Sentinels: &proxyagent.SandboxSentinels{Grants: grants, SSH: ssh}}); err != nil {
 		t.Fatal(err)
 	}
 	routed := func(doc sandboxconfig.RuntimeConfig) bool {
@@ -85,7 +86,7 @@ func TestARawKeysRoutesFollowThePassthroughHosts(t *testing.T) {
 	if routed(before) {
 		t.Fatalf("a raw key routed to a host the pool terminates: %+v", before.SSHIdentities)
 	}
-	if err := proxyagent.SetSandboxEgress(r.root, r.projectID, r.poolID, "sbx_1", egress.Policy{Passthrough: []string{"pass.example"}}); err != nil {
+	if err := proxyagent.UpdateSandboxPolicy(context.Background(), r.root, r.projectID, r.poolID, "sbx_1", proxyagent.SandboxPolicy{Egress: new(egress.Policy{Passthrough: []string{"pass.example"}})}); err != nil {
 		t.Fatal(err)
 	}
 	after, err := r.decideRuntimeConfig("sbx_1", nil)

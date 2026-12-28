@@ -63,11 +63,10 @@ func TestCredentialsEndpointHandsTheSandboxItsRawSecrets(t *testing.T) {
 		"RAW-ENV":     {EnvName: "DB_PASSWORD", Delivery: sandboxconfig.RawDeliveryEnv},
 		"RAW-REVOKED": {EnvName: "GONE", Delivery: sandboxconfig.RawDeliveryEnv},
 	}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"ghp_SENTINEL"}, raw,
-		map[string][]secretroute.Grant{"ghp_SENTINEL": anyHost, "RAW-FILE": anyHost, "RAW-ENV": anyHost, "RAW-REVOKED": anyHost}, nil, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{"ghp_SENTINEL"}, Raw: raw, Grants: map[string][]secretroute.Grant{"ghp_SENTINEL": anyHost, "RAW-FILE": anyHost, "RAW-ENV": anyHost, "RAW-REVOKED": anyHost}}}); err != nil {
 		t.Fatalf("register raw sentinels: %v", err)
 	}
-	if err := SetSandboxEnvironment(root, testProjectID, testPoolID, "sb-1", map[string]string{"GH_TOKEN": "ghp_SENTINEL"}); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Environment: new(map[string]string{"GH_TOKEN": "ghp_SENTINEL"})}); err != nil {
 		t.Fatalf("set environment: %v", err)
 	}
 

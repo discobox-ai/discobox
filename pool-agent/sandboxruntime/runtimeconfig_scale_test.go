@@ -1,6 +1,7 @@
 package sandboxruntime
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"runtime"
@@ -33,7 +34,7 @@ func crowdedPool(tb testing.TB) *DockerSandboxRuntime {
 			ssh = map[string]sandboxconfig.SSHIdentity{"handle-ssh": {PublicKey: "ssh-ed25519 AAAA", BindingID: "sbd_ssh"}}
 			grants["handle-ssh"] = []secretroute.Grant{{Lists: [][]secretroute.Route{{{Hosts: []string{"git.example.com"}, SSH: &secretroute.SSH{}}}}}}
 		}
-		if err := proxyagent.UpsertSandboxSentinels(r.root, r.projectID, r.poolID, fmt.Sprintf("sbx_%d", i), []string{"handle-a", "handle-b"}, raw, grants, nil, ssh); err != nil {
+		if err := proxyagent.UpdateSandboxPolicy(context.Background(), r.root, r.projectID, r.poolID, fmt.Sprintf("sbx_%d", i), proxyagent.SandboxPolicy{Sentinels: &proxyagent.SandboxSentinels{Sentinels: []string{"handle-a", "handle-b"}, Raw: raw, Grants: grants, SSH: ssh}}); err != nil {
 			tb.Fatal(err)
 		}
 	}
