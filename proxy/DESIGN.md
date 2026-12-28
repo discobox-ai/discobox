@@ -244,6 +244,10 @@ key, valid for 24 hours, signed by the MITM CA. ECDSA because the proxy signs
 one while the client waits, and generating an RSA-2048 key took half of a
 pool host's proxy CPU (#2892).
 
+A client that offers only RSA cipher suites fails the TLS handshake, on every
+intercepted host. That is deliberate: the proxy signs no RSA certificate for
+it. The failed handshake leaves no audit row.
+
 The bundle keeps what it signed in memory and serves it again until an hour
 before it expires. A new MITM CA is loaded as a new bundle, which starts with
 none.
