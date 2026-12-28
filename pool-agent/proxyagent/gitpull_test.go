@@ -90,7 +90,7 @@ func TestAwaitSecretsAppliedWaitsForTheProxysMark(t *testing.T) {
 		t.Fatalf("upsert: %v", err)
 	}
 	path := root.ProxySecretsFile(testProjectID, testPoolID)
-	doc, _, err := readSecretsDoc(path)
+	doc, _, err := loadSecretsDoc(path)
 	if err != nil {
 		t.Fatal(err)
 	}
