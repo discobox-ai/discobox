@@ -46,28 +46,38 @@ func TestDockerAgentThatNeverAnswersEndsFailed(t *testing.T) {
 // The end of the wait is the agent's failure only if the daemon was answering
 // for its container. A daemon that stopped answering left the agent unasked,
 // and the box may be up, so the outcome is stalled. An inspect that the end of
-// the wait itself cut says nothing of the daemon.
+// the wait itself cut says nothing of the daemon. A daemon that answered and
+// then hangs is caught by the inspect's own bound before the wait ends.
 func TestDockerAgentWaitThatLostItsDaemonEndsStalled(t *testing.T) {
 	for name, tc := range map[string]struct {
 		// inspected runs as inspect number pass, from 1, is asked for.
 		inspected func(server *httptest.Server, r *http.Request, pass int32)
-		stalled   bool
+		// inspectTimeout is the runtime's agentInspectTimeout; zero leaves
+		// the default, longer than the wait.
+		inspectTimeout time.Duration
+		stalled        bool
 	}{
 		"the daemon went away after a pass": {func(server *httptest.Server, _ *http.Request, _ int32) {
 			_ = server.Listener.Close()
-		}, true},
+		}, 0, true},
 		"the daemon never answered an inspect": {func(_ *httptest.Server, r *http.Request, _ int32) {
 			<-r.Context().Done()
-		}, true},
+		}, 0, true},
+		"the daemon answered, then hung": {func(_ *httptest.Server, r *http.Request, pass int32) {
+			if pass > 1 {
+				<-r.Context().Done()
+			}
+		}, 100 * time.Millisecond, true},
 		"the end of the wait cut an inspect": {func(_ *httptest.Server, r *http.Request, pass int32) {
 			if pass > 1 {
 				<-r.Context().Done()
 			}
-		}, false},
+		}, 0, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			runtime := unreachableAgentDaemon(t, "sbx_1", tc.inspected)
 			runtime.agentReadyTimeout = 500 * time.Millisecond
+			runtime.agentInspectTimeout = tc.inspectTimeout
 			err := runtime.waitForSandboxAgent(t.Context(), "sbx_1")
 			if err == nil {
 				t.Fatal("a wait on an agent that never answered ended without an error")
