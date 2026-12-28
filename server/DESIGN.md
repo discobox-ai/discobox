@@ -1080,8 +1080,9 @@ identity, #2232), local-VM providers (#2237), and a project's Rex endpoint,
 whose clients and tickets are one server's (#2487). A peer revoked through a server
 that does not run iroh is re-checked only on the iroh server's 15-second
 pass, not at once (ADR 26-12-10-585 §2: `PeerRevoked` reaches this process's
-gate only). `go tool task dev:ha` runs the
-servers behind the local socket and restarts them one at a time
+gate only). Until then an HA deployment listens on iroh from one server
+at most. `go tool task dev:ha` runs the servers behind the local socket,
+the first also on iroh, and restarts them one at a time
 (`internal/cmd/discobox-dev-ha` at the repository root).
 
 A rolling upgrade holds between releases that both lease. The first upgrade
