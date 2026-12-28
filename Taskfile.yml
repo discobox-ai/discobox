@@ -752,7 +752,9 @@ tasks:
       # exclude each other. The build loop only builds (.wnb.ha.yaml); the
       # manager runs PostgreSQL and the servers, and restarts them one at a
       # time when the build replaces the binary (internal/cmd/discobox-dev-ha).
-      - go run ./internal/cmd/discobox-dev-lock server sh -c 'go tool watchnbuild -config .wnb.ha.yaml & build=$!; trap "kill $build 2>/dev/null" EXIT; go run ./internal/cmd/discobox-dev-ha {{.CLI_ARGS}}'
+      # The first server listens on iroh too, as `task dev` does, unless
+      # DISCOBOX_DEV_IROH=0: only one may, the servers sharing one identity.
+      - go run ./internal/cmd/discobox-dev-lock server sh -c 'go tool watchnbuild -config .wnb.ha.yaml & build=$!; trap "kill $build 2>/dev/null" EXIT; go run ./internal/cmd/discobox-dev-ha -iroh={{ne .DISCOBOX_DEV_IROH "0"}} {{.CLI_ARGS}}'
 
   dev:nested-claude-auth:
     desc: "Inside a discobox, give the running dev server's claude-code harness this sandbox's own Claude Code login (`-- --test` proves it works after)"

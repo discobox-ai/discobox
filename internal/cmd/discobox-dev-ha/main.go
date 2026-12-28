@@ -6,9 +6,13 @@
 //   - PostgreSQL runs in a Docker container of its own, kept between runs
 //     with its data, so a restarted loop keeps its boxes and pools.
 //   - Each server has a data directory, state directory and asset store of
-//     its own under -dir, and serves its API only on a socket there. It also
+//     its own under -dir, and serves its API on a socket there. It also
 //     serves pprof on a loopback port of its own, behind the token in its
-//     state directory (-pprof-port).
+//     state directory (-pprof-port). The first also listens on iroh (-iroh,
+//     on unless DISCOBOX_DEV_IROH=0, as `task dev` does): the servers share
+//     one iroh identity, the key in the database, so only one of them may
+//     bind it (#2232). Its peers are the database's enrollments; each data
+//     directory's authorized_ids is left to the operator.
 //   - The manager listens on the local socket the CLI dials (the one `task
 //     dev` serves), and hands each connection to a server whose /healthz says
 //     ready. A Docker pool reaches the control plane over the channel the
@@ -82,6 +86,7 @@ type options struct {
 	container    string
 	image        string
 	pprofPort    int
+	iroh         bool
 }
 
 func main() {
@@ -95,6 +100,7 @@ func main() {
 	flag.StringVar(&opts.container, "postgres-container", "discobox-dev-ha-postgres", "the PostgreSQL container's name")
 	flag.StringVar(&opts.image, "postgres-image", "postgres:17-alpine", "the PostgreSQL image")
 	flag.IntVar(&opts.pprofPort, "pprof-port", 18060, "the loopback port server-1 serves pprof on; each later server takes the next port, and each writes its token to pprof.token in its state directory; 0 turns pprof off")
+	flag.BoolVar(&opts.iroh, "iroh", true, "have the first server listen on iroh too, with the identity in the database")
 	flag.Parse()
 	// The servers share a Docker default pool. A Mac's default is a vz VM, and
 	// Windows's a WSL one, whose machines belong to the one server that made
@@ -155,6 +161,9 @@ func run(opts options) error {
 	}()
 	go m.serveFront(ctx, listener)
 	log.Printf("serving %s in front of %d servers on PostgreSQL at 127.0.0.1:%d", opts.front, opts.servers, opts.postgresPort)
+	if opts.iroh {
+		log.Print("server-1 also listens on iroh, with the server identity in the database (DISCOBOX_DEV_IROH=0 turns it off)")
+	}
 
 	// One at a time, the first alone: it is the control plane coming up, and
 	// the others join it.
@@ -406,6 +415,19 @@ func (m *manager) pprofListen(s *server) string {
 	return fmt.Sprintf("127.0.0.1:%d", m.opts.pprofPort+s.index-1)
 }
 
+// listen is the server's DISCOBOX_SERVER_LISTEN: its own socket, and for the
+// first server, when iroh is on, iroh as well. The servers read one iroh key
+// from the database they share, and two endpoints claiming one node ID
+// conflict at the relays and in discovery (#2232), so one server binds it;
+// its iroh clients wait out that server's restart in a rolling restart.
+func listen(s *server, iroh bool) string {
+	endpoints := "unix://" + s.socket
+	if iroh && s.index == 1 {
+		endpoints += ",iroh://"
+	}
+	return endpoints
+}
+
 // start runs the server, and supervises it: one that exits while not being
 // stopped is started again with backoff, as watchnbuild's retry does. The
 // caller holds s.startMu.
@@ -428,7 +450,7 @@ func (m *manager) start(ctx context.Context, s *server) error {
 		// The cache too: its image layout and extracted guest images are
 		// written without a lock another process would honor.
 		"DISCOBOX_CACHE_DIR="+filepath.Join(s.dir, "cache"),
-		"DISCOBOX_SERVER_LISTEN=unix://"+s.socket,
+		"DISCOBOX_SERVER_LISTEN="+listen(s, m.opts.iroh),
 		"DISCOBOX_PPROF_LISTEN="+m.pprofListen(s),
 		// This is the server's default path. It is set here because an
 		// inherited DISCOBOX_PPROF_TOKEN_FILE would give every server the
