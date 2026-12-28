@@ -322,6 +322,19 @@ and that the process started after the build (no `ps` in the image: walk
   the file, so a forged one stands only until then: note the file's mtime
   before you forge it and finish inside that window. Snapshot the agent's file
   again for each run; an older copy may hold a token past its 30 minutes.
+- To reach an origin of your own anyway, run it as a container on this box's
+  Docker (`docker create busybox`, `docker cp` a static binary in, start it;
+  its IP is `172.17.0.x`) and add that IP to the proxy's `NO_PROXY`. Editing
+  `proxy.env` is not enough: write `NO_PROXY=` and `no_proxy=` to another file
+  in the pool container, name it with `EnvironmentFile=` in a drop-in under
+  `/etc/systemd/system/discobox-proxy@.service.d/`, then `systemctl
+  daemon-reload` and `systemctl restart discobox-proxy@a` (or `@b`, whichever
+  runs). Afterwards remove your two files only; `sockets.conf` in that
+  directory is the pool's own.
+- The proxy's heap: `DISCOBOX_SERVER=http://127.0.0.1:8080 go tool task
+  dev:pool-pprof PROCESS=proxy PROFILE=heap` (without the variable, a box's shell
+  asks the outer discobox and gets a `403`). The pool needs profiling on. The dev loop's default pool has it; turn it on
+  for another with `d admin pool update <pool> --profiling`.
 - A self-signed TLS origin is refused (`502`, audited `blocked / policy`) until
   trusted: `discobox-access trust HOST:PORT --justification "..."` in the box, then
   `d trust request approve <treq>`.
