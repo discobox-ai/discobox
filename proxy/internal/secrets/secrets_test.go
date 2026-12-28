@@ -1375,14 +1375,15 @@ func TestExpiredEntriesLeaveTheCache(t *testing.T) {
 }
 
 // The sweep runs on its own: nothing has to publish or resolve after a burst of
-// hosts for what it left to go.
+// hosts for what it left to go. The denial outlives the first sweeps, so it
+// goes only if the timer sets itself again.
 func TestExpiredEntriesLeaveTheCacheUnprompted(t *testing.T) {
 	resolver := &fakeResolver{fn: func(ResolveRequest) (ResolveResult, error) {
 		return ResolveResult{}, ErrDenied
 	}}
 	sw := New(resolver, Config{
 		Sentinels:   map[string][]string{"sandbox-1": {"SENTINEL"}},
-		NegativeTTL: time.Millisecond,
+		NegativeTTL: 50 * time.Millisecond,
 	})
 	sw.sweepEvery = time.Millisecond
 
