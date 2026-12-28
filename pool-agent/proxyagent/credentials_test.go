@@ -307,7 +307,7 @@ func TestListSaysACredentialIsHeldRaw(t *testing.T) {
 // none when a credential is delivered in that name (ADR 26-12-01-794).
 func TestListNamesARawValuesFileVariableAsEnvironmentDoes(t *testing.T) {
 	root := withTestRoot(t)
-	if err := SetSandboxEnvironment(root, testProjectID, testPoolID, "sb-1", map[string]string{"PG_FILE": "pg_SENTINEL"}); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Environment: new(map[string]string{"PG_FILE": "pg_SENTINEL"})}); err != nil {
 		t.Fatal(err)
 	}
 	plane, _ := newFakeControlPlane(t, []credentialDoc{
@@ -420,10 +420,10 @@ func TestEnvironmentIsTheCertificatesSandboxsCredentialVariables(t *testing.T) {
 		for _, sentinel := range env {
 			sentinels = append(sentinels, sentinel)
 		}
-		if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, sandboxID, sentinels, nil, nil, nil, nil); err != nil {
+		if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, sandboxID, SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: sentinels}}); err != nil {
 			t.Fatal(err)
 		}
-		if err := SetSandboxEnvironment(root, testProjectID, testPoolID, sandboxID, env); err != nil {
+		if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, sandboxID, SandboxPolicy{Environment: new(env)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -466,10 +466,10 @@ func TestEnvironmentNamesARawValuesFileWithoutShadowingADeliveredVariable(t *tes
 	for sentinel := range raw {
 		grants[sentinel] = anyHost
 	}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"npm_SENTINEL"}, raw, grants, nil, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{"npm_SENTINEL"}, Raw: raw, Grants: grants}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetSandboxEnvironment(root, testProjectID, testPoolID, "sb-1", map[string]string{"NPM_TOKEN_FILE": "npm_SENTINEL"}); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Environment: new(map[string]string{"NPM_TOKEN_FILE": "npm_SENTINEL"})}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := (&credentialBroker{sandboxID: "sb-1", policy: appliedPolicy(t, root.ProxySecretsFile(testProjectID, testPoolID))}).Environment(context.Background())

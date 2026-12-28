@@ -644,10 +644,10 @@ func (r *sandboxCore) prepareSnapshotBuild(ctx context.Context, plan snapshotPla
 	if err != nil {
 		return nil, agentlayer.Agent{}, err
 	}
-	if err := proxyagent.SetSandboxDestinations(ctx, r.root, r.projectID, r.poolID, id, plan.Destinations); err != nil {
-		return nil, agentlayer.Agent{}, err
-	}
-	if err := proxyagent.SetSandboxEgress(r.root, r.projectID, r.poolID, id, plan.Egress); err != nil {
+	if err := proxyagent.UpdateSandboxPolicy(ctx, r.root, r.projectID, r.poolID, id, proxyagent.SandboxPolicy{
+		Destinations: &plan.Destinations,
+		Egress:       &plan.Egress,
+	}); err != nil {
 		return nil, agentlayer.Agent{}, err
 	}
 	agent, ok, err := r.sandboxAgent(ctx, id)

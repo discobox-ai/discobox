@@ -86,7 +86,7 @@ func mustURL(t *testing.T, raw string) *url.URL {
 
 func TestAwaitSecretsAppliedWaitsForTheProxysMark(t *testing.T) {
 	root := withTestRoot(t)
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A"}, nil, nil, nil, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{"SENT-A"}}}); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 	path := root.ProxySecretsFile(testProjectID, testPoolID)
@@ -124,7 +124,7 @@ func TestAwaitSecretsAppliedWaitsForTheProxysMark(t *testing.T) {
 	}
 
 	// A later write is not applied by the earlier mark.
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-B"}, nil, nil, nil, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{"SENT-B"}}}); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 	ctx, cancel = context.WithTimeout(context.Background(), 200*time.Millisecond)

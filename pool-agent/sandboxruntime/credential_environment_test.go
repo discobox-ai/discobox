@@ -1,7 +1,9 @@
 package sandboxruntime
 
 import (
+	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,6 +13,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	workerclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
+	"github.com/discobox-ai/discobox/pool-agent/proxyagent"
 )
 
 // The credential environment the pool's broker answers with is the sandbox's
@@ -33,16 +36,16 @@ func TestPublishCredentialEnvironmentLeavesOutFileDeliveredSecrets(t *testing.T)
 
 	//nolint:gosec // G101: sentinels, which stand for a credential and are not one.
 	secretEnv := map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-SENTINEL", "GH_TOKEN": "ghp_SENTINEL", "NPM_TOKEN": "npm_SENTINEL"}
-	if err := r.publishCredentialEnvironment(sandboxID, secretEnv); err != nil {
-		t.Fatalf("publish: %v", err)
+	got, err := r.credentialEnvironment(sandboxID, secretEnv)
+	if err != nil {
+		t.Fatal(err)
 	}
-	got := readCredentialEnvironment(t, r, sandboxID)
 	want := map[string]string{"GH_TOKEN": "ghp_SENTINEL", "NPM_TOKEN": "npm_SENTINEL"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("environment = %v, want %v", got, want)
 	}
 	if _, ok := secretEnv["CLAUDE_CODE_OAUTH_TOKEN"]; !ok {
-		t.Fatal("publishing changed the caller's map")
+		t.Fatal("deciding the environment changed the caller's map")
 	}
 
 	// Nor is one a sign-in displaces (ADR 26-12-15-359 §3).
@@ -51,19 +54,22 @@ func TestPublishCredentialEnvironmentLeavesOutFileDeliveredSecrets(t *testing.T)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.publishCredentialEnvironment(sandboxID, secretEnv); err != nil {
-		t.Fatalf("publish: %v", err)
+	got, err = r.credentialEnvironment(sandboxID, secretEnv)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got, want := readCredentialEnvironment(t, r, sandboxID), map[string]string{"GH_TOKEN": "ghp_SENTINEL"}; !reflect.DeepEqual(got, want) {
+	if want := map[string]string{"GH_TOKEN": "ghp_SENTINEL"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("environment beside a sign-in = %v, want %v", got, want)
 	}
 
-	// None left removes the entry.
-	if err := r.publishCredentialEnvironment(sandboxID, nil); err != nil {
-		t.Fatalf("publish: %v", err)
-	}
-	if got := readCredentialEnvironment(t, r, sandboxID); len(got) != 0 {
-		t.Fatalf("environment = %v, want none", got)
+	// The record holds what was decided, and none left removes the entry.
+	for _, env := range []map[string]string{got, {}} {
+		if err := proxyagent.UpdateSandboxPolicy(context.Background(), r.root, r.projectID, r.poolID, sandboxID, proxyagent.SandboxPolicy{Environment: &env}); err != nil {
+			t.Fatal(err)
+		}
+		if held := readCredentialEnvironment(t, r, sandboxID); !maps.Equal(held, env) {
+			t.Fatalf("recorded environment = %v, want %v", held, env)
+		}
 	}
 }
 
@@ -73,10 +79,11 @@ func TestPublishCredentialEnvironmentWithoutARecordPublishesNothing(t *testing.T
 	r := &DockerSandboxRuntime{root: withTestRoot(t), projectID: "proj_1", poolID: "pool_1"}
 	const sandboxID = "sb-1"
 	plantSandboxDocument(t, r, sandboxID, nil)
-	if err := r.publishCredentialEnvironment(sandboxID, map[string]string{"GH_TOKEN": "ghp_SENTINEL"}); err != nil {
-		t.Fatalf("publish: %v", err)
+	got, err := r.credentialEnvironment(sandboxID, map[string]string{"GH_TOKEN": "ghp_SENTINEL"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := readCredentialEnvironment(t, r, sandboxID); len(got) != 0 {
+	if len(got) != 0 {
 		t.Fatalf("environment = %v, want none without a record", got)
 	}
 }

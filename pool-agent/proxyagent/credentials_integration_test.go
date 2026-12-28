@@ -43,7 +43,7 @@ func startRoutedProxy(ctx context.Context, t *testing.T, controlPlaneURL, sentin
 	if err != nil {
 		t.Fatalf("issue client certificate: %v", err)
 	}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{sentinel}, nil, map[string][]secretroute.Grant{sentinel: oneGrant(lists)}, nil, nil); err != nil {
+	if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, "sb-1", SandboxPolicy{Sentinels: &SandboxSentinels{Sentinels: []string{sentinel}, Grants: map[string][]secretroute.Grant{sentinel: oneGrant(lists)}}}); err != nil {
 		t.Fatalf("register sentinel: %v", err)
 	}
 	cfg := proxy.DefaultConfig()
@@ -55,7 +55,7 @@ func startRoutedProxy(ctx context.Context, t *testing.T, controlPlaneURL, sentin
 	if configure != nil {
 		configure(&cfg)
 		for client, routes := range cfg.Gateways.Clients {
-			if err := SetSandboxGateways(root, testProjectID, testPoolID, client, routes); err != nil {
+			if err := UpdateSandboxPolicy(context.Background(), root, testProjectID, testPoolID, client, SandboxPolicy{Gateways: new(routes)}); err != nil {
 				t.Fatal(err)
 			}
 		}
