@@ -1,0 +1,49 @@
+# The end-to-end CLI tests (test/cli-e2e) on a server of their own. Not a
+# required check: a workflow its paths filter skips reports nothing, so a
+# required one would never resolve.
+name: CLI end-to-end
+
+on:
+  pull_request:
+    paths:
+      - "test/cli-e2e/**"
+      # The server setup the suite's job boots from.
+      - "test/ux-smoke/run.py"
+      - "test/ux-smoke/image/**"
+      # The harness every box of the suite runs.
+      - "harness/shell/**"
+      - ".github/workflows/cli-e2e.yml"
+  schedule:
+    - cron: "43 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer run replaces an older one in its group. A pull request's runs share a
+# group keyed on its number, never on github.ref, which is the base branch for
+# an event on a merged PR (#1271).
+concurrency:
+  group: cli-e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cli-e2e:
+    runs-on: depot-ubuntu-24.04-4
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/task
+        with:
+          target: ci:cli-e2e
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: failure()
+        with:
+          name: cli-e2e
+          path: |
+            build/cli-e2e/*/*.log
+            build/cli-e2e/*/*.json
+            build/cli-e2e/*/suite/*.log
+          retention-days: 7

@@ -441,6 +441,10 @@ Global review expectations:
   command the choice runs. `ci:ux-smoke` runs the unit test first, so a change
   to how the smoke picks or prepares its builder changes the fake in the same
   change, or CI fails before the smoke starts.
+- `test/cli-e2e/ci.py` boots its server with `test/ux-smoke/run.py`'s `boot`
+  and removes it with `cleanup`, and sets its `AFTER_BUILDS`. A change to
+  those, or to the module state `ci.py` reads, is checked with `ci:cli-e2e` too,
+  which the required CI does not run.
 - `scripts/live-run-ci.sh` copies the UX smoke's bundle build, builder choice
   and manifest from `test/ux-smoke/run.py`, and nothing tests the copy: it
   runs only in the daily Live providers workflow. A change to the smoke's

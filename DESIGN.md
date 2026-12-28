@@ -315,7 +315,10 @@ not listed here.
 The required Linux `ci:ux-smoke` job boots an isolated Docker stack and drives
 the terminal, harness reset, and adoption flows through real boxes. Its
 fixtures, bounds, ownership and failure evidence are described in
-[`test/ux-smoke/README.md`](test/ux-smoke/README.md). Portable `ci:test` stays
+[`test/ux-smoke/README.md`](test/ux-smoke/README.md). The CLI end-to-end
+workflow boots the same stack and runs one test file per box lifecycle command
+against it. It is path-filtered and nightly, not required
+([`test/cli-e2e/README.md`](test/cli-e2e/README.md)). Portable `ci:test` stays
 independent of Docker. The Linux `test-race` job runs the same suite under the
 race detector (`test:race`), apart from `ci:test` because `-race` multiplies
 its time and needs cgo, which the Windows job does not promise. The Linux

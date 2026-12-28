@@ -1055,6 +1055,13 @@ tasks:
           build/bats/bin/bats {{.BATS_SUITE}}
         fi
 
+  test:e2e:cli:
+    desc: "End-to-end CLI tests against a running server (`-- stop rm` picks files; DISCOBOX_E2E_SERVER names a server other than the local one)"
+    platforms: [linux, darwin]
+    cmds:
+      - task: build:cli
+      - python3 -B test/cli-e2e/suite.py {{.CLI_ARGS}}
+
   perf:terminal:
     desc: Measure run/direct-attach terminal latency under output load against task dev
     cmds:
@@ -1632,6 +1639,15 @@ tasks:
     cmds:
       - python3 -B test/ux-smoke/test_runner.py
       - UX_SMOKE_LIMIT={{.LIMIT}} timeout --signal=TERM --kill-after=60s {{.LIMIT}}s python3 test/ux-smoke/run.py
+
+  ci:cli-e2e:
+    desc: Run the end-to-end CLI tests on an isolated server built from this commit
+    platforms: [linux]
+    vars:
+      # The whole run's bound, in seconds (40 minutes).
+      LIMIT: 2400
+    cmds:
+      - UX_SMOKE_LIMIT={{.LIMIT}} timeout --signal=TERM --kill-after=180s {{.LIMIT}}s python3 -B test/cli-e2e/ci.py
 
   ci:live-run:
     desc: "Live run of one remote driver on this commit's own server, as the daily Live providers workflow runs it; skips when the driver's key is unset (usage: go tool task ci:live-run DRIVER=boxd|archil)"

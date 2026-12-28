@@ -20,7 +20,8 @@ drives send and capture through that recovered pool. Artifacts retain the agent
 binary digest, invocation identity, pool status and journal across the restart.
 
 The runner builds the CLI, server, sandbox base and OCI bundles from this
-checkout. Each run has its own image tag, database, directories,
+checkout. `test/cli-e2e/ci.py` imports the runner for the same boot, under its
+own directory (`UX_SMOKE_NAME`) and with the real `shell` bundle. Each run has its own image tag, database, directories,
 port and socket under `build/ux-smoke/<run>`. It never joins `task dev` or
 uses the enclosing box's API identity. OCI builds use the host builder with
 the containerd image store, or a run-owned fallback builder on classic Docker.
