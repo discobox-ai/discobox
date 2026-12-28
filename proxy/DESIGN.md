@@ -1249,6 +1249,13 @@ Key properties:
   (`NegativeTTLSeconds`, 10s by default); transient resolver errors are not
   cached. A resolver may shorten that bound by returning an earlier `ExpiresAt`
   — which is how a renewing token's own expiry is honored.
+- **Expired entries are deleted.** A sandbox chooses the hosts it sends a
+  sentinel to, and each host is one entry. While the `Swapper` holds any, it
+  deletes what has expired once a minute, and at every publish. A denial goes
+  as soon as it expires. A value stays `previousValueGrace` longer, so the
+  value resolved in that time still has it as the displaced one for the `401`
+  retry. A value resolved later may have none. A
+  displaced value goes when its grace ends.
 - **Stale-while-revalidate.** Past `RefreshIntervalSeconds` (30s by default) a
   cached value keeps serving while one deduplicated background refresh runs: a
   new value replaces it, a denial replaces it with a cached denial, and a

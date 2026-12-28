@@ -366,6 +366,10 @@ const (
 	// rotation displaced is usually still good, and is the only other value
 	// there is to try when the new one is rejected.
 	previousValueGrace = 2 * time.Minute
+	// cacheSweepInterval is how often expired entries are deleted while the
+	// Swapper holds any. A sandbox chooses the hosts it sends a sentinel to,
+	// and each one is an entry, so an expired one is not left until asked for.
+	cacheSweepInterval = time.Minute
 )
 
 // Swapper detects sentinels in requests and substitutes resolved values.
@@ -392,6 +396,10 @@ type Swapper struct {
 	previous   map[cacheKey]previousValue
 	refreshing map[cacheKey]struct{}
 	now        func() time.Time
+	// sweepEvery is cacheSweepInterval, and sweeping says a timer is set for
+	// the next sweep.
+	sweepEvery time.Duration
+	sweeping   bool
 
 	// publish is held by Reconfigure while it installs a configuration, and
 	// shared by Decide while a WebSocket message resolved under the last one
@@ -483,6 +491,7 @@ func New(resolver Resolver, cfg Config) *Swapper {
 		previous:   map[cacheKey]previousValue{},
 		refreshing: map[cacheKey]struct{}{},
 		now:        time.Now,
+		sweepEvery: cacheSweepInterval,
 	}
 	st := newSettings(cfg)
 	s.settings.Store(st)
@@ -514,21 +523,69 @@ func (s *Swapper) Reconfigure(cfg Config) {
 	defer s.mu.Unlock()
 	s.settings.Store(next)
 	s.revision.Add(1)
-	for key, entry := range s.cache {
-		// A value whose secret was since given another is dropped with the
-		// one it displaced (Config.Generations): the next request resolves
-		// the new value rather than spending the replaced one first. A cached
-		// denial has no value to be stale.
-		if !next.holds(key) || (!entry.denied && next.replaced(key.clientID, key.sentinel, entry.generation)) {
-			delete(s.cache, key)
-			delete(s.previous, key)
-		}
+	// A value whose secret was since given another is dropped with the one it
+	// displaced (Config.Generations): the next request resolves the new value
+	// rather than spending the replaced one first. A cached denial has no
+	// value to be stale.
+	stale := func(key cacheKey, entry cacheEntry) bool {
+		return !next.holds(key) || (!entry.denied && next.replaced(key.clientID, key.sentinel, entry.generation))
 	}
-	for key, prev := range s.previous {
-		if !next.holds(key) || next.replaced(key.clientID, key.sentinel, prev.generation) {
-			delete(s.previous, key)
+	// previous goes first, while the entries it is judged with are there.
+	s.previous = prune(s.previous, func(key cacheKey, prev previousValue) bool {
+		entry, cached := s.cache[key]
+		return !next.holds(key) || next.replaced(key.clientID, key.sentinel, prev.generation) || (cached && stale(key, entry))
+	})
+	s.cache = prune(s.cache, stale)
+	s.sweepLocked()
+}
+
+// sweepLocked deletes what has expired. A denial goes as soon as it expires. A
+// value stays previousValueGrace longer, so that a resolve in that time still
+// reads it to keep as the displaced one (store); a later one may find it gone,
+// and have no displaced value to retry a 401 with. A displaced value goes once
+// its grace has passed. The caller holds mu.
+func (s *Swapper) sweepLocked() {
+	now := s.now()
+	s.cache = prune(s.cache, func(_ cacheKey, entry cacheEntry) bool {
+		until := entry.expiresAt
+		if !entry.denied {
+			until = until.Add(previousValueGrace)
 		}
+		return !now.Before(until)
+	})
+	s.previous = prune(s.previous, func(_ cacheKey, prev previousValue) bool { return !now.Before(prev.until) })
+}
+
+// prune deletes the entries of m that drop reports, and returns the map to
+// keep. A Go map keeps the room of its largest size, so one that lost most of
+// its entries is copied into a smaller one.
+func prune[K comparable, V any](m map[K]V, drop func(K, V) bool) map[K]V {
+	before := len(m)
+	maps.DeleteFunc(m, drop)
+	if len(m) >= before/2 {
+		return m
 	}
+	kept := make(map[K]V, len(m))
+	maps.Copy(kept, m)
+	return kept
+}
+
+// scheduleSweepLocked sets the timer for the next sweep, unless one is set or
+// there is nothing to sweep. A timer rather than the next Reconfigure or
+// resolve, so what a burst of hosts left goes when nothing follows it. The
+// caller holds mu.
+func (s *Swapper) scheduleSweepLocked() {
+	if s.sweeping || len(s.cache)+len(s.previous) == 0 {
+		return
+	}
+	s.sweeping = true
+	time.AfterFunc(s.sweepEvery, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.sweeping = false
+		s.sweepLocked()
+		s.scheduleSweepLocked()
+	})
 }
 
 func newSettings(cfg Config) *settings {
@@ -1261,6 +1318,7 @@ func (s *Swapper) store(key cacheKey, entry cacheEntry) {
 		s.previous[key] = previousValue{value: old.value, secretID: old.secretID, generation: old.generation, until: s.now().Add(previousValueGrace)}
 	}
 	s.cache[key] = entry
+	s.scheduleSweepLocked()
 	s.mu.Unlock()
 }
 
