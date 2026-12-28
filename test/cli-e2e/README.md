@@ -36,7 +36,11 @@ server setup, every night, and by hand. It is not a required check.
 ## Read a failure
 
 Each step prints `PASS`, `FAIL`, or `SKIP` with its file and number. A failed
-step doesn't stop the ones after it, so fix the first one first. Every command a
+step doesn't stop the ones after it, so fix the first one first. A failed setup
+does: the file's steps don't run, and the totals leave them out. The last line
+is the totals: `90 total, 89 passed, 0 failed, 1 skipped`. They count each
+file's setup and cleanup too. In CI the run's summary page shows the same totals
+in a table, with the message of each failed or skipped step. Every command a
 file ran, with its output, is in `build/cli-e2e/<run>/`. In CI that directory
 is under `suite/`, beside the server's log.
 
