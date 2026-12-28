@@ -265,17 +265,26 @@ class File:
         """Wait until box takes a command and is listed as running and done
         provisioning. A new box can be listed running, then starting again
         (discobox-ai/discobox#2941), and the listing trails the box: ERROR can
-        name what it is provisioning after a command has run in it."""
+        name what it is provisioning after a command has run in it. ERROR is
+        also blank before the box's agent first reports, so a blank one alone
+        does not say provisioning is over."""
         # A box's first start can pull and unpack its images.
         self.wait_state(box, "running", timeout=240)
         self.ok("exec", box, "--", "true", timeout=240)
 
         def settled():
-            row = self.row(box)
-            return (row and row["STATE"] == "running"
+            row, record = self.row(box), self.record(box)
+            if not row or not record:
+                return False
+            agent = record["runtime"].get("agentStatus") or {}
+            provision = agent.get("provision") or {}
+            # The box's agent tries again by itself while retry is set.
+            check(provision.get("state") != "failed" or provision.get("retry"),
+                  f"{box} failed to provision: {row['ERROR']}")
+            return (row["STATE"] == "running" and provision.get("state") == "ready"
                     and not any(text in row["ERROR"] for text in ("provisioning", "preparing features")))
 
-        self.until(f"{box} running and provisioned", settled)
+        self.until(f"{box} running and provisioned", settled, timeout=240)
 
     def record(self, box):
         """box's object in `ls -o json`, or None."""
