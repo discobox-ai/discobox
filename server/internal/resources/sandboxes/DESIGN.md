@@ -1752,8 +1752,8 @@ row's pool, since a create whose answer was lost leaves it running there with
 none; one its pool does not hold yet answers not found, as above. Every send of a
 sentinel set — `ensure`'s create, a live push, this delivery — re-reads
 everything a send carries (`readSentinelSend`: the sentinels, the secret
-environment, the raw bindings, the grants, the value generations and the
-metadata) once its pool has answered, and compares it with what the send
+environment, the raw bindings, the grants, the value generations, the
+metadata, and the SSH identities) once its pool has answered, and compares it with what the send
 carried (`sentinelsStale`). It loads the sandbox again first, so a harness
 config attached while the send was on its way counts as a change. A create makes the comparison even when it failed.
 If anything changed, a create and a live push mark the delivery again
