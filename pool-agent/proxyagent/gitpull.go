@@ -51,7 +51,7 @@ type GitRouteBinding struct {
 // binding. A source has a bound pull when there is exactly one (§2), and is
 // not pulled when there are more (§3).
 func GitRouteBindings(root layout.Root, projectID, poolID, sandboxID string, remote *url.URL) ([]GitRouteBinding, error) {
-	doc, _, err := readSecretsDoc(root.ProxySecretsFile(projectID, poolID))
+	doc, _, err := loadSecretsDoc(root.ProxySecretsFile(projectID, poolID))
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +156,7 @@ const appliedWait = 30 * time.Second
 // certificate. The pull fails, and its failure names the binding.
 func AwaitSecretsApplied(ctx context.Context, root layout.Root, projectID, poolID string) error {
 	path := root.ProxySecretsFile(projectID, poolID)
-	doc, _, err := readSecretsDoc(path)
+	doc, _, err := loadSecretsDoc(path)
 	if err != nil {
 		return err
 	}

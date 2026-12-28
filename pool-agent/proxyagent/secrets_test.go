@@ -1337,7 +1337,7 @@ func TestSecretsFileKeepsGitRoutesFromAnOlderReader(t *testing.T) {
 	if err := decoder.Decode(&route); err != nil || route.Hosts[0] != "api.github.com" {
 		t.Fatalf("an older reader reads %s as %+v: %v", held[0].Lists[0][0], route, err)
 	}
-	doc, _, err := readSecretsDoc(path)
+	doc, _, err := loadSecretsDoc(path)
 	if err != nil {
 		t.Fatal(err)
 	}
