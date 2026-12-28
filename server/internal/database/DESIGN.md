@@ -133,9 +133,11 @@ were slow (#2640). Three things say more:
   same timeline, and so does the event prune's log line
   ([`resources/sandboxes`](../resources/sandboxes/DESIGN.md)).
 
-`CurrentRead` is the read handle for a read that decides a write but must not
-queue on SQLite's one write connection (the store's encryption keys): the read
-pool, unless it is a Postgres replica, which may lag, and then the write pool.
+`CurrentRead` is the read handle for a read that must see every committed write
+but must not queue on SQLite's one write connection. The store's encryption
+keys use it because the read decides a write, and the harness sign-in states
+use it because the console polls them. It is the read pool, unless that is a
+Postgres replica, which may lag, and then it is the write pool.
 
 Offline uninstall resolves the configured SQLite file and opens a
 read-only connection without migrations or write-pool initialization. Its
