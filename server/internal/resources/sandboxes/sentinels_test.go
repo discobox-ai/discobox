@@ -471,8 +471,9 @@ func TestSentinelDeliveryRequeuesWhenABindingChangesDuringItsPush(t *testing.T) 
 	}
 }
 
-// A delivery and its check read the primary. With a read replica that has not
-// seen the sandbox yet, the set is still sent, once, and is not found stale.
+// A delivery reads the primary. With a read replica that has not seen the
+// sandbox yet, the set is still sent, once, and is not found stale.
+// TestTheCheckAfterASendReadsThePrimary covers the read of the check.
 func TestSentinelDeliveryReadsThePrimary(t *testing.T) {
 	ctx, svc, st, db := createIntentFixture(t)
 	_, _, _, lagging := createIntentFixture(t)
@@ -493,6 +494,40 @@ func TestSentinelDeliveryReadsThePrimary(t *testing.T) {
 	}
 	if len(rec.routes) != 1 || len(rec.routes[0]["SENT-1"]) != 1 {
 		t.Fatalf("delivered grants = %+v, want one delivery of the sentinel", rec.routes)
+	}
+}
+
+// The check after a send reads the primary. The read replica here has the
+// sandbox but not the binding made during the send, so what was sent still
+// matches the replica, and a check that read it would leave the binding
+// undelivered.
+func TestTheCheckAfterASendReadsThePrimary(t *testing.T) {
+	ctx, svc, st, db := createIntentFixture(t)
+	_, _, replicaStore, replica := createIntentFixture(t)
+	for _, each := range []*store.Store{st, replicaStore} {
+		if err := each.CreateSandbox(ctx, &model.Sandbox{ID: "sb-1", ProjectID: "project-1", CreatedByUserID: "user-1", Name: "sb-1", PoolID: "pool-1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sb, err := st.GetSandbox(ctx, "project-1", "sb-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, err := readSentinelSend(ctx, st, sb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deliver(t, st, "sb-1", bearerSecret(t, st, "github", "github.com").ID, "GH_TOKEN", "SENT-1")
+
+	if err := markSentinelsIfStale(ctx, store.New(db.Write, replica.Write), svc.engine, sb, sent); err != nil {
+		t.Fatal(err)
+	}
+	dirty, err := svc.engine.ListDirty(ctx, SentinelsResourceType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dirty) != 1 || dirty[0].ResourceID != SandboxDirtyID("project-1", "sb-1") {
+		t.Fatalf("dirty = %v, want the delivery marked again for the binding only the primary has", dirty)
 	}
 }
 
