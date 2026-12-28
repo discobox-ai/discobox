@@ -509,6 +509,10 @@
   to serve (ADR 26-10-14-482 §1). Anything cached for a `(client, sentinel)`
   that leaves the set is dropped at that publish, and a late answer for it is
   not stored.
+- A sandbox sizes the `Swapper`'s cache by the hosts it names, so delete from
+  `cache` or `previous` in bulk only through `prune`. A Go map keeps the room
+  of its largest size, and `prune` copies a map that lost most of its entries.
+  A loop that deletes before `prune` counts them hides the loss from it.
 - A 401 on a *swapped* request is retried once, and only ever with a credential
   that differs from the one just rejected. Never retry the same value, never
   retry more than once, and never retry a request whose body was too large to

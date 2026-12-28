@@ -1333,3 +1333,120 @@ func TestApplyEchoesWhatAQuerySwapWrote(t *testing.T) {
 		})
 	}
 }
+
+// A sandbox chooses the host names it sends a sentinel to, so an answer that
+// has expired must not stay in the cache for the life of the proxy. That is
+// true of a resolved value and of a denial.
+func TestExpiredEntriesLeaveTheCache(t *testing.T) {
+	for _, denied := range []bool{false, true} {
+		t.Run(fmt.Sprintf("denied=%v", denied), func(t *testing.T) {
+			now := time.Unix(1000, 0)
+			resolver := &fakeResolver{fn: func(ResolveRequest) (ResolveResult, error) {
+				if denied {
+					return ResolveResult{}, ErrDenied
+				}
+				return ResolveResult{Value: "REAL", ExpiresAt: now.Add(time.Minute)}, nil
+			}}
+			cfg := Config{Sentinels: map[string][]string{"sandbox-1": {"SENTINEL"}}}
+			sw := New(resolver, cfg)
+			sw.now = func() time.Time { return now }
+
+			const hosts = 1000
+			for i := range hosts {
+				req := newRequest(t, http.MethodGet, fmt.Sprintf("https://h%d.example.com/", i))
+				req.Header.Set("Authorization", "Bearer SENTINEL")
+				sw.Apply(context.Background(), req, "sandbox-1", BodyUses{})
+			}
+			if calls := resolver.calls.Load(); calls != hosts {
+				t.Fatalf("resolver asked %d times, want once for each of %d hosts", calls, hosts)
+			}
+
+			now = now.Add(24 * time.Hour)
+			sw.Reconfigure(cfg)
+
+			sw.mu.Lock()
+			held := len(sw.cache)
+			sw.mu.Unlock()
+			if held != 0 {
+				t.Fatalf("cache holds %d entries a day after they expired, want 0", held)
+			}
+		})
+	}
+}
+
+// The sweep runs on its own: nothing has to publish or resolve after a burst of
+// hosts for what it left to go.
+func TestExpiredEntriesLeaveTheCacheUnprompted(t *testing.T) {
+	resolver := &fakeResolver{fn: func(ResolveRequest) (ResolveResult, error) {
+		return ResolveResult{}, ErrDenied
+	}}
+	sw := New(resolver, Config{
+		Sentinels:   map[string][]string{"sandbox-1": {"SENTINEL"}},
+		NegativeTTL: time.Millisecond,
+	})
+	sw.sweepEvery = time.Millisecond
+
+	applyOnce(t, sw, "sandbox-1", "SENTINEL")
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		sw.mu.Lock()
+		held, sweeping := len(sw.cache), sw.sweeping
+		sw.mu.Unlock()
+		if held == 0 && !sweeping {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("cache holds %d entries, sweeping %v, want none and no timer", held, sweeping)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// An expired value outlives the sweep for previousValueGrace: a new value
+// resolved in that time keeps it for the retry after a 401. A displaced value
+// goes once its own grace has passed.
+func TestSweepKeepsAnExpiredValueForTheRetry(t *testing.T) {
+	now := time.Unix(1000, 0)
+	value := "OLD"
+	resolver := &fakeResolver{fn: func(ResolveRequest) (ResolveResult, error) {
+		return ResolveResult{Value: value, ExpiresAt: now.Add(time.Minute)}, nil
+	}}
+	cfg := Config{Sentinels: map[string][]string{"sandbox-1": {"SENTINEL"}}}
+	sw := New(resolver, cfg)
+	sw.now = func() time.Time { return now }
+	held := func() (int, int) {
+		sw.mu.Lock()
+		defer sw.mu.Unlock()
+		return len(sw.cache), len(sw.previous)
+	}
+
+	applyOnce(t, sw, "sandbox-1", "SENTINEL")
+	now = now.Add(time.Minute + previousValueGrace - time.Second)
+	sw.Reconfigure(cfg)
+	value = "NEW"
+	applyOnce(t, sw, "sandbox-1", "SENTINEL")
+
+	if got, ok := applyPrevious(t, sw, "sandbox-1", "SENTINEL"); !ok || got != "Bearer OLD" {
+		t.Fatalf("ApplyPrevious = %q (swapped %v), want the expired value", got, ok)
+	}
+
+	now = now.Add(previousValueGrace)
+	sw.Reconfigure(cfg)
+	if cached, previous := held(); cached != 1 || previous != 0 {
+		t.Fatalf("holds %d cached and %d displaced, want the new value alone", cached, previous)
+	}
+	now = now.Add(time.Minute)
+	sw.Reconfigure(cfg)
+	if cached, previous := held(); cached != 0 || previous != 0 {
+		t.Fatalf("holds %d cached and %d displaced, want nothing", cached, previous)
+	}
+}
+
+// applyOnce runs Apply over a request bearing sentinel.
+func applyOnce(t *testing.T, sw *Swapper, clientID, sentinel string) {
+	t.Helper()
+	req := newRequest(t, http.MethodGet, "https://api.example.com/v1")
+	req.Header.Set("Authorization", "Bearer "+sentinel)
+	sw.Apply(context.Background(), req, clientID, BodyUses{})
+}
