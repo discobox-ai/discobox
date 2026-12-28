@@ -469,6 +469,9 @@ type DockerSandboxRuntime struct {
 	// sees the paths root itself names. It is applied, through root, only where a path is
 	// handed to the daemon (daemonPath), so root and its translation are one.
 	hostStateRoot string
+	// agentInspectTimeout bounds one container inspect of the wait for a
+	// sandbox agent; zero is sandboxAgentInspectTimeout. Only a test sets it.
+	agentInspectTimeout time.Duration
 	// starts holds every operation that can start a container, so a cache
 	// clear can keep sandboxes down while it empties the caches; clearRuns
 	// runs the clear under way, which concurrent requests share (see
@@ -3437,7 +3440,7 @@ func (r *DockerSandboxRuntime) waitForSandboxAgent(callerCtx context.Context, sa
 	seen := false
 	started := time.Now()
 	for {
-		inspectCtx, cancelInspect := context.WithTimeout(ctx, sandboxAgentInspectTimeout)
+		inspectCtx, cancelInspect := context.WithTimeout(ctx, r.agentInspectBound())
 		inspect, err := r.client.ContainerInspect(inspectCtx, containerID, client.ContainerInspectOptions{})
 		cancelInspect()
 		if cerrdefs.IsNotFound(err) {
@@ -3492,6 +3495,14 @@ func (r *DockerSandboxRuntime) waitForSandboxAgent(callerCtx context.Context, sa
 		case <-time.After(interval):
 		}
 	}
+}
+
+// agentInspectBound is this runtime's sandboxAgentInspectTimeout.
+func (r *DockerSandboxRuntime) agentInspectBound() time.Duration {
+	if r.agentInspectTimeout > 0 {
+		return r.agentInspectTimeout
+	}
+	return sandboxAgentInspectTimeout
 }
 
 // sandboxAgentHealth asks the sandbox-agent's /healthz once, over dial, and
