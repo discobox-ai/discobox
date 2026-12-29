@@ -1,8 +1,0 @@
-# Protecting an archived box is refused, and says to unarchive it first.
-box ID
-discobox rm $ID
-await $ID STATE archived
-exits 1 discobox protect $ID
-prints stdout
-says stderr 'failed to protect discobox "'$ID'": request failed: 409 Conflict: an archived sandbox cannot be protected; unarchive it first' 'failed to protect 1 discobox'
-await $ID PROTECTED -

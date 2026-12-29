@@ -1,6 +1,0 @@
-# Removing a box and one that does not exist archives the first and fails for the other.
-box ID
-exits 1 discobox rm nosuchbox-zz9 $ID
-prints stdout $ID' archived'
-says stderr 'no discobox named "nosuchbox-zz9"' $ID' is kept until' 'failed to archive 1 discobox'
-await $ID STATE archived

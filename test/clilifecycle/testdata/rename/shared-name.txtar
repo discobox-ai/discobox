@@ -1,7 +1,0 @@
-# Renaming a box to a name another box has is allowed.
-box A a
-box B b
-discobox rename $A $NAME-b
-prints stdout $NAME-b
-await $A NAME $NAME-b
-await $B NAME $NAME-b

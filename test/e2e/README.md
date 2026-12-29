@@ -1,0 +1,121 @@
+# End-to-end tests
+
+These tests run the real `discobox` CLI against a real server and real boxes.
+Each test checks what a person sees: the output, the exit code, and the error
+text.
+
+They cover the commands that make, list, use, change, and delete a box: `run`,
+`ls`, `exec`, `stop`, `start`, `restart`, `pause`, `rm`, `protect`,
+`unprotect`, `rename`, and `tag`.
+
+## Run them
+
+`go tool task ci:e2e:cli` builds this checkout, starts a server of its own with
+Docker, runs every test, and deletes all of it. It needs Linux and a Docker
+daemon. The `E2E CLI` workflow runs this target every night, by hand, and on a
+pull request that changes the CLI, the server, or the tests.
+
+`go tool task test:e2e:cli` runs the tests against a `task dev` that is already
+running. Add `RUN=TestStop` for one command's tests, and `SERVER=<url>` for
+another server. The server needs the built-in `shell` harness.
+
+Without a server, `go test ./test/e2e` skips the tests that need one. It still
+checks their names, so every CI run does too.
+
+## Write a test
+
+Each command has one file and one test function, such as `TestStop` in
+`stop_test.go`. Each test is a `t.Run` in it:
+
+```go
+func TestStop(t *testing.T) {
+	t.Parallel()
+	t.Run("Stopping a box that is already stopped succeeds", func(t *testing.T) {
+		t.Parallel()
+		id := newBox(t)
+		run(t, "stop", id)
+		waitState(t, id, "stopped")
+		if got, want := run(t, "stop", id), id+" stopped\n"; got != want {
+			t.Fatalf("stdout = %q, want %q", got, want)
+		}
+	})
+}
+```
+
+- **Name.** The name is a plain sentence that says what the test checks. Don't
+  put a `/` in it, because `go test` reads that as another level of subtest. A
+  name that is not a sentence fails.
+- **Checks.** A check is a plain `if`. The message gives what the test got,
+  then what it wanted.
+- **Waiting.** `stop`, `start`, `restart`, `pause`, and `rm` return before the
+  box has finished changing. Wait with a helper after them. Don't check
+  `discobox ls` right away.
+- **Known bugs.** A test that hits a known bug calls `t.Skip` with the
+  issue's number. The check that the bug breaks follows it, ready for when the bug is
+  fixed.
+
+Each test has its own boxes and its own home directory, so a test never depends
+on another one and they run at the same time. A new home directory also means a
+new SSH key, as for a person who runs the CLI for the first time.
+
+A test has five minutes. One CLI call has two.
+
+These helpers are in `cli_test.go` and `box_test.go`:
+
+| Helper | What it does |
+|---|---|
+| `run(t, args...)` | Runs the CLI, which must exit with 0, and returns its stdout. |
+| `runWithInput(t, input, args...)` | Does the same with `input` on the command's stdin. |
+| `try(t, args...)` | Runs the CLI and returns its stdout, stderr, and exit code, whatever they are. |
+| `newBox(t)`, `newNamedBox(t, name)` | Makes a box, waits until it is ready, and returns its ID. |
+| `createBox(t, dir, args...)` | Runs `discobox run -d` with `args` from `dir`, for a test of `run` itself. |
+| `boxName(t, name)` | Returns the full name of the test's box called `name`. |
+| `list(t, args...)` | Runs `discobox ls` for the test's own boxes. |
+| `waitState(t, id, state)` | Waits until `discobox ls` shows the box in that state. |
+| `waitColumn(t, id, column, value)` | Does the same for any column. |
+| `waitReady(t, id)` | Waits until the box is running and provisioned. |
+| `bootOf(t, id)`, `waitRestarted(t, id, boot)` | Waits until the box is ready again after the boot that `bootOf` returned. |
+| `parseJSON(t, out, &v)` | Decodes a command's whole output, and fails on a field `v` doesn't have. |
+
+A failed test's log shows every command it ran, with the exit code, stdout, and
+stderr.
+
+`newBox`, `newNamedBox`, and `createBox` add the `e2e` tag that the cleanup
+finds boxes by. The other helpers fail a test that passes them `run`, one of its
+aliases, or `admin box create`, so no test can make a box without the tag.
+
+Some pools can't pause a box. A test that pauses one is skipped on those pools,
+except in `ci:e2e:cli`, whose pool can.
+
+## Cleanup
+
+Each test deletes its boxes and its SSH key when it ends, whether it passed or
+failed, and fails if the boxes are not gone within two minutes. An interrupt or
+a timeout ends the running tests the same way. After the last test, the run
+fails if any box it tagged is still there.
+
+`ci:e2e:cli` then deletes the server's pool, containers, volumes, network,
+images, builder, and state, and fails if any of its Docker resources are still
+there. Docker's build cache stays, as for any local build. The logs stay in
+`build/ux-smoke/<run>`. When a run fails, the workflow uploads the server's log,
+the errors from the cleanup, and the summary.
+
+If the test process itself is killed, its boxes stay on a `task dev` server.
+`discobox ls --archived --tag e2e` lists them.
+
+## Totals
+
+The last lines of a run give the totals. The workflow's summary page shows them
+for each command, with the result of every test, why a test was skipped, and the end
+of each failed test's log. The job log and the summary page both start with what was tested: the
+commit, the output of `git describe --tags`, and the version the built CLI
+prints. On a pull request they give the pull request's commit and the `main`
+commit it was merged with.
+
+## The server
+
+`ci.py` starts the server with functions from
+[`test/ux-smoke/run.py`](../ux-smoke/README.md), which also does the final
+cleanup. The UX smoke gives every built-in harness a synthetic bundle.
+`ci.py` replaces the one for `shell` with the real `harness/shell` bundle,
+because every test's box runs it.

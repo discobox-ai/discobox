@@ -1,8 +1,0 @@
-# Tagging with -o json writes the box's ID, description and tags.
-box ID
-discobox tag -o json $ID label
-jq .id '"'$ID'"'
-jq .description '""'
-jq .tags.label '""'
-jq '.tags | keys' '["cli-lifecycle","label"]'
-jq keys '["description","id","tags"]'

@@ -1,7 +1,0 @@
-# Stopping a box and one that does not exist stops the first and fails for the other.
-box ID
-exits 1 discobox stop nosuchbox-zz9 $ID
-prints stdout $ID' stopped'
-says stderr 'failed to stop discobox "nosuchbox-zz9": no discobox named "nosuchbox-zz9"; run `discobox ls` to see them, or write the discobox ID'
-says stderr 'failed to stop 1 discobox'
-await $ID STATE stopped

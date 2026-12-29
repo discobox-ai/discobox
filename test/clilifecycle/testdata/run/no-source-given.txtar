@@ -1,6 +1,0 @@
-# Running with no SOURCE and no terminal to ask on says what to give, and makes no box.
-exits 1 discobox run -d -H shell --tag $TAG
-prints stdout
-says stderr 'run needs SOURCE, what to cut the discobox from: a directory (. for this one), a repository URL or OWNER/REPO; or --no-source'
-discobox ls -q --archived --tag $TAG
-prints stdout

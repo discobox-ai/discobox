@@ -1,0 +1,149 @@
+package e2e
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+// listedBoxes is what the tests read of `discobox ls -o json`.
+type listedBoxes struct {
+	Sandboxes []struct {
+		ID      string         `json:"id"`
+		Meta    map[string]any `json:"meta"`
+		Runtime struct {
+			DisplayState string `json:"displayState"`
+		} `json:"runtime"`
+	} `json:"sandboxes"`
+}
+
+// listJSON is the one box `discobox ls -o json` lists for the test.
+func listJSON(t *testing.T) listedBoxes {
+	t.Helper()
+	out := list(t, "-o", "json")
+	var got listedBoxes
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("stdout = %q, want JSON: %v", out, err)
+	}
+	if len(got.Sandboxes) != 1 {
+		t.Fatalf("stdout = %q, want one box", out)
+	}
+	return got
+}
+
+func TestLs(t *testing.T) {
+	t.Parallel()
+	t.Run("Listing a tag no box has prints the heading alone", func(t *testing.T) {
+		t.Parallel()
+		out := list(t)
+		if strings.Count(out, "\n") != 1 || !strings.HasPrefix(out, "ID ") {
+			t.Fatalf("stdout = %q, want the heading alone", out)
+		}
+		for _, column := range []string{"NAME", "STATE", "PROTECTED", "TAGS", "ERROR"} {
+			if !strings.Contains(out, " "+column+" ") {
+				t.Fatalf("stdout = %q, want a %s column", out, column)
+			}
+		}
+		if out := list(t, "-q"); out != "" {
+			t.Fatalf("stdout of ls -q = %q, want nothing", out)
+		}
+	})
+
+	t.Run("Listing shows a box as a table row, as a bare ID with -q, and as JSON with -o json", func(t *testing.T) {
+		t.Parallel()
+		id := newBox(t)
+		out := list(t)
+		if got := printedBox(t, out); got != id {
+			t.Fatalf("ID = %q, want %q", got, id)
+		}
+		if got := boxState(t, out, id); got != "running" {
+			t.Fatalf("STATE = %q, want %q", got, "running")
+		}
+		if got, err := tableCell(out, id, "NAME"); err != nil || got != boxName(t, "box") {
+			t.Fatalf("NAME = %q, %v, want %q", got, err, boxName(t, "box"))
+		}
+		if got, want := list(t, "-q"), id+"\n"; got != want {
+			t.Fatalf("stdout of ls -q = %q, want %q", got, want)
+		}
+		box := listJSON(t).Sandboxes[0]
+		if box.ID != id {
+			t.Fatalf("id = %q, want %q", box.ID, id)
+		}
+		if box.Runtime.DisplayState != "running" {
+			t.Fatalf("displayState = %q, want %q", box.Runtime.DisplayState, "running")
+		}
+	})
+
+	t.Run("Listing leaves an archived box out unless --archived is given", func(t *testing.T) {
+		t.Parallel()
+		kept := newNamedBox(t, "kept")
+		gone := newNamedBox(t, "gone")
+		run(t, "rm", gone)
+		if got := boxState(t, list(t, "--archived"), gone); got != "archiving" && got != "archived" {
+			t.Fatalf("STATE = %q, want archiving or archived", got)
+		}
+		waitState(t, gone, "archived")
+		waitColumn(t, gone, "ERROR", "")
+		if got, want := list(t, "-q"), kept+"\n"; got != want {
+			t.Fatalf("stdout of ls -q = %q, want %q", got, want)
+		}
+		out := list(t, "--archived")
+		if got := boxState(t, out, kept); got != "running" {
+			t.Fatalf("STATE of the box that was kept = %q, want %q", got, "running")
+		}
+		if got := boxState(t, out, gone); got != "archived" {
+			t.Fatalf("STATE of the box that was archived = %q, want %q", got, "archived")
+		}
+	})
+
+	t.Run("Listing with several --tag flags shows only the boxes that have every tag", func(t *testing.T) {
+		t.Parallel()
+		red := newNamedBox(t, "red")
+		blue := newNamedBox(t, "blue")
+		run(t, "tag", red, "color=red", "wip")
+		run(t, "tag", blue, "color=blue", "wip")
+		if got, want := list(t, "-q", "--tag", "wip", "--tag", "color=red"), red+"\n"; got != want {
+			t.Fatalf("boxes tagged wip and color=red = %q, want %q", got, want)
+		}
+		if got, want := list(t, "-q", "--tag", "wip", "--tag", "color=blue"), blue+"\n"; got != want {
+			t.Fatalf("boxes tagged wip and color=blue = %q, want %q", got, want)
+		}
+		if got := list(t, "-q", "--tag", "color=green"); got != "" {
+			t.Fatalf("boxes tagged color=green = %q, want none", got)
+		}
+	})
+
+	t.Run("Listing with --source - shows a box made with no source", func(t *testing.T) {
+		t.Parallel()
+		id := newBox(t)
+		if got, want := list(t, "-q", "--source", "-"), id+"\n"; got != want {
+			t.Fatalf("boxes with no source = %q, want %q", got, want)
+		}
+		if got := list(t, "-q", "--source", "/nosuch/directory"); got != "" {
+			t.Fatalf("boxes from /nosuch/directory = %q, want none", got)
+		}
+	})
+
+	t.Run("Listing with an empty --source, an invalid tag or an argument is refused", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			args []string
+			want string
+		}{
+			{[]string{"--source", ""}, "--source needs a value from the SOURCE column, or - for the discoboxes with no source\n"},
+			{[]string{"--tag", "=value"}, `tag selector "=value": a tag key cannot be empty` + "\n"},
+			{[]string{"extra"}, `unknown command "extra" for "discobox ls"` + "\n"},
+		} {
+			res := try(t, append([]string{"ls"}, tc.args...)...)
+			if res.code != 1 {
+				t.Fatalf("exit code = %d, want 1", res.code)
+			}
+			if res.stdout != "" {
+				t.Fatalf("stdout = %q, want nothing", res.stdout)
+			}
+			if res.stderr != tc.want {
+				t.Fatalf("stderr = %q, want %q", res.stderr, tc.want)
+			}
+		}
+	})
+}

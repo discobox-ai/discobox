@@ -1,8 +1,0 @@
-# Restarting a stopped box starts it.
-box ID
-discobox stop $ID
-await $ID STATE stopped
-discobox restart $ID
-prints stdout $ID' restarted'
-prints stderr
-await $ID STATE running
