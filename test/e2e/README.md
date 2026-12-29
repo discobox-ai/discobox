@@ -19,13 +19,13 @@ pull request that changes the CLI, the server, or the tests.
 running. Add `RUN=TestStop` for one command's tests, and `SERVER=<url>` for
 another server. The server needs the built-in `shell` harness.
 
-Without a server, `go test ./test/e2e` skips the tests that need one. It still
-checks their names, so every CI run does too.
+Without a server, `go test ./test/e2e/cli` skips the tests that need one. It
+still checks their names, so every CI run does too.
 
 ## Write a test
 
-Each command has one file and one test function, such as `TestStop` in
-`stop_test.go`. Each test is a `t.Run` in it:
+The tests are in [`cli`](cli). Each command has one file and one test function,
+such as `TestStop` in `cli/stop_test.go`. Each test is a `t.Run` in it:
 
 ```go
 func TestStop(t *testing.T) {
@@ -60,7 +60,7 @@ new SSH key, as for a person who runs the CLI for the first time.
 
 A test has five minutes. One CLI call has two.
 
-These helpers are in `cli_test.go` and `box_test.go`:
+These helpers are in `cli/cli_test.go` and `cli/box_test.go`:
 
 | Helper | What it does |
 |---|---|

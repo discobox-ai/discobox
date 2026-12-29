@@ -450,13 +450,13 @@ Global review expectations:
   server's environment, and the list of built-in harnesses. A change to those
   steps in `main()` is made in `ci.py` too, until #2534 gives them one owner.
   The `E2E CLI` workflow runs on a pull request that changes `run.py`.
-- A test in `test/e2e` waits with a helper, such as `waitState`, after a
+- A test in `test/e2e/cli` waits with a helper, such as `waitState`, after a
   command that changes a box's state. The command returns before the state
   changes, so a check of `ls` right after it passes or fails by chance.
-- A test in `test/e2e` that checks that a time did not change compares the full value from
-  JSON, never the text the CLI prints. The CLI rounds to the minute, so a
-  comparison of the text fails when a minute passes and misses a change of
-  seconds.
+- A test in `test/e2e/cli` that checks that a time did not change compares the
+  full value from JSON, never the text the CLI prints. The CLI rounds to the
+  minute, so a comparison of the text fails when a minute passes and misses a
+  change of seconds.
 - `scripts/live-run-ci.sh` copies the UX smoke's bundle build, builder choice
   and manifest from `test/ux-smoke/run.py`, and nothing tests the copy: it
   runs only in the daily Live providers workflow. A change to the smoke's

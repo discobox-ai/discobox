@@ -4,12 +4,11 @@
 The server, its bundles and its teardown are the Docker UX smoke's: this
 imports test/ux-smoke/run.py and calls the same functions. Three things differ
 from the smoke's main(). The built-in `shell` harness is the real one, since
-the suite's boxes run it. The flows are `go test` on this package. And
+the suite's boxes run it. The flows are `go test` on test/e2e/cli. And
 pull_images() runs before the builds, because this runs on a GitHub-hosted
 runner, where ECR Public answered the builds' burst of requests with 429.
 
 build() and boot() repeat main()'s own steps, which run.py has no function for.
-They do so because #2942 splits main() too, and the two changes would conflict.
 #2534, one owner for this build and boot, is what removes the copy.
 """
 import json
@@ -194,7 +193,7 @@ def suite():
                DISCOBOX_E2E_SERVER=stack.URL, DISCOBOX_E2E_SUMMARY=str(SUMMARY),
                DISCOBOX_E2E_MUST_PAUSE="1")
     test = subprocess.Popen(
-        ["go", "test", "-count=1", "-json", f"-timeout={SUITE_LIMIT}s", "./test/e2e"],
+        ["go", "test", "-count=1", "-json", f"-timeout={SUITE_LIMIT}s", "./test/e2e/cli"],
         cwd=ROOT, env=env, start_new_session=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     output = Output(test.stdout)
     output.start()
