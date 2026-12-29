@@ -51,8 +51,9 @@ approach, for three reasons:
 **A provider's configuration names an OTLP/HTTP collector, and the proxy of each
 of its pools exports traces and metrics to that collector. The credential is
 sealed with the provider and reaches the pool in a file that only the proxy
-reads. A pool whose outbound proxy was set by anyone but the operator gets
-neither. A span names the sandbox and the destination host, and never a
+reads. A pool whose outbound proxy was set by anyone but the operator exports
+nothing. A server never accepts discobot's assertions and holds collector
+settings at the same time. A span names the sandbox and the destination host, and never a
 path or a query.**
 
 ### 1. The settings are fields of the provider
@@ -107,11 +108,70 @@ mediator, and the bridge inside each sandbox still export nothing.
 
 ### 2. Only the operator decides where the headers go
 
-The operator is the server's default user or an enrolled iroh peer, acting
-directly. A person who signs in through an identity provider is not the
-operator, even as a project's admin (ADR 26-12-14-049). Neither is a person that
-another service vouches for with a signed assertion (`Principal.Asserted` in
-`server/internal/auth`).
+The operator is the server's default user or an enrolled iroh peer. A credential
+on a pool is safe only from people who cannot reach that pool's machine. Three
+kinds of caller besides the operator use a server's API:
+
+| Caller | What it can do to a provider or a pool |
+| --- | --- |
+| A person who signs in through an identity provider (ADR 26-12-14-049) | A project's admin creates and changes pools, including their outbound proxy. Writing a provider, a pool's console, its logs, and its profiles are the operator's (`PersonRoutes` in `server/internal/auth/person.go`). |
+| A workload, or a sandbox | Neither can write a provider or a pool, or open a pool's console. |
+| A person that discobot vouches for with a signed assertion | Everything in their project (`ProjectAuthorizer` in `server/internal/auth/authorizers.go`). They can point a provider at a service of their own, change the image its machines run, and open a root shell on a pool. |
+
+The table assumes `authRequired`. Without it, a request with no credential is the
+operator's, so anyone who can reach one of the server's listeners can read the
+headers from a pool. The documentation tells operators to turn it on wherever
+someone else can reach a listener.
+
+**Discobot's assertions and collector settings exclude each other.** No rule
+about one route would protect the headers from the people in the last row. They
+could also have changed a pool's machine before the operator set the headers.
+
+- **The block.** The database holds a record that blocks collector settings.
+  While it is set, the server refuses a write that sets a collector field, and
+  no provider has one stored.
+- **An existing database starts blocked.** The upgrade that brings this feature
+  sets the block, because the server cannot tell whether an earlier release
+  accepted assertions. A new database starts without it.
+- **Accepting assertions sets the block first.** A server with
+  `discobotPublicKey` set refuses every assertion until no provider has collector
+  settings stored and no pool still has the headers. It does not remove the
+  settings itself. It starts, serves everyone else, and warns that the operator
+  has to turn telemetry off first. It sets the block in the transaction that
+  checks this, so that a write on another server cannot come between the two.
+- **A pool no longer has the headers** when it has been deleted, or when its
+  settings file is gone and its proxy has answered that it stopped exporting or
+  was restarted after that. A reconcile that places a file checks the stored
+  settings again while it holds its claim on the pool, and the check above waits
+  for one that is under way.
+- **An assertion is accepted only while the block is set.** The server reads the
+  block from the primary database for each asserted request. If the block is
+  gone, the server refuses the request, ends what earlier assertions still hold
+  open, such as a console, and starts again from the check above.
+- **Only the operator clears the block**, with a command. Each server says on its
+  cluster lease whether it has the key set, and the command is refused while any
+  running server does. The command reads the leases while it holds a lock on the
+  block, and setting the block takes the same lock. It tells the operator to
+  check first the providers and pools that discobot's people could have changed.
+  That includes every pool on the same provider account or the same machine as
+  one of theirs, since control of one can reach the others. Those pools have to
+  be made again.
+
+**Every server that shares the database must know these rules.** A server
+records its level on its cluster lease (`ServerLevel` in
+`server/internal/model/model.go`), and this feature adds a level. While a server
+below it is running, the others refuse a write that sets a collector field.
+
+When a server sees an older one, it sets the block, deletes any collector
+settings that are stored, and removes the files. The older server may have
+accepted assertions, and it does not record that. If every server is replaced by
+an older one, none is left to notice. An operator who rolls back therefore has to
+clear the settings first, and the documentation says so.
+
+**`server.yaml` follows the same rules.** When an entry has collector fields that
+may not be stored now, the server applies the rest of the entry, leaves those
+fields out, and warns at startup. It applies them once the block is cleared and
+no older server is running.
 
 **Changing the endpoint requires the headers again.** A write that changes
 `proxyOtelEndpoint` while `proxyOtelHeaders` has a sealed value must either
@@ -125,17 +185,11 @@ outbound proxy settings come from one of these:
 
 - the server's configuration;
 - the server itself, when it made the pool inside a discobox;
-- a write to the pool that is recorded as the operator's.
+- a write to the pool by the operator.
 
-The existing `PersonSetProxy` field cannot decide this, because it is false for
-a proxy that an asserted person set. The server therefore records when the
-operator set a pool's proxy. The record holds a digest of the sealed proxy
-settings that the operator wrote, and counts only while the stored settings match
-it. A plain flag would not be enough. During a rolling upgrade, an older server
-that shares the database can replace the settings without knowing about the
-record. When the server seals the same settings again, as it can at startup, it
-updates a digest that matched in the same transaction. A proxy that was set through the API before the record existed does not
-count as the operator's until the operator sets it again.
+The server already records when a signed-in person sets a pool's proxy
+(`PersonSetProxy` in `server/internal/model/model.go`). Every server that lets
+people sign in keeps that field up to date.
 
 A pool that does not qualify exports nothing, even if no headers are set.
 Reading the pool shows that its telemetry is off, and why.
@@ -171,14 +225,16 @@ project. Otherwise each copy would keep the old token after the operator rotated
 it, and keep exporting after the operator turned export off. The operator can
 set the fields on a copy, with a token of its own.
 
-**A driver's endpoint does not ask for the collector's headers.** Today a write
-that changes a field marked `Privileged`, such as boxd's address, must carry
+**A driver's endpoint write does not ask for the collector's headers.** Today a
+write that changes a field marked `Privileged`, such as boxd's address, must carry
 every secret field that the provider type declares, including one that never had
 a value (`checkPrivilegedWrite` in
 `server/internal/resources/providers/service.go`). A new secret field would make
 all of those writes fail. The rule would instead require only the secrets that
 are sent to the endpoint being changed. For a driver's endpoint, those are the
-driver's secret fields, as today.
+driver's secret fields, as today. This does not let anyone but the operator move
+the headers, because while a server holds them only the operator can write
+providers.
 
 **The collector's endpoint is not marked `Privileged`.** The server checks a
 `Privileged` endpoint against its `providerEndpoints` setting, so an operator
@@ -202,7 +258,8 @@ machine pool's provisioning key is. Only the proxy reads it.
 - A pool's container or machine that is made again gets the file again.
 
 **A pool holds the credential in the clear.** Someone who takes over a pool can
-read it. Operators should use a token that can only write telemetry, and a
+read it, and the credential of any other pool that they can reach from there,
+such as one on the same provider account or the same Docker host. Operators should use a token that can only write telemetry, and a
 different one for each provider and each copy, so that one can be revoked alone.
 The documentation says this.
 
@@ -372,6 +429,11 @@ configuration, and the proxy fills them from its file.
   it would need overrides for each provider anyway. The API could not change
   it. A provider already has sealed secrets, an API, and a place in
   `server.yaml`.
+- **Refuse discobot's people the routes that reach a pool's machine**, on
+  providers that hold collector headers. A server with discobot could then
+  export. But the list would have to cover provider writes, the console, and
+  every such route added later, and it would do nothing about a machine that
+  someone changed before the headers were set.
 - **Send telemetry to the server, which forwards it to the collector.** The
   credential would never leave the server, and a pool would need no route to the
   collector. But every request of every sandbox makes several spans, and all of
@@ -413,8 +475,15 @@ configuration, and the proxy fills them from its file.
   each copy that has one.
 - A project's admin can stop a pool's telemetry by setting the pool's outbound
   proxy. On a `libkrun` or `vz` pool, it starts again only after the VM restarts.
-- After the upgrade, a pool whose proxy was set through the API exports nothing
-  until the operator sets that proxy again.
+- A server that is used through discobot has no telemetry from its pools.
+- An operator of an existing server has to clear the block once, with a command,
+  before the first use of telemetry. A new server needs no such step.
+- An operator who starts to use discobot has to turn telemetry off first, and
+  should revoke the collector's token.
+- Starting an older server beside newer ones deletes the collector settings. The
+  operator has to clear the block and set them again. Until the newer servers
+  notice the older one, which takes up to a minute, the headers are still on the
+  pools.
 - Connections that a draining proxy finishes are not in the telemetry. The audit
   still records them.
 - A refused request has no host on its span. Its audit row has it.
@@ -435,6 +504,8 @@ configuration, and the proxy fills them from its file.
 
 ## Deferred
 
+- **Telemetry on a server that accepts discobot's assertions.** Revisit when
+  those people are held to a role, as people who sign in are.
 - **Forwarding through the server.** Revisit when an operator has pools that
   cannot reach any collector they are able to run.
 - **Exporting from the sandbox's bridge.** The bridge runs inside the sandbox,
