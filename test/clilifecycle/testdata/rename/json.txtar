@@ -1,4 +1,0 @@
-# Renaming with -o json writes the box's ID and new name.
-box ID
-discobox rename -o json $ID $NAME-json
-jq . '{"id":"'$ID'","name":"'$NAME'-json"}'

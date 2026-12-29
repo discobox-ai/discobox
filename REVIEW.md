@@ -445,15 +445,15 @@ Global review expectations:
   command the choice runs. `ci:ux-smoke` runs the unit test first, so a change
   to how the smoke picks or prepares its builder changes the fake in the same
   change, or CI fails before the smoke starts.
-- `test/clilifecycle/ci.py` calls the functions of `test/ux-smoke/run.py` and
+- `test/e2e/ci.py` calls the functions of `test/ux-smoke/run.py` and
   repeats the steps of its `main()`: the builder choice, the manifest, the
   server's environment, and the list of built-in harnesses. A change to those
   steps in `main()` is made in `ci.py` too, until #2534 gives them one owner.
-  The `CLI lifecycle` workflow runs on a pull request that changes `run.py`.
-- A script in `test/clilifecycle/testdata` waits with `await` after a command
-  that changes a box's state. The command returns before the state changes, so
-  a check of `ls` right after it passes or fails by chance.
-- A script that checks that a time did not change compares the full value from
+  The `E2E CLI` workflow runs on a pull request that changes `run.py`.
+- A test in `test/e2e` waits with a helper, such as `waitState`, after a
+  command that changes a box's state. The command returns before the state
+  changes, so a check of `ls` right after it passes or fails by chance.
+- A test in `test/e2e` that checks that a time did not change compares the full value from
   JSON, never the text the CLI prints. The CLI rounds to the minute, so a
   comparison of the text fails when a minute passes and misses a change of
   seconds.

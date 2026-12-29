@@ -80,7 +80,7 @@
   values (rendered to `tokens.css` by `go tool task brand:tokens`). Read it
   before changing how anything looks, and change a value there, never in a
   consumer.
-- `test`: Bats integration tests, the CLI lifecycle tests (`test/clilifecycle`), the test-only harness stub image, and terminal performance tests.
+- `test`: Bats integration tests, the end-to-end CLI tests (`test/e2e`), the test-only harness stub image, and terminal performance tests.
 - `DESIGN.md` / `REVIEW.md`: package-local design and review notes. Read the closest files in the current package and its parents before making design-sensitive changes.
 
 ## Shared Libraries

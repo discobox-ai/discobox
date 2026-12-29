@@ -1,9 +1,0 @@
-# Stopping a box that is already stopped succeeds and changes nothing.
-box ID
-discobox stop $ID
-await $ID STATE stopped
-discobox stop $ID
-prints stdout $ID' stopped'
-prints stderr
-discobox ls --tag $TAG
-stdout '^'$ID' .* stopped '

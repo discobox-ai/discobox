@@ -1,0 +1,58 @@
+# The real CLI, run against a server and boxes this job makes and deletes
+# (test/e2e/README.md). It runs on a pull request that changes the CLI, the
+# server, the tests or what boots their server, every night against main, and by
+# hand.
+#
+# It is not a required check. A workflow that its paths leave out reports
+# nothing, so a required check would wait on it forever.
+name: E2E CLI
+
+on:
+  pull_request:
+    paths:
+      - "cli/**"
+      - "server/**"
+      - "test/e2e/**"
+      # Builds and boots the server the tests run against.
+      - "test/ux-smoke/run.py"
+      # The harness every test's box runs.
+      - "harness/shell/**"
+      - ".github/workflows/e2e-cli.yml"
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-cli-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e-cli:
+    # GitHub-hosted, not Depot's: a box installs its tools with their vendors'
+    # unpinned installers, as root in a privileged container, and root on a
+    # Depot runner can write the Go cache other jobs trust.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          # The run says which commits and which release it tests.
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: ./.github/actions/task
+        with:
+          target: ci:e2e:cli
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: failure()
+        with:
+          name: e2e-cli
+          path: |
+            build/ux-smoke/*/summary.md
+            build/ux-smoke/*/server.log
+            build/ux-smoke/*/cleanup-errors.log
+            build/ux-smoke/*/diagnostic-errors.log
+          retention-days: 7

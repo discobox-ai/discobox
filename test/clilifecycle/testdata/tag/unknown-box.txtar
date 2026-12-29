@@ -1,4 +1,0 @@
-# Tagging a box that does not exist says how to find the right one.
-exits 1 discobox tag nosuchbox-zz9 wip
-prints stdout
-says stderr 'no discobox named "nosuchbox-zz9"; run `discobox ls` to see them, or write the discobox ID'

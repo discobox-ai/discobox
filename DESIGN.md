@@ -315,11 +315,11 @@ not listed here.
 The required Linux `ci:ux-smoke` job boots an isolated Docker stack and drives
 the terminal, harness reset, and adoption flows through real boxes. Its
 fixtures, bounds, ownership and failure evidence are described in
-[`test/ux-smoke/README.md`](test/ux-smoke/README.md). The `CLI lifecycle`
-workflow (`ci:cli-lifecycle`) boots the same stack and tests the box lifecycle
+[`test/ux-smoke/README.md`](test/ux-smoke/README.md). The `E2E CLI`
+workflow (`ci:e2e:cli`) boots the same stack and tests the box lifecycle
 commands of the real CLI. It runs nightly, by hand, and on pull requests that
-change those tests, the smoke's `run.py`, or the `shell` harness ([`test/clilifecycle/README.md`](test/clilifecycle/README.md)).
-Portable `ci:test` stays
+change the CLI, the server, those tests, the smoke's `run.py`, or the `shell`
+harness ([`test/e2e/README.md`](test/e2e/README.md)). Portable `ci:test` stays
 independent of Docker. The Linux `test-race` job runs the same suite under the
 race detector (`test:race`), apart from `ci:test` because `-race` multiplies
 its time and needs cgo, which the Windows job does not promise. The Linux
@@ -378,7 +378,7 @@ flowchart TD
   lacks it. Any run but a pull request or a branch push turns Depot Cache off
   (a tag's release, a dispatched one), since a pull request can write what it
   would read.
-  The `rex` job (`ci:rex`) and the `CLI lifecycle` workflow run on a
+  The `rex` job (`ci:rex`) and the `E2E CLI` workflow run on a
   GitHub-hosted runner, which has no Depot Cache. Root on a Depot runner can
   write the cache other jobs trust, and both run unpinned installers as root:
   `rex` runs rex's own, and the features of a real box run several.
@@ -668,7 +668,7 @@ a running development server.
 Every local buildx build takes its builder from `buildx:local-builder`: the
 watcher's OCI bundle exports in local-build mode (the Linux default),
 `test:darwin-bundles`, `vm:build`/`vm:build-kernel`, the UX smoke run, and
-the CLI lifecycle run. It
+the end-to-end CLI run. It
 picks the host daemon's own builder when the daemon keeps images in
 containerd's store, which is what lets that builder export a layout and build
 for several platforms; only on the classic store does it pick the

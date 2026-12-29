@@ -1,4 +1,0 @@
-# Stopping without naming a box is refused.
-exits 1 discobox stop
-prints stdout
-says stderr 'requires at least 1 arg'

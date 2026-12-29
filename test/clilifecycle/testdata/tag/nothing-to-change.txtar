@@ -1,5 +1,0 @@
-# Tagging with nothing to change says what to give.
-box ID
-exits 1 discobox tag $ID
-prints stdout
-says stderr 'nothing to change: give a KEY[=VALUE] to set, --rm KEY, or --description'

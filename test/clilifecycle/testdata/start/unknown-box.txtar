@@ -1,5 +1,0 @@
-# Starting a box that does not exist says how to find the right one.
-exits 1 discobox start nosuchbox-zz9
-prints stdout
-says stderr 'failed to start discobox "nosuchbox-zz9": no discobox named "nosuchbox-zz9"; run `discobox ls` to see them, or write the discobox ID'
-says stderr 'failed to start 1 discobox'

@@ -1,6 +1,0 @@
-# Running with a tag that has a space in its key fails and makes no box.
-exits 1 discobox run -d -H shell --no-source --tag $TAG --tag 'bad key' -- hello
-prints stdout
-says stderr 'cannot contain whitespace or control characters'
-discobox ls -q --archived --tag $TAG
-prints stdout

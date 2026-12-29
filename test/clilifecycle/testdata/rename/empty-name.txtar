@@ -1,6 +1,0 @@
-# Renaming to an empty name is refused and the name is kept.
-box ID
-exits 1 discobox rename $ID ''
-prints stdout
-says stderr 'the name is empty: leave NAME out to clear the name'
-await $ID NAME $NAME-box
