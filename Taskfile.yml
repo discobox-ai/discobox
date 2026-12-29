@@ -1066,7 +1066,7 @@ tasks:
       - >-
         DISCOBOX_E2E_BIN="$PWD/{{.CLI_BINARY}}"
         DISCOBOX_E2E_SERVER={{.SERVER | shellQuote}}
-        go test -count=1 -v -timeout 20m -run {{.RUN | shellQuote}} ./test/e2e
+        go test -count=1 -v -timeout 20m -run {{.RUN | shellQuote}} ./test/e2e/cli
 
   perf:terminal:
     desc: Measure run/direct-attach terminal latency under output load against task dev

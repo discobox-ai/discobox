@@ -1,6 +1,6 @@
-// Package e2e runs the real discobox CLI against a real server and real boxes.
-// README.md says how to run it and how to write a test.
-package e2e
+// Package cli runs the real discobox CLI against a real server and real boxes.
+// test/e2e/README.md says how to run it and how to write a test.
+package cli
 
 import (
 	"fmt"

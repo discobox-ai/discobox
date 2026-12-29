@@ -1,4 +1,4 @@
-package e2e
+package cli
 
 import (
 	"encoding/json"
