@@ -1,0 +1,7 @@
+# Renaming with no name clears it, and the box is listed by another.
+box ID
+discobox rename $ID
+prints stderr
+! says stdout $NAME
+save FALLBACK
+await $ID NAME $FALLBACK

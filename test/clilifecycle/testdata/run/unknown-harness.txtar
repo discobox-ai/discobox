@@ -1,0 +1,6 @@
+# Running with a harness that does not exist fails and makes no box.
+exits 1 discobox run -d -H nosuchharness --no-source --tag $TAG -- hello
+prints stdout
+says stderr 'create discobox: request failed: 404 Not Found: harness config not found'
+discobox ls -q --archived --tag $TAG
+prints stdout

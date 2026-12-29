@@ -1,0 +1,8 @@
+# Stopping several boxes reports each in the order given.
+box A a
+box B b
+discobox stop $NAME-b $A
+prints stdout $B' stopped' $A' stopped'
+prints stderr
+await $A STATE stopped
+await $B STATE stopped

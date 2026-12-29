@@ -1,0 +1,13 @@
+# Running with -d prints the new box and returns while it starts.
+discobox run -d -H shell --no-source --tag $TAG --name $NAME-new -- hello
+stdout '^ID +NAME +STATE'
+stdout '^sbx_[a-z0-9]+ +'$NAME'-new +starting '
+stdout -count=2 '\n'
+
+# The box comes up and is listed under the name it was given.
+discobox ls -q --tag $TAG
+save ID
+await $ID ready
+await $ID STATE running
+await $ID NAME $NAME-new
+await $ID HARNESS shell

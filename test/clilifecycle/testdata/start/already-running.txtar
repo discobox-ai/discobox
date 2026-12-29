@@ -1,0 +1,10 @@
+# Starting a box that is already running succeeds and leaves it running.
+box ID
+discobox exec $ID -- sh -c 'echo up > /dev/shm/up.txt'
+discobox start $ID
+prints stdout $ID' started'
+prints stderr
+discobox ls --tag $TAG
+stdout '^'$ID' .* running '
+discobox exec $ID -- cat /dev/shm/up.txt
+prints stdout up

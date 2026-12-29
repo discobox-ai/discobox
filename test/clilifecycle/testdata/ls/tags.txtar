@@ -1,0 +1,11 @@
+# Listing with several --tag flags shows only the boxes that have every tag.
+box A a
+box B b
+discobox tag $A color=red wip
+discobox tag $B color=blue wip
+discobox ls -q --tag $TAG --tag wip --tag color=red
+prints stdout $A
+discobox ls -q --tag $TAG --tag wip --tag color=blue
+prints stdout $B
+discobox ls -q --tag $TAG --tag color=green
+prints stdout

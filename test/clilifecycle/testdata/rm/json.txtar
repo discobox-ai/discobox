@@ -1,0 +1,5 @@
+# Removing with -o json writes the result on stdout and keeps the notice on stderr.
+box ID
+discobox rm -o json $ID
+jq . '{"results":[{"argument":"'$ID'","id":"'$ID'","result":"archived"}]}'
+says stderr $ID' is kept until'

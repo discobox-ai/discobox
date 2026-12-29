@@ -1,0 +1,13 @@
+# Listing leaves an archived box out unless --archived is given.
+box KEPT kept
+box GONE gone
+discobox rm $GONE
+discobox ls --archived --tag $TAG
+stdout '^'$GONE' .* archiv(ing|ed) '
+await $GONE STATE archived
+await $GONE ERROR ''
+discobox ls -q --tag $TAG
+prints stdout $KEPT
+discobox ls --archived --tag $TAG
+stdout '^'$KEPT' .* running '
+stdout '^'$GONE' .* archived '

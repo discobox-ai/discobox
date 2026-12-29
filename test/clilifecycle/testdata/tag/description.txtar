@@ -1,0 +1,8 @@
+# Tagging with --description sets the description, and an empty one clears it.
+box ID
+discobox tag $ID --description 'Fix the test'
+discobox ls -o json --tag $TAG
+jq '.sandboxes[0].meta.description' '"Fix the test"'
+discobox tag $ID --description ''
+discobox ls -o json --tag $TAG
+jq '.sandboxes[0].meta | has("description")' false

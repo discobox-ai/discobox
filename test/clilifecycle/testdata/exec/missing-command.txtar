@@ -1,0 +1,5 @@
+# Executing a program the box does not have fails and names the program.
+box ID
+exits 127 discobox exec $ID -- nosuchprogram
+prints stdout
+says stderr nosuchprogram

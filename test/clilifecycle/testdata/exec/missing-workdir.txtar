@@ -1,0 +1,6 @@
+# Executing in a --workdir that does not exist fails and names the directory.
+box ID
+exits 1 discobox exec --workdir /nonexistent $ID -- echo ran
+prints stdout
+skip 'the error names an internal socket, not the directory (#2931)'
+says stderr /nonexistent

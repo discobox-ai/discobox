@@ -1,0 +1,4 @@
+# Executing in a box that does not exist says how to find the right one.
+exits 1 discobox exec nosuchbox-zz9 -- echo hi
+prints stdout
+says stderr 'no discobox named "nosuchbox-zz9"; run `discobox ls` to see them, or write the discobox ID'

@@ -1,0 +1,20 @@
+# Running with a local repository as SOURCE checks out its commit in the box.
+cd repo
+exec git init -q -b main
+exec git -c user.name=Test -c user.email=test@example.com -c commit.gpgsign=false commit -q --allow-empty -m empty
+exec git add hello.txt
+exec git -c user.name=Test -c user.email=test@example.com -c commit.gpgsign=false commit -q -m hello
+exec git rev-parse HEAD
+save COMMIT
+discobox -o json run -d -H shell --tag $TAG --name $NAME-source . -- hello
+save ID .id
+await $ID ready
+
+# A command starts in the checkout, at that commit, with its file there.
+discobox exec $ID -- git rev-parse HEAD
+prints stdout $COMMIT
+discobox exec $ID -- cat hello.txt
+prints stdout 'hello from the repository'
+
+-- repo/hello.txt --
+hello from the repository

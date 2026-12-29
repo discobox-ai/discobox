@@ -1,0 +1,11 @@
+# Stopping a box ends what runs in it and keeps its files.
+box ID
+discobox exec $ID -- sh -c 'echo kept > ~/kept.txt; echo gone > /dev/shm/gone.txt'
+discobox stop $ID
+prints stdout $ID' stopped'
+prints stderr
+await $ID STATE stopped
+discobox start $ID
+await $ID ready
+discobox exec $ID -- sh -c 'cat ~/kept.txt; ls /dev/shm/gone.txt 2>/dev/null || true'
+prints stdout kept

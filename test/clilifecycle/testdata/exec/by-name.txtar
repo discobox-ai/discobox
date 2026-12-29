@@ -1,0 +1,6 @@
+# Executing by the box's name runs in the same box as by its ID.
+box ID
+discobox exec $ID -- hostname
+save HOST
+discobox exec $NAME-box -- hostname
+prints stdout $HOST

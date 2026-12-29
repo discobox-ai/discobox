@@ -1,0 +1,15 @@
+# Restarting a running box ends its processes and keeps its files.
+box ID
+discobox exec $ID -- sh -c 'echo kept > ~/kept.txt'
+discobox send $ID 'nohup sleep 98765 >/dev/null 2>&1 &'
+discobox send-key $ID Enter
+discobox exec $ID -- timeout 30 sh -c 'until pgrep -x sleep >/dev/null; do :; done'
+boot BOOT $ID
+discobox restart $ID
+prints stdout $ID' restarted'
+prints stderr
+await $ID restarted $BOOT
+discobox exec $ID -- sh -c 'cat ~/kept.txt'
+prints stdout kept
+exits 1 discobox exec $ID -- pgrep -x sleep
+prints stdout

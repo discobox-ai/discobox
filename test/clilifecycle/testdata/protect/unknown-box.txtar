@@ -1,0 +1,5 @@
+# Protecting a box that does not exist says how to find the right one.
+exits 1 discobox protect nosuchbox-zz9
+prints stdout
+says stderr 'failed to protect discobox "nosuchbox-zz9": no discobox named "nosuchbox-zz9"; run `discobox ls` to see them, or write the discobox ID'
+says stderr 'failed to protect 1 discobox'
