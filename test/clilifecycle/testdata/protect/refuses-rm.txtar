@@ -1,0 +1,14 @@
+# Protecting a box makes rm and purge refuse it, and it keeps running.
+box ID
+discobox protect $ID
+prints stdout $ID' protected'
+prints stderr
+await $ID PROTECTED yes
+exits 1 discobox rm $ID
+prints stdout
+says stderr 'failed to archive discobox "'$ID'": request failed: 409 Conflict: sandbox '$ID' is protected, so it cannot be archived or purged; a person clears the protection with `discobox unprotect '$ID'`' 'failed to archive 1 discobox'
+exits 1 discobox admin box purge $ID
+prints stdout
+says stderr 'failed to purge discobox "'$ID'": request failed: 409 Conflict: sandbox '$ID' is protected, so it cannot be archived or purged; a person clears the protection with `discobox unprotect '$ID'`' 'failed to purge 1 discobox'
+await $ID STATE running
+await $ID PROTECTED yes

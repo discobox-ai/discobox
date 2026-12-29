@@ -1,0 +1,8 @@
+# Pausing a stopped box is refused and leaves it stopped.
+box ID
+discobox stop $ID
+await $ID STATE stopped
+exits 1 discobox pause $ID
+prints stdout
+says stderr 'failed to pause discobox "'$ID'": request failed: 409 Conflict: cannot suspend sandbox: it is not running' 'failed to pause 1 discobox'
+await $ID STATE stopped

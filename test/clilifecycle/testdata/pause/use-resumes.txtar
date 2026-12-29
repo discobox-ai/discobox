@@ -1,0 +1,7 @@
+# Executing in a paused box resumes it.
+box ID
+discobox pause $ID
+await $ID STATE paused
+discobox exec $ID -- echo hi
+prints stdout hi
+await $ID STATE running

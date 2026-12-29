@@ -1,0 +1,10 @@
+# Listing with an empty --source, an invalid tag or an argument is refused.
+exits 1 discobox ls --source ''
+prints stdout
+says stderr '--source needs a value from the SOURCE column'
+exits 1 discobox ls --tag =value
+prints stdout
+says stderr 'a tag key cannot be empty'
+exits 1 discobox ls extra
+prints stdout
+says stderr extra

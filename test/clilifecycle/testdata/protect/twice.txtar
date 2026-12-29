@@ -1,0 +1,7 @@
+# Protecting a box that is already protected succeeds and changes nothing.
+box ID
+discobox protect $ID
+discobox protect $NAME-box
+prints stdout $ID' protected'
+prints stderr
+await $ID PROTECTED yes

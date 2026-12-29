@@ -1,0 +1,8 @@
+# Starting an archived box is refused and leaves it archived.
+box ID
+discobox rm $ID
+await $ID STATE archived
+exits 1 discobox start $ID
+prints stdout
+says stderr 'failed to start discobox "'$ID'"' archived
+await $ID STATE archived

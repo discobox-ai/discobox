@@ -221,7 +221,11 @@ Global review expectations:
 - A CI job that runs code this repository does not pin (a vendor's install
   script, say) runs on a GitHub-hosted runner, never a Depot one copied from
   the job beside it: root there reaches the runner's Depot Cache credential,
-  and what it writes is trusted by later builds that read the cache.
+  and what it writes is trusted by later builds that read the cache. A job
+  that starts a box on the runner's own Docker is such a job: the box's
+  features run vendors' own installers as root, in a privileged container.
+  `ux-smoke` still does this on a Depot runner (#2955). Don't copy its
+  `runs-on`.
 - A Taskfile target the macOS or Windows CI job runs (`ci:darwin`, `ci:test`,
   `release:build`, and what they call) uses only Go, `go tool`
   dependencies, git, and what the runner image ships (on Windows, Git Bash).
@@ -441,6 +445,18 @@ Global review expectations:
   command the choice runs. `ci:ux-smoke` runs the unit test first, so a change
   to how the smoke picks or prepares its builder changes the fake in the same
   change, or CI fails before the smoke starts.
+- `test/clilifecycle/ci.py` calls the functions of `test/ux-smoke/run.py` and
+  repeats the steps of its `main()`: the builder choice, the manifest, the
+  server's environment, and the list of built-in harnesses. A change to those
+  steps in `main()` is made in `ci.py` too, until #2534 gives them one owner.
+  The `CLI lifecycle` workflow runs on a pull request that changes `run.py`.
+- A script in `test/clilifecycle/testdata` waits with `await` after a command
+  that changes a box's state. The command returns before the state changes, so
+  a check of `ls` right after it passes or fails by chance.
+- A script that checks that a time did not change compares the full value from
+  JSON, never the text the CLI prints. The CLI rounds to the minute, so a
+  comparison of the text fails when a minute passes and misses a change of
+  seconds.
 - `scripts/live-run-ci.sh` copies the UX smoke's bundle build, builder choice
   and manifest from `test/ux-smoke/run.py`, and nothing tests the copy: it
   runs only in the daily Live providers workflow. A change to the smoke's

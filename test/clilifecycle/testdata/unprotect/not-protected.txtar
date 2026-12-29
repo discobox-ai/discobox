@@ -1,0 +1,6 @@
+# Unprotecting a box that is not protected succeeds and changes nothing.
+box ID
+discobox unprotect $ID
+prints stdout $ID' unprotected'
+prints stderr
+await $ID PROTECTED -

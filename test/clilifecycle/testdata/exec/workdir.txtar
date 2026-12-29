@@ -1,0 +1,10 @@
+# Executing starts in the working root, or in the directory --workdir names.
+box ID
+discobox exec $ID -- pwd
+prints stdout /workspace
+discobox exec --workdir /tmp $ID -- pwd
+prints stdout /tmp
+discobox exec $ID -- sh -c 'echo $HOME'
+save BOXHOME
+discobox exec --workdir '~' $ID -- pwd
+prints stdout $BOXHOME

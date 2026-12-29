@@ -1,0 +1,9 @@
+# Executing a command passes it what is piped in.
+box ID
+stdin input
+discobox exec $ID -- cat
+cmp stdout input
+
+-- input --
+first line
+second line

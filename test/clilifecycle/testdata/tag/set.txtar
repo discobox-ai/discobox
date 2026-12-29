@@ -1,0 +1,15 @@
+# Tagging a box prints all its tags, and ls finds it by them.
+box ID
+discobox tag $ID wip ticket=ENG-1
+prints stdout $TAG ticket=ENG-1 wip
+prints stderr
+discobox ls -q --tag $TAG --tag wip --tag ticket=ENG-1
+prints stdout $ID
+
+# Setting a tag again replaces its value.
+discobox tag $ID ticket=ENG-9
+prints stdout $TAG ticket=ENG-9 wip
+discobox ls -q --tag $TAG --tag ticket=ENG-9
+prints stdout $ID
+discobox ls -q --tag $TAG --tag ticket=ENG-1
+prints stdout

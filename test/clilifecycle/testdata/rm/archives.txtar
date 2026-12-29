@@ -1,0 +1,8 @@
+# Removing a box archives it and says until when it is kept and how to restore it.
+box ID
+discobox rm $ID
+prints stdout $ID' archived'
+stderr '^'$ID' is kept until .+ \(archive retention .+\) and then purged; until then "discobox admin box unarchive '$ID'" restores it$'
+await $ID STATE archived
+discobox ls -q --tag $TAG
+prints stdout

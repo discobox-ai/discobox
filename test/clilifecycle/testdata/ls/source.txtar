@@ -1,0 +1,6 @@
+# Listing with --source - shows a box made with no source.
+box ID
+discobox ls -q --tag $TAG --source -
+prints stdout $ID
+discobox ls -q --tag $TAG --source /nosuch/directory
+prints stdout

@@ -38,6 +38,9 @@ waivers:
   - rule: ci.runners
     path: .github/workflows/ci.yml
     reason: rex runs on GitHub-hosted ubuntu-24.04 on purpose because it runs rex's unpinned installer as root and must not have access to Depot's shared Go cache
+  - rule: ci.runners
+    path: .github/workflows/cli-lifecycle.yml
+    reason: its boxes run vendors' unpinned installers as root on the runner's Docker, so it must not have access to Depot's shared Go cache
   - rule: ci.release
     path: .github/workflows/release.yml
     reason: publish runs brew:refresh after release:publish to update the Homebrew tap

@@ -1,0 +1,6 @@
+# Listing a tag no box has prints the heading alone.
+discobox ls --tag $TAG
+stdout -count=1 '\n'
+stdout '^ID +NAME +STATE .*PROTECTED +TAGS'
+discobox ls -q --tag $TAG
+prints stdout

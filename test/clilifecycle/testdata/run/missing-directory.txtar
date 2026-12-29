@@ -1,0 +1,6 @@
+# Running with a SOURCE directory that does not exist fails and makes no box.
+exits 1 discobox run -d -H shell --tag $TAG ./nosuchdir -- hello
+prints stdout
+says stderr nosuchdir
+discobox ls -q --archived --tag $TAG
+prints stdout

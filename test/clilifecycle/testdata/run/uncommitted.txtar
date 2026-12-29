@@ -1,0 +1,14 @@
+# Running with a local repository leaves its uncommitted changes behind.
+cd repo
+exec git init -q -b main
+exec git add kept.txt
+exec git -c user.name=Test -c user.email=test@example.com -c commit.gpgsign=false commit -q -m kept
+cp kept.txt uncommitted.txt
+discobox -o json run -d -H shell --tag $TAG --name $NAME-clean . -- hello
+save ID .id
+await $ID ready
+discobox exec $ID -- ls
+prints stdout kept.txt
+
+-- repo/kept.txt --
+committed

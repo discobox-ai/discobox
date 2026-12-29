@@ -1,0 +1,8 @@
+# Executing a command prints its stdout and its stderr apart and exits as it does.
+box ID
+discobox exec $ID -- echo hi
+prints stdout hi
+prints stderr
+exits 7 discobox exec $ID -- sh -c 'echo out; echo err >&2; exit 7'
+prints stdout out
+prints stderr err

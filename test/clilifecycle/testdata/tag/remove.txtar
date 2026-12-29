@@ -1,0 +1,10 @@
+# Tagging with --rm removes a tag, and one the box does not have is no error.
+box ID
+discobox tag $ID wip ticket=ENG-1
+discobox tag $ID --rm wip
+prints stdout $TAG ticket=ENG-1
+discobox ls -q --tag $TAG --tag wip
+prints stdout
+discobox tag $ID --rm nosuchtag
+prints stdout $TAG ticket=ENG-1
+prints stderr
