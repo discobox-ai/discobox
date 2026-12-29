@@ -230,6 +230,9 @@ def publish_summary():
     if path := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(path, "a") as out:
             out.write(text)
+        # Only a signed-in person can open the summary page, so the log says what
+        # went on it, less the list of every test, which the log already has.
+        print(f"on the run's summary page:\n{text.split('<details>')[0]}", flush=True)
 
 
 if __name__ == "__main__":
