@@ -3,6 +3,7 @@ package bundle
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -229,5 +230,32 @@ func TestSlotUnitsShareTheRunDirectory(t *testing.T) {
 				t.Errorf("%s sets %s: the slot would not share the run directory its locks are in", unit, option)
 			}
 		}
+	}
+}
+
+// The registry image the bundle copies from is named by digest. BuildKit asks
+// the registry what a tag points to on every build, even when the builder
+// already has the image, and ECR Public limits how often an address may ask.
+func TestTheRegistryImageIsPinnedByDigest(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned := regexp.MustCompile(`^\S+:[^@\s]+@sha256:[0-9a-f]{64}$`)
+	found := false
+	for line := range strings.SplitSeq(string(data), "\n") {
+		for _, field := range strings.Fields(line) {
+			image, ok := strings.CutPrefix(field, "--from=")
+			if !ok || !strings.Contains(image, "/library/registry:") {
+				continue
+			}
+			found = true
+			if !pinned.MatchString(image) {
+				t.Errorf("COPY --from=%s names the image by tag alone, want tag@sha256:<digest>", image)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("the Dockerfile copies nothing from the registry image")
 	}
 }
