@@ -2,9 +2,11 @@
 """Run the CLI lifecycle suite against a server of its own (ci:cli-lifecycle).
 
 The server, its bundles and its teardown are the Docker UX smoke's: this
-imports test/ux-smoke/run.py and calls the same functions. Two things differ
-from the smoke's main(): the built-in `shell` harness is the real one, since
-the suite's boxes run it, and the flows are `go test` on this package.
+imports test/ux-smoke/run.py and calls the same functions. Three things differ
+from the smoke's main(). The built-in `shell` harness is the real one, since
+the suite's boxes run it. The flows are `go test` on this package. And
+pull_images() runs before the builds, because this runs on a GitHub-hosted
+runner, where ECR Public answered the builds' burst of requests with 429.
 
 build() and boot() repeat main()'s own steps, which run.py has no function for.
 They do so because #2942 splits main() too, and the two changes would conflict.
@@ -13,11 +15,13 @@ They do so because #2942 splits main() too, and the two changes would conflict.
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import sqlite3
 import subprocess
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parents[2]
 # The whole run's bound, and what of it is the suite's own. The smoke sizes the
@@ -46,6 +50,7 @@ def build():
         stack.BUILDER_CREATED = True
     stack.BUILDER = chosen
     stack.command(["docker", "buildx", "inspect", "--bootstrap", stack.BUILDER], limit=180)
+    pull_images()
     pool, agent, platform, synthetic = stack.build_stack()
     metadata = json.dumps(json.loads((ROOT / "harness/shell/image.json").read_text()))
     shell = stack.bundle("shell", "harness/shell/Dockerfile", context="harness/shell",
@@ -67,6 +72,40 @@ def build():
     # The server seeds every built-in, and must not pull the released ones.
     for slug in HARNESSES:
         stack.ENV[f"DISCOBOX_HARNESS_{slug}_BUNDLE"] = synthetic["reference"]
+
+
+def pull_images():
+    """Pull what the builds start from, one image at a time.
+
+    build_stack() starts its builds together, and each asks ECR Public for the
+    same images. ECR Public limits how often an address may ask, and a
+    GitHub-hosted runner shares its address with other jobs. Once the builder
+    has the Ubuntu image, whose digest is pinned, it does not ask again."""
+    dockerfile = (ROOT / "pool-agent/Dockerfile").read_text()
+    ubuntu = re.search(r"^ARG UBUNTU_IMAGE=(\S+)$", dockerfile, re.M).group(1)
+    registry = re.search(r"--from=(public\.ecr\.aws/\S+)", dockerfile).group(1)
+    # The base image is built by the daemon's own builder, the bundles by the
+    # run's. They can be the same one.
+    own = stack.command(["docker", "context", "show"]).strip()
+    for builder, image, step in ((own, ubuntu, "true"), (stack.BUILDER, ubuntu, "true"),
+                                 (stack.BUILDER, registry, "/bin/registry --version")):
+        # Only build cache is kept, so there is no image to delete afterwards.
+        # The step has the builder fetch the layers, and not the manifest alone.
+        ask(["docker", "buildx", "build", "--builder", builder, "--provenance=false",
+             "--output", "type=cacheonly", "-"], input=f"FROM {image}\nRUN {step}\n")
+
+
+def ask(args, **kwargs):
+    """Run a command that asks a registry, waiting when it says it was asked
+    too often. Any other failure is the command's own."""
+    for wait in (15, 30, 60, None):
+        try:
+            return stack.command(args, limit=300, **kwargs)
+        except stack.CommandFailure as exc:
+            if wait is None or "429 Too Many Requests" not in str(exc) and "toomanyrequests" not in str(exc):
+                raise
+        print(f"the registry was asked too often; asking again in {wait}s", flush=True)
+        time.sleep(wait)
 
 
 def boot():
