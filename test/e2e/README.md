@@ -73,8 +73,8 @@ These helpers are in `cli/cli_test.go` and `cli/box_test.go`:
 | `list(t, args...)` | Runs `discobox ls` for the test's own boxes. |
 | `waitState(t, id, state)` | Waits until `discobox ls` shows the box in that state. |
 | `waitColumn(t, id, column, value)` | Does the same for any column. |
-| `waitReady(t, id)` | Waits until the box is running and provisioned. |
-| `bootOf(t, id)`, `waitRestarted(t, id, boot)` | Waits until the box is ready again after the boot that `bootOf` returned. |
+| `waitReady(t, id)` | Waits until a new box is running and provisioned. |
+| `bootOf(t, id)`, `waitRestarted(t, id, boot)` | Waits until a box that was stopped or restarted is running and provisioned again. Call `bootOf` before the `stop` or `restart`, and pass what it returned. |
 | `parseJSON(t, out, &v)` | Decodes a command's whole output, and fails on a field `v` doesn't have. |
 
 A failed test's log shows every command it ran, with the exit code, stdout, and
@@ -90,9 +90,10 @@ except in `ci:e2e:cli`, whose pool can.
 ## Cleanup
 
 Each test deletes its boxes and its SSH key when it ends, whether it passed or
-failed, and fails if the boxes are not gone within two minutes. An interrupt or
-a timeout ends the running tests the same way. After the last test, the run
-fails if any box it tagged is still there.
+failed. The test fails if the boxes are not gone within two minutes, or if the
+CLI fails while it deletes them, even when a later try works. An interrupt or a
+timeout ends the running tests the same way. After the last test, the run fails
+if any box it tagged is still there.
 
 `ci:e2e:cli` then deletes the server's pool, containers, volumes, network,
 images, builder, and state, and fails if any of its Docker resources are still

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -80,6 +81,9 @@ func waitColumn(t *testing.T, id, column, want string) {
 			return "", err
 		}
 		value, err := tableCell(out, id, column)
+		if errors.Is(err, errNotListed) {
+			return err.Error(), nil
+		}
 		return column + " " + value, err
 	})
 }
@@ -87,6 +91,9 @@ func waitColumn(t *testing.T, id, column, want string) {
 // waitReady waits until the box is running and its agent says it can be used:
 // a box can be listed as running, and then as starting again, before that
 // (#2941). Tools a box installs in the background may still be on their way.
+//
+// It is for a new box. One that was stopped keeps what its agent last said, so
+// this can pass before the next boot has said anything: use waitRestarted.
 func waitReady(t *testing.T, id string) {
 	t.Helper()
 	p := me(t)
@@ -123,7 +130,8 @@ func waitRestarted(t *testing.T, id, before string) {
 	})
 }
 
-// wait polls look until it returns want.
+// wait polls look until it returns want. An error from look fails the test: a
+// box that is not there yet, or not as wanted yet, is a value and not an error.
 func wait(t *testing.T, id, want string, look func() (string, error)) {
 	t.Helper()
 	var got string
@@ -131,7 +139,7 @@ func wait(t *testing.T, id, want string, look func() (string, error)) {
 		checkTime(t, me(t))
 		var err error
 		if got, err = look(); err != nil {
-			got = err.Error()
+			t.Fatalf("waiting for box %s to be %q: %v", id, want, err)
 		}
 		if got == want {
 			return
@@ -180,6 +188,9 @@ func boxState(t *testing.T, out, id string) string {
 	return state
 }
 
+// errNotListed says that a table has no row for the box.
+var errNotListed = errors.New("discobox ls does not list the box")
+
 // tableCell reads one cell of a table by the position of its heading, since a
 // box's name can hold spaces.
 func tableCell(table, id, name string) (string, error) {
@@ -209,7 +220,7 @@ func tableCell(table, id, name string) (string, error) {
 		}
 		return strings.TrimSpace(string(row[min(start, end):end])), nil
 	}
-	return "", fmt.Errorf("discobox ls does not list box %s", id)
+	return "", fmt.Errorf("%w: %s", errNotListed, id)
 }
 
 func TestTableCellReadsAColumnPastANameWithSpaces(t *testing.T) {

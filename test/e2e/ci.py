@@ -304,6 +304,10 @@ def publish_summary(about, failed):
     text += (
         SUMMARY.read_text() if SUMMARY.exists() else
         "No totals: the run stopped before the tests finished. See the job log.\n")
+    add_to_page(text)
+
+
+def add_to_page(text):
     if path := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(path, "a") as out:
             out.write(text)
@@ -326,4 +330,9 @@ if __name__ == "__main__":
         try:
             publish_summary(about, failed)
         finally:
-            cleanup(failed)
+            # After the page, so that a cleanup that is killed cannot lose it.
+            try:
+                cleanup(failed)
+            except BaseException:
+                add_to_page("\n**The cleanup after the tests failed, so the run failed.** The job log says where.\n")
+                raise

@@ -37,22 +37,23 @@ func (p *person) cleanUp(t *testing.T) {
 }
 
 // deleteBoxes deletes the boxes tagged tag, waits until they are gone, and
-// reports whether there were any.
+// reports whether there were any. It goes on after a command that fails, to
+// leave nothing behind, and returns that failure even when a later try works.
 func (c client) deleteBoxes(tag string) (bool, error) {
 	const limit = 2 * time.Minute
 	asked := map[string]bool{}
-	var problems []string
+	var problems, pending []error
 	for deadline := time.Now().Add(limit); ; time.Sleep(time.Second) {
 		out, err := c.output("ls", "-q", "--archived", "--tag", tag)
 		ids := strings.Fields(out)
 		if err == nil && len(ids) == 0 {
-			return len(asked) > 0, nil
+			return len(asked) > 0, errors.Join(problems...)
 		}
 		if err != nil {
-			problems = append(problems, err.Error())
+			problems = append(problems, err)
 		}
 		if time.Now().After(deadline) {
-			return len(asked) > 0, fmt.Errorf("boxes %v tagged %s are not gone after %s:\n%s", ids, tag, limit, strings.Join(problems, "\n"))
+			return len(asked) > 0, errors.Join(append(append(problems, pending...), fmt.Errorf("boxes %v tagged %s are not gone after %s", ids, tag, limit))...)
 		}
 		for _, id := range ids {
 			if asked[id] {
@@ -61,15 +62,20 @@ func (c client) deleteBoxes(tag string) (bool, error) {
 			// A protected box refuses a purge, and unprotecting one that is
 			// not protected changes nothing.
 			if _, err := c.output("unprotect", id); err != nil {
-				problems = append(problems, err.Error())
+				problems = append(problems, err)
 			}
 			_, err := c.output("admin", "box", "purge", id)
 			// A purge the server could not finish at once answers 409 and goes
-			// on in the background; the listing above says when it is done.
-			// Any other failure is worth asking again.
-			asked[id] = err == nil || strings.Contains(err.Error(), "it will be retried in the background")
-			if err != nil {
-				problems = append(problems, err.Error())
+			// on in the background; the listing above says when it is done. Its
+			// reason matters only if the box stays. No other failure is expected.
+			switch {
+			case err == nil:
+				asked[id] = true
+			case strings.Contains(err.Error(), "it will be retried in the background"):
+				asked[id] = true
+				pending = append(pending, err)
+			default:
+				problems = append(problems, err)
 			}
 		}
 	}

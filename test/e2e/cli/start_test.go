@@ -11,6 +11,7 @@ func TestStart(t *testing.T) {
 		t.Parallel()
 		id := newBox(t)
 		run(t, "exec", id, "--", "sh", "-c", "echo kept > ~/kept.txt")
+		before := bootOf(t, id)
 		run(t, "stop", id)
 		waitState(t, id, "stopped")
 		res := try(t, "start", boxName(t, "box"))
@@ -23,7 +24,7 @@ func TestStart(t *testing.T) {
 		if res.stderr != "" {
 			t.Fatalf("stderr = %q, want nothing", res.stderr)
 		}
-		waitReady(t, id)
+		waitRestarted(t, id, before)
 		if got, want := run(t, "exec", id, "--", "sh", "-c", "cat ~/kept.txt"), "kept\n"; got != want {
 			t.Fatalf("stdout = %q, want %q", got, want)
 		}

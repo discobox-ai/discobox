@@ -49,6 +49,30 @@ func TestLs(t *testing.T) {
 		}
 	})
 
+	t.Run("Listing shows a new box as starting, and then as running", func(t *testing.T) {
+		t.Parallel()
+		res := createBox(t, "", "-H", "shell", "--no-source", "--name", boxName(t, "new"), "--", "hello")
+		if res.code != 0 {
+			t.Fatalf("exit code = %d, want 0", res.code)
+		}
+		// No wait here: the state right after the run is what this checks, and a
+		// box takes seconds to start. "running" here may be #2941, where a new box
+		// is listed as running and then as starting again.
+		out := list(t)
+		id := printedBox(t, out)
+		if want := printedBox(t, res.stdout); id != want {
+			t.Fatalf("ID = %q, want %q", id, want)
+		}
+		if got, err := tableCell(out, id, "NAME"); err != nil || got != boxName(t, "new") {
+			t.Fatalf("NAME = %q, %v, want %q", got, err, boxName(t, "new"))
+		}
+		if got := boxState(t, out, id); got != "starting" {
+			t.Fatalf("STATE = %q, want %q", got, "starting")
+		}
+		waitReady(t, id)
+		waitState(t, id, "running")
+	})
+
 	t.Run("Listing shows a box as a table row, as a bare ID with -q, and as JSON with -o json", func(t *testing.T) {
 		t.Parallel()
 		id := newBox(t)
