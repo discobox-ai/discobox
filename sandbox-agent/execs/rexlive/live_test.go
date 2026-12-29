@@ -323,14 +323,20 @@ func TestStopEndsTheRunsTree(t *testing.T) {
 	// shell's end sends: only the scope's stop can end it.
 	b.send(t, run.ID, shimruntime.InputPart{Text: "nohup setsid sleep 6007 >/dev/null 2>&1 & disown; echo spawned"}, shimruntime.InputPart{Key: "Enter"})
 	b.awaitScreen(t, run.ID, "spawned")
-	if !detachedSleepRuns(t) {
-		t.Fatal("the detached sleep never started")
+	// The shell prints "spawned" without waiting for the background job, which
+	// still has to run nohup and setsid before it is the sleep.
+	deadline := time.Now().Add(15 * time.Second)
+	for !detachedSleepRuns(t) {
+		if time.Now().After(deadline) {
+			t.Fatal("the detached sleep never started")
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	if _, err := b.manager.Stop(t.Context(), testCaller, run.ID); err != nil {
 		t.Fatal(err)
 	}
 	b.awaitEnd(t, run.ID)
-	deadline := time.Now().Add(15 * time.Second)
+	deadline = time.Now().Add(15 * time.Second)
 	for unitActive(t, scope) || detachedSleepRuns(t) {
 		if time.Now().After(deadline) {
 			t.Fatalf("%s or its detached sleep outlived the stop", scope)
@@ -341,7 +347,6 @@ func TestStopEndsTheRunsTree(t *testing.T) {
 
 func detachedSleepRuns(t *testing.T) bool {
 	t.Helper()
-	time.Sleep(100 * time.Millisecond)
 	return exec.CommandContext(t.Context(), "pgrep", "-fx", "sleep 6007").Run() == nil
 }
 
