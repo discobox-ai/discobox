@@ -452,7 +452,13 @@ Global review expectations:
   The `E2E CLI` workflow runs on a pull request that changes `run.py`.
 - A test in `test/e2e/cli` waits with a helper, such as `waitState`, after a
   command that changes a box's state. The command returns before the state
-  changes, so a check of `ls` right after it passes or fails by chance.
+  changes, so a check of `ls` right after it passes or fails by chance. After a
+  box that was stopped starts again, the helper is `waitRestarted` and not
+  `waitReady`: the server keeps what the box's agent said before the stop, so
+  `waitReady` can pass at once.
+- A helper in `test/e2e/cli` never hides a CLI command that failed. A cleanup
+  or a wait that tries again after an unexpected error still fails the test,
+  or a server that sometimes answers 500 passes with no trace.
 - A test in `test/e2e/cli` that checks that a time did not change compares the
   full value from JSON, never the text the CLI prints. The CLI rounds to the
   minute, so a comparison of the text fails when a minute passes and misses a

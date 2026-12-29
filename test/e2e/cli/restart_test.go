@@ -37,6 +37,7 @@ func TestRestart(t *testing.T) {
 	t.Run("Restarting a stopped box starts it", func(t *testing.T) {
 		t.Parallel()
 		id := newBox(t)
+		before := bootOf(t, id)
 		run(t, "stop", id)
 		waitState(t, id, "stopped")
 		res := try(t, "restart", id)
@@ -49,7 +50,7 @@ func TestRestart(t *testing.T) {
 		if res.stderr != "" {
 			t.Fatalf("stderr = %q, want nothing", res.stderr)
 		}
-		waitState(t, id, "running")
+		waitRestarted(t, id, before)
 	})
 
 	t.Run("Restarting a box that does not exist says how to find the right one", func(t *testing.T) {
