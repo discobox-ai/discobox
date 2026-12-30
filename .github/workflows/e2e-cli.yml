@@ -6,6 +6,9 @@
 # It is not a required check. A workflow that its paths leave out reports
 # nothing, so a required check would wait on it forever.
 name: E2E CLI
+# Without this, a pull request's run has the pull request's title. The quotes
+# keep YAML from reading "#" as the start of a comment.
+run-name: "${{ github.event_name == 'pull_request' && format('CLI commands run for PR #{0}', github.event.pull_request.number) || format('CLI commands run on {0} at {1}', github.ref_name, github.sha) }}"
 
 on:
   pull_request:
