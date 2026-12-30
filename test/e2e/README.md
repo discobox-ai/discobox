@@ -4,9 +4,16 @@ These tests run the real `discobox` CLI against a real server and real boxes.
 Each test checks what a person sees: the output, the exit code, and the error
 text.
 
-They cover the commands that make, list, use, change, and delete a box: `run`,
-`ls`, `exec`, `stop`, `start`, `restart`, `pause`, `rm`, `protect`,
-`unprotect`, `rename`, and `tag`.
+They cover these commands:
+
+- The commands that make, list, use, change, and delete a box: `run`, `ls`,
+  `exec`, `stop`, `start`, `restart`, `pause`, `rm`, `protect`, `unprotect`,
+  `rename`, and `tag`.
+- The commands that type into a box's terminal, read its screen, and wait on
+  it: `send`, `send-key`, `capture`, and `wait`.
+- The commands that copy files, change a box's skills, show what a box
+  installs, and print its state changes: `cp`, `skills`, `provision`, and
+  `events`.
 
 ## Run them
 
@@ -26,7 +33,9 @@ still checks their names, so every CI run does too.
 ## Write a test
 
 The tests are in [`cli`](cli). Each command has one file and one test function,
-such as `TestStop` in `cli/stop_test.go`. Each test is a `t.Run` in it:
+such as `TestStop` in `cli/stop_test.go`. The tests of `send-key` are in
+`TestSendKey` in `cli/send_key_test.go`, and the totals call them `send-key`.
+Each test is a `t.Run` in it:
 
 ```go
 func TestStop(t *testing.T) {
@@ -50,7 +59,9 @@ func TestStop(t *testing.T) {
   then what it wanted.
 - **Waiting.** `stop`, `start`, `restart`, `pause`, and `rm` return before the
   box has finished changing. Wait with a helper after them. Don't check
-  `discobox ls` right away.
+  `discobox ls` right away. A box also applies a change to its skills later, up
+  to 30 seconds after the command returns. `waitSkills` in `cli/skills_test.go`
+  waits for that.
 - **Known bugs.** A test that hits a known bug calls `t.Skip` with the
   issue's number. The check that the bug breaks follows it, ready for when the bug is
   fixed.
@@ -61,13 +72,18 @@ new SSH key, as for a person who runs the CLI for the first time.
 
 A test has five minutes. One CLI call has two.
 
-These helpers are in `cli/cli_test.go` and `cli/box_test.go`:
+These helpers are in `cli/cli_test.go`, `cli/box_test.go`, and
+`cli/terminal_test.go`:
 
 | Helper | What it does |
 |---|---|
 | `run(t, args...)` | Runs the CLI, which must exit with 0, and returns its stdout. |
 | `runWithInput(t, input, args...)` | Does the same with `input` on the command's stdin. |
 | `try(t, args...)` | Runs the CLI and returns its stdout, stderr, and exit code, whatever they are. |
+| `tryIn(t, dir, args...)` | Does the same as `try`, from the directory `dir`. |
+| `quiet(t, args...)` | Runs the CLI, which must exit with 0 and print nothing. |
+| `checkRefused(t, res, stderr)` | Checks that a command exited with 1 and printed only this on stderr. |
+| `follow(t, args...)` | Starts a command that doesn't end by itself, such as `discobox events`. The test reads its output with `lines` and `waitLine`. The command is stopped when the test ends. |
 | `newBox(t)`, `newNamedBox(t, name)` | Makes a box, waits until it is ready, and returns its ID. |
 | `createBox(t, dir, args...)` | Runs `discobox run -d` with `args` from `dir`, for a test of `run` itself. |
 | `boxName(t, name)` | Returns the full name of the test's box called `name`. |
@@ -76,6 +92,9 @@ These helpers are in `cli/cli_test.go` and `cli/box_test.go`:
 | `waitColumn(t, id, column, value)` | Does the same for any column. |
 | `waitReady(t, id)` | Waits until a new box is running and provisioned. |
 | `bootOf(t, id)`, `waitRestarted(t, id, boot)` | Waits until a box that was stopped or restarted is running and provisioned again. Call `bootOf` before the `stop` or `restart`, and pass what it returned. |
+| `newShell(t)` | Makes a box, waits for its shell's prompt, and returns the box's ID and the prompt. |
+| `typeLine(t, id, text)` | Sends the text and then Enter to the box's terminal. |
+| `waitScreen(t, id, rows...)` | Waits until the box's terminal shows exactly these rows. |
 | `parseJSON(t, out, &v)` | Decodes a command's whole output, and fails on a field `v` doesn't have. |
 
 A failed test's log shows every command it ran, with the exit code, stdout, and

@@ -1650,11 +1650,11 @@ tasks:
     desc: Run the end-to-end CLI tests against a server and boxes of their own, as the E2E CLI workflow does (Linux and Docker required)
     platforms: [linux]
     vars:
-      # The whole run's bound, in seconds (40 minutes): the builds, the tests
+      # The whole run's bound, in seconds (45 minutes): the builds, the tests
       # and the cleanup. After it, the runner has five minutes to delete what
       # it made: up to 150 seconds for the tests to delete their boxes, then
       # the server and its pool.
-      LIMIT: 2400
+      LIMIT: 2700
     cmds:
       - E2E_LIMIT={{.LIMIT}} timeout --signal=TERM --kill-after=300s {{.LIMIT}}s python3 -B test/e2e/ci.py
 

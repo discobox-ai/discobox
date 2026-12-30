@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode"
 )
 
 type outcome int
@@ -22,8 +23,8 @@ const (
 
 // tested is what became of one test.
 type tested struct {
-	// command is what the test covers, `stop` for TestStop, and sentence is
-	// the test's name.
+	// command is what the test covers, `send-key` for TestSendKey, and
+	// sentence is the test's name.
 	command, sentence string
 	outcome           outcome
 }
@@ -40,11 +41,23 @@ func (r *results) add(name string, o outcome) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.list = append(r.list, tested{
-		command: strings.ToLower(strings.TrimPrefix(function, "Test")),
+		command: commandOf(function),
 		// go test writes a name's spaces as underscores.
 		sentence: strings.ReplaceAll(sentence, "_", " "),
 		outcome:  o,
 	})
+}
+
+// commandOf is the command a test function covers: `send-key` for TestSendKey.
+func commandOf(function string) string {
+	var command strings.Builder
+	for i, r := range strings.TrimPrefix(function, "Test") {
+		if i > 0 && unicode.IsUpper(r) {
+			command.WriteByte('-')
+		}
+		command.WriteRune(unicode.ToLower(r))
+	}
+	return command.String()
 }
 
 // report prints the totals and writes them to the file summaryEnv names. What
@@ -102,13 +115,14 @@ func TestTheSummaryCountsAndNamesEachTest(t *testing.T) {
 	r.add("TestRun/A_box_is_made", failed)
 	r.add("TestStop/Stopping_twice_is_fine", notRun)
 	r.add("TestStop/Stopping_a_box_waits", skipped)
+	r.add("TestSendKey/Sending_a_key_presses_it", passed)
 	totals, page := r.render()
-	if want := "4 tests: 1 passed, 1 failed, 1 skipped, 1 not run"; totals != want {
+	if want := "5 tests: 2 passed, 1 failed, 1 skipped, 1 not run"; totals != want {
 		t.Errorf("totals = %q, want %q", totals, want)
 	}
 	for _, want := range []string{
 		totals,
-		"| `discobox run` | 0 | 1 | 0 | 0 |\n| `discobox stop` | 1 | 0 | 1 | 1 |\n",
+		"| `discobox run` | 0 | 1 | 0 | 0 |\n| `discobox send-key` | 1 | 0 | 0 | 0 |\n| `discobox stop` | 1 | 0 | 1 | 1 |\n",
 		"- `run`: A box is made: **failed**\n",
 		"- `stop`: Stopping a box waits: skipped\n",
 	} {
