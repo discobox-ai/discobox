@@ -943,23 +943,26 @@ func (m *Model) viewOpening(width, height int) string {
 	out := []string{titledEdge(m.st, m.st.rule, sandboxLabel(m.paneBox), "", inner)}
 	side := m.st.rule.Render("│")
 	// Under it, what a provisioning wait draws (watchProvisioning): the
-	// items and their log, as a block centered on its widest row, as many of
-	// its rows as fit.
+	// items and their log, as many of the rows as fit. The line and the block
+	// of rows are each centered on the widest they have been in this wait, or
+	// on the whole width if the window is now narrower than that.
+	wait := &m.provisionWait
+	what = truncate(what, inner)
+	wait.textWidth = max(wait.textWidth, lipgloss.Width(what))
 	var rows []string
-	block := 0
-	for _, row := range m.provisionWait.rows[:min(len(m.provisionWait.rows), max(height-2-(height/2+1), 0))] {
+	for _, row := range wait.rows[:min(len(wait.rows), max(height-2-(height/2+1), 0))] {
 		row = truncate(row, inner)
 		rows = append(rows, row)
-		block = max(block, lipgloss.Width(row))
+		wait.rowsWidth = max(wait.rowsWidth, lipgloss.Width(row))
 	}
-	indent := strings.Repeat(" ", max(inner-block, 0)/2)
+	indent := func(widest int) string { return strings.Repeat(" ", max(inner-widest, 0)/2) }
 	for i := 0; i < max(height-2, 0); i++ {
 		row := ""
 		switch at := i - (height/2 - 1); {
 		case at == 0:
-			row = m.st.dimText.Render(lipgloss.PlaceHorizontal(inner, lipgloss.Center, what))
+			row = m.st.dimText.Render(indent(wait.textWidth) + what)
 		case at >= 2 && at-2 < len(rows):
-			row = m.st.dimText.Render(indent + rows[at-2])
+			row = m.st.dimText.Render(indent(wait.rowsWidth) + rows[at-2])
 		}
 		out = append(out, side+padANSI(row, inner)+side)
 	}

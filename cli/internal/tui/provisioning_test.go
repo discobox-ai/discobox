@@ -11,6 +11,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/discobox-ai/discobox/pkg/provisionspec"
 )
@@ -172,6 +173,61 @@ func TestOpeningWorkspaceDrawsTheProvisioningRows(t *testing.T) {
 	if lines := strings.Split(m.viewOpening(60, 8), "\n"); len(lines) != 8 {
 		t.Fatalf("a short frame is %d rows, want 8", len(lines))
 	}
+}
+
+// While one wait is on, the block and the status line keep their left edges
+// as their text gets shorter. A wider row moves them, a narrower window caps
+// them, and the next wait starts over.
+func TestOpeningWorkspaceKeepsItsLeftEdge(t *testing.T) {
+	t.Parallel()
+	m := &Model{st: newStyles(true), width: 80, height: 24}
+	// edges draws the frame and returns the columns the status line and the
+	// first row start at.
+	edges := func(width int, status, row string) (int, int) {
+		t.Helper()
+		m.waiting(status)
+		feed := narration{gen: m.busyGen, ch: make(chan narrationLine, 1)}
+		m.narrated(narrationMsg{source: feed, drawRows: true, rows: []string{row}})
+		at := func(text string) int {
+			for _, line := range strings.Split(ansi.Strip(m.viewOpening(width, 12)), "\n") {
+				if before, _, ok := strings.Cut(line, text); ok {
+					return ansi.StringWidth(before)
+				}
+			}
+			t.Fatalf("no %q in the frame", text)
+			return 0
+		}
+		return at(status), at(row)
+	}
+	// waiting ends the status line with an ellipsis, one column more.
+	text := func(r string, width int) string {
+		if r == "s" {
+			width--
+		}
+		return strings.Repeat(r, width)
+	}
+	check := func(when string, gotStatus, gotRow, wantStatus, wantRow int) {
+		t.Helper()
+		if gotStatus != wantStatus || gotRow != wantRow {
+			t.Errorf("%s: status line at column %d and block at %d, want %d and %d", when, gotStatus, gotRow, wantStatus, wantRow)
+		}
+	}
+
+	// 60 columns leave 58 inside the border, which is column 0.
+	status, row := edges(60, text("s", 30), text("r", 40))
+	check("first draw", status, row, 15, 10)
+	status, row = edges(60, text("s", 10), text("r", 12))
+	check("shorter text", status, row, 15, 10)
+	status, row = edges(60, text("s", 40), text("r", 50))
+	check("wider text", status, row, 10, 5)
+	status, row = edges(60, text("s", 10), text("r", 12))
+	check("shorter text after wider", status, row, 10, 5)
+	status, row = edges(32, text("s", 10), text("r", 12))
+	check("narrower window", status, row, 1, 1)
+
+	m.endNarration()
+	status, row = edges(60, text("s", 30), text("r", 40))
+	check("next wait", status, row, 15, 10)
 }
 
 // An item picked is read again for its own tail, however many lines the
