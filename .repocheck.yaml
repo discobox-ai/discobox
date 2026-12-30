@@ -10,9 +10,6 @@ waivers:
   - rule: managed.files
     path: .github/actions/task/action.yml
     reason: discobox's task action supports Linux (Nix), macOS and Windows (plain Go), fork cache notices, and transient module-proxy retries
-  - rule: adr.files
-    path: docs/adr/README.md
-    reason: discobox prints its ADR index on demand (go tool task adr:index) rather than committing a generated table to avoid merge conflicts across parallel ADR PRs
   - rule: adr.format
     path: docs/adr
     reason: historical shipped ADRs predate repostd's section and header grammar and are immutable once shipped against; go tool task adr:check enforces discobox's ADR format

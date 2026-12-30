@@ -99,6 +99,14 @@ needs it now, not someday. Until then it stays in this repository's
 repository that had a copy switches to it.
 <!-- /repostd:shared-libraries -->
 
+In this repository:
+
+- Put a new package that more than one module here needs in the root module's
+  `pkg/`, not in `internal/`.
+- `internal/filelock`, `pkg/fsdurable`, `pkg/sse`, `pkg/declared`, and
+  `sandbox-agent/sharedfile` have copies in `x`. Use the local package until
+  #2978 switches this repository to the `x` copies. Never import both.
+
 ## Git Workflow
 
 Work directly on whatever branch is already checked out. If the session starts
