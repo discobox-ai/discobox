@@ -1,7 +1,7 @@
 # The real CLI, run against a server and boxes this job makes and deletes
 # (test/e2e/README.md). It runs on a pull request that changes the CLI, the
-# server, the tests or what boots their server, every night against main, and by
-# hand.
+# server, the agents, the packages they share, the tests or what boots their
+# server, every night against main, and by hand.
 #
 # It is not a required check. A workflow that its paths leave out reports
 # nothing, so a required check would wait on it forever.
@@ -12,6 +12,11 @@ on:
     paths:
       - "cli/**"
       - "server/**"
+      - "api/**"
+      - "pkg/**"
+      # What runs a box, and what runs in it.
+      - "pool-agent/**"
+      - "sandbox-agent/**"
       - "test/e2e/**"
       # Builds and boots the server the tests run against.
       - "test/ux-smoke/run.py"

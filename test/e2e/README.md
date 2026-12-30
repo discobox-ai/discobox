@@ -13,7 +13,8 @@ They cover the commands that make, list, use, change, and delete a box: `run`,
 `go tool task ci:e2e:cli` builds this checkout, starts a server of its own with
 Docker, runs every test, and deletes all of it. It needs Linux and a Docker
 daemon. The `E2E CLI` workflow runs this target every night, by hand, and on a
-pull request that changes the CLI, the server, or the tests.
+pull request that changes the CLI, the server, the pool agent, the sandbox
+agent, `api`, `pkg`, or the tests.
 
 `go tool task test:e2e:cli` runs the tests against a `task dev` that is already
 running. Add `RUN=TestStop` for one command's tests, and `SERVER=<url>` for
@@ -78,7 +79,8 @@ These helpers are in `cli/cli_test.go` and `cli/box_test.go`:
 | `parseJSON(t, out, &v)` | Decodes a command's whole output, and fails on a field `v` doesn't have. |
 
 A failed test's log shows every command it ran, with the exit code, stdout, and
-stderr.
+stderr. It ends with what the server says of each of the test's boxes, as one
+line of JSON for each. The summary page cuts long lines, and the job log doesn't.
 
 `newBox`, `newNamedBox`, and `createBox` add the `e2e` tag that the cleanup
 finds boxes by. The other helpers fail a test that passes them `run`, one of its
