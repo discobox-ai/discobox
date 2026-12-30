@@ -456,6 +456,13 @@ Global review expectations:
   box that was stopped starts again, the helper is `waitRestarted` and not
   `waitReady`: the server keeps what the box's agent said before the stop, so
   `waitReady` can pass at once.
+- A test in `test/e2e/cli` that uses a box's terminal makes the box with
+  `newShell`, not `newBox`. A box starts its terminal after it is ready, and
+  `discobox capture`, `send`, and `send-key` fail until the terminal is up.
+  After `newBox` they pass or fail by chance.
+- A test in `test/e2e/cli` that checks that no event comes waits longer than
+  15 seconds. The pool agent asks a box's agent for its state that often, so
+  a check made sooner passes even when the event is on its way.
 - A helper in `test/e2e/cli` never hides a CLI command that failed. A cleanup
   or a wait that tries again after an unexpected error still fails the test,
   or a server that sometimes answers 500 passes with no trace.

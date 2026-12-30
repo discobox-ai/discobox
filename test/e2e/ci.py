@@ -26,8 +26,8 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 # The whole run's bound, and what of it is the suite's own. The smoke sizes the
 # base image's build from the bound it is given, so it is given the rest.
-LIMIT = int(os.environ.get("E2E_LIMIT", "2400"))
-SUITE_LIMIT = 900
+LIMIT = int(os.environ.get("E2E_LIMIT", "2700"))
+SUITE_LIMIT = 1200
 os.environ["UX_SMOKE_LIMIT"] = str(LIMIT - SUITE_LIMIT)
 sys.path.insert(0, str(ROOT / "test/ux-smoke"))
 import run as stack  # noqa: E402

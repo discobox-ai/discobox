@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -58,8 +59,7 @@ func (c client) exec(how call, args ...string) (result, error) {
 	// Not the test's context, which has ended by the time the cleanup runs.
 	ctx, cancel := context.WithTimeout(context.Background(), how.limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, suite.bin, args...) //nolint:gosec // The binary under test, which the caller names.
-	cmd.Dir, cmd.Env, cmd.WaitDelay = how.dir, c.env, 5*time.Second
+	cmd := c.command(ctx, how.dir, args...)
 	if how.stdin != "" {
 		cmd.Stdin = strings.NewReader(how.stdin)
 	}
@@ -77,6 +77,13 @@ func (c client) exec(how call, args ...string) (result, error) {
 	return res, nil
 }
 
+// command is the CLI with args, not started yet. It is killed when ctx ends.
+func (c client) command(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, suite.bin, args...) //nolint:gosec // The binary under test, which the caller names.
+	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, c.env, 5*time.Second
+	return cmd
+}
+
 // output runs the CLI for the helpers' own polls and cleanup, which a test's
 // log does not show. Any exit code but 0 is an error.
 func (c client) output(args ...string) (string, error) {
@@ -92,8 +99,8 @@ func (c client) output(args ...string) (string, error) {
 func invoke(t *testing.T, how call, args ...string) result {
 	t.Helper()
 	p := me(t)
-	if makesBox(args) && !how.makesBox {
-		t.Fatal("make a box with newBox or createBox: the cleanup would not find this one")
+	if !how.makesBox {
+		refuseBox(t, args)
 	}
 	how.limit = min(commandLimit, checkTime(t, p))
 	res, err := p.exec(how, args...)
@@ -128,6 +135,35 @@ func try(t *testing.T, args ...string) result {
 	return invoke(t, call{}, args...)
 }
 
+// tryIn is try from the directory dir, for a command that is given relative
+// paths.
+func tryIn(t *testing.T, dir string, args ...string) result {
+	t.Helper()
+	return invoke(t, call{dir: dir}, args...)
+}
+
+// checkRefused checks a command that failed with 1 and printed only stderr.
+func checkRefused(t *testing.T, res result, stderr string) {
+	t.Helper()
+	if res.code != 1 {
+		t.Fatalf("exit code = %d, want 1", res.code)
+	}
+	if res.stdout != "" {
+		t.Fatalf("stdout = %q, want nothing", res.stdout)
+	}
+	if res.stderr != stderr {
+		t.Fatalf("stderr = %q, want %q", res.stderr, stderr)
+	}
+}
+
+// refuseBox fails a test that makes a box without the cleanup's tag.
+func refuseBox(t *testing.T, args []string) {
+	t.Helper()
+	if makesBox(args) {
+		t.Fatal("make a box with newBox or createBox: the cleanup would not find this one")
+	}
+}
+
 // makesBox says whether the CLI's arguments may be those of a command that makes
 // a box: `discobox run`, one of its aliases, or `discobox admin box create`. The
 // word counts anywhere before a `--`, since options can come before the command.
@@ -159,6 +195,97 @@ func runWithInput(t *testing.T, input string, args ...string) string {
 		t.Fatalf("discobox %q: exit code = %d, want 0", args, res.code)
 	}
 	return res.stdout
+}
+
+// stream is a CLI command that runs until it is interrupted, such as `discobox
+// events`.
+type stream struct {
+	args           []string
+	cmd            *exec.Cmd
+	stdout, stderr lockedBuffer
+	// done is closed once the command has ended, with err.
+	done chan struct{}
+	err  error
+}
+
+// lockedBuffer is written by a running command while the test reads it.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// follow starts the CLI in the background. The test's end stops it, before the
+// test's boxes are deleted, and logs what it printed.
+func follow(t *testing.T, args ...string) *stream {
+	t.Helper()
+	p := me(t)
+	refuseBox(t, args)
+	checkTime(t, p)
+	ctx, kill := context.WithCancel(context.Background())
+	s := &stream{args: args, cmd: p.command(ctx, "", args...), done: make(chan struct{})}
+	s.cmd.Stdout, s.cmd.Stderr = &s.stdout, &s.stderr
+	if err := s.cmd.Start(); err != nil {
+		kill()
+		t.Fatalf("discobox %q: %v", args, err)
+	}
+	go func() {
+		s.err = s.cmd.Wait()
+		close(s.done)
+	}()
+	t.Cleanup(func() {
+		kill()
+		<-s.done
+		t.Logf("discobox %q, in the background\nstdout:\n%s\nstderr:\n%s", args, indent(s.stdout.String()), indent(s.stderr.String()))
+	})
+	return s
+}
+
+// lines are the whole lines the command has printed so far.
+func (s *stream) lines() []string {
+	lines := strings.Split(s.stdout.String(), "\n")
+	return lines[:len(lines)-1]
+}
+
+// running fails the test if the command has ended.
+func (s *stream) running(t *testing.T) {
+	t.Helper()
+	select {
+	case <-s.done:
+		t.Fatalf("discobox %q ended by itself: %v, stderr = %q", s.args, s.err, s.stderr.String())
+	default:
+	}
+}
+
+// waitLine waits until a line the command printed after its first skip lines
+// matches, and returns how many lines there are up to and with it. want says
+// what the line is, for the failure.
+func (s *stream) waitLine(t *testing.T, skip int, want string, matches func(line string) bool) int {
+	t.Helper()
+	for end := time.Now().Add(waitLimit); ; time.Sleep(200 * time.Millisecond) {
+		checkTime(t, me(t))
+		lines := s.lines()
+		for i := skip; i < len(lines); i++ {
+			if matches(lines[i]) {
+				return i + 1
+			}
+		}
+		s.running(t)
+		if time.Now().After(end) {
+			t.Fatalf("discobox %q printed after line %d in %s:\n%s\nwant %s", s.args, skip, waitLimit, indent(strings.Join(lines[min(skip, len(lines)):], "\n")), want)
+		}
+	}
 }
 
 // parseJSON decodes out, a command's whole stdout, into v. A field that v does
