@@ -6,7 +6,7 @@ func TestRestart(t *testing.T) {
 	t.Parallel()
 	t.Run("Restarting a running box ends its processes and keeps its files", func(t *testing.T) {
 		t.Parallel()
-		id := newBox(t)
+		id, _ := newShell(t)
 		run(t, "exec", id, "--", "sh", "-c", "echo kept > ~/kept.txt")
 		startSleep(t, id)
 		before := bootOf(t, id)
@@ -68,8 +68,8 @@ func TestRestart(t *testing.T) {
 	})
 }
 
-// startSleep leaves a sleep running in the box's terminal, and returns what
-// pgrep prints for it.
+// startSleep leaves a sleep running in the terminal of a box that newShell
+// made, and returns what pgrep prints for it.
 func startSleep(t *testing.T, id string) string {
 	t.Helper()
 	run(t, "send", id, "nohup sleep 98765 >/dev/null 2>&1 &")
