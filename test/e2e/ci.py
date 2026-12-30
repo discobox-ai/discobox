@@ -2,13 +2,16 @@
 """Run the end-to-end CLI tests against a server of their own (ci:e2e:cli).
 
 The server, its bundles and its teardown are the Docker UX smoke's: this
-imports test/ux-smoke/run.py and calls the same functions. Three things differ
+imports test/ux-smoke/run.py and calls the same functions. Four things differ
 from the smoke's main(). The built-in `shell` harness is the real one, since
 the suite's boxes run it. The flows are `go test` on test/e2e/cli. And
 pull_images() runs before the builds, because this runs on a GitHub-hosted
-runner, where ECR Public answered the builds' burst of requests with 429.
+runner, where ECR Public answered the builds' burst of requests with 429. And
+build_snapshot() runs before the tests, so that their boxes start with every
+tool installed.
 
-build() and boot() repeat main()'s own steps, which run.py has no function for.
+The rest of build() and boot() repeats main()'s own steps, which run.py has no
+function for.
 #2534, one owner for this build and boot, is what removes the copy.
 """
 import json
@@ -121,6 +124,42 @@ def boot():
         raise RuntimeError(f"harnesses {released} have no bundle of this run's; add them to HARNESSES")
     stack.eventually("pool ready", lambda: any(p.get("ready") and p.get("schedulable")
                                                for p in stack.obj("admin", "pool", "ls")["pools"]), seconds=180)
+    build_snapshot()
+
+
+def build_snapshot():
+    """Have the pool build the snapshot that the tests' boxes start from.
+
+    A pool with no snapshot makes a box from its base image, and each box then
+    downloads and installs every tool while the pool builds the snapshot beside
+    it. The tests that wait for all of a box's tools would depend on how many
+    boxes do that at once. The first box asks for the snapshot, and is deleted
+    once the pool has started on it. The box is made as newBox makes one, since
+    a snapshot is of one harness and its settings."""
+    started = time.monotonic()
+    box = stack.obj("run", "-d", "-H", "shell", "--no-source", "--name", "e2e-snapshot", "--", "hello")["id"]
+    stack.BOXES.append(box)
+    stack.eventually("the pool starts its snapshot", lambda: snapshots("building", "held"))
+    stack.purge_box(box)
+    stack.BOXES.remove(box)
+    # The build has what is left of the time before the tests' own. The pool
+    # would let it take 45 minutes, so this is what ends a slow one.
+    stack.eventually("the pool's snapshot is built", lambda: snapshots("held"),
+                     seconds=stack.STARTED + LIMIT - SUITE_LIMIT - time.monotonic())
+    print(f"TIMING snapshot {time.monotonic() - started:.1f}s", flush=True)
+
+
+def snapshots(*states):
+    """The pools' snapshots in any of these states, as the pools last reported."""
+    found = []
+    for pool in stack.obj("admin", "pool", "ls")["pools"]:
+        # Neither is there until the pool's first report of it.
+        reported = (pool.get("resources") or {}).get("snapshots") or {}
+        if failed := reported.get("failed"):
+            raise RuntimeError(f"the pool failed to build its snapshot: {json.dumps(failed)[-4000:]}")
+        for state in states:
+            found += reported.get(state) or []
+    return found
 
 
 def tested():
