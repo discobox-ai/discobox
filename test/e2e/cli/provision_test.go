@@ -67,7 +67,7 @@ func TestProvision(t *testing.T) {
 		}
 	})
 
-	t.Run("Provisioning with -f prints the last 200 log lines and goes on until it is interrupted", func(t *testing.T) {
+	t.Run("Provisioning with -f prints the last 200 log lines and keeps running after the last one", func(t *testing.T) {
 		t.Parallel()
 		id := newProvisionedBox(t)
 		table := strings.Split(strings.TrimSuffix(run(t, "provision", id), "\n"), "\n")

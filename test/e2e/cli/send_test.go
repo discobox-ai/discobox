@@ -58,12 +58,14 @@ func TestSend(t *testing.T) {
 
 	t.Run("Sending to a shell that has exited is refused, and its last screen can still be read", func(t *testing.T) {
 		t.Parallel()
-		id, prompt := newShell(t)
-		typeLine(t, id, "exit")
-		// The box powers down some seconds after its shell exits.
-		waitExited(t, id)
-		screen := try(t, "capture", id, "--trim")
-		refused := try(t, "send", id, "x")
+		id, _ := newShell(t)
+		// The box stops when its first shell exits, so this is another one.
+		terminal, prompt := newTerminal(t, id)
+		quiet(t, "send", id, "-t", terminal, "exit")
+		quiet(t, "send-key", id, "-t", terminal, "Enter")
+		run(t, "wait", id, "-t", terminal, "--until", "exit", "--for", "30s")
+		screen := try(t, "capture", id, "-t", terminal, "--trim")
+		refused := try(t, "send", id, "-t", terminal, "x")
 		if screen.code != 0 {
 			t.Fatalf("capture: exit code = %d, want 0", screen.code)
 		}
@@ -84,6 +86,12 @@ func TestSend(t *testing.T) {
 				t.Fatalf("send: stderr = %q, want it to contain %q", refused.stderr, want)
 			}
 		}
+	})
+
+	t.Run("Sending exit to a box's first shell stops the box, and ls says why", func(t *testing.T) {
+		t.Parallel()
+		id, _ := newShell(t)
+		typeLine(t, id, "exit")
 		waitState(t, id, "stopped (shell exited)")
 	})
 }

@@ -460,6 +460,10 @@ Global review expectations:
   `newShell`, not `newBox`. A box starts its terminal after it is ready, and
   `discobox capture`, `send`, and `send-key` fail until the terminal is up.
   After `newBox` they pass or fail by chance.
+- A test in `test/e2e/cli` that uses a box after a shell in it exits runs that
+  shell with `newTerminal`. The box stops after its first shell exits. The
+  stop can come at once or up to 15 seconds later, so a test that uses the
+  first terminal after the exit passes or fails by chance.
 - A test in `test/e2e/cli` that checks that no event comes waits longer than
   15 seconds. The pool agent asks a box's agent for its state that often, so
   a check made sooner passes even when the event is on its way.

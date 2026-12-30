@@ -18,12 +18,12 @@ func TestWait(t *testing.T) {
 			t.Fatalf("the wait on a new box took %s, want about 5s at most", took)
 		}
 
-		typeLine(t, id, "echo hi")
 		start = time.Now()
+		typeLine(t, id, "echo hi")
 		checkWait(t, try(t, "wait", id, "--until", "idle", "--for", "30s"), "idle", 0)
-		// The five seconds began at the shell's last output, a moment before start.
-		if took := time.Since(start); took < 3*time.Second {
-			t.Fatalf("the wait after the input took %s, want about 5s", took)
+		// The five seconds begin at the shell's last output, after start.
+		if took := time.Since(start); took < 5*time.Second {
+			t.Fatalf("the wait ended %s after the input, want at least 5s", took)
 		}
 		if got, want := run(t, "capture", id, "--trim"), rows(prompt+" echo hi", "hi", prompt); got != want {
 			t.Fatalf("screen = %q, want %q", got, want)
@@ -32,11 +32,18 @@ func TestWait(t *testing.T) {
 
 	t.Run("Waiting for idle with a duration does not end while a command still prints", func(t *testing.T) {
 		t.Parallel()
-		id, _ := newShell(t)
+		id, prompt := newShell(t)
 		typeLine(t, id, "for i in $(seq 1 8); do echo $i; sleep 1; done")
 		checkWait(t, try(t, "wait", id, "--until", "idle=3s", "--for", "40s"), "idle", 0)
 		if out := run(t, "capture", id, "--trim"); !strings.Contains(out, "\n7\n8\n") {
 			t.Fatalf("screen = %q, want the loop's last lines, 7 and 8", out)
+		}
+
+		// The default of five seconds would end this wait before "last".
+		typeLine(t, id, "echo first; sleep 7; echo last")
+		checkWait(t, try(t, "wait", id, "--until", "idle=10s", "--for", "60s"), "idle", 0)
+		if out, want := run(t, "capture", id, "--trim"), "\nfirst\nlast\n"+prompt+"\n"; !strings.HasSuffix(out, want) {
+			t.Fatalf("screen = %q, want it to end with %q", out, want)
 		}
 	})
 
@@ -81,10 +88,12 @@ func TestWait(t *testing.T) {
 	t.Run("Waiting ends with exit when the shell exits, whatever it waits for", func(t *testing.T) {
 		t.Parallel()
 		id, _ := newShell(t)
-		typeLine(t, id, "exit")
-		checkWait(t, try(t, "wait", id, "--until", "exit", "--for", "30s"), "exit", 0)
-		// The box powers down some seconds after its shell exits.
-		checkWait(t, try(t, "wait", id, "--until", "idle", "--for", "10s"), "exit", 0)
+		// The box stops when its first shell exits, so this is another one.
+		terminal, _ := newTerminal(t, id)
+		quiet(t, "send", id, "-t", terminal, "exit")
+		quiet(t, "send-key", id, "-t", terminal, "Enter")
+		checkWait(t, try(t, "wait", id, "-t", terminal, "--until", "exit", "--for", "30s"), "exit", 0)
+		checkWait(t, try(t, "wait", id, "-t", terminal, "--until", "idle", "--for", "10s"), "exit", 0)
 	})
 }
 

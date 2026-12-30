@@ -93,8 +93,9 @@ These helpers are in `cli/cli_test.go`, `cli/box_test.go`, and
 | `waitReady(t, id)` | Waits until a new box is running and provisioned. |
 | `bootOf(t, id)`, `waitRestarted(t, id, boot)` | Waits until a box that was stopped or restarted is running and provisioned again. Call `bootOf` before the `stop` or `restart`, and pass what it returned. |
 | `newShell(t)` | Makes a box, waits for its shell's prompt, and returns the box's ID and the prompt. |
-| `typeLine(t, id, text)` | Sends the text and then Enter to the box's terminal. |
-| `waitScreen(t, id, rows...)` | Waits until the box's terminal shows exactly these rows. |
+| `newTerminal(t, id)` | Starts another shell in the box, and returns its terminal's ID and its prompt. A test that checks what happens after a shell exits uses this one, because the box stops when its first shell exits. |
+| `typeLine(t, id, text)` | Sends the text and then Enter to the box's first terminal. |
+| `waitScreen(t, id, rows...)` | Waits until the box's first terminal shows exactly these rows. |
 | `parseJSON(t, out, &v)` | Decodes a command's whole output, and fails on a field `v` doesn't have. |
 
 A failed test's log shows every command it ran, with the exit code, stdout, and
