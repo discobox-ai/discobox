@@ -142,3 +142,11 @@ commit it was merged with.
 cleanup. The UX smoke gives every built-in harness a synthetic bundle.
 `ci.py` replaces the one for `shell` with the real `harness/shell` bundle,
 because every test's box runs it.
+
+Before the tests, `ci.py` has the pool build its snapshot, which is a box with
+every tool installed. The tests' boxes start from it and have their tools within
+seconds. On a pool without a snapshot, each new box downloads all of them, which
+can take minutes. A `task dev` pool builds its snapshot after its first box. Until
+then the `provision` tests are slow and can fail, because they wait two minutes
+for a box's tools. Run them once `discobox admin pool ls -o json` lists the
+snapshot under `held`.
