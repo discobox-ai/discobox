@@ -29,6 +29,11 @@ Global review expectations:
 - A new shared root-module package goes under `pkg/`, not at the repository
   root; the root holds only components and `internal` (`DESIGN.md`, root module
   package map).
+- A repostd bump compares the old and new versions' rules and starter files,
+  not only what `go tool repocheck sync` rewrites. Sync leaves the Taskfile,
+  `.repocheck.yaml`, and this repository's own text alone, and nothing reports
+  a waiver that no longer matches a finding. The bump for #2976 left an unused
+  `adr.files` waiver, and a `sync` description that promised an ADR index.
 - Moving a directory: check backticked paths as well as markdown links, in docs
   and comments alike, and check that a backticked `a/b` is a path at all before
   rewriting it. The move to `pkg/` missed `api/model/DESIGN.md`'s backticked

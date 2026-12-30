@@ -1555,7 +1555,7 @@ tasks:
         fi
 
   sync:
-    desc: Rewrite repostd-managed files and the ADR index
+    desc: Rewrite repostd-managed files
     cmds:
       - go tool repocheck sync
 
