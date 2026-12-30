@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -21,11 +22,7 @@ import (
 func (p *person) cleanUp(t *testing.T) {
 	t.Helper()
 	if t.Failed() {
-		out, err := p.output("ls", "--archived", "--tag", p.tag)
-		if err != nil {
-			out = err.Error()
-		}
-		t.Logf("the test's boxes when it failed:\n%s", out)
+		p.logBoxes(t)
 	}
 	madeBox, err := p.deleteBoxes(p.tag)
 	if err != nil {
@@ -33,6 +30,36 @@ func (p *person) cleanUp(t *testing.T) {
 	}
 	if err := p.revokeKeys(madeBox); err != nil {
 		t.Errorf("cleanup: revoke the test's SSH key: %v", err)
+	}
+}
+
+// logBoxes logs the test's boxes as `discobox ls` lists them, and then all the
+// server says of each. That is hundreds of lines for a box, so it goes on one:
+// the summary page shows the last lines of the log alone, and what the test
+// found wrong must be among them.
+func (p *person) logBoxes(t *testing.T) {
+	t.Helper()
+	table, err := p.output("ls", "--archived", "--tag", p.tag)
+	if err != nil {
+		t.Logf("the test's boxes when it failed: %v", err)
+		return
+	}
+	t.Logf("the test's boxes when it failed:\n%s", table)
+	for _, row := range strings.Split(table, "\n")[1:] {
+		id, _, _ := strings.Cut(row, " ")
+		if id == "" {
+			continue
+		}
+		out, err := p.output("-o", "json", "admin", "box", "get", id)
+		var line bytes.Buffer
+		if err == nil {
+			err = json.Compact(&line, []byte(out))
+		}
+		if err != nil {
+			t.Logf("box %s when the test failed: %v", id, err)
+			continue
+		}
+		t.Logf("box %s when the test failed: %s", id, line.String())
 	}
 }
 

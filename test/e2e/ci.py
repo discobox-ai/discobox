@@ -182,7 +182,10 @@ class Output(threading.Thread):
                 text += f"\n### Skipped: {title}\n\n{why[-1] if why else 'No reason was given.'}\n"
             else:
                 # Indented rather than fenced: a log can hold a fence of its own.
-                log = self.logs[test].splitlines()[-60:]
+                # A box's JSON is one line of many kilobytes, and GitHub drops a page
+                # over 1 MiB. The job log has the whole line.
+                log = [line if len(line) <= 500 else line[:500] + " (cut here, whole in the job log)"
+                       for line in self.logs[test].splitlines()[-60:]]
                 text += f"\n### Failed: {title}\n\n" + "".join(f"    {line}\n" for line in log)
         return text
 
