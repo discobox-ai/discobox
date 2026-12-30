@@ -191,7 +191,9 @@ Global review expectations:
   discobox-ai/skills repository, not only the docs on the change's path.
   A doc off that path goes on describing what no longer exists, and an agent
   follows it: retiring harness images left `AGENTS.md`, the pools design and
-  several verify recipes naming targets and images that were gone.
+  several verify recipes naming targets and images that were gone. Grep for
+  the concept's other words as well as its name: removing Discobot left two
+  docs describing its "asserted" users, which a search for "discobot" misses.
 - Deleting or renaming an ADR (a declined one is marked `Rejected` and kept,
   `docs/adr/README.md`; delete one only on the owner's word): grep the whole
   tree for its bare number and its `§` citations, not only its links. Each

@@ -252,7 +252,7 @@ func (s *Service) CopyDefaultProviderInstance(ctx context.Context, source model.
 // provider, which is the operator's to say, and returns what marking it
 // trusts people with.
 func (s *Service) markDefault(ctx context.Context, provider *model.SandboxProviderInstance, marked bool) ([]string, error) {
-	if principal, ok := auth.PrincipalFromContext(ctx); !ok || principal.Type != auth.PrincipalTypeUser || principal.Asserted() {
+	if principal, ok := auth.PrincipalFromContext(ctx); !ok || principal.Type != auth.PrincipalTypeUser {
 		return nil, apperrors.NewStatusError(http.StatusForbidden, "only the operator marks a provider as a default for new projects")
 	}
 	provider.DefaultForNewProjects = marked

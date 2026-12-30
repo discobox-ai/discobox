@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"log"
@@ -22,7 +21,6 @@ import (
 	"github.com/discobox-ai/discobox/pkg/imagecache"
 	"github.com/discobox-ai/discobox/pkg/pprofserve"
 	"github.com/discobox-ai/discobox/server/internal/auth"
-	"github.com/discobox-ai/discobox/server/internal/auth/discobot"
 	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/config"
 	"github.com/discobox-ai/discobox/server/internal/database"
@@ -267,14 +265,6 @@ func Run(ctx context.Context) error {
 	if irohAdmission != nil {
 		irohGate = irohAdmission
 	}
-	var discobotKey ed25519.PublicKey
-	if cfg.DiscobotPublicKey != "" {
-		// Validated with the configuration; parsed again for the key itself.
-		if discobotKey, err = discobot.ParsePublicKey(cfg.DiscobotPublicKey); err != nil {
-			return fmt.Errorf("discobotPublicKey: %w", err)
-		}
-	}
-
 	// Validated by config.Load already; asked again for the routes.
 	defaultGateways, projectGateways, err := cfg.GatewayRoutes()
 	if err != nil {
@@ -300,7 +290,6 @@ func Run(ctx context.Context) error {
 		IrohListener:                        irohListenerService(irohWatch),
 		ControlPlaneStreams:                 controlPlaneStreams,
 		UserID:                              service.DefaultUserID,
-		DiscobotPublicKey:                   discobotKey,
 		AuthRequired:                        cfg.AuthRequired,
 		IrohAdmission:                       irohGate,
 		Keyring:                             keyring,
@@ -646,8 +635,8 @@ func checkTrustWithoutIroh(cfg *config.Config, issuers []model.OIDCIssuer) error
 		}
 		workloads++
 	}
-	if cfg.AuthRequired && cfg.DiscobotPublicKey == "" && workloads == 0 {
-		return errors.New("authRequired requires a trusted OIDC issuer, discobotPublicKey or an iroh endpoint in listen")
+	if cfg.AuthRequired && workloads == 0 {
+		return errors.New("authRequired requires an iroh endpoint in listen or a trusted workload OIDC issuer")
 	}
 	return nil
 }

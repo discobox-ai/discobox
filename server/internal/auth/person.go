@@ -274,9 +274,17 @@ var PersonRoutes = []PersonRoute{
 	{Method: "DELETE", Path: "ssh-keys/*", Need: operator},
 }
 
-// personServerPaths are the routes outside a project a person reaches: what
-// discobot's people reach (assertedAllowedPaths), and their own ID.
-var personServerPaths = assertedAllowedPaths
+// personServerPaths is the part of authenticatedAllowedPaths a person reaches:
+// listing and creating projects, the read-only catalogs, and their own ID. The
+// other server routes, such as shutdown and peer enrollment, are the
+// operator's.
+var personServerPaths = []string{
+	"/api/harness-definitions",
+	"/api/harness-definitions/",
+	"/api/projects",
+	"/api/providers/catalog",
+	"/api/whoami",
+}
 
 // MatchPersonRoute is the table's route for a method and a path under a
 // project, or under its Rex endpoint.

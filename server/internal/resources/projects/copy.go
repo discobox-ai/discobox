@@ -52,18 +52,7 @@ func (s *Service) resolveCopyPlan(ctx context.Context, userID string, input serv
 		source *model.Project
 		err    error
 	)
-	// A person discobot vouches for may copy from the project discobot signed,
-	// and "default" means that one; whether they are in any other is not
-	// discobox's to know (ADR 26-10-07-005 §2).
 	principal, _ := auth.PrincipalFromContext(ctx)
-	if principal.Asserted() {
-		if sourceID == "default" {
-			sourceID = principal.ProjectID
-		}
-		if sourceID == "" || sourceID != principal.ProjectID {
-			return copyPlan{}, apperrors.NewStatusError(http.StatusForbidden, "source project access denied: the discobot assertion is for another project")
-		}
-	}
 	// POST /api/projects carries no project path parameter, so the "default" alias
 	// the project authorizer resolves for project-scoped routes has to be
 	// resolved here instead.

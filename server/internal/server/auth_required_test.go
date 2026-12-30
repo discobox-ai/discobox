@@ -2,30 +2,44 @@ package server
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/discobox-ai/discobox/server/internal/auth/discobot"
+	"github.com/discobox-ai/discobox/pkg/endpoint"
+	"github.com/discobox-ai/discobox/server/internal/auth"
 )
+
+// onePeer is an admission gate with one enrolled peer.
+type onePeer struct{ enrolled endpoint.IrohID }
+
+func (p onePeer) Authorize(_ context.Context, peer endpoint.IrohID) error {
+	if peer != p.enrolled {
+		return errors.New("not enrolled")
+	}
+	return nil
+}
+
+func (onePeer) Hold(ctx context.Context, _ endpoint.IrohID) (context.Context, func()) {
+	return ctx, func() {}
+}
+
+func (onePeer) Recheck() {}
 
 // With authentication required the server never answers as the default user:
 // a request with no credential is refused on any listener, the public paths
-// still answer, and a discobot assertion still authenticates (ADR
-// 26-10-07-005).
+// still answer, and the operator gets in as an enrolled iroh peer. A Discobot
+// assertion is refused, from the peer as well.
 func TestAuthRequiredServesNoDefaultUser(t *testing.T) {
 	skipWithoutDocker(t)
 	ctx := context.Background()
 	db := newAppTestDB(ctx, t)
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	var peer endpoint.IrohID
+	peer[0] = 1
 	opts := DefaultAppOptions()
-	opts.DiscobotPublicKey = public
+	opts.IrohAdmission = onePeer{enrolled: peer}
 	opts.AuthRequired = true
 	opts.AssetDir = t.TempDir()
 	opts.DataDir = t.TempDir()
@@ -40,35 +54,30 @@ func TestAuthRequiredServesNoDefaultUser(t *testing.T) {
 			t.Errorf("stop services: %v", err)
 		}
 	})
-	call := func(path, assertion string) int {
-		request := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
-		if assertion != "" {
-			request.Header.Set(discobot.AssertionHeader, assertion)
+	overIroh := auth.WithIrohPeer(ctx, peer)
+	for _, tc := range []struct {
+		name      string
+		ctx       context.Context //nolint:containedctx // One request's.
+		path      string
+		assertion string
+		want      int
+	}{
+		{"no credential", ctx, "/api/projects", "", http.StatusUnauthorized},
+		{"no credential, a public path", ctx, "/healthz", "", http.StatusOK},
+		{"no credential, SSH", ctx, "/api/ssh/connect", "", http.StatusUnauthorized},
+		{"an enrolled peer", overIroh, "/api/projects", "", http.StatusOK},
+		{"an assertion", ctx, "/api/projects", "v4.public.legacy", http.StatusUnauthorized},
+		{"an assertion from an enrolled peer", overIroh, "/api/projects", "v4.public.legacy", http.StatusUnauthorized},
+		{"an assertion, SSH", overIroh, "/api/ssh/connect", "v4.public.legacy", http.StatusUnauthorized},
+	} {
+		request := httptest.NewRequestWithContext(tc.ctx, http.MethodGet, tc.path, nil)
+		if tc.assertion != "" {
+			request.Header.Set("X-Discobot-Assertion", tc.assertion)
 		}
 		recorder := httptest.NewRecorder()
 		router.ServeHTTP(recorder, request)
-		return recorder.Code
-	}
-	token, err := discobot.Sign(private, discobot.Claims{UserID: "usr_priya", ID: "a1"}, time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if status := call("/projects", ""); status != http.StatusUnauthorized {
-		t.Fatalf("GET /projects with no credential = %d, want 401", status)
-	}
-	if status := call("/healthz", ""); status != http.StatusOK {
-		t.Fatalf("GET /healthz = %d, want 200", status)
-	}
-	if status := call("/projects", token); status != http.StatusOK {
-		t.Fatalf("GET /projects with an assertion = %d, want 200", status)
-	}
-	// SSH is the CLI's, as its own user, and with authentication required
-	// there is none: unauthenticated it is a 401, asserted a 403.
-	if status := call("/ssh/connect", ""); status != http.StatusUnauthorized {
-		t.Fatalf("GET /ssh/connect with no credential = %d, want 401", status)
-	}
-	if status := call("/ssh/connect", token); status != http.StatusForbidden {
-		t.Fatalf("GET /ssh/connect with an assertion = %d, want 403", status)
+		if recorder.Code != tc.want {
+			t.Errorf("%s: GET %s = %d, want %d", tc.name, tc.path, recorder.Code, tc.want)
+		}
 	}
 }

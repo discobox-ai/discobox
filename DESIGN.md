@@ -44,16 +44,14 @@ At the system boundary, Discobox comprises these cooperating concepts:
   serves from inside each sandbox; the server reaches it through the pool
   agent's sandbox-directed routes.
 
-A person reaches the server in one of two ways. A team front end (discobot)
-signs in its own people, decides who may do what, and asserts the person behind
-each request, which the server verifies, records, and propagates (ADR
-26-10-07-005). Or a person presents a token from an identity provider the
-operator trusts for people, and the server holds them to the role a project's
-admins gave them there
+A person signs in with a token from an identity provider the operator trusts
+for people. The server holds them to the role a project's admins gave them
+there
 ([ADR 26-12-14-049](docs/adr/26-12-14-049-a-person-signs-in-through-an-identity-provider-and-a-projects-admins-grant-their-role.md)).
-The server keeps no record of a person beyond those roles. It does not run a
-sign-in flow: the front end runs OAuth sign-in and the first code exchange, and
-the server stores the raw values and refreshes them. External workloads present
+The server keeps no record of a person beyond those roles, and it does not run
+a sign-in flow. A client that runs an OAuth sign-in for a secret stores the
+resulting tokens on the server, and the server refreshes them. The operator is
+the server's own user, reached by the CLI. External workloads present
 OIDC bearers and act under a fixed project role. See
 [`server/internal/auth`](server/internal/auth/DESIGN.md).
 
@@ -61,7 +59,6 @@ OIDC bearers and act under a fixed project role. See
 flowchart LR
     cli["CLI"] -->|"generated client"| server["Server / control plane"]
     clients["API clients"] --> server
-    front["Team front end (discobot)"] -->|"asserts the person"| server
     workload["External workload"] -->|"presents OIDC ID token"| server
     person["Person"] -->|"presents OIDC token"| server
     server -->|"Go interface"| provider["Sandbox provider"]

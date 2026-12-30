@@ -39,7 +39,6 @@ components:
                     enum:
                         - operator
                         - person
-                        - asserted
                     type: string
                 issuer:
                     description: The issuer that vouched for the caller, when one did

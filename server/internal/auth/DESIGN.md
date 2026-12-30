@@ -22,7 +22,7 @@ flowchart LR
 `internal/server`'s `NewApp` installs them as chi middleware on the one router
 that serves every listener, in this order:
 
-- `Authentication(SandboxForwardAuthenticator, PoolAuthenticator, CarrierPoolAuthenticator, OIDCAuthenticator, DiscobotAuthenticator, IrohPeerAuthenticator, DefaultUserAuthenticator)`,
+- `Authentication(SandboxForwardAuthenticator, PoolAuthenticator, CarrierPoolAuthenticator, OIDCAuthenticator, IrohPeerAuthenticator, DefaultUserAuthenticator)`,
   with `DefaultUserAuthenticator` left out when `authRequired` is set
 - `HoldIrohPeerRequests`, after authentication because it reads the
   principal: a request authenticated as an enrolled iroh peer is served with a
@@ -36,12 +36,11 @@ Paths matched by `IsPublicPath` bypass both phases: `/healthz`,
 document, only the host's public key).
 
 `/api/ssh/connect`, SSH carried over HTTP, is not public: it passes both phases
-like any route, and `SSHConnectAuthorizer` admits it only for a user
-principal discobot did not assert — the CLI, its one client, as the default
-user, or as its enrolled iroh peer. A pool agent, a sandbox, or an asserted
-person is refused, and with `authRequired` only the CLI over iroh reaches
-SSH. Past that gate `internal/sshd`'s SSH
-control-plane ingress (ADR 0024) does not use `Authentication`/`Authorization`
+like any route, and `SSHConnectAuthorizer` admits it only for the operator:
+the CLI, its one client, as the default user, or as its enrolled iroh peer. A
+pool agent, a sandbox, a workload, or a person is refused, and with
+`authRequired` only the CLI over iroh reaches SSH. Past that gate
+`internal/sshd`'s SSH control-plane ingress (ADR 0024) does not use `Authentication`/`Authorization`
 again: identity is decided during the SSH key exchange. Its `PublicKeyCallback`
 records the matched grant in `ssh.Permissions`; after the handshake it builds
 an `auth.Principal` from that grant and carries it via `WithPrincipal` on the
@@ -55,6 +54,15 @@ returns `ok=true` wins and writes a `Principal` into the request context.
 Returning `ok=false` means "not applicable" and allows the next authenticator to
 try. Returning an error rejects the request with 401. If none applies, the
 request is rejected with 401.
+
+Before any authenticator runs, `Authentication` answers 401 to every request
+that carries an `X-Discobot-Assertion` header, whatever its value and whatever
+other credential the request has. Discobot was a front end whose signed header
+named the user behind a request. Its sign-in was removed. The check stays for
+good: without it, an old Discobot that still sends the header would be answered
+as the default user
+([ADR 26-12-29-690](../../../docs/adr/26-12-29-690-discobox-trusts-no-discobot-assertion-and-always-refuses-a-request-that-carries-one.md)
+§2).
 
 Current authenticators:
 
@@ -102,21 +110,8 @@ Current authenticators:
   matches across projects are refused. Token verification failures use a generic
   response, while a verified token matching multiple projects names the matching
   rules. [OIDC trust](../resources/oidc/DESIGN.md)
-  describes the records. A bearer and discobot assertion together are refused
-  before authenticators run. Successful workload authentication consumes the
+  describes the records. Successful workload authentication consumes the
   bearer so downstream proxies cannot forward it.
-- `DiscobotAuthenticator` applies to a request carrying a discobot assertion
-  (`discobot.AssertionHeader`): discobot, the team-facing control plane in
-  front of this server, vouching for the person the request is for
-  ([ADR 26-10-07-005](../../../docs/adr/26-10-07-005-discobot-asserts-who-a-person-is-and-discobox-keeps-no-users.md)
-  §2). discobox keeps no users of its own: the assertion is a PASETO
-  v4.public token verified against discobot's configured public key
-  (`discobotPublicKey`), issued by `discobot` for `discobox`, expiring within
-  five minutes. The principal is `PrincipalTypeUser` with the asserted
-  person as `UserID`, the signed project as `ProjectID`, `Issuer` `discobot`,
-  and `ScopeAll` within that project. Like the sandbox authenticator it
-  **fails rather than stepping aside** once a request carries an assertion,
-  and a server not configured with the key refuses every assertion.
 - `IrohPeerAuthenticator` applies to a request on an iroh stream, when
   nothing before it claimed the request. The iroh listener tags each stream
   with the enrolled identity its peer proved at admission
@@ -264,19 +259,15 @@ Current authorizers:
   `PersonAuthorizer`'s; see [People](#people)). It resolves `default` in either to the
   user's default project and rewrites the path before the handler sees the
   request. No role route is under `/api/rex/`, so a sandbox or a workload is
-  refused there. A person discobot asserted is authorized by the signed project
-  instead: that project and no other, `default` meaning it, and no member row
-  read (membership is discobot's). An assertion naming no project reaches no
-  project route. `Member` asks the same of a project already resolved, which
+  refused there. `Member` asks the same of a project already resolved, which
   what acts for a caller after its request (a project's Rex endpoint client)
   asks again. It also answers for a person, who may while they hold the role
   they were admitted with. The operator needs no member row. `Holds` asks
-  what a principal holds in a project that is not the request's own. An asserted principal carries the
-  assertion's expiry (`Principal.Expires`), and a person's the token's. A
-  project's Rex endpoint ends its connections then, and so does
-  `HoldPersonRequests` for what a person holds open (attach, events, tunnels,
-  the port proxy); every other connection that stays open (a box's own Rex
-  route) lasts past it.
+  what a principal holds in a project that is not the request's own. A person's
+  principal carries their token's expiry (`Principal.Expires`). A project's Rex
+  endpoint ends its connections then, and so does `HoldPersonRequests` for what
+  a person holds open (attach, events, tunnels, the port proxy). Every other
+  connection that stays open (a box's own Rex route) lasts past it.
 - `PoolRouteAuthorizer` authorizes pool principals on the same allow-listed
   pool runtime routes `PoolAuthenticator` applies to. Services still verify
   resource-specific authorization, such as matching the authenticated
@@ -285,10 +276,10 @@ Current authorizers:
   `PersonRoutes` table, and never steps aside ([People](#people)).
 - `AuthenticatedAuthorizer` authorizes explicitly allow-listed routes for any
   authenticated principal. It exists for routes that require authentication but
-  do not have a resource-specific authorizer. A person discobot asserted holds
-  a project, not the server: of these routes they reach only
-  `assertedAllowedPaths` (listing and creating projects and the read-only
-  catalogs), never `/shutdown` or `/api/peers`.
+  do not have a resource-specific authorizer. `PersonAuthorizer` answers a
+  person before it: of these routes a person reaches only `personServerPaths`
+  (listing and creating projects, the read-only catalogs, and `/api/whoami`),
+  never `/shutdown` or `/api/peers`.
 
 The authenticated allow-list is hard-coded in `authenticatedAllowedPaths`.
 Entries ending in `/` are prefixes; entries without a trailing `/` require exact
@@ -348,16 +339,15 @@ A token from a people issuer makes a `PrincipalTypePerson`
 ([ADR 26-12-14-049](../../../docs/adr/26-12-14-049-a-person-signs-in-through-an-identity-provider-and-a-projects-admins-grant-their-role.md)).
 `OIDCAuthenticator` verifies it as it verifies a workload's, needs no rule, and
 refuses it while `authRequired` is off. The ID is `PersonUserID(issuer, sub)`,
-in a namespace of its own. A discobot assertion naming that namespace is
-refused, and so is configuring it as the default user.
+in a namespace of its own. Configuring an ID in that namespace as the default
+user is refused.
 
 ### Roles
 
 `project_members` holds `project_view`, `project_member`, or `project_admin`
 for each person in a project. Only people are held to them: the operator is
-`project_admin` everywhere, and workloads, discobot's people, and sandboxes
-keep their own rules. `Principal.HeldToRole`, `Lacks`, and `MayReadPrivate`
-are how a service or handler asks about the request's own project, and
+`project_admin` everywhere, and workloads and sandboxes keep their own rules. `Principal.HeldToRole`, `Lacks`, and
+`MayReadPrivate` are how a service or handler asks about the request's own project, and
 `ProjectAuthorizer.Holds` about another one. Nothing outside this package and
 the store reads the table to decide what a principal may do. A service reads a
 row where the row is the subject: a member being changed, and the membership
@@ -410,9 +400,8 @@ check that cannot read the store ends nothing.
 
 `Principal` (`Type`, `UserID`, `PoolID`, `SandboxID`, `ProjectID`, `Issuer`,
 `IrohPeer`, `Scopes`, `Expires`) is the only request identity stored in
-context. `Issuer` records
-discobot for an asserted person or the configured OIDC issuer URL for a
-workload. `Asserted()` identifies the discobot user case. Use `WithPrincipal`,
+context. `Issuer` is the configured OIDC issuer URL for a workload or a person,
+and empty for everyone else. Use `WithPrincipal`,
 `PrincipalFromContext`, and `UserID` to read or write it. `WithPrincipal` trims fields and de-duplicates scopes.
 
 Rules:
@@ -498,9 +487,6 @@ Rules:
 
 ## Subpackages
 
-- `discobot`: verifies discobot's assertions of the person a request is for
-  (`Verify`), and `Sign`, the format's reference. discobot's own signer is
-  outside this repository.
 - [`poolagent`](poolagent/DESIGN.md) (`poolagentauth`): the server-owned
   issuer key that signs the control plane's requests to pool agents and
   sandbox agents, and the operation scope names those tokens carry.

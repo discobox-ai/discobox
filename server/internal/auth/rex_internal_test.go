@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/discobox-ai/discobox/server/internal/auth/discobot"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
@@ -65,9 +64,8 @@ func TestARexEndpointIsItsProjectsMembersAlone(t *testing.T) {
 }
 
 // What acts for a Rex client after its connection was admitted asks the
-// same question again (Member): a user who left the project, or a discobot
-// assertion for another, is refused with Authorize's 403, which the endpoint
-// ends the client on.
+// same question again (Member): someone who left the project is refused with
+// Authorize's 403, which the endpoint ends the client on.
 func TestMembershipIsAskedAgainAsAuthorizeAsks(t *testing.T) {
 	st := roleStore(t)
 	ctx := context.Background()
@@ -87,15 +85,11 @@ func TestMembershipIsAskedAgainAsAuthorizeAsks(t *testing.T) {
 		caller  Principal
 	}{
 		"a person with no role":     {"proj-1", Principal{Type: PrincipalTypePerson, UserID: PersonUserID("https://issuer.example", "outsider")}},
-		"an assertion for another":  {"proj-1", Principal{Type: PrincipalTypeUser, UserID: "usr_x", Issuer: discobot.Issuer, ProjectID: "proj-2"}},
 		"a discobox of the project": {"proj-1", roleLead},
 	} {
 		if err := authorizer.Member(ctx, tc.project, tc.caller); !forbidden(err) {
 			t.Errorf("%s: %v, want a 403", name, err)
 		}
-	}
-	if err := authorizer.Member(ctx, "proj-1", Principal{Type: PrincipalTypeUser, UserID: "usr_x", Issuer: discobot.Issuer, ProjectID: "proj-1"}); err != nil {
-		t.Fatalf("an assertion for the project: %v", err)
 	}
 	// A project deleted takes its members with it.
 	if err := st.CreateProject(ctx, &model.Project{ID: "proj-gone", Name: "gone"}); err != nil {

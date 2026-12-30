@@ -269,14 +269,13 @@ func TestSignInRefusesASentinel(t *testing.T) {
 	wantStatus(t, err, http.StatusBadRequest, "a sentinel")
 }
 
-// Only a person this server signed in directly signs in: a discobox, a
-// workload, and a person another service vouched for are refused.
+// Only the operator or a person signs in: a discobox and a workload are
+// refused.
 func TestSignInIsAPersonsOwn(t *testing.T) {
 	s, _, cfg := signInFixture(t)
 	for name, principal := range map[string]auth.Principal{
-		"a discobox":         {Type: auth.PrincipalTypeSandbox, UserID: "user-1", SandboxID: "sbx-1", ProjectID: cfg.ProjectID},
-		"a workload":         {Type: auth.PrincipalTypeWorkload, UserID: "oidc:x:y"},
-		"an asserted person": {Type: auth.PrincipalTypeUser, UserID: "user-2", Issuer: "discobot"},
+		"a discobox": {Type: auth.PrincipalTypeSandbox, UserID: "user-1", SandboxID: "sbx-1", ProjectID: cfg.ProjectID},
+		"a workload": {Type: auth.PrincipalTypeWorkload, UserID: "oidc:x:y"},
 	} {
 		ctx := auth.WithPrincipal(context.Background(), principal)
 		_, err := s.SignInHarnessConfig(ctx, cfg.ProjectID, cfg.ID, keySignIn(cfg.Revision, "acme-key", "k"))

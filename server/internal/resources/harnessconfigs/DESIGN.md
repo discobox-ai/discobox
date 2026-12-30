@@ -334,8 +334,8 @@ flowchart LR
   Copilot's, is stored as a `token` that is never renewed. Claims go in their
   own column, `Secret.Claims`, so a renewal by an older server keeps them.
 - **Only a direct person signs in.** The caller is the operator or a person a
-  people issuer named, with `project_admin`. A discobox, a workload and an
-  asserted person are refused. The route is also refused while any live
+  people issuer named, with `project_admin`. A discobox and a
+  workload are refused. The route is also refused while any live
   server is below `model.ServerLevelSignInsWin`. An older server's
   save-back or secret edit could replace a sign-in for good, and one from
   before a sign-in won at its variable would resolve a box's bindings

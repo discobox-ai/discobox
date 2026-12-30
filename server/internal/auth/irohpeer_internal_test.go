@@ -41,7 +41,7 @@ func TestIrohPeerAuthenticatorChecksTheEnrollmentEachRequest(t *testing.T) {
 	}
 
 	principal, ok, err := authn.Authenticate(request(&enrolled))
-	if err != nil || !ok || principal.Type != PrincipalTypeUser || principal.UserID != "user-default" || principal.IrohPeer != enrolled.String() || principal.Asserted() {
+	if err != nil || !ok || principal.Type != PrincipalTypeUser || principal.UserID != "user-default" || principal.IrohPeer != enrolled.String() {
 		t.Fatalf("enrolled peer: %#v, %v, %v", principal, ok, err)
 	}
 	if _, ok, err := authn.Authenticate(request(&revoked)); ok || err == nil {
@@ -56,7 +56,7 @@ func TestIrohPeerAuthenticatorChecksTheEnrollmentEachRequest(t *testing.T) {
 
 	// With authentication required, the enrolled peer is how the CLI gets in,
 	// SSH included, and a request with no peer has nobody to be.
-	chain := Authentication(DiscobotAuthenticator{}, authn)(Authorization(SSHConnectAuthorizer{}, AuthenticatedAuthorizer{})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	chain := Authentication(authn)(Authorization(SSHConnectAuthorizer{}, AuthenticatedAuthorizer{})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})))
 	for _, tc := range []struct {

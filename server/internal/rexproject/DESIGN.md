@@ -56,17 +56,16 @@ flowchart LR
     under `writeWait` alone, not the client's life, so the close frame goes
     out even mid-stream, and a client that stopped reading holds up neither
     the re-check nor the request that found the refusal.
-- **Until its credential expires.** A discobot assertion's expiry
-  (`Principal.Expires`) is the only way discobot's word on membership
-  reaches a connection already open, since membership is discobot's to
-  know. So the control connection, and each data connection, ends at its
-  credential's expiry, without a close frame, as one that lost its network
-  does. The client reconnects through discobot, which vouches for it again,
-  and resumes, its box connections and streams with it. Lists and dials are
-  refused for an expired credential in the meantime. The alternative, keeping
-  the connection and refusing only new lists and dials after expiry, would
-  leave a person discobot no longer vouches for typing into the boxes they
-  already reached for as long as the connection lasts.
+- **Until its credential expires.** The control connection, and each data
+  connection, ends when the credential it was opened with expires
+  (`Principal.Expires`, a person's token expiry). It ends without a close
+  frame, as a connection that lost its network does. The client reconnects
+  with a new credential and resumes, and its box connections and streams
+  resume with it. Lists and dials are refused for an expired credential in the
+  meantime. The alternative is to keep the connection and refuse only new lists
+  and dials after expiry. It was rejected because a person who can no longer
+  sign in could keep typing into the boxes they already reached for as long as
+  the connection lasts.
 - **IDs.** A box's session ID is its own to that box. The project's is
   derived from the box's ID, keyed by a secret of the endpoint's
   (`namedID`), and so is the client's own ID each box knows it by. Both are

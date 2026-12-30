@@ -106,11 +106,10 @@ func TestSignInStatesSayWhoMaySignIn(t *testing.T) {
 		principal auth.Principal
 		want      bool
 	}{
-		"the operator":       {auth.Principal{Type: auth.PrincipalTypeUser, UserID: "user-1", Scopes: []string{auth.ScopeAll}}, true},
-		"a project admin":    {person(model.ProjectRoleAdmin), true},
-		"a project member":   {person(model.ProjectRoleMember), false},
-		"a workload":         {auth.Principal{Type: auth.PrincipalTypeWorkload, UserID: "oidc:x:y"}, false},
-		"an asserted person": {auth.Principal{Type: auth.PrincipalTypeUser, UserID: "user-2", Issuer: "discobot"}, false},
+		"the operator":     {auth.Principal{Type: auth.PrincipalTypeUser, UserID: "user-1", Scopes: []string{auth.ScopeAll}}, true},
+		"a project admin":  {person(model.ProjectRoleAdmin), true},
+		"a project member": {person(model.ProjectRoleMember), false},
+		"a workload":       {auth.Principal{Type: auth.PrincipalTypeWorkload, UserID: "oidc:x:y"}, false},
 	} {
 		_, may, err := s.ListHarnessSignInStates(auth.WithPrincipal(context.Background(), tt.principal), cfg.ProjectID, services.HarnessSignInStatesQuery{})
 		if err != nil || may != tt.want {

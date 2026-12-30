@@ -377,13 +377,6 @@ func TestAuthRequiredCanUseDatabaseOIDCIssuer(t *testing.T) {
 	}
 
 	clearConfigEnv(t)
-	writeConfigFile(t, "authRequired: true\ndiscobotPublicKey: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\n")
-	cfg, err := Load()
-	if err != nil || !cfg.AuthRequired {
-		t.Fatalf("Load() = %v, %v; want authRequired on", cfg, err)
-	}
-
-	clearConfigEnv(t)
 	local, err := endpoint.Parse(endpoint.DefaultEndpoint())
 	if err != nil {
 		t.Fatalf("Parse(DefaultEndpoint()) error = %v", err)
@@ -429,6 +422,26 @@ func TestRetiredDockerPoolImageIsIgnoredWithAWarning(t *testing.T) {
 		t.Fatalf("DockerSandboxBaseImage = %q, want unset: the retired key names a pool-agent image, never the base", cfg.DockerSandboxBaseImage)
 	}
 	if len(cfg.Warnings) != 1 || !strings.Contains(cfg.Warnings[0], "dockerPoolImage is retired") || !strings.Contains(cfg.Warnings[0], "dockerSandboxBaseImage") {
+		t.Fatalf("Warnings = %q, want one for the retired key", cfg.Warnings)
+	}
+}
+
+// server.yaml's discobotPublicKey is retired (ADR 26-12-29-690 §3): nothing
+// accepts a Discobot assertion, so for one release a file that sets it still
+// loads, with a warning. The value is never parsed, so a malformed key does
+// not stop the server, and its old variable is not read at all.
+func TestRetiredDiscobotPublicKeyIsIgnoredWithAWarning(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("DISCOBOX_DISCOBOT_PUBLIC_KEY", "from the environment")
+	writeConfigFile(t, "discobotPublicKey: not a key\n")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.RetiredDiscobotPublicKey != "not a key" {
+		t.Fatalf("RetiredDiscobotPublicKey = %q, want the file's: the variable is not read", cfg.RetiredDiscobotPublicKey)
+	}
+	if len(cfg.Warnings) != 1 || !strings.Contains(cfg.Warnings[0], "discobotPublicKey is retired") || !strings.Contains(cfg.Warnings[0], "authRequired") {
 		t.Fatalf("Warnings = %q, want one for the retired key", cfg.Warnings)
 	}
 }

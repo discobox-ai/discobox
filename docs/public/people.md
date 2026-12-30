@@ -325,3 +325,61 @@ discobox --server team admin oidc issuer rm ISSUER_ID
 
 Deleting it ends what people hold open and removes their ability to sign in.
 Their roles stay in the database.
+
+## Moving from Discobot
+
+Discobot was a separate front end that signed in its own users and passed
+their requests to Discobox. Discobox no longer accepts its requests. The server
+answers 401 to every request that carries the `X-Discobot-Assertion` header.
+
+Before you upgrade:
+
+- If `authRequired` is on, make sure you can reach the server as an enrolled
+  iroh peer. A Discobot key no longer counts as a way in. With `authRequired`
+  on, no iroh endpoint in `listen`, and no trusted workload issuer, the server
+  does not start.
+
+  If your machine is not enrolled yet, `discobox admin peer add` cannot enroll
+  it while `authRequired` is on. Run `discobox admin peer id` on your machine,
+  and add the ID it prints on a line of its own to `authorized_ids` in the
+  server's data directory. The data directory is `dataDir` in `server.yaml`.
+  Then add `iroh://` to `listen` and restart the server. To remove the machine
+  later, delete its line from the file. `discobox admin peer rm` does not.
+- Remove `discobotPublicKey` from `server.yaml`. For one release the server
+  ignores the key and logs a warning. The release after that does not start
+  while the key is in the file.
+- Remove the `DISCOBOX_DISCOBOT_PUBLIC_KEY` environment variable. The server
+  no longer reads it, and does not warn about it.
+
+Discobot's users lose access when the server is upgraded. If several servers
+share a database, Discobot keeps working through each server that is not yet
+upgraded. To give the users access again, set up an identity provider as this
+page describes.
+
+Each person has a new user ID once they sign in, and Discobox does not match it
+to their Discobot ID. As the operator, add them to the projects they used.
+
+Adding a person to a project limits that project's discoboxes to public
+addresses if their pool runs on the server's machine. The limit also covers
+discoboxes that are already running. If they use a private Git server or
+registry, allow its host first, as in [Private addresses](#private-addresses).
+
+```sh
+discobox --server team admin project ls
+discobox --server team admin project member set PROJECT_ID USER_ID --role project_admin
+```
+
+Projects, discoboxes, and history that Discobot's users created stay as they
+are, under their old user IDs. No project role limits those discoboxes, and
+they keep the secrets they were given. The SSH keys that Discobot's users added
+still open the project's discoboxes for someone connecting through your
+enrolled machine. Review both in each project, and remove what you no longer
+want. Discobox does not record who added an SSH key, so go by its name and
+fingerprint:
+
+```sh
+discobox --server team --project PROJECT_ID ls
+discobox --server team --project PROJECT_ID rm BOX
+discobox --server team --project PROJECT_ID admin ssh-key ls
+discobox --server team --project PROJECT_ID admin ssh-key rm KEY_ID
+```

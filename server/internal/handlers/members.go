@@ -52,12 +52,10 @@ func (h *Handler) GetWhoAmI(ctx context.Context) (serverapi.GetWhoAmIRes, error)
 		return apiError(apperrors.NewStatusError(http.StatusUnauthorized, "authentication is required")), nil
 	}
 	out := &serverapi.WhoAmI{UserId: principal.UserID}
-	switch {
-	case principal.Type == auth.PrincipalTypePerson:
+	switch principal.Type {
+	case auth.PrincipalTypePerson:
 		out.Kind = serverapi.WhoAmIKindPerson
-	case principal.Asserted():
-		out.Kind = serverapi.WhoAmIKindAsserted
-	case principal.Type == auth.PrincipalTypeUser:
+	case auth.PrincipalTypeUser:
 		out.Kind = serverapi.WhoAmIKindOperator
 	default:
 		return apiError(apperrors.NewStatusError(http.StatusForbidden, "this caller has no identity to report")), nil

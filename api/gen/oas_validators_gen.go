@@ -13752,8 +13752,6 @@ func (s WhoAmIKind) Validate() error {
 		return nil
 	case "person":
 		return nil
-	case "asserted":
-		return nil
 	default:
 		return errors.Errorf("invalid value: %v", s)
 	}
