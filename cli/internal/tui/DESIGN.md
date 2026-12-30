@@ -3909,7 +3909,10 @@ What `discobox provision` lists and follows, the console shows in two places
   watcher draws its rows through it, as lines on the narration feed
   (`narrationLine.drawRows`, dropped with a stale generation like any step).
   The waiting dialog's body is the report and the rows (`showWait`), and the
-  opening workspace draws them under its line, as many as fit. `i`
+  opening workspace draws them under its line, as many as fit. The opening
+  workspace centers the line and the rows on the widest each has been during
+  the wait (`provisionWaitView`), so shorter text does not move them sideways.
+  The next wait starts with new widths. `i`
   (`provisionItemKey`) picks whose log they show, every running item's then
   each in turn; the pick is a `provisionPick` the watcher reads before each
   redraw, and is offered only when there is more than one. A blocking item's

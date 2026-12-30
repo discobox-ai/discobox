@@ -40,6 +40,10 @@ type provisionWaitView struct {
 	text string
 	rows []string
 	pick *provisionPick
+	// textWidth and rowsWidth are the widest the report and the rows have
+	// been drawn in the opening workspace during this wait. viewOpening
+	// centers on them, so shorter text does not move the left edge.
+	textWidth, rowsWidth int
 }
 
 func (v provisionWaitView) body() string {
