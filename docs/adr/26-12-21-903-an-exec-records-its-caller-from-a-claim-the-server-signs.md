@@ -1,6 +1,8 @@
 # 26-12-21-903 — An exec records its caller from a claim the server signs, by ID and never by name
 
-- **Status**: Accepted
+- **Status**: Accepted. Narrowed by
+  [26-12-29-690](26-12-29-690-discobox-trusts-no-discobot-assertion-and-always-refuses-a-request-that-carries-one.md):
+  the caller kind `user` in a new record means the operator alone
 - **Date**: 2026-12-21
 - **Accepted by merging [#2673](https://github.com/discobox-ai/discobox/pull/2673), 2026-12-21**
 - **Issue**: [#2670](https://github.com/discobox-ai/discobox/issues/2670)

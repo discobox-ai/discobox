@@ -1,8 +1,11 @@
 # 26-10-07-005 — discobot asserts who a person is, and discobox keeps no users
 
-- **Status**: Accepted (§1's "discobox gains no
-  membership or roles for people" superseded by
-  [26-12-14-049](26-12-14-049-a-person-signs-in-through-an-identity-provider-and-a-projects-admins-grant-their-role.md))
+- **Status**: Superseded by
+  [26-12-29-690](26-12-29-690-discobox-trusts-no-discobot-assertion-and-always-refuses-a-request-that-carries-one.md),
+  except §4 (OAuth refresh with a client secret) and the `authRequired`
+  setting, which stand. §1's "discobox gains no membership or roles for
+  people" was superseded earlier by
+  [26-12-14-049](26-12-14-049-a-person-signs-in-through-an-identity-provider-and-a-projects-admins-grant-their-role.md)
 - **Date**: 2026-10-07
 - **Relates to**: [ADR 0011](0011-oauth-secrets-refresh-server-side-on-resolve.md),
   whose server-side refresh this keeps and extends with a client secret;

@@ -28,7 +28,10 @@
   Extends [26-12-10-585](26-12-10-585-revoking-a-peer-ends-the-requests-it-holds-open.md)
   to people: what a person holds open ends when their role is removed or
   narrowed (§9 here). Workloads, enrolled peers, and discobot's people are
-  unchanged.
+  unchanged. Narrowed by
+  [26-12-29-690](26-12-29-690-discobox-trusts-no-discobot-assertion-and-always-refuses-a-request-that-carries-one.md):
+  every Discobot assertion is refused, not only one naming a person's ID (§1),
+  and the rules here for discobot's people apply to nobody who signs in.
 - **Date**: 2026-12-15
   Accepted by merging #2525, 2026-12-16
 - **Issue**: [#2502](https://github.com/discobox-ai/discobox/issues/2502)

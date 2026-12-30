@@ -8,6 +8,11 @@
   Nothing else in 26-10-07-005 changes. People remain discobot's.
   §1's "a person's token acts only with the workload role" superseded by
   [26-12-14-049](26-12-14-049-a-person-signs-in-through-an-identity-provider-and-a-projects-admins-grant-their-role.md).
+  §1's "People's authority stays with discobot" superseded by 26-12-14-049 and
+  [26-12-29-690](26-12-29-690-discobox-trusts-no-discobot-assertion-and-always-refuses-a-request-that-carries-one.md),
+  which also amends §6:
+  a Discobot key no longer satisfies `authRequired`, and a Discobot assertion
+  is refused with or without a bearer token.
 - **Date**: 2026-12-02
 - **Issue**: [#1969](https://github.com/discobox-ai/discobox/issues/1969)
 - **Relates to**:
