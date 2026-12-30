@@ -36,7 +36,7 @@
       ]
     },
     "authRequired": {
-      "description": "Never serve the default user, who holds every scope, on any listener. Every request must then authenticate: a discobot assertion, an enrolled iroh peer, an OIDC workload or person bearer, or a pool agent's or sandbox's own credential. CLI requests over local IPC or HTTP require a bearer or other accepted credential. SSH is reachable only over iroh. Health, the API spec, and docs still answer. An enrolled iroh peer authenticates as the operator's own client, so the CLI still reaches the server over iroh. Requires a trusted workload issuer, discobotPublicKey, or an iroh endpoint in listen. A workload bearer reaches its fixed project role, and a person reaches the projects they hold a role in. A people issuer requires this setting and an iroh endpoint. Environment: DISCOBOX_AUTH_REQUIRED (takes precedence over this file).",
+      "description": "Never serve the default user, who holds every scope, on any listener. Every request must then authenticate: an enrolled iroh peer, an OIDC workload or person bearer, or a pool agent's or sandbox's own credential. CLI requests over local IPC or HTTP require a bearer or other accepted credential. SSH is reachable only over iroh. Health, the API spec, and docs still answer. An enrolled iroh peer authenticates as the operator's own client, so the CLI still reaches the server over iroh. Requires a trusted workload issuer or an iroh endpoint in listen. A workload bearer reaches its fixed project role, and a person reaches the projects they hold a role in. A people issuer requires this setting and an iroh endpoint. Environment: DISCOBOX_AUTH_REQUIRED (takes precedence over this file).",
       "type": "boolean"
     },
     "cacheDir": {
@@ -143,7 +143,7 @@
       "type": "boolean"
     },
     "discobotPublicKey": {
-      "description": "Base64 of discobot's Ed25519 public key. When set, a request carrying a discobot assertion acts as the person it names, in the project it names; discobox keeps no users of its own. Unset, every assertion is refused. Environment: DISCOBOX_DISCOBOT_PUBLIC_KEY (takes precedence over this file).",
+      "description": "Retired, and ignored: Discobot sign-in was removed, and people sign in through an identity provider. It does not count toward authRequired. Read with a warning, and refused from the next release.",
       "examples": [
         "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
       ],

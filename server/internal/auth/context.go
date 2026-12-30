@@ -25,9 +25,9 @@ type Principal struct {
 	// user who created the sandbox, whose authority what it creates carries.
 	SandboxID string
 	ProjectID string
-	// Issuer identifies a principal’s external authority. For an asserted
-	// user it is discobot (ADR 26-10-07-005 §2). For a workload it is the
-	// configured OIDC issuer URL (ADR 26-12-02-549).
+	// Issuer is the URL of the OIDC issuer whose token named the principal, a
+	// workload (ADR 26-12-02-549) or a person (ADR 26-12-14-049). Empty for
+	// everyone else.
 	Issuer string
 	// IrohPeer is the enrolled iroh identity a user principal was
 	// authenticated by (IrohPeerAuthenticator), when it was. Empty otherwise.
@@ -43,7 +43,7 @@ type Principal struct {
 	ProjectRole string
 	Scopes      []string
 	// Expires is when the credential the principal was authenticated by
-	// stops vouching for it: a discobot assertion's or a person's token's expiry. Zero for one that
+	// stops vouching for it: the expiry of a person's token. Zero for one that
 	// does not expire, or is checked again per request by its own means. What
 	// the server does for the principal after its request, such as a
 	// project's Rex endpoint acting for a client that outlives the request,
@@ -182,12 +182,6 @@ func ActingUserID(ctx context.Context) (string, error) {
 	return principal.UserID, nil
 }
 
-// Asserted reports whether the principal is a person another service vouched
-// for (see Issuer), rather than one this server authenticated itself.
-func (p Principal) Asserted() bool {
-	return p.Type == PrincipalTypeUser && p.Issuer != ""
-}
-
 // HasScope reports whether the principal carries the requested authorization
 // scope. ScopeAll grants every scope, and suffix wildcards grant one prefix.
 func (p Principal) HasScope(scope string) bool {
@@ -277,10 +271,11 @@ func ActorFromContext(ctx context.Context) string {
 	return principal.Actor()
 }
 
-// DirectUser returns the person this server authenticated itself. A pool
-// agent, a sandbox, and a person another service vouches for (Asserted) are
-// not one.
+// DirectUser returns an HTTP request's principal when it is the operator, the
+// only PrincipalTypeUser HTTP authentication makes. It is not an operator check
+// on an SSH connection, where a PrincipalTypeUser may be the owner of a
+// project's key.
 func DirectUser(ctx context.Context) (Principal, bool) {
 	p, ok := PrincipalFromContext(ctx)
-	return p, ok && p.Type == PrincipalTypeUser && p.UserID != "" && !p.Asserted()
+	return p, ok && p.Type == PrincipalTypeUser && p.UserID != ""
 }

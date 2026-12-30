@@ -44458,7 +44458,6 @@ type WhoAmIKind string
 const (
 	WhoAmIKindOperator WhoAmIKind = "operator"
 	WhoAmIKindPerson   WhoAmIKind = "person"
-	WhoAmIKindAsserted WhoAmIKind = "asserted"
 )
 
 // AllValues returns all WhoAmIKind values.
@@ -44466,7 +44465,6 @@ func (WhoAmIKind) AllValues() []WhoAmIKind {
 	return []WhoAmIKind{
 		WhoAmIKindOperator,
 		WhoAmIKindPerson,
-		WhoAmIKindAsserted,
 	}
 }
 
@@ -44476,8 +44474,6 @@ func (s WhoAmIKind) MarshalText() ([]byte, error) {
 	case WhoAmIKindOperator:
 		return []byte(s), nil
 	case WhoAmIKindPerson:
-		return []byte(s), nil
-	case WhoAmIKindAsserted:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -44492,9 +44488,6 @@ func (s *WhoAmIKind) UnmarshalText(data []byte) error {
 		return nil
 	case WhoAmIKindPerson:
 		*s = WhoAmIKindPerson
-		return nil
-	case WhoAmIKindAsserted:
-		*s = WhoAmIKindAsserted
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)

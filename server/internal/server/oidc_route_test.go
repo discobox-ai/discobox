@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/server/internal/auth"
-	"github.com/discobox-ai/discobox/server/internal/auth/discobot"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
@@ -179,12 +178,12 @@ func TestOIDCWorkloadRoutes(t *testing.T) {
 
 	req := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 	req.Header.Set("Authorization", "Bearer "+valid)
-	req.Header.Set(discobot.AssertionHeader, "also-asserted")
+	req.Header.Set("X-Discobot-Assertion", "v4.public.legacy")
 	for _, req := range []*http.Request{req, req.WithContext(auth.WithCarrierPool(ctx, "pool-test"))} {
 		resp := httptest.NewRecorder()
 		router.ServeHTTP(resp, req)
 		if resp.Code != http.StatusUnauthorized {
-			t.Fatalf("ambiguous credentials = %d", resp.Code)
+			t.Fatalf("a valid bearer with a Discobot assertion = %d, want 401", resp.Code)
 		}
 	}
 	req = httptest.NewRequestWithContext(auth.WithCarrierPool(ctx, "pool-test"), http.MethodGet, path, nil)

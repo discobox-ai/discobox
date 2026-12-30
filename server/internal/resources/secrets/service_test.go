@@ -301,15 +301,15 @@ func TestSecretDisplayMetadata(t *testing.T) {
 		t.Fatalf("create did not return display metadata: %v", err)
 	}
 
-	asserted := auth.WithPrincipal(t.Context(), auth.Principal{
-		Type: auth.PrincipalTypeUser, UserID: "user-1", Issuer: "fixture-issuer",
+	person := auth.WithPrincipal(t.Context(), auth.Principal{
+		Type: auth.PrincipalTypePerson, UserID: auth.PersonUserID("https://issuer.example", "user-1"), ProjectRole: model.ProjectRoleAdmin,
 	})
-	hidden, err := svc.GetSecret(asserted, "project-1", secret.ID)
+	hidden, err := svc.GetSecret(person, "project-1", secret.ID)
 	if err != nil || hidden.Account != "" || hidden.Plan != "" {
-		t.Fatalf("asserted user should receive a redacted secret: %v", err)
+		t.Fatalf("a person should receive a redacted secret: %v", err)
 	}
 	sandbox := auth.WithPrincipal(t.Context(), auth.Principal{Type: auth.PrincipalTypeSandbox, SandboxID: "sb-1"})
-	for name, caller := range map[string]context.Context{"asserted user": asserted, "sandbox": sandbox} {
+	for name, caller := range map[string]context.Context{"a person": person, "sandbox": sandbox} {
 		_, err := svc.UpdateSecret(caller, "project-1", secret.ID, services.UpdateSecretBody{Account: serverapi.NewOptNilString("someone-else")})
 		if !isStatus(err, http.StatusForbidden) {
 			t.Fatalf("%s setting account: err = %v, want 403", name, err)
@@ -382,15 +382,15 @@ func TestAccountMetadataIsWithheldFromEveryoneButADirectUser(t *testing.T) {
 	if mine := listed(ctx); mine.Account != "fixture-account" || mine.Plan != "fixture-plan" {
 		t.Fatalf("the person's listing = %q, %q; want the account and plan", mine.Account, mine.Plan)
 	}
-	asserted := auth.WithPrincipal(context.Background(), auth.Principal{Type: auth.PrincipalTypeUser, UserID: "user-1", Issuer: "fixture-issuer"})
+	person := auth.WithPrincipal(context.Background(), auth.Principal{Type: auth.PrincipalTypePerson, UserID: auth.PersonUserID("https://issuer.example", "user-1"), ProjectRole: model.ProjectRoleAdmin})
 	pool := auth.WithPrincipal(context.Background(), auth.Principal{Type: auth.PrincipalTypePool, PoolID: testPoolID})
-	for name, caller := range map[string]context.Context{"a discobox": asLead(), "a pool": pool, "an asserted user": asserted} {
+	for name, caller := range map[string]context.Context{"a discobox": asLead(), "a pool": pool, "a person": person} {
 		if got := listed(caller); got.Account != "" || got.Plan != "" {
 			t.Fatalf("%s listed account %q, plan %q; want both withheld", name, got.Account, got.Plan)
 		}
 	}
 
-	for name, caller := range map[string]context.Context{"a discobox": asLead(), "an asserted user": asserted} {
+	for name, caller := range map[string]context.Context{"a discobox": asLead(), "a person": person} {
 		_, err := svc.CreateSecret(caller, "project-1", services.CreateSecretBody{
 			Name:    "named-by-" + strings.ReplaceAll(name, " ", "-"),
 			Type:    serverapi.CreateSecretBodyTypeToken,

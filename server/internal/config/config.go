@@ -21,7 +21,6 @@ import (
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 	"github.com/discobox-ai/discobox/pkg/pprofserve"
 	"github.com/discobox-ai/discobox/pkg/releasemanifest"
-	"github.com/discobox-ai/discobox/server/internal/auth/discobot"
 	"github.com/discobox-ai/discobox/server/internal/harnessdefs"
 	"github.com/discobox-ai/x/gormdb"
 )
@@ -121,10 +120,14 @@ type Config struct {
 	// EncryptionKey is retired into Encryption.Local.Key, where Load moves it.
 	EncryptionKey string `yaml:"encryptionKey" env:"DISCOBOX_ENCRYPTION_KEY" doc:"Retired: use encryption.local.key with encryption.provider: local. Read for now as if it were those, with a warning. Setting both is an error." example:"-"`
 
-	// discobot, the team-facing control plane in front of this server (ADR
+	// AuthRequired leaves the default user out of authentication (ADR
 	// 26-10-07-005).
-	AuthRequired      bool   `yaml:"authRequired" env:"DISCOBOX_AUTH_REQUIRED" doc:"Never serve the default user, who holds every scope, on any listener. Every request must then authenticate: a discobot assertion, an enrolled iroh peer, an OIDC workload or person bearer, or a pool agent's or sandbox's own credential. CLI requests over local IPC or HTTP require a bearer or other accepted credential. SSH is reachable only over iroh. Health, the API spec, and docs still answer. An enrolled iroh peer authenticates as the operator's own client, so the CLI still reaches the server over iroh. Requires a trusted workload issuer, discobotPublicKey, or an iroh endpoint in listen. A workload bearer reaches its fixed project role, and a person reaches the projects they hold a role in. A people issuer requires this setting and an iroh endpoint."`
-	DiscobotPublicKey string `yaml:"discobotPublicKey" env:"DISCOBOX_DISCOBOT_PUBLIC_KEY" doc:"Base64 of discobot's Ed25519 public key. When set, a request carrying a discobot assertion acts as the person it names, in the project it names; discobox keeps no users of its own. Unset, every assertion is refused." example:"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="`
+	AuthRequired bool `yaml:"authRequired" env:"DISCOBOX_AUTH_REQUIRED" doc:"Never serve the default user, who holds every scope, on any listener. Every request must then authenticate: an enrolled iroh peer, an OIDC workload or person bearer, or a pool agent's or sandbox's own credential. CLI requests over local IPC or HTTP require a bearer or other accepted credential. SSH is reachable only over iroh. Health, the API spec, and docs still answer. An enrolled iroh peer authenticates as the operator's own client, so the CLI still reaches the server over iroh. Requires a trusted workload issuer or an iroh endpoint in listen. A workload bearer reaches its fixed project role, and a person reaches the projects they hold a role in. A people issuer requires this setting and an iroh endpoint."`
+	// RetiredDiscobotPublicKey is server.yaml's discobotPublicKey, which named
+	// the key Discobot's assertions were checked against. Nothing accepts an
+	// assertion any more (ADR 26-12-29-690 §3), so it is read only to warn
+	// (retiredKeys), and means nothing.
+	RetiredDiscobotPublicKey string `yaml:"discobotPublicKey" doc:"Retired, and ignored: Discobot sign-in was removed, and people sign in through an identity provider. It does not count toward authRequired. Read with a warning, and refused from the next release." example:"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="`
 
 	// Reconcile engine settings.
 	DispatcherPollInterval              time.Duration `yaml:"dispatcherPollInterval" env:"DISPATCHER_POLL_INTERVAL" default:"1s" doc:"How often the job dispatcher polls for work."`
@@ -530,6 +533,7 @@ var retiredKeys = []struct{ key, advice string }{
 	{"defaultSandboxImage", "no discobox runs an image of its own any more, so it is ignored; do not move its value to platformBundle, which names a platform bundle and not an image"},
 	{"defaultSandboxImageDigest", "it goes with defaultSandboxImage"},
 	{"dockerPoolImage", "no pool runs a pool-agent image any more: its container runs dockerSandboxBaseImage, provisioned from poolAgentBundle"},
+	{"discobotPublicKey", "Discobot sign-in was removed, so it is ignored and does not count toward authRequired; people sign in through an identity provider"},
 	{"judgeCommands", "no judge decides credential use any more (ADR 26-10-27-880)"},
 	{"judgeCredentials", "no judge decides credential use any more (ADR 26-10-27-880)"},
 	{"judgeBackend", "no judge decides credential use any more (ADR 26-10-27-880)"},
@@ -598,11 +602,6 @@ func (c *Config) validate(configured func(string) bool) error {
 	case gormdb.DriverSQLite, gormdb.DriverPostgres:
 	default:
 		return fmt.Errorf("databaseDriver must be one of: sqlite, postgres")
-	}
-	if c.DiscobotPublicKey != "" {
-		if _, err := discobot.ParsePublicKey(c.DiscobotPublicKey); err != nil {
-			return fmt.Errorf("discobotPublicKey: %w", err)
-		}
 	}
 	if c.DispatcherPollInterval <= 0 {
 		return fmt.Errorf("dispatcherPollInterval must be greater than 0")

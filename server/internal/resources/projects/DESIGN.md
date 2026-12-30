@@ -5,8 +5,7 @@ membership boundary every other resource is scoped to, and the default-project
 flag the `default` alias resolves.
 
 - `/api/projects` admits any authenticated principal. A person lists the projects
-  they hold a role in. The operator, a non-user principal, and a person
-  discobot asserted list every project (ADR 26-10-07-005 §2).
+  they hold a role in. The operator lists every project.
 - Create requires the operator or a person, and set-default the operator,
   checked in the service. The creator owns the project and is its first
   `project_admin`. Every `/api/projects/{id}` route reaches this package already
@@ -15,12 +14,6 @@ flag the `default` alias resolves.
   operator's default project. People are refused that alias.
 - The default flag moves only to a project the operator is a member of, because
   the server finds its default project through that membership.
-- A person discobot asserted (ADR 26-10-07-005 §2) is a member of what
-  discobot says, so none of this writes or reads a member row for them: they
-  own a project they create without becoming its member, the authorizer
-  admits them to the project their assertion names, and set-default refuses
-  them, since their `default` is that project and the flag is a column the
-  project's other members share.
 - A project is addressed by ID. Its name is the only human-facing handle, and
   is unique per owner (`idx_project_owner_name`) so clients can resolve it
   unambiguously; create and rename check it first to report a conflict rather
@@ -92,8 +85,7 @@ Creation seeds the built-in harnesses into every project, then optionally
 copies from a source project. The operator copies providers, pools, and
 harnesses from any project. A person copies only harnesses, with their bound
 secrets, from a project they are `project_admin` of; their providers come from
-the operator's [defaults](#default-providers). A person discobot asserted
-copies from the project their assertion names, and only that one. See
+the operator's [defaults](#default-providers). See
 [ADR 0023](../../../../docs/adr/0023-projects-are-created-by-copy-and-deleted-only-when-empty.md)
 for what is copied and why.
 

@@ -23,9 +23,8 @@ type Authorizer interface {
 	Authorize(*http.Request) (bool, error)
 }
 
-// ProjectAuthorizer authorizes the operator, and a person discobot asserted,
-// for project-scoped routes, and resolves /api/projects/default for downstream
-// handlers.
+// ProjectAuthorizer authorizes the operator for project-scoped routes, and
+// resolves /api/projects/default for downstream handlers.
 type ProjectAuthorizer struct {
 	Store *store.Store
 }
@@ -40,23 +39,14 @@ func (a ProjectAuthorizer) Authorize(r *http.Request) (bool, error) {
 		return false, authorizationError{status: http.StatusForbidden, err: errors.New("project access requires a user")}
 	}
 	if projectID == "default" {
-		// A person discobot vouches for acts in the one project discobot
-		// signed, and "default" means that one.
-		if principal.Asserted() {
-			if principal.ProjectID == "" {
-				return false, authorizationError{status: http.StatusForbidden, err: errors.New("the discobot assertion names no project")}
+		project, err := a.Store.GetDefaultProjectForUser(r.Context(), principal.UserID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return false, authorizationError{status: http.StatusNotFound, err: errors.New("default project not found")}
 			}
-			projectID = principal.ProjectID
-		} else {
-			project, err := a.Store.GetDefaultProjectForUser(r.Context(), principal.UserID)
-			if err != nil {
-				if errors.Is(err, store.ErrNotFound) {
-					return false, authorizationError{status: http.StatusNotFound, err: errors.New("default project not found")}
-				}
-				return false, authorizationError{status: http.StatusInternalServerError, err: err}
-			}
-			projectID = project.ID
+			return false, authorizationError{status: http.StatusInternalServerError, err: err}
 		}
+		projectID = project.ID
 		*r = *r.WithContext(context.WithValue(r.Context(), defaultProjectIDContextKey{}, projectID))
 	}
 	if err := a.Member(r.Context(), projectID, principal); err != nil {
@@ -99,18 +89,6 @@ func (a ProjectAuthorizer) Member(ctx context.Context, projectID string, princip
 	}
 	if principal.Type != PrincipalTypeUser || principal.UserID == "" {
 		return authorizationError{status: http.StatusForbidden, err: errors.New("project access requires a user")}
-	}
-	// A person discobot vouches for acts in the one project discobot signed.
-	// Who is in which project is discobot's to know, so no member row is
-	// read (ADR 26-10-07-005 §2).
-	if principal.Asserted() {
-		if principal.ProjectID == "" {
-			return authorizationError{status: http.StatusForbidden, err: errors.New("the discobot assertion names no project")}
-		}
-		if projectID != principal.ProjectID {
-			return authorizationError{status: http.StatusForbidden, err: errors.New("the discobot assertion is for another project")}
-		}
-		return nil
 	}
 	// The operator counts as project_admin in every project, whether or not
 	// it has a row there (ADR 26-12-14-049 §§2, 5). A project that is gone is
@@ -601,12 +579,12 @@ func (PoolRouteAuthorizer) Authorize(r *http.Request) (bool, error) {
 // only way SSH reaches the server (ADR 0024, ADR 0057).
 const SSHConnectPath = "/api/ssh/connect"
 
-// SSHConnectAuthorizer admits SSHConnectPath for the CLI, its only client: a
-// user principal that is not one discobot asserted. SSH then authenticates
-// its key inside its own protocol as before; this is the HTTP credential in
-// front of it, so SSH is reached only by someone the server already
-// authenticated. A pool agent, a sandbox, or a person discobot vouches for
-// is refused. With authRequired no such user exists, so SSH is unreachable.
+// SSHConnectAuthorizer admits SSHConnectPath for the CLI, its only client,
+// acting as the operator. SSH then authenticates its key inside its own
+// protocol as before. This is the HTTP credential in front of it, so SSH is
+// reached only by someone the server already authenticated. A pool agent, a
+// sandbox, a workload, or a person is refused. With authRequired the only such
+// user is an enrolled iroh peer.
 type SSHConnectAuthorizer struct{}
 
 func (SSHConnectAuthorizer) Authorize(r *http.Request) (bool, error) {
@@ -631,13 +609,6 @@ func (AuthenticatedAuthorizer) Authorize(r *http.Request) (bool, error) {
 	principal, ok := PrincipalFromContext(r.Context())
 	if !ok || principal.Type == "" {
 		return false, authorizationError{status: http.StatusForbidden, err: errors.New("authenticated access required")}
-	}
-	// A person discobot vouches for holds a project, not this server: of the
-	// server-scoped routes they reach only listing and creating projects and
-	// the read-only catalogs, never shutdown, peer enrollment, or pool
-	// registration.
-	if principal.Asserted() && !isAssertedAllowedPath(r.URL.Path) {
-		return false, authorizationError{status: http.StatusForbidden, err: errors.New("a discobot assertion does not reach this route")}
 	}
 	return true, nil
 }
@@ -701,22 +672,8 @@ var authenticatedAllowedPaths = []string{
 	"/api/whoami",
 }
 
-// assertedAllowedPaths is the part of authenticatedAllowedPaths a person
-// discobot vouches for may reach.
-var assertedAllowedPaths = []string{
-	"/api/harness-definitions",
-	"/api/harness-definitions/",
-	"/api/projects",
-	"/api/providers/catalog",
-	"/api/whoami",
-}
-
 func isAuthenticatedAllowedPath(path string) bool {
 	return matchesAllowedPath(authenticatedAllowedPaths, path)
-}
-
-func isAssertedAllowedPath(path string) bool {
-	return matchesAllowedPath(assertedAllowedPaths, path)
 }
 
 // matchesAllowedPath reports whether path is in an allow-list, where an entry

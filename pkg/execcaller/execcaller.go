@@ -21,7 +21,8 @@ const Claim = "caller"
 // The kinds of caller. A reader keeps a kind it does not know as it is: a
 // newer server may name one that this build does not.
 const (
-	// KindUser is the operator, or a person discobot asserts.
+	// KindUser is the operator. In a record an earlier release made it may
+	// also be a user of Discobot, a front end that was removed.
 	KindUser = "user"
 	// KindPerson is someone a people issuer's token names.
 	KindPerson = "person"

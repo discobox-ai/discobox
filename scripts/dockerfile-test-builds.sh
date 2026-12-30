@@ -3,7 +3,7 @@
 # changes made nowhere near them: a moved directory leaves `COPY x ./x` naming
 # nothing, and a renamed build argument leaves a FROM resolving to nothing.
 #
-# Called by `go tool task check:dockerfile-builds` and by the Discobot Dockerfile
+# Called by `go tool task check:dockerfile-builds` and by the .discobox Dockerfile
 # hook. With no arguments every tracked Dockerfile is built; arguments are
 # changed file paths: a Dockerfile, or a file of scripts/ubuntu-apt, which
 # stands for every Dockerfile that runs it; anything else is ignored.

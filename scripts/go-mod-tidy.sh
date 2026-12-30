@@ -6,7 +6,7 @@
 # pool-agent / sandbox-agent Docker images). Tidying each affected module with
 # work off *and* on, then syncing the workspace checksums, closes that gap.
 #
-# Called by `go tool task tidy` and by the Discobot go.mod file hook. With no
+# Called by `go tool task tidy` and by the .discobox go.mod file hook. With no
 # arguments every workspace module is tidied; arguments are changed file paths,
 # which narrow it to the modules they belong to.
 

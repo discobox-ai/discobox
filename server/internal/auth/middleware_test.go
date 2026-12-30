@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -146,8 +147,7 @@ func TestDefaultUserAuthenticatorGrantsAllScopes(t *testing.T) {
 	}
 }
 
-// SSH's only client is the CLI, so /ssh/connect is for a user principal that
-// discobot did not assert, and for no pool agent or sandbox.
+// SSH's only client is the CLI, so /ssh/connect is for the operator alone.
 func TestSSHConnectAuthorizerAdmitsOnlyTheCLIsUser(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -155,7 +155,8 @@ func TestSSHConnectAuthorizerAdmitsOnlyTheCLIsUser(t *testing.T) {
 		want      bool
 	}{
 		{"the default user", Principal{Type: PrincipalTypeUser, UserID: "user-default", Scopes: []string{ScopeAll}}, true},
-		{"a person discobot asserted", Principal{Type: PrincipalTypeUser, UserID: "usr_priya", Issuer: "discobot"}, false},
+		{"a person", Principal{Type: PrincipalTypePerson, UserID: PersonUserID("https://issuer.example", "priya")}, false},
+		{"a workload", Principal{Type: PrincipalTypeWorkload, UserID: "oidc:issuer:job"}, false},
 		{"a pool agent", Principal{Type: PrincipalTypePool, PoolID: "pool-1"}, false},
 		{"a sandbox", Principal{Type: PrincipalTypeSandbox, SandboxID: "sbx-1"}, false},
 	} {
@@ -170,6 +171,43 @@ func TestSSHConnectAuthorizerAdmitsOnlyTheCLIsUser(t *testing.T) {
 	other := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/projects", nil)
 	if ok, err := (SSHConnectAuthorizer{}).Authorize(other); ok || err != nil {
 		t.Fatalf("Authorize(/projects) = %v, %v; want it not to apply", ok, err)
+	}
+}
+
+// A request carrying Discobot's removed header is refused before any
+// authenticator sees it, whatever the header's value and whatever other
+// credential the request has. The public paths still answer.
+func TestTheRemovedDiscobotHeaderIsRefusedBeforeEveryAuthenticator(t *testing.T) {
+	served := false
+	handler := Authentication(DefaultUserAuthenticator{UserID: "default-user"})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		served = true
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for _, tc := range []struct {
+		name, path string
+		header     http.Header
+		want       int
+	}{
+		{"no assertion", "/api/projects", http.Header{}, http.StatusNoContent},
+		{"an assertion", "/api/projects", http.Header{"X-Discobot-Assertion": {"v4.public.legacy"}}, http.StatusUnauthorized},
+		{"an empty one", "/api/projects", http.Header{"X-Discobot-Assertion": {""}}, http.StatusUnauthorized},
+		{"an empty one first", "/api/projects", http.Header{"X-Discobot-Assertion": {"", "v4.public.legacy"}}, http.StatusUnauthorized},
+		{"with a bearer", "/api/projects", http.Header{"X-Discobot-Assertion": {"v4.public.legacy"}, "Authorization": {"Bearer token"}}, http.StatusUnauthorized},
+		{"on a public path", "/healthz", http.Header{"X-Discobot-Assertion": {"v4.public.legacy"}}, http.StatusNoContent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			served = false
+			request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, tc.path, nil)
+			request.Header = tc.header
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			if recorder.Code != tc.want || served != (tc.want == http.StatusNoContent) {
+				t.Fatalf("status = %d, served = %v; want %d", recorder.Code, served, tc.want)
+			}
+			if tc.want == http.StatusUnauthorized && !strings.Contains(recorder.Body.String(), "Discobot sign-in was removed") {
+				t.Fatalf("body = %q, want it to say Discobot sign-in was removed", recorder.Body.String())
+			}
+		})
 	}
 }
 

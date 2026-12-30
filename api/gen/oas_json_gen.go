@@ -75256,8 +75256,6 @@ func (s *WhoAmIKind) Decode(d *jx.Decoder) error {
 		*s = WhoAmIKindOperator
 	case WhoAmIKindPerson:
 		*s = WhoAmIKindPerson
-	case WhoAmIKindAsserted:
-		*s = WhoAmIKindAsserted
 	default:
 		*s = WhoAmIKind(v)
 	}

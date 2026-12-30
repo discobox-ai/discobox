@@ -10,11 +10,19 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/discobox-ai/discobox/server/internal/auth/discobot"
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
-// Authentication authenticates requests by trying authenticators in order.
+// removedAssertionHeader carried the token Discobot, an archived front end,
+// signed to name the user behind a request. Nothing accepts that token any
+// more. The header is still looked for, and always will be: an old Discobot
+// that is still running sends it, and DefaultUserAuthenticator would answer a
+// request with an unknown header as the operator (ADR 26-12-29-690 §2).
+const removedAssertionHeader = "X-Discobot-Assertion"
+
+// Authentication authenticates requests by trying authenticators in order. It
+// refuses a request carrying removedAssertionHeader before any of them, so no
+// other credential on the request changes the answer.
 func Authentication(authenticators ...Authenticator) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -22,8 +30,8 @@ func Authentication(authenticators ...Authenticator) func(http.Handler) http.Han
 				next.ServeHTTP(w, r)
 				return
 			}
-			if len(r.Header.Values(discobot.AssertionHeader)) > 0 && hasBearer(r) {
-				http.Error(w, "ambiguous workload credentials", http.StatusUnauthorized)
+			if len(r.Header.Values(removedAssertionHeader)) > 0 {
+				http.Error(w, "Discobot sign-in was removed from this server; sign in with a token from an identity provider the server trusts", http.StatusUnauthorized)
 				return
 			}
 			for _, authenticator := range authenticators {

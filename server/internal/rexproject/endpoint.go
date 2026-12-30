@@ -215,7 +215,7 @@ func (e *Endpoint) enforce() {
 // (client.verify), so an outage that lasts fails closed.
 func (e *Endpoint) recheckClients() {
 	type who struct {
-		projectID, userID, issuer, assertedProject, role string
+		projectID, userID, issuer, role string
 	}
 	e.mu.Lock()
 	callers := map[who][]*client{}
@@ -224,7 +224,7 @@ func (e *Endpoint) recheckClients() {
 		c.mu.Lock()
 		principal := c.principal
 		c.mu.Unlock()
-		key := who{c.caller.projectID, principal.UserID, principal.Issuer, principal.ProjectID, principal.ProjectRole}
+		key := who{c.caller.projectID, principal.UserID, principal.Issuer, principal.ProjectRole}
 		callers[key] = append(callers[key], c)
 		principals[key] = principal
 	}

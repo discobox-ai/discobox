@@ -1283,7 +1283,7 @@ tasks:
     desc: Every path a Dockerfile copies from the build context still exists
     # A Dockerfile breaks from changes made nowhere near it: moving a directory
     # out of this repository leaves `COPY gormdb ./gormdb` naming nothing, and
-    # nothing notices. The Discobot hook that builds images only fires when a
+    # nothing notices. The .discobox hook that builds images only fires when a
     # Dockerfile itself changes, and CI never builds them, so the first thing to
     # find out was a release tag.
     #
@@ -1493,7 +1493,7 @@ tasks:
     desc: Tidy every workspace module's go.mod/go.sum
     cmds:
       # The rules are involved enough (workspace vs GOWORK=off resolution) to
-      # live in one script the Discobot go.mod hook runs too.
+      # live in one script the .discobox go.mod hook runs too.
       - scripts/go-mod-tidy.sh
 
   tidy:verify:

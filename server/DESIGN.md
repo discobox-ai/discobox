@@ -599,7 +599,9 @@ loads; `Load` adds one entry per retired key the file sets to
 `Config.Warnings`, which startup logs beside the file it read.
 `defaultSandboxImage` and `defaultSandboxImageDigest` are retired and mean
 nothing: no harness is an image and no sandbox runs one of its own, so they
-have no environment variable either.
+have no environment variable either. `discobotPublicKey` is retired too: its
+value is never parsed, and it does not count as a way in for `authRequired`
+(ADR 26-12-29-690 §3).
 
 Presence is read from the YAML node rather than from the resulting values,
 because a field set to its zero value and a field left out mean different
@@ -667,12 +669,10 @@ Whether reaching an endpoint is enough is one setting for the whole server,
 never derived from a transport. Unset (the default, single-user mode), every
 listener answers a request with no credential as the default user. Set,
 `authRequired` (`DISCOBOX_AUTH_REQUIRED`), every listener — local IPC, HTTP,
-iroh — answers only a proven identity: discobot's assertions, an enrolled iroh
-peer (the CLI over iroh, rechecked per request), an OIDC bearer from a workload
-or person, and
+iroh — answers only a proven identity: an enrolled iroh peer (the CLI over
+iroh, rechecked per request), an OIDC bearer from a workload or person, and
 the pool and sandbox callers' own credentials (ADR 26-10-07-005; [auth](internal/auth/DESIGN.md)).
-Startup requires a trusted workload issuer, `discobotPublicKey`, or an iroh
-endpoint in `listen`. A people issuer needs `authRequired` and an iroh endpoint,
+Startup requires a trusted workload issuer or an iroh endpoint in `listen`. A people issuer needs `authRequired` and an iroh endpoint,
 because the operator then connects over iroh
 ([auth](internal/auth/DESIGN.md#people)). A starting
 server cannot then ask the one it replaces to shut down (`/shutdown` is the
@@ -1203,7 +1203,7 @@ error or `server.log`, then stores each record twice. Collect one of them:
 before telemetry starts and after it stops, OpenTelemetry's own errors, and
 the two writers above.
 All HTTP traffic is wrapped with OpenTelemetry HTTP instrumentation, which
-records into whatever meter and tracer providers are installed. Local Discobot development
+records into whatever meter and tracer providers are installed. Local development
 services may provide an OTLP receiver/dashboard, but telemetry must remain
 optional so normal server startup does not require an observability backend.
 The server's own metrics are listed under [Server metrics](#server-metrics).

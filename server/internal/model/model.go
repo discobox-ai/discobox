@@ -308,8 +308,9 @@ func (p *Project) BeforeCreate(_ *gorm.DB) error {
 }
 
 // PersonUserPrefix starts every person's user ID, and nothing else's: it is
-// how a sandbox's creator is told from the operator, a workload or one of
-// discobot's people, since a sandbox records only the ID.
+// how a sandbox's creator is told from the operator, a workload, or a user of
+// Discobot, the removed front end whose user IDs old records keep, since a
+// sandbox records only the ID.
 const PersonUserPrefix = "person:"
 
 // IsPersonID reports whether userID is a person's.
@@ -359,8 +360,8 @@ const (
 )
 
 // A person's role in a project (ADR 26-12-14-049 §2). Only people are held
-// to these: the operator counts as ProjectRoleAdmin everywhere, and workloads,
-// discobot's people and sandboxes keep rules of their own.
+// to these: the operator counts as ProjectRoleAdmin everywhere, and workloads
+// and sandboxes keep rules of their own.
 const (
 	ProjectRoleView   = "project_view"
 	ProjectRoleMember = "project_member"

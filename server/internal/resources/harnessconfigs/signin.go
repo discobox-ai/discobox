@@ -77,13 +77,12 @@ func logSignIn(ctx context.Context, msg, projectID, configID, provider string, e
 	slog.WarnContext(ctx, msg+" refused", attrs...)
 }
 
-// refuseIndirectCaller allows only a person this server signed in itself:
-// the operator, or someone a people issuer named. A discobox, a pool, a
-// workload and a person another service vouched for are refused, as a reveal
-// is (ADR 26-11-19-219 §2).
+// refuseIndirectCaller allows only the operator, or someone a people issuer
+// named. A discobox, a pool, and a workload are refused, as a reveal is (ADR
+// 26-11-19-219 §2).
 func refuseIndirectCaller(ctx context.Context) error {
 	principal, _ := auth.PrincipalFromContext(ctx)
-	if !principal.Person() || principal.Asserted() {
+	if !principal.Person() {
 		return apperrors.NewStatusError(http.StatusForbidden, "only a person signed in to this server directly signs in to a harness")
 	}
 	return nil

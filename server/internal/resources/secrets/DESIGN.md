@@ -606,8 +606,7 @@ already holding an empty token (a retired exchange) are left as they are.
 A refresh is the client's to authenticate, as the code exchange was (RFC 6749
 §6). A public client (PKCE, no secret) refreshes with its client id alone; a
 confidential one also needs its client secret, which whoever ran the sign-in
-hands over with the tokens (ADR 26-10-07-005 §4: discobot signs in, discobox
-refreshes). It is sealed with the rest of the value, sent as `client_secret`
+hands over with the tokens (ADR 26-10-07-005 §4). It is sealed with the rest of the value, sent as `client_secret`
 in the refresh body when present, carried through every rotation, and never
 returned. The server runs no authorization flow of its own.
 

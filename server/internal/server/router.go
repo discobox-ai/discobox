@@ -3,7 +3,6 @@ package server
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"log"
@@ -53,9 +52,6 @@ type AppOptions struct {
 	// Harnesses is what the built-in harnesses resolve against.
 	Harnesses harnessdefs.References
 	UserID    string
-	// DiscobotPublicKey verifies discobot's assertions of who a request is for
-	// (ADR 26-10-07-005 §2). Nil refuses every assertion.
-	DiscobotPublicKey ed25519.PublicKey
 	// AuthRequired leaves the default user out of authentication altogether
 	// (authRequired), so every request authenticates as someone.
 	AuthRequired bool
@@ -413,8 +409,6 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		// claimed is refused before anything that answers as the operator.
 		auth.CarrierPoolAuthenticator{},
 		appServices.OIDCAuthenticator(),
-		// Before the default user, so an assertion is never answered as it.
-		auth.DiscobotAuthenticator{PublicKey: opts.DiscobotPublicKey},
 		// Last before the default user: a request over iroh that nothing else
 		// claimed is its enrolled peer's.
 		auth.IrohPeerAuthenticator{Admission: opts.IrohAdmission, UserID: opts.UserID},

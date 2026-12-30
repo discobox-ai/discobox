@@ -494,9 +494,9 @@ func TestABoxFailingAfterItsHelloIsRecoveredOnce(t *testing.T) {
 	}
 }
 
-// A connection lasts no longer than the credential it was made with, a
-// discobot assertion's expiry: it drops then, as one that lost its network
-// does, and the client resumes with a new one.
+// A connection lasts no longer than the credential it was made with, such as
+// a person's token: it drops then, as one that lost its network does, and the
+// client resumes with a new one.
 func TestAConnectionEndsWithItsCredential(t *testing.T) {
 	rex := newFakeRex(t)
 	boxes := &rexBoxes{rex: rex, boxes: []Box{{ID: "sbx_one", Label: "one"}}}
