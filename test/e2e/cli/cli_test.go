@@ -167,13 +167,20 @@ func refuseBox(t *testing.T, args []string) {
 // makesBox says whether the CLI's arguments may be those of a command that makes
 // a box: `discobox run`, one of its aliases, or `discobox admin box create`. The
 // word counts anywhere before a `--`, since options can come before the command.
+// `admin terminal create` makes a terminal in a box that is there.
 func makesBox(args []string) bool {
 	if end := slices.Index(args, "--"); end >= 0 {
 		args = args[:end]
 	}
-	return slices.ContainsFunc(args, func(arg string) bool {
-		return slices.Contains([]string{"run", "new", "create", "r", "n"}, arg)
-	})
+	for i, arg := range args {
+		if arg == "create" && i >= 2 && args[i-2] == "admin" && args[i-1] == "terminal" {
+			continue
+		}
+		if slices.Contains([]string{"run", "new", "create", "r", "n"}, arg) {
+			return true
+		}
+	}
+	return false
 }
 
 // run runs the CLI, which must exit with 0, and returns its stdout.
@@ -319,6 +326,8 @@ func TestABoxIsMadeOnlyWithTheCleanupTag(t *testing.T) {
 		{"--server http://127.0.0.1 run -d", true},
 		{"new -d", true},
 		{"admin box create", true},
+		{"admin terminal create box", false},
+		{"admin terminal create box run", true},
 		{"exec box -- run", false},
 		{"ls -q", false},
 	} {

@@ -1,7 +1,7 @@
 package cli
 
 import (
-	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -26,24 +26,49 @@ type screenJSON struct {
 func newShell(t *testing.T) (id, prompt string) {
 	t.Helper()
 	id = newBox(t)
+	return id, waitPrompt(t, id, "primary")
+}
+
+// newTerminal starts one more shell in the box, beside the one newShell waited
+// for, and returns the terminal's ID and its prompt. The box stays up when this
+// shell exits.
+func newTerminal(t *testing.T, id string) (terminal, prompt string) {
+	t.Helper()
+	out := run(t, "admin", "terminal", "create", id)
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(lines) != 2 || !strings.HasPrefix(lines[1], "ex_") {
+		t.Fatalf("stdout = %q, want a heading and the new terminal's row", out)
+	}
+	terminal = strings.Fields(lines[1])[0]
+	return terminal, waitPrompt(t, id, terminal)
+}
+
+// waitPrompt waits until a new shell shows its prompt, and returns it. A shell
+// that shows anything more fails the test: nothing has been typed into it.
+func waitPrompt(t *testing.T, id, terminal string) string {
+	t.Helper()
 	p := me(t)
 	// A box starts its terminal after it is ready, and `capture` fails until
 	// then. `wait` waits for the terminal.
-	if _, err := p.output("wait", id, "--until", "idle=1s", "--for", "30s"); err != nil {
+	if _, err := p.output("wait", id, "-t", terminal, "--until", "idle=1s", "--for", "30s"); err != nil {
 		t.Fatal(err)
 	}
+	var prompt string
 	wait(t, id, "showing a prompt", func() (string, error) {
-		out, err := p.output("capture", "--trim", id)
+		out, err := p.output("capture", "--trim", "-t", terminal, id)
 		if err != nil {
 			return "", err
 		}
 		prompt = strings.TrimSuffix(out, "\n")
+		if strings.Contains(prompt, "\n") {
+			return "", fmt.Errorf("the new shell shows %q, want its prompt alone", out)
+		}
 		if strings.HasSuffix(prompt, "$") {
 			return "showing a prompt", nil
 		}
 		return "showing " + prompt, nil
 	})
-	return id, prompt
+	return prompt
 }
 
 // typeLine types text into the box's terminal and presses Enter.
@@ -74,25 +99,5 @@ func waitScreen(t *testing.T, id string, want ...string) {
 	p := me(t)
 	wait(t, id, rows(want...), func() (string, error) {
 		return p.output("capture", "--trim", id)
-	})
-}
-
-// waitExited waits until the program in the box's terminal has exited.
-func waitExited(t *testing.T, id string) {
-	t.Helper()
-	p := me(t)
-	wait(t, id, "exited", func() (string, error) {
-		out, err := p.output("-o", "json", "capture", id)
-		if err != nil {
-			return "", err
-		}
-		var screen screenJSON
-		if err := json.Unmarshal([]byte(out), &screen); err != nil {
-			return "", err
-		}
-		if screen.Exited {
-			return "exited", nil
-		}
-		return "in its shell", nil
 	})
 }
