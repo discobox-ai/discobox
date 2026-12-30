@@ -133,8 +133,10 @@ inside a git repository, `$RC` says so; stop and tell the user.
 - *(Go)* Use one Go module. `go.work` needs a waiver, and every task then
   covers every module. `layout.go-work`
 - `pkg/` holds only packages other programs import. Default to `internal/`.
-- Generic helpers useful beyond one repo belong in
-  `github.com/discobox-ai/x`.
+- *(Go)* Look in `github.com/discobox-ai/x` before writing a generic
+  helper. Code moves there only once a second repo needs it now, whole
+  with its tests; until then it stays in `internal/`. The `AGENTS.md`
+  Shared Libraries section says so in a block repostd owns. `managed.files`
 - Generated code is committed as `*_gen.go` or under `gen/`, and is produced
   by `//go:generate` directives that `task generate` runs.
 - No Makefile. *(Go)* No `tools.go`, no goreleaser. `layout.no-makefile`,
@@ -146,7 +148,10 @@ inside a git repository, `$RC` says so; stop and tell the user.
   wherever either exists. `docs.agents-symlink`
 - The root `AGENTS.md` has these `##` sections: Project Structure, Shared
   Libraries, Commands, Implementation Quality, Package Design Docs,
-  Architecture Decision Records. `docs.agents-sections`
+  Architecture Decision Records. `docs.agents-sections` *(Go)* Shared
+  Libraries starts with the `repostd:shared-libraries` block, which
+  `repocheck sync` writes and keeps current; the repo's own notes go after
+  it. `managed.files`
 - Required files: `README.md` (user-facing), `DESIGN.md`, `LICENSE`
   (Apache-2.0), `NOTICE` and `SECURITY.md`. A design doc is always named
   `DESIGN.md`: move a `docs/design.md` to the root rather than keeping two.
@@ -228,8 +233,12 @@ inside a git repository, `$RC` says so; stop and tell the user.
 - The sections are `## Context`, `## Decision`, `## Alternatives rejected`
   and `## Consequences`, plus `## Deferred` when something was deferred.
   `adr.format` checks the filename, header and sections.
-- `docs/adr/README.md` holds the index between
-  `<!-- repostd:adr-index -->` markers. `repocheck sync` generates it.
+- The ADR index is never a file: `repocheck adr` prints it (ID, title,
+  status) from the ADRs, and `repocheck adr -status proposed` only those
+  whose status starts so. `docs/adr/README.md` holds no index table and no
+  list of ADRs, so an ADR's pull request adds only its own file and never
+  conflicts with another's. `repocheck sync` replaces an index a README
+  still holds between `repostd:adr-index` markers with a note saying so.
   `adr.files`, `adr.index`
 - Write an ADR only when a plausible alternative was rejected for a
   non-obvious reason, or something was deferred with a condition for
