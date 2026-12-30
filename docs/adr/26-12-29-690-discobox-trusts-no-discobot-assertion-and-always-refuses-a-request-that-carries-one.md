@@ -1,13 +1,14 @@
 # 26-12-29-690 — Discobox trusts no Discobot assertion, and always refuses a request that carries one
 
-- **Status**: Proposed. Would supersede
+- **Status**: Accepted. Supersedes
   [26-10-07-005](26-10-07-005-discobot-asserts-who-a-person-is-and-discobox-keeps-no-users.md)
   except its §4 (OAuth refresh with a client secret) and its `authRequired`
-  setting. Would amend
+  setting. Amends
   [26-12-02-549](26-12-02-549-an-external-workload-presents-an-oidc-id-token-and-acts-in-one-project-with-a-fixed-role.md)
   §6: a Discobot key no longer satisfies `authRequired`, and an assertion is
   refused with or without a bearer token
 - **Date**: 2026-12-29
+- **Accepted by merging [#2966](https://github.com/discobox-ai/discobox/pull/2966), 2026-12-30**
 - **Issue**: [#2964](https://github.com/discobox-ai/discobox/issues/2964)
 - **Relates to**:
   [26-12-14-049](26-12-14-049-a-person-signs-in-through-an-identity-provider-and-a-projects-admins-grant-their-role.md),
