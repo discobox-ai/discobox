@@ -31,6 +31,8 @@ ROOT = Path(__file__).resolve().parents[2]
 # base image's build from the bound it is given, so it is given the rest.
 LIMIT = int(os.environ.get("E2E_LIMIT", "2700"))
 SUITE_LIMIT = 1200
+# How long the pool may take to build its snapshot.
+SNAPSHOT_LIMIT = 300
 os.environ["UX_SMOKE_LIMIT"] = str(LIMIT - SUITE_LIMIT)
 sys.path.insert(0, str(ROOT / "test/ux-smoke"))
 import run as stack  # noqa: E402
@@ -142,10 +144,9 @@ def build_snapshot():
     stack.eventually("the pool starts its snapshot", lambda: snapshots("building", "held"))
     stack.purge_box(box)
     stack.BOXES.remove(box)
-    # The build has what is left of the time before the tests' own. The pool
-    # would let it take 45 minutes, so this is what ends a slow one.
-    stack.eventually("the pool's snapshot is built", lambda: snapshots("held"),
-                     seconds=stack.STARTED + LIMIT - SUITE_LIMIT - time.monotonic())
+    # The pool would let the build take 45 minutes, so this ends a slow one.
+    stack.eventually(f"the pool's snapshot was not ready {SNAPSHOT_LIMIT // 60} minutes after the first box asked for it",
+                     lambda: snapshots("held"), seconds=started + SNAPSHOT_LIMIT - time.monotonic())
     print(f"TIMING snapshot {time.monotonic() - started:.1f}s", flush=True)
 
 
