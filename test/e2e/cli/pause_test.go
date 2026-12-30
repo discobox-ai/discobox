@@ -6,7 +6,7 @@ func TestPause(t *testing.T) {
 	t.Parallel()
 	t.Run("Pausing a box freezes it, and starting it goes on with the same processes", func(t *testing.T) {
 		t.Parallel()
-		id := newBox(t)
+		id, _ := newShell(t)
 		process := startSleep(t, id)
 		res := try(t, "pause", id)
 		if res.code != 0 {
