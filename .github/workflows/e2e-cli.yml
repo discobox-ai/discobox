@@ -36,6 +36,8 @@ concurrency:
 
 jobs:
   e2e-cli:
+    # The pull request's own commit: github.sha is its merge with main.
+    name: CLI commands run ${{ github.event.pull_request.head.sha || github.sha }}
     # GitHub-hosted, not Depot's: a box installs its tools with their vendors'
     # unpinned installers, as root in a privileged container, and root on a
     # Depot runner can write the Go cache other jobs trust.
