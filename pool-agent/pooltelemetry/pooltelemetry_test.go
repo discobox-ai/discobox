@@ -26,6 +26,8 @@ type server struct {
 	settings *telemetry.Settings
 	err      error
 	requests int
+	// change runs in the next request (betweenReads).
+	change func()
 }
 
 func (s *server) set(settings *telemetry.Settings, err error) {
@@ -38,7 +40,30 @@ func (s *server) fetch(context.Context) (telemetry.PoolSettings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.requests++
+	if s.change != nil {
+		s.change()
+		s.change = nil
+	}
 	return telemetry.PoolSettings{Telemetry: s.settings}, s.err
+}
+
+// betweenReads runs change while the process does not have its route file open,
+// and waits for it: a process asks for its settings and then reads the file, one
+// after the other. Windows refuses to replace or remove a file that is open.
+func (s *server) betweenReads(t *testing.T, change func() error) {
+	t.Helper()
+	changed := make(chan error, 1)
+	s.mu.Lock()
+	s.change = func() { changed <- change() }
+	s.mu.Unlock()
+	select {
+	case err := <-changed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the settings are not asked for again")
+	}
 }
 
 // polled waits until two more requests were made, so that what the one before
@@ -103,18 +128,12 @@ func (p process) span(t *testing.T, name string) {
 	span.End()
 }
 
-func writeOutbound(t *testing.T, path string, outbound pooloutbound.Resolved) {
-	t.Helper()
+func writeOutbound(path string, outbound pooloutbound.Resolved) error {
 	data, err := json.Marshal(outbound)
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
-	if err := os.WriteFile(path+".new", data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(path+".new", path); err != nil {
-		t.Fatal(err)
-	}
+	return os.WriteFile(path, data, 0o600)
 }
 
 func settingsFor(endpoint, token string) *telemetry.Settings {
@@ -132,7 +151,9 @@ func TestAPoolsChangeReachesOnlyItsOwnProcess(t *testing.T) {
 		"third.example:80":  third.Listener.Addr().String(),
 	})
 	file := filepath.Join(t.TempDir(), "runtime.json")
-	writeOutbound(t, file, pooloutbound.Resolved{HTTP: outbound.URL})
+	if err := writeOutbound(file, pooloutbound.Resolved{HTTP: outbound.URL}); err != nil {
+		t.Fatal(err)
+	}
 	a, b := startProcess(t, "pool-a", file), startProcess(t, "pool-b", file)
 	a.set(settingsFor("http://first.example", "a-1"), nil)
 	b.set(settingsFor("http://second.example", "b-1"), nil)
@@ -213,7 +234,9 @@ func TestAProcessReportsTheVersionPlacedWithItsBundle(t *testing.T) {
 			collector := telemetrytest.NewCollector(t)
 			outbound := telemetrytest.NewOutbound(t, map[string]string{"collector.example:80": collector.Listener.Addr().String()})
 			route := filepath.Join(t.TempDir(), "runtime.json")
-			writeOutbound(t, route, pooloutbound.Resolved{HTTP: outbound.URL})
+			if err := writeOutbound(route, pooloutbound.Resolved{HTTP: outbound.URL}); err != nil {
+				t.Fatal(err)
+			}
 			p := process{server: &server{}, log: &lockedBuffer{}}
 			p.set(settingsFor("http://collector.example", "token"), nil)
 			var err error
@@ -245,7 +268,9 @@ func TestAFailedRequestKeepsTheSettings(t *testing.T) {
 	collector := telemetrytest.NewCollector(t)
 	outbound := telemetrytest.NewOutbound(t, map[string]string{"collector.example:80": collector.Listener.Addr().String()})
 	file := filepath.Join(t.TempDir(), "runtime.json")
-	writeOutbound(t, file, pooloutbound.Resolved{HTTP: outbound.URL})
+	if err := writeOutbound(file, pooloutbound.Resolved{HTTP: outbound.URL}); err != nil {
+		t.Fatal(err)
+	}
 	p := startProcess(t, "pool-a", file)
 	p.set(settingsFor("http://collector.example", "token"), nil)
 	p.polled(t)
@@ -269,17 +294,23 @@ func TestExportsFollowThePoolsOutboundRoute(t *testing.T) {
 	routes := map[string]string{"collector.example:80": collector.Listener.Addr().String()}
 	before, after := telemetrytest.NewOutbound(t, routes), telemetrytest.NewOutbound(t, routes)
 	file := filepath.Join(t.TempDir(), "runtime.json")
-	writeOutbound(t, file, pooloutbound.Resolved{HTTP: before.URL})
+	if err := writeOutbound(file, pooloutbound.Resolved{HTTP: before.URL}); err != nil {
+		t.Fatal(err)
+	}
 	p := startProcess(t, "pool-a", file)
 	p.set(settingsFor("http://collector.example", "token"), nil)
 	p.polled(t)
-	writeOutbound(t, file, pooloutbound.Resolved{HTTP: after.URL, CAPEM: "not a certificate"})
+	p.betweenReads(t, func() error {
+		return writeOutbound(file, pooloutbound.Resolved{HTTP: after.URL, CAPEM: "not a certificate"})
+	})
 	p.polled(t)
 	p.span(t, "refused")
 	if log := p.log.String(); strings.Count(log, "its settings cannot be used") != 1 {
 		t.Errorf("logged %q", log)
 	}
-	writeOutbound(t, file, pooloutbound.Resolved{HTTP: after.URL})
+	p.betweenReads(t, func() error {
+		return writeOutbound(file, pooloutbound.Resolved{HTTP: after.URL})
+	})
 	p.polled(t)
 	p.span(t, "op")
 	Stop(t.Context(), slog.Default(), p.pool)
@@ -298,13 +329,9 @@ func TestExportsResumeOnceTheRouteCanBeReadAgain(t *testing.T) {
 	p := startProcess(t, "pool-a", file)
 	p.set(settingsFor("https://collector.example", "token"), nil)
 	p.polled(t)
-	if err := os.Mkdir(file, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	p.betweenReads(t, func() error { return os.Mkdir(file, 0o755) })
 	eventually(t, "log of the unreadable route", func() bool { return strings.Contains(p.log.String(), "its settings cannot be used") })
-	if err := os.Remove(file); err != nil {
-		t.Fatal(err)
-	}
+	p.betweenReads(t, func() error { return os.Remove(file) })
 	eventually(t, "second use of the settings", func() bool { return strings.Count(p.log.String(), "telemetry settings applied") == 2 })
 }
 
