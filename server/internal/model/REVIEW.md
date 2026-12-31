@@ -1,14 +1,11 @@
-# Model Review Notes
+# Model review
 
-- Keep `model.AllModels()` in sync with persisted model additions. `Job` is not persisted — it is an API view of a pending reconcile mark — and stays out of it.
-- Orchestrated resources (`Sandbox`, `Pool`) embed `ResourceLifecycle`; only `generation`/`observedGeneration` are the orchestration contract, and there are no operation records (ADR 0017).
-- A resource's spec is an anonymously embedded, flat manifest (`SandboxManifest`, `PoolManifest`; ADR 0017 §11). Put a field in `SandboxManifest` only if changing it requires a container rebuild; `SandboxManifest.Fingerprint()` is the drift check.
-- Avoid duplicating common lifecycle fields in design diagrams for each resource.
-- Document implemented types only; a planned type belongs in an ADR, not in the model docs.
-- If API and DB shapes diverge significantly, consider DTOs rather than adding model hacks.
-- Never add `gorm.DeletedAt`, a `deleted` boolean, or a nullable deletion timestamp. Deletes are hard; a tombstone still occupies its table's unique indexes and makes the deleted thing unrecreatable. See ADR 0010.
-- Enum-valued fields must keep their `enum:"..."` tag in sync with `api/openapi/server.yaml`; `enumsync_test.go` enforces this both ways. When adding an enum value, change the tag, the registry slice (`PoolStates`, `SandboxStates`, ...; checked against the generated API enums by `enum_contract_test.go`), and the yaml together, then run `go tool task generate`. New contract-only enums must be classified in the test's `yamlEnumAliases` or `yamlOwnedEnums` list.
-- A JSON document stored in a column is `RawJSON`, never `json.RawMessage`. Postgres's driver hands a `text` column over as a string, and `database/sql` scans a string into no `[]byte` type but `[]byte` itself, so a `json.RawMessage` field fails every read of its row there while the SQLite tests, whose driver hands over bytes, pass. Every such column, the sandbox event log's payload among them, was `json.RawMessage` until a run against Postgres found it: `ListSandboxes` failed for any box whose agent had reported, and so did every sandbox write that records an event, since recording one reads `agent_status` back (ADR 26-10-29-316).
-- `SandboxEventData.SameState` compares the whole value (`reflect.DeepEqual`, less `At`), never a list of fields: a field left off a list is served but never compared, so a change to it alone records no event and the backfill never brings an old event up to date. The first cut of the event's `tags` replaced the struct comparison with a hand list; `TestSameStateComparesEveryFieldButAt` fails for a field it cannot change (ADR 26-11-01-560).
-- An index is for a query in `internal/store`; name the query when adding one. Most queries are `project_id = ? AND <x> = ?`, so the index they need is a composite leading with `project_id`, not `<x>` alone. Never add a plain `index` beside a `uniqueIndex` or composite it leads (the composite answers every lookup it would), nor on a boolean or lifecycle enum (`desired_state`, `state`): a project's query narrows by `project_id` first, and without planner statistics SQLite may pick the enum's index over the right one. The reconciler's once-a-pass sweeps for a rare value across every project (`ListSandboxRefsBeingDeleted`, `ListArchivedSandboxRefsExpiredBefore`) read the whole table instead, beside the full scan `ListSandboxRefsNeedingReconcile` already makes; an index that only they would use is not worth its cost on every write. Why: the schema had grown one of each on most columns, paying on every write (#1956). Removing an index tag adds its name to `retiredIndexes` in `internal/database`, since `AutoMigrate` never drops one.
-- A binding kind that delivers no variable gets its own column and slot (`SSHIdentity`, `UseSlot`, a unique index keyed by what it is), never a reserved spelling in `env_name`. Why: SSH identities were first an `@ssh:<secret>` marker in the variable column, and it leaked into assignment rows, binding history, the API and export, with every reader taught to strip it (#2158).
+- Update `AllModels`, upgrade steps and DTOs together. Keep enum tags,
+  registry values and [OpenAPI](../../../api/openapi/server.yaml) aligned.
+  Check [enum synchronization](enumsync_test.go) and [contracts](enum_contract_test.go).
+- For each manifest edit test both fingerprints against existing containers.
+  Check hot delivery, restart and rebuild separately.
+- Preserve whole-state comparison in `SandboxEventData.SameState`, excluding
+  `At`. A field missing from comparison can suppress its own event and backfill.
+- Justify indexes with the actual store query, including project scope.
+  Retire obsolete indexes explicitly. Check uniqueness after hard deletion.

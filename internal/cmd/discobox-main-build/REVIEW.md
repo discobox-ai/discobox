@@ -1,7 +1,6 @@
-# discobox-main-build review
+# Main build review
 
-- An image `release:images` pushes that the release manifest does not pin is
-  added to `unpinnedImages` in the same change. Pruning finds images by name
-  (the main-build token cannot list the organization's packages), and only the
-  manifest and this list name them: an image in neither keeps every main build's
-  tag forever, and nothing reports it.
+When `release:images` adds an image absent from the release manifest, add
+it to [unpinnedImages](main.go) and check [pruning tests](main_test.go).
+The publishing token cannot enumerate organization packages, so an image
+missing from both sources silently keeps every main build tag.

@@ -1,8 +1,9 @@
-# Release Manifest Review Notes
+# Release inventory review
 
-- **Anything added to the staged set (`Images.References`) must stage on every
-  pool platform.** The cache stages each reference for the platform a pool on
-  the host runs and refuses one that does not publish it, so a reference
-  published for one platform — a harness bundle is one `linux/amd64` manifest
-  — fails the first run of every arm64 host. Staged references feed pool
-  daemons; one only the server reads does not belong there.
+- For each role, check [inventory tests](manifest_test.go) for both
+  `AllReferences` and platform-specific staging. Every staged asset must
+  exist for each platform that selects it. A server-only bundle can
+  break arm64 startup if added to every pool's preload list.
+- Test older image-based manifests independently of current server startup
+  requirements. Check [merge tests](merge_test.go) for disagreement between
+  builds, duplicate platforms and incomplete client/server pairs.

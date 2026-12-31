@@ -1,37 +1,26 @@
-# CLI install manager
+# CLI installation
 
-The stamped shell script passes the verified release to the downloaded CLI's
-private installer entry point. The CLI and `admin uninstall` share the on-disk
-contract (ADR 26-11-19-774).
+The [release script](../../pkg/installer/install.sh) verifies and launches
+a private copy of the CLI on the installation filesystem. The CLI owns
+durable installation and removal. External commands point to the stable
+`bin/discobox` link, which selects a release under `versions/`.
 
-- Install roots are `~/.local/share/discobox` and `/usr/local/lib/discobox`.
-  `bin/discobox` links to the active binary under `versions/<tag>`. The
-  optional command in an external bin directory points to that stable link.
-- The manifest records version digests and activation order, external
-  command paths, and the exact shell profile additions. A per-root OS-backed
-  lock serializes updates. Keep the lock file so another process always locks
-  the same inode. Record intent before publishing an owned file or link. The
-  pending release stays separate from activation history until the inner
-  link points to it. On retry, the inner link shows whether it activated.
-  Recover staged writes beside their recorded targets.
-- The bootstrap runs from a private directory on the installation
-  filesystem. The script checks its ancestry and verifies the copied
-  executable against the stamp. Activation uses durable same-filesystem
-  rename. Keep up to three releases in total, pruned in activation order.
-  Verify installed bytes before reusing or pruning a version. Recognize a
-  legacy binary by its Go command identity.
-- One trust rule: owned by the user (or root, for an ancestor) and writable
-  by no other account, a sticky ancestor aside. The script applies it to the
-  install root and its ancestors; the CLI (`trustedPath`) to those and the
-  manifest, release directories, bin directory and profiles. Group write is
-  allowed when the group is the user's private group (umask 0002 systems),
-  the exception Debian's OpenSSH `StrictModes` makes: named after the user,
-  with no other member and no other account's primary group, and with no ACL
-  (whose mask the group bits would show). That is Linux only, on local
-  filesystems whose ACLs are all POSIX ACLs; macOS users share `staff`. Both
-  read `/etc/passwd` and `/etc/group` directly, since NSS cannot list every
-  member; NIS compat entries refuse. Change both checks together.
-- User PATH edits require consent from the controlling terminal. Record
-  resolved profile paths and any separator added at the end of the original
-  file. Uninstall previews the manifest, then checks it again under the lock
-  and removes only the links, binaries and blocks it still recognizes.
+## Interrupted activation
+
+Install and uninstall share a per-root lock and manifest. Keep the lock
+file in place so competing processes lock the same inode. Record intent
+before publishing owned files or links. Stage beside the destination and
+rename on the same filesystem.
+
+A pending release enters activation history only after the inner link
+points to it. On retry that link resolves an interruption between link
+publication and manifest update. Verify installed bytes before reuse or
+pruning. Prune by activation order so a rollback remains meaningful.
+
+## Removal
+
+The manifest can name files outside the install root, including commands
+and shell profiles. Validate ownership and ancestry before trusting it.
+A user PATH edit needs terminal consent. Record the resolved path, inserted
+block and any separator so removal preserves unrelated text. Revalidate
+the uninstall preview under the lock and remove only recognized content.

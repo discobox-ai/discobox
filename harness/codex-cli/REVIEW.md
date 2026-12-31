@@ -1,7 +1,9 @@
-# Codex CLI Harness Review Notes
+# Codex review
 
-- Prove Codex folder trust with an untrusted control against the pinned
-  binary, without explicit approval/sandbox policy masking onboarding.
-  A prompt reached with those policies alone does not prove folder trust.
-  Check direct starts after the launcher and retain earlier system trust
-  entries when a later launch runs in a different folder.
+- Test [folder trust](trust.cjs) against an untrusted control without
+  approval or sandbox flags masking onboarding. Launch in a second
+  folder, then start Codex directly in the first.
+- Exercise [resume](check-restart.sh) with only a noninteractive rollout.
+  Confirm the original prompt reaches the new session.
+- Switch between key and ChatGPT logins, then sign out of the last
+  account and verify Codex starts with no stale auth mode.

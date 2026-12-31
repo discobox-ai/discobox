@@ -1,15 +1,12 @@
-# CLI install manager review notes
+# CLI installation review
 
-- A rule that allows group write (the private-group allowance) must first
-  prove the path has no ACL: on Linux the group bits of an entry with an ACL
-  are its mask, which covers every account the ACL names. Refusing on group
-  or other write needs no such check; allowing it does.
-- Proof of no ACL is a filesystem that keeps only POSIX ACLs (the statfs
-  allowlist) answering `ENODATA` for `system.posix_acl_access`, or `ENOTSUP`
-  when the mount has ACLs off. Off the allowlist `ENOTSUP` is not proof:
-  NFSv4 and CIFS answer it while holding ACLs of their own, which `ls` may not
-  mark with `+` either.
-- `trustedPath` and `install.sh`'s `prepare_bootstrap` are one rule in two
-  languages, filesystem allowlist and platform included. A change to what one
-  accepts changes the other in the same commit, with a test in
-  `pkg/installer` that runs the real script and CLI.
+- Keep [trustedPath](ownership_unix.go) and the shell bootstrap's
+  [prepare_bootstrap](../../pkg/installer/install.sh) in agreement. Exercise
+  both through [installer tests](../../pkg/installer/installer_test.go).
+- Allow group write only after proving a private local group and the
+  absence of an access ACL. Group mode bits can represent an ACL mask
+  covering other accounts. Check [Linux filesystem support](ownership_linux.go)
+  first. An unsupported POSIX ACL query on a network filesystem says
+  nothing about other ACL mechanisms.
+- Check retry after interrupted activation and uninstall after a user edits
+  the shell profile. Both must preserve unowned files and text.

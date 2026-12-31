@@ -1,15 +1,16 @@
-# libkrun Review Notes
+# libkrun review
 
-- Classify every required BLK/NET export in missing-symbol diagnostics,
-  including `krun_set_root_disk_remount`. Binding iterates a Go map, so any
-  missing export can be the first failure; leaving one with generic version
-  guidance makes feature-disabled builds fail with inconsistent advice.
-
-- Recheck queued liveness and fresh log output before declaring a launcher
-  inactive. A separate timer selected alongside a heartbeat or the console
-  polling tick can otherwise kill a progressing boot at the deadline.
-
-- Keep `CheckHost`'s error on one line and link the install instructions once.
-  It is the reason the server prints when it falls back to Docker, and the CLI
-  escapes a line break in a warning to a literal `\n`; `errors.Join` or a
-  per-cause link brought both back once already.
+- Probe required block and network exports individually. Binding order can
+  vary, so a missing feature must produce the same actionable diagnosis
+  whichever symbol fails first. Keep the host fallback warning on one line.
+- Test [startup](startup_test.go) with a queued heartbeat or new console
+  output at the timeout boundary. Drain pending evidence before killing
+  a slow launcher.
+- Check server death during launch. A manual launch can lack a watchdog
+  pipe, so verify the descriptor before treating a failed read as death.
+- Exercise [shutdown](close_test.go) across several pools. Request guest
+  poweroff before forcing exit and ensure stale clients and sockets cannot
+  reach the next boot. Check [connection reuse](agent_socket_test.go).
+- Keep guest-initiated sockets distinct from VM-owned listeners when
+  validating and cleaning paths. Check the [guest review](../../../vm-image/REVIEW.md)
+  before changing disk order, required devices or the shutdown protocol.
