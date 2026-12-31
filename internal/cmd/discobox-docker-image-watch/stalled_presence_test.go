@@ -34,7 +34,7 @@ esac
 	ctx, cancel := context.WithCancel(t.Context())
 	ticks, presence := make(chan time.Time), make(chan time.Time)
 	done := make(chan error, 1)
-	go func() { done <- watchImages(ctx, dir, specs, ticks, presence, nil, nil) }()
+	go func() { done <- watchImages(ctx, dir, specs, ticks, presence, nil, nil, func(context.Context) {}) }()
 	t.Cleanup(func() { cancel(); <-done })
 	select {
 	case presence <- time.Now(): // Initial build and publication have completed.

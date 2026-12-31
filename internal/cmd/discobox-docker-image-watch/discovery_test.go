@@ -50,7 +50,7 @@ esac
 	discovery := make(chan time.Time)
 	done := make(chan error, 1)
 	go func() {
-		done <- watchImages(ctx, dir, []imageSpec{spec(dockerfile)}, ticks, presence, discovery, rediscover)
+		done <- watchImages(ctx, dir, []imageSpec{spec(dockerfile)}, ticks, presence, discovery, rediscover, func(context.Context) {})
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 	send := func(ch chan time.Time) {

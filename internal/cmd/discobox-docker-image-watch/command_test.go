@@ -23,7 +23,7 @@ func TestDockerCommandsHaveDeadlines(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	for _, args := range [][]string{{"image", "ls"}, {"info"}, {"context", "show"}, {"tag", "a", "b"}, {"build", "."}, {"buildx", "build", "."}} {
+	for _, args := range [][]string{{"image", "ls"}, {"info"}, {"context", "show"}, {"tag", "a", "b"}, {"build", "."}, {"buildx", "build", "."}, {"buildx", "prune"}} {
 		t.Run(strings.Join(args, "-"), func(t *testing.T) {
 			for _, output := range []bool{false, true} {
 				start := time.Now()

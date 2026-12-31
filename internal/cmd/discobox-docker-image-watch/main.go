@@ -29,7 +29,7 @@ const developmentImageManifestFile = ".tmp/discobox-dev-images.json"
 
 // Probes should fail promptly; builds need time to download and compile inputs.
 var dockerCommandTimeout = flag.Duration("docker-command-timeout", 30*time.Second, "Deadline for Docker inspection and tag commands")
-var buildCommandTimeout = flag.Duration("build-command-timeout", 30*time.Minute, "How long a Docker build or builder setup may go without output before it is stopped")
+var buildCommandTimeout = flag.Duration("build-command-timeout", 30*time.Minute, "How long a Docker build, builder setup or build cache prune may go without output before it is stopped")
 
 // bundleLayoutDir is where the watcher exports each bundle, as the OCI image
 // layout tar <name>/<hex>.tar named by the digest of the manifest it holds,
@@ -154,13 +154,20 @@ func run(ctx context.Context) error {
 	discovery := time.NewTicker(inputDiscoveryInterval)
 	defer discovery.Stop()
 	rediscover := func(ctx context.Context) ([]imageSpec, error) { return dockerImageSpecs(ctx, repoRoot, builder) }
-	return watchImages(ctx, repoRoot, specs, ticker.C, presence.C, discovery.C, rediscover)
+	boundCaches := func(ctx context.Context) {
+		if err := boundBuildCaches(ctx, repoRoot, builder); err != nil {
+			log.Printf("bound the build cache (will retry after the next build): %v", err)
+		}
+	}
+	return watchImages(ctx, repoRoot, specs, ticker.C, presence.C, discovery.C, rediscover, boundCaches)
 }
 
 // watchImages rebuilds images whose inputs change. rediscover, called on each
 // discovery tick, lists the inputs again: an image whose set of input files
-// changed is rebuilt just as one whose files did.
-func watchImages(ctx context.Context, repoRoot string, specs []imageSpec, ticks, presence, discovery <-chan time.Time, rediscover func(context.Context) ([]imageSpec, error)) error {
+// changed is rebuilt just as one whose files did. boundCaches is called after
+// every build pass, a failed one included: a full disk fails builds, and
+// evicting cache is then what lets the retry succeed.
+func watchImages(ctx context.Context, repoRoot string, specs []imageSpec, ticks, presence, discovery <-chan time.Time, rediscover func(context.Context) ([]imageSpec, error), boundCaches func(context.Context)) error {
 	states := make(map[string]map[string]fileState, len(specs))
 	pending := make(map[string]bool, len(specs))
 	for _, spec := range specs {
@@ -209,6 +216,7 @@ func watchImages(ctx context.Context, repoRoot string, specs []imageSpec, ticks,
 				clear(pending)
 				retryAt = time.Time{}
 			}
+			boundCaches(ctx)
 		}
 		select {
 		case <-ctx.Done():
@@ -266,6 +274,50 @@ func watchImages(ctx context.Context, repoRoot string, specs []imageSpec, ticks,
 			}
 		}
 	}
+}
+
+// buildCacheLimit is the most build cache a builder the watcher uses keeps, in
+// bytes: 50 GB, the same maximum the pool's own BuildKit has
+// (pool-agent/buildkitagent). It has no unit because buildx reads "50GB" as
+// 50 GiB. Docker's default limit is a share of the disk, so on a large disk it
+// is much higher.
+const buildCacheLimit = "50000000000"
+
+// boundBuildCaches evicts the least recently used build cache above
+// buildCacheLimit from the Docker daemon's own builder, which builds the base
+// image, and from builder, which exports the bundles and may be the same one.
+// BuildKit keeps no record of whose build made a cache record, so on the
+// daemon's own this may evict another project's. It removes no image, container
+// or volume, and skips a record in use.
+//
+// It prunes no other builder. Inside a discobox the docker command there sends
+// `docker build` to the pool's shared builder (sandbox-agent/dockercache), so
+// the base image is built on that one, which bounds its own cache. In build mode
+// nothing is built here, and builder is empty.
+func boundBuildCaches(ctx context.Context, repoRoot, builder string) error {
+	if builder == "" {
+		return nil
+	}
+	// The daemon's own builder is named after the Docker context.
+	own, err := commandOutput(ctx, repoRoot, "docker", "context", "show")
+	if err != nil {
+		return err
+	}
+	builders := []string{strings.TrimSpace(own)}
+	if builder != builders[0] {
+		builders = append(builders, builder)
+	}
+	var errs []error
+	for _, name := range builders {
+		// --all counts and evicts every kind of record, not only those of
+		// build steps. Its stdout lists each record, so it is not logged. buildx
+		// refuses the limit on a BuildKit older than v0.17, which would ignore it
+		// and evict everything.
+		if _, err := commandOutput(ctx, repoRoot, "docker", "buildx", "prune", "--builder", name, "--all", "--force", "--max-used-space", buildCacheLimit); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // inputDiscoveryInterval paces listing each image's inputs again, which costs a
@@ -1102,10 +1154,11 @@ func devImageTag(prefix, imageID string) string {
 // invokes Docker through task), has an inactivity deadline instead: each
 // write to its stdout or stderr restarts it, so a slow build that is still
 // making progress (a cold apt stage behind a slow mirror) finishes, and only
-// one that has gone quiet is stopped.
+// one that has gone quiet is stopped. A cache prune has a build's deadline too:
+// its first one may have tens of gigabytes to remove.
 func command(ctx context.Context, dir, name string, args ...string) (*exec.Cmd, *commandDeadline) {
 	deadline := &commandDeadline{limit: *dockerCommandTimeout}
-	if (name == "go" && !localBuilderProbe(args)) || (len(args) > 0 && (args[0] == "build" || (args[0] == "buildx" && len(args) > 1 && args[1] == "build"))) {
+	if (name == "go" && !localBuilderProbe(args)) || (len(args) > 0 && (args[0] == "build" || (args[0] == "buildx" && len(args) > 1 && (args[1] == "build" || args[1] == "prune")))) {
 		deadline.limit, deadline.idle = *buildCommandTimeout, true
 	}
 	bounded, cancel := context.WithCancelCause(ctx)
@@ -1181,11 +1234,15 @@ func runCommand(ctx context.Context, dir, name string, args ...string) error {
 func commandOutput(ctx context.Context, dir, name string, args ...string) (string, error) {
 	cmd, deadline := command(ctx, dir, name, args...)
 	defer deadline.stop()
-	var out bytes.Buffer
+	var out, stderr bytes.Buffer
 	cmd.Stdout = io.MultiWriter(&out, deadline)
-	cmd.Stderr = deadline
+	cmd.Stderr = io.MultiWriter(&stderr, deadline)
 	if err := cmd.Run(); err != nil {
-		return "", commandError(deadline.ctx, cmd, err)
+		err = commandError(deadline.ctx, cmd, err)
+		if said := strings.TrimSpace(stderr.String()); said != "" {
+			err = fmt.Errorf("%w: %s", err, said)
+		}
+		return "", err
 	}
 	return out.String(), nil
 }

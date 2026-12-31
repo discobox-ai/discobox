@@ -654,8 +654,9 @@ bundle setting in `.env` from one inspection of the full local set; the two
 publications must never name different base images or bundles. Failed
 build or publication work stays pending and retries without requiring another
 file change, including the initial build. Docker probes and tag operations have a
-30-second deadline; a build or builder setup is stopped once it has written
-no output for 30 minutes, so a slow build that is still progressing finishes. A single
+30-second deadline; a build, builder setup, or build cache prune is stopped
+once it has written no output for 30 minutes, so a slow build that is still
+progressing finishes. A single
 background presence inspection runs at a time, so a stalled daemon cannot
 stop file-change intake; a failed inspection is logged and retried on the next
 presence tick. Both deadlines are watcher flags. Build-mode references hash
@@ -663,6 +664,21 @@ rendered build arguments alongside watched inputs, so a metadata-rendering
 change also invalidates saved layouts. The inputs themselves are discovered
 again every few seconds, not only at startup, so a file added to a package an
 image builds is watched without restarting the loop.
+
+In local-build mode the watcher keeps at most 50 GB of build cache on the
+Docker daemon's own builder, which builds the base image, and the same on the
+builder that exports the bundles when that is a different one. The pool's own
+BuildKit has the same maximum. After every build pass, a failed one included,
+the watcher runs `docker buildx prune`, which evicts the least recently used
+records above the limit. The prune names those builders and touches no other.
+Inside a discobox, the box's `docker` command sends the base image build to the
+pool's shared builder ([ADR
+0044](docs/adr/0044-builds-run-on-a-pool-shared-buildkit.md)), which bounds its
+own cache. BuildKit doesn't record which project made a cache record, so a
+prune of the daemon's own builder can evict another project's cache. It removes
+no image, container, or volume. A failed prune is logged and doesn't fail the
+build pass. The prune starts after the pass publishes its images. The watcher
+picks up no file change until the prune ends, as with a build.
 
 Dockerfile verification reuses the Taskfile build recipes with test-only tags,
 so checking a Dockerfile cannot move the watcher-owned `:local` tags underneath
