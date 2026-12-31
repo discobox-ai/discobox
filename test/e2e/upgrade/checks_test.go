@@ -24,7 +24,7 @@ type check struct {
 }
 
 // checks is every check, in the order they run in.
-var checks = []check{poolsCheck, boxesCheck, loginCheck, settingsCheck, filesCheck, skillCheck}
+var checks = []check{poolsCheck, boxesCheck, loginCheck, settingsCheck, filesCheck, skillCheck, internetCheck}
 
 // The phases, in order. Each runs only if the one before it passed.
 var phases = []*phase{

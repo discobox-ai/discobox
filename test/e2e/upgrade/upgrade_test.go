@@ -41,6 +41,8 @@ func TestUpgrade(t *testing.T) {
 func TestPostUpgrade(t *testing.T) {
 	p := begin(t, 2)
 	p.verify(t)
+	// Before box 1 is restarted, which starts its installs again.
+	p.each(t, "Every tool of a box made before the upgrade is installed in the end", "box", (*box).toolsInstalled)
 	p.each(t, "A new box made after the upgrade starts and runs a command", "pool", func(b *box) error {
 		if !b.pool.usable {
 			return notUsable{fmt.Sprintf("pool %d is not ready", b.pool.n)}
@@ -70,6 +72,7 @@ func TestBoxUpgrade(t *testing.T) {
 	})
 	// Box 2 is verified as well, since restarting box 1 must not touch it.
 	p.verify(t)
+	p.step(t, "Every tool of the restarted box is installed in the end (box 1)", suite.boxes[0].toolsInstalled)
 }
 
 // upgrade restarts the box, which rebuilds its container on the running
