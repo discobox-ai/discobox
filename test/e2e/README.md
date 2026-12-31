@@ -14,6 +14,9 @@ They cover these commands:
 - The commands that copy files, change a box's skills, show what a box
   installs, and print its state changes: `cp`, `skills`, `provision`, and
   `events`.
+- The commands that manage secrets, release a box from its parent, and run a
+  development tool on a box: `secret`, `release`, and `tools`.
+- The commands that need no box: `version`, `completion`, and `skill`.
 
 ## Run them
 
@@ -79,14 +82,18 @@ func TestStop(t *testing.T) {
   issue's number. The check that the bug breaks follows it, ready for when the bug is
   fixed.
 
-Each test has its own boxes and its own home directory, so a test never depends
-on another one and they run at the same time. A new home directory also means a
-new SSH key, as for a person who runs the CLI for the first time.
+Each test has its own boxes, secrets, and home directory, so a test never depends
+on another one and they run at the same time. The test that binds a secret to the
+whole project is the exception, because every box gets that binding. It doesn't
+call `t.Parallel`, so it ends before the other tests in `TestSecret` start.
+
+A new home directory also means a new SSH key, as for a person who runs the CLI
+for the first time.
 
 A test has five minutes. One CLI call has two.
 
-These helpers are in `cli/cli_test.go`, `cli/box_test.go`, and
-`cli/terminal_test.go`:
+These helpers are in `cli/cli_test.go`, `cli/box_test.go`,
+`cli/terminal_test.go`, `cli/secret_test.go`, and `cli/release_test.go`:
 
 | Helper | What it does |
 |---|---|
@@ -96,6 +103,7 @@ These helpers are in `cli/cli_test.go`, `cli/box_test.go`, and
 | `tryIn(t, dir, args...)` | Does the same as `try`, from the directory `dir`. |
 | `quiet(t, args...)` | Runs the CLI, which must exit with 0 and print nothing. |
 | `checkRefused(t, res, stderr)` | Checks that a command exited with 1 and printed only this on stderr. |
+| `checkRefusedStart(t, res, start)` | Does the same when stderr only has to start with `start`. |
 | `follow(t, args...)` | Starts a command that doesn't end by itself, such as `discobox events`. The test reads its output with `lines` and `waitLine`. The command is stopped when the test ends. |
 | `newBox(t)`, `newNamedBox(t, name)` | Makes a box, waits until it is ready, and returns its ID. |
 | `createBox(t, dir, args...)` | Runs `discobox run -d` with `args` from `dir`, for a test of `run` itself. |
@@ -103,12 +111,16 @@ These helpers are in `cli/cli_test.go`, `cli/box_test.go`, and
 | `list(t, args...)` | Runs `discobox ls` for the test's own boxes. |
 | `waitState(t, id, state)` | Waits until `discobox ls` shows the box in that state. |
 | `waitColumn(t, id, column, value)` | Does the same for any column. |
+| `cell(t, table, row, column)` | Returns one cell of a table that a command printed, by the row's first cell and the column's heading. |
 | `waitReady(t, id)` | Waits until a new box is running and provisioned. |
 | `bootOf(t, id)`, `waitRestarted(t, id, boot)` | Waits until a box that was stopped or restarted is running and provisioned again. Call `bootOf` before the `stop` or `restart`, and pass what it returned. |
 | `newShell(t)` | Makes a box, waits for its shell's prompt, and returns the box's ID and the prompt. |
 | `newTerminal(t, id)` | Starts another shell in the box, and returns its terminal's ID and its prompt. A test that checks what happens after a shell exits uses this one, because the box stops when its first shell exits. |
 | `typeLine(t, id, text)` | Sends the text and then Enter to the box's first terminal. |
 | `waitScreen(t, id, rows...)` | Waits until the box's first terminal shows exactly these rows. |
+| `createSecret(t, name, args...)` | Makes a secret called `secretName(t, name)` and returns its ID. |
+| `secretName(t, name)` | Returns the full name of the test's secret called `name`. |
+| `newLead(t)`, `newChild(t, lead, name)` | Makes a box that can run `discobox` itself, and makes a box from inside it. |
 | `parseJSON(t, out, &v)` | Decodes a command's whole output, and fails on a field `v` doesn't have. |
 
 A failed test's log shows every command it ran, with the exit code, stdout, and
@@ -117,18 +129,24 @@ line of JSON for each. The summary page cuts long lines, and the job log doesn't
 
 `newBox`, `newNamedBox`, and `createBox` add the `e2e` tag that the cleanup
 finds boxes by. The other helpers fail a test that passes them `run`, one of its
-aliases, or `admin box create`, so no test can make a box without the tag.
+aliases, or `admin box create`, so no test can make a box without the tag. They
+don't check a command that runs inside a box, after `exec <box> --`. Make a box
+from inside another one with `newChild`, which adds the tag.
+
+The cleanup finds secrets by name. Name each one with `secretName`.
 
 Some pools can't pause a box. A test that pauses one is skipped on those pools,
 except in `ci:e2e:cli`, whose pool can.
 
 ## Cleanup
 
-Each test deletes its boxes and its SSH key when it ends, whether it passed or
-failed. The test fails if the boxes are not gone within two minutes, or if the
-CLI fails while it deletes them, even when a later try works. An interrupt or a
+Each test deletes its secrets, its boxes, and its SSH key when it ends, whether
+it passed or failed. The test fails if the boxes are not gone within two
+minutes, or if the CLI fails while it deletes any of these, even when a later
+try works. An interrupt or a
 timeout ends the running tests the same way. After the last test, the run fails
-if any box it tagged is still there.
+if any box or secret it made is still there. The server deletes a secret's
+bindings when it deletes the secret.
 
 `ci:e2e:cli` then deletes the server's pool, containers, volumes, network,
 images, builder, and state, and fails if any of its Docker resources are still
@@ -136,8 +154,9 @@ there. Docker's build cache stays, as for any local build. The logs stay in
 `build/ux-smoke/<run>`. When a run fails, the workflow uploads the server's log,
 the errors from the cleanup, and the summary.
 
-If the test process itself is killed, its boxes stay on a `task dev` server.
-`discobox ls --archived --tag e2e` lists them.
+If the test process itself is killed, its boxes and secrets stay on a `task dev`
+server. `discobox ls --archived --tag e2e` lists the boxes. `discobox secret ls`
+lists the secrets, whose names start with `e2e-`.
 
 ## Totals
 

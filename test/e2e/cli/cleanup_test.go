@@ -24,6 +24,10 @@ func (p *person) cleanUp(t *testing.T) {
 	if t.Failed() {
 		p.logBoxes(t)
 	}
+	// The secrets go first: one can be bound to every box of the project.
+	if _, err := p.deleteSecrets(p.name + "-"); err != nil {
+		t.Errorf("cleanup: %v", err)
+	}
 	madeBox, err := p.deleteBoxes(p.tag)
 	if err != nil {
 		t.Errorf("cleanup: %v", err)
@@ -108,6 +112,31 @@ func (c client) deleteBoxes(tag string) (bool, error) {
 	}
 }
 
+// deleteSecrets deletes the secrets whose names start with prefix, and returns
+// those names. The server deletes a secret's bindings with it.
+func (c client) deleteSecrets(prefix string) ([]string, error) {
+	out, err := c.output("-o", "json", "secret", "ls")
+	if err != nil {
+		return nil, err
+	}
+	var listed struct{ Secrets []struct{ ID, Name string } }
+	if err := json.Unmarshal([]byte(out), &listed); err != nil {
+		return nil, fmt.Errorf("list the secrets: %w", err)
+	}
+	var names []string
+	var problems []error
+	for _, secret := range listed.Secrets {
+		if !strings.HasPrefix(secret.Name, prefix) {
+			continue
+		}
+		names = append(names, secret.Name)
+		if _, err := c.output("secret", "rm", secret.ID); err != nil {
+			problems = append(problems, err)
+		}
+	}
+	return names, errors.Join(problems...)
+}
+
 // revokeKeys removes from the server the keys this client has made in its own
 // home directory. madeBox says whether the client made a box.
 func (c client) revokeKeys(madeBox bool) error {
@@ -160,8 +189,8 @@ func (c client) revokeKeys(madeBox bool) error {
 	return nil
 }
 
-// checkNothingLeft reports any box of this run that outlived its own test's
-// cleanup, and deletes it.
+// checkNothingLeft reports any box or secret of this run that outlived its own
+// test's cleanup, and deletes it.
 func checkNothingLeft() error {
 	home, err := os.MkdirTemp("", "discobox-e2e-")
 	if err != nil {
@@ -169,6 +198,14 @@ func checkNothingLeft() error {
 	}
 	defer os.RemoveAll(home) //nolint:errcheck // An empty directory of the system's temporary ones.
 	c := newClient(home)
+	names, err := c.deleteSecrets(personName(suite.id) + "-")
+	for _, name := range names {
+		err = errors.Join(err, fmt.Errorf("secret %s was left behind", name))
+	}
+	return errors.Join(err, c.checkNoBoxLeft())
+}
+
+func (c client) checkNoBoxLeft() error {
 	out, err := c.output("-o", "json", "ls", "--archived", "--tag", cleanupTag)
 	if err != nil {
 		return fmt.Errorf("list what the run left: %w", err)

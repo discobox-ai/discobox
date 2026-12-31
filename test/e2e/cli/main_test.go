@@ -59,7 +59,7 @@ func TestMain(m *testing.M) {
 }
 
 // runLive runs the tests against the server, then reports the totals and
-// checks that no box is left.
+// checks that no box and no secret is left.
 func runLive(m *testing.M) int {
 	bin, err := filepath.Abs(os.Getenv(binEnv))
 	if err != nil {
@@ -79,7 +79,7 @@ func runLive(m *testing.M) int {
 	go func() {
 		for range signals {
 			suite.interrupted.Store(true)
-			fmt.Fprintln(os.Stderr, "interrupted: deleting the boxes this run made")
+			fmt.Fprintln(os.Stderr, "interrupted: deleting the boxes and secrets this run made")
 		}
 	}()
 
@@ -99,12 +99,16 @@ func runLive(m *testing.M) int {
 // and so its own SSH key and state, as somebody new to the server.
 type person struct {
 	client
-	// tag is on every box the test makes, and name starts each one's name, so
-	// tests never see each other's.
+	// tag is on every box the test makes, and name starts the name of each box
+	// and secret, so tests never see each other's.
 	tag, name string
 	// end is when the test is out of time.
 	end time.Time
 }
+
+// personName starts the name of everything the test with this ID makes. A run's
+// ID starts the ID of each of its tests.
+func personName(id string) string { return "e2e-" + id }
 
 // me is the person t's commands run as. The first call makes them, and
 // registers the cleanup of all they make. It skips the test when there is no
@@ -132,7 +136,7 @@ func me(t *testing.T) *person {
 	}
 	id := fmt.Sprintf("%s-%d", suite.id, suite.tests.Add(1))
 	// The home's own cleanup is registered here, so it runs after this one.
-	p := &person{client: newClient(t.TempDir()), tag: cleanupTag + "=" + id, name: "e2e-" + id, end: end}
+	p := &person{client: newClient(t.TempDir()), tag: cleanupTag + "=" + id, name: personName(id), end: end}
 	suite.people.Store(t, p)
 	t.Cleanup(func() {
 		p.cleanUp(t)

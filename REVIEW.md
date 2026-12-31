@@ -713,3 +713,8 @@ Global review expectations:
   default bridge is reachable from every other one. Give it a credential made
   on its first start and kept 0600 under `.tmp`, never a fixed one, as
   `discobox-dev-ha`'s PostgreSQL does.
+- A test in `test/e2e/cli` that checks a list the whole project shares, such as
+  `discobox secret ls` or `discobox secret bound`, looks only at the entries it
+  made. Other tests run at the same time, and `test:e2e:cli` runs against a
+  developer's own `task dev` server, which can have secrets and bindings of its
+  own.

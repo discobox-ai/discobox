@@ -156,6 +156,16 @@ func checkRefused(t *testing.T, res result, stderr string) {
 	}
 }
 
+// checkRefusedStart is checkRefused for a command whose stderr goes on after
+// start.
+func checkRefusedStart(t *testing.T, res result, start string) {
+	t.Helper()
+	if !strings.HasPrefix(res.stderr, start) {
+		t.Fatalf("stderr = %q, want it to start %q", res.stderr, start)
+	}
+	checkRefused(t, res, res.stderr)
+}
+
 // refuseBox fails a test that makes a box without the cleanup's tag.
 func refuseBox(t *testing.T, args []string) {
 	t.Helper()
@@ -167,13 +177,17 @@ func refuseBox(t *testing.T, args []string) {
 // makesBox says whether the CLI's arguments may be those of a command that makes
 // a box: `discobox run`, one of its aliases, or `discobox admin box create`. The
 // word counts anywhere before a `--`, since options can come before the command.
-// `admin terminal create` makes a terminal in a box that is there.
+// `admin terminal create` makes a terminal in a box that is there, and `secret
+// create` makes a secret.
 func makesBox(args []string) bool {
 	if end := slices.Index(args, "--"); end >= 0 {
 		args = args[:end]
 	}
 	for i, arg := range args {
 		if arg == "create" && i >= 2 && args[i-2] == "admin" && args[i-1] == "terminal" {
+			continue
+		}
+		if arg == "create" && i >= 1 && args[i-1] == "secret" {
 			continue
 		}
 		if slices.Contains([]string{"run", "new", "create", "r", "n"}, arg) {
@@ -328,6 +342,9 @@ func TestABoxIsMadeOnlyWithTheCleanupTag(t *testing.T) {
 		{"admin box create", true},
 		{"admin terminal create box", false},
 		{"admin terminal create box run", true},
+		{"secret create --name name", false},
+		{"-o json secret create", false},
+		{"secret create run", true},
 		{"exec box -- run", false},
 		{"ls -q", false},
 	} {
