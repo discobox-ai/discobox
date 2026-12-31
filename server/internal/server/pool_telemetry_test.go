@@ -172,3 +172,21 @@ func TestPoolTelemetrySettings(t *testing.T) {
 		t.Fatalf("telemetry changes moved the pool's generation from %d to %d", before, after)
 	}
 }
+
+// Only who may change a pool may say where its telemetry goes.
+func TestOnlyAProjectAdminSetsPoolTelemetry(t *testing.T) {
+	s := newPersonServer(t)
+	projectID, _, _ := s.teamProject()
+	pool := "/projects/" + projectID + "/pools/pool_test"
+	body := map[string]any{"telemetry": map[string]any{"endpoint": "https://collector.example", "traces": true}}
+	s.want("outsider", http.MethodPatch, pool, body, http.StatusNotFound)
+	for _, subject := range []string{"viewer", "member"} {
+		s.want(subject, http.MethodPatch, pool, body, http.StatusForbidden)
+	}
+	if got := s.want("admin", http.MethodGet, pool, nil, http.StatusOK).Body.String(); strings.Contains(got, "collector.example") {
+		t.Errorf("a refused change was made: %s", got)
+	}
+	if got := s.want("admin", http.MethodPatch, pool, body, http.StatusOK).Body.String(); !strings.Contains(got, "collector.example") {
+		t.Errorf("the admin's change is not in the answer: %s", got)
+	}
+}
