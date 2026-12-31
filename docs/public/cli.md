@@ -2973,6 +2973,13 @@ A pool is the sharing boundary discoboxes are scheduled into, and its own
 runtime host: discoboxes in the same pool share a cache volume, the pool's
 CPU and memory, and a kernel/host. The pool binds to one provider instance at create
 time and cannot be moved.
+
+The --telemetry flags have the pool's agent and its proxy export their own
+OpenTelemetry traces and metrics to an OTLP/HTTP collector, as the services
+discobox-pool-agent and discobox-pool-proxy. Both are off until turned on.
+--telemetry-headers-file holds the headers a collector authenticates with, one
+"Name: value" on each line. discobox stores them encrypted and never shows
+their values again.
 ~~~~
 
 ```text
@@ -2996,6 +3003,11 @@ discobox admin pool create NAME [flags]
 | --sandbox-os | string | linux | The OS the pool's discoboxes run: linux, or darwin on a VM provider whose driver boots macOS. It cannot change after the pool is created |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --storage | size |  | Storage for the pool, such as 100g; no provider accepts it today (0 = unset) |
+| --telemetry-endpoint | string |  | OTLP/HTTP base URL of the collector the pool's agent and proxy export to, such as https://collector.example.com:4318; traces go to /v1/traces under it and metrics to /v1/metrics. It is reached from the pool, through the pool's outbound proxy |
+| --telemetry-headers-file | string |  | Read the headers to send the collector from FILE (- for stdin), one "Name: value" on each line; they replace the stored ones and need an https endpoint |
+| --telemetry-metrics | bool | false | Export metrics Value when passed without an argument: true. |
+| --telemetry-sampling-ratio | float64 | 1 | The share of traces to record, from 0 to 1; metrics are not sampled |
+| --telemetry-traces | bool | false | Export traces Value when passed without an argument: true. |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 | --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
@@ -3408,6 +3420,18 @@ its byte counts are audited. A discobox a person creates passes through every
 level's hosts; one a discobox created, only its own level's, which a discobox
 may set only to hosts its own passthrough covers. On an update,
 --clear-egress-passthrough empties this level's list.
+
+The --telemetry flags have the pool's agent and its proxy export their own
+OpenTelemetry traces and metrics to an OTLP/HTTP collector, as the services
+discobox-pool-agent and discobox-pool-proxy. Both are off until turned on.
+--telemetry-headers-file holds the headers a collector authenticates with, one
+"Name: value" on each line. discobox stores them encrypted and never shows
+their values again.
+
+A running pool takes a change within a minute, without a restart. A flag left out
+keeps what the pool has, headers included. Headers never follow a change of
+--telemetry-endpoint: give --telemetry-headers-file or --remove-telemetry-headers
+with it.
 ~~~~
 
 ```text
@@ -3433,8 +3457,15 @@ discobox admin pool update POOL [flags]
 | --pool-machine-memory | size |  | On providers that run each pool in a machine of its own, that machine's memory, such as 8g or 512m: it runs the pool's agent, proxy and caches, and no discobox. A change takes effect when the pool's machine is next made, never by replacing a running one; recreate the pool to have it at once (0 = the pool's own --memory where it has one, else the provider's default) |
 | --profiling | bool | false | Have the pool's agent, proxy and BuildKit mediator serve Go's pprof profiles on the pool's own loopback, for "discobox admin pool pprof" to fetch; a change restarts the agent and proxy, and the BuildKit mediator takes it when it next starts; a pool pinned to an agent bundle from before the setting does not start with it on Value when passed without an argument: true. |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --remove-telemetry | bool | false | Remove all the pool's telemetry settings, its stored headers included Value when passed without an argument: true. |
+| --remove-telemetry-headers | bool | false | Remove the stored headers Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --storage | size |  | Storage for the pool, such as 100g; no provider accepts it today (0 = unset) |
+| --telemetry-endpoint | string |  | OTLP/HTTP base URL of the collector the pool's agent and proxy export to, such as https://collector.example.com:4318; traces go to /v1/traces under it and metrics to /v1/metrics. It is reached from the pool, through the pool's outbound proxy |
+| --telemetry-headers-file | string |  | Read the headers to send the collector from FILE (- for stdin), one "Name: value" on each line; they replace the stored ones and need an https endpoint |
+| --telemetry-metrics | bool | false | Export metrics Value when passed without an argument: true. |
+| --telemetry-sampling-ratio | float64 | 1 | The share of traces to record, from 0 to 1; metrics are not sampled |
+| --telemetry-traces | bool | false | Export traces Value when passed without an argument: true. |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 | --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 

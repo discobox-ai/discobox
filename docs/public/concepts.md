@@ -182,6 +182,58 @@ traffic still works then, but programs that resolve names themselves use the
 provider's DNS. The stub stays available to programs that query its address
 directly.
 
+### Export a pool's traces and metrics
+
+A pool runs two processes of its own beside your boxes: an agent, which manages
+the boxes, and a proxy, which carries their network traffic. Both can export
+OpenTelemetry traces and metrics to a collector that accepts OTLP over HTTP.
+Exporting is off until you turn it on, and each pool has its own settings. You
+need permission to change the pool.
+
+Put the headers your collector authenticates with in a file, one to a line:
+
+```text
+Authorization: Bearer YOUR_COLLECTOR_TOKEN
+```
+
+Then point the pool at the collector:
+
+```sh
+discobox admin pool update my-pool \
+  --telemetry-endpoint https://collector.example.com:4318 \
+  --telemetry-headers-file headers.txt \
+  --telemetry-traces \
+  --telemetry-metrics \
+  --telemetry-sampling-ratio 0.1
+```
+
+That one command covers both processes. They show up in the collector as the
+services `discobox-pool-agent` and `discobox-pool-proxy`, each with the pool's
+ID in `discobox.pool.id`. The sampling ratio is the share of traces to record,
+and does not affect metrics.
+
+A running pool takes a change within a minute. Nothing restarts, and open
+connections stay up. Delete `headers.txt` once the command succeeds. Discobox
+stores the headers encrypted and shows only their names.
+
+- To replace the credential, run the command again with only
+  `--telemetry-headers-file`.
+- To move to another collector, give `--telemetry-endpoint` together with
+  `--telemetry-headers-file` or `--remove-telemetry-headers`. Stored headers are
+  never sent to a new endpoint.
+- To stop exporting and keep the settings, use `--telemetry-traces=false
+  --telemetry-metrics=false`. To remove the settings, use `--remove-telemetry`.
+
+The pool connects to the collector, not your machine. The connection goes
+through the pool's outbound proxy and trusts its CA certificates. A pool limited
+to public addresses can only reach a collector at a public address. No pool can
+reach a collector on its own loopback, at a link-local address, or at a cloud
+metadata address.
+
+Traces and metrics leave out URL paths and queries, headers, bodies, and the
+text of errors. A trace of a box's request does name the box and the host it
+asked for. Metrics name neither.
+
 ## Lifecycle and storage
 
 The console shows each box's state: running, starting, stopped, archived or
