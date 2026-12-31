@@ -1,7 +1,8 @@
 // Package cichanges_test checks how CI decides a pull request changes only
 // docs/: scripts/ci-changes.sh's answer, and that every job of the CI
-// workflow waits on it; each workflow's concurrency group and cancellation;
-// and where the live run's provider keys may be.
+// workflow waits on it; which end-to-end tests scripts/e2e-changes.sh chooses,
+// and that the E2E CLI workflow runs those; each workflow's concurrency group
+// and cancellation; and where the live run's provider keys may be.
 package cichanges_test
 
 import (
@@ -20,13 +21,6 @@ import (
 // merged the way GitHub's refs/pull/N/merge is, and the script run on that
 // merge commit as the changes job runs it.
 func TestChanges(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("requires a POSIX shell")
-	}
-	script, err := filepath.Abs("../../scripts/ci-changes.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, tc := range []struct {
 		name  string
 		event string
@@ -61,40 +55,165 @@ func TestChanges(t *testing.T) {
 		}, "code=true"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			git(t, dir, "init", "-q", "-b", "main")
-			write(t, dir, "cli/main.go", "package main\n")
-			write(t, dir, "docs/adr/old.md", "old\n")
-			commit(t, dir, "base")
-			// The base branch moves on after the PR branches off, so HEAD^1
-			// differs from the PR's own parent, as it does on GitHub.
-			git(t, dir, "checkout", "-q", "-b", "pr")
-			tc.pr(t, dir)
-			commit(t, dir, "pr")
-			git(t, dir, "checkout", "-q", "main")
-			write(t, dir, "server/main.go", "package main\n")
-			commit(t, dir, "main moves on")
-			git(t, dir, "merge", "-q", "--no-ff", "-m", "merge", "pr")
-
-			output := filepath.Join(t.TempDir(), "output")
-			cmd := exec.CommandContext(t.Context(), script, tc.event) //nolint:gosec // G204: the repository's own script, run on a fixture event name.
-			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "GITHUB_OUTPUT="+output)
-			out, err := cmd.Output()
-			if err != nil {
-				t.Fatalf("%s: %v", out, err)
-			}
-			if got := strings.TrimSpace(string(out)); got != tc.want {
-				t.Errorf("printed %q, want %q", got, tc.want)
-			}
-			written, err := os.ReadFile(output)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := strings.TrimSpace(string(written)); got != tc.want {
-				t.Errorf("wrote %q to GITHUB_OUTPUT, want %q", got, tc.want)
-			}
+			checkScript(t, "ci-changes.sh", tc.event, func(t *testing.T, dir string) {
+				write(t, dir, "cli/main.go", "package main\n")
+				write(t, dir, "docs/adr/old.md", "old\n")
+			}, tc.pr, tc.want)
 		})
+	}
+}
+
+// Each case is a pull request merged as GitHub merges it, and the end-to-end
+// tests that scripts/e2e-changes.sh chooses for it.
+func TestE2EChanges(t *testing.T) {
+	const dir = "test/e2e/cli/"
+	command := func(name string) string {
+		return "package cli\n\nfunc " + name + "(t *testing.T) {\n}\n"
+	}
+	for _, tc := range []struct {
+		name  string
+		event string
+		pr    func(t *testing.T, repo string)
+		want  string
+	}{
+		{"no end-to-end test", "pull_request", func(t *testing.T, repo string) {
+			write(t, repo, "cli/main.go", "package main // changed\n")
+			write(t, repo, "test/e2e/ci.py", "# changed\n")
+		}, "run="},
+		{"a changed command", "pull_request", func(t *testing.T, repo string) {
+			write(t, repo, dir+"send_test.go", command("TestSend")+"// changed\n")
+		}, "run=^(TestSend)$"},
+		{"a changed command and a new one of two words", "pull_request", func(t *testing.T, repo string) {
+			write(t, repo, dir+"send_test.go", command("TestSend")+"// changed\n")
+			write(t, repo, dir+"new_key_test.go", command("TestNewKey"))
+		}, "run=^(TestNewKey|TestSend)$"},
+		{"a helper file, though it has tests of its own", "pull_request", func(t *testing.T, repo string) {
+			write(t, repo, dir+"box_test.go", command("TestABoxHelperWorks")+"// changed\n")
+			write(t, repo, dir+"main_test.go", "package cli\n\nfunc TestMain(m *testing.M) {\n}\n")
+		}, "run="},
+		{"a deleted command", "pull_request", func(t *testing.T, repo string) {
+			git(t, repo, "rm", "-q", dir+"send_test.go")
+		}, "run="},
+		{"a renamed command", "pull_request", func(t *testing.T, repo string) {
+			git(t, repo, "rm", "-q", dir+"send_test.go")
+			write(t, repo, dir+"type_test.go", command("TestType"))
+		}, "run=^(TestType)$"},
+		{"a file elsewhere under test/e2e", "pull_request", func(t *testing.T, repo string) {
+			write(t, repo, "test/e2e/other/send_test.go", command("TestSend"))
+			write(t, repo, dir+"deeper/send_test.go", command("TestSend"))
+		}, "run="},
+		{"a push runs everything", "push", func(t *testing.T, repo string) {
+			write(t, repo, dir+"send_test.go", command("TestSend")+"// changed\n")
+		}, "run=."},
+		{"the nightly run runs everything", "schedule", func(t *testing.T, repo string) {
+			write(t, repo, "cli/main.go", "package main // changed\n")
+		}, "run=."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkScript(t, "e2e-changes.sh", tc.event, func(t *testing.T, repo string) {
+				write(t, repo, "cli/main.go", "package main\n")
+				write(t, repo, dir+"box_test.go", command("TestABoxHelperWorks"))
+				write(t, repo, dir+"send_test.go", command("TestSend"))
+				write(t, repo, dir+"send_key_test.go", command("TestSendKey"))
+			}, tc.pr, tc.want)
+		})
+	}
+}
+
+// A test function that the script can't find from its file's name would be left
+// out of the pull request that changes it, with nothing to say so. This adds
+// the repository's own test files in a pull request, and every function that
+// has a test for a server, which is a t.Run named with a sentence, is chosen.
+func TestE2EChangesFindsEveryCommand(t *testing.T) {
+	paths, err := filepath.Glob("../../test/e2e/cli/*_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{}
+	var functions []string
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A checkout on Windows can have CRLF line endings.
+		source := strings.ReplaceAll(string(data), "\r\n", "\n")
+		files["test/e2e/cli/"+filepath.Base(path)] = source
+		for _, function := range strings.Split(source, "\nfunc ")[1:] {
+			name, _, _ := strings.Cut(function, "(")
+			if strings.HasPrefix(name, "Test") && strings.Contains(function, "\n\tt.Run(\"") {
+				functions = append(functions, name)
+			}
+		}
+	}
+	if len(functions) == 0 {
+		t.Fatal("no end-to-end test found")
+	}
+	checkScript(t, "e2e-changes.sh", "pull_request", func(t *testing.T, repo string) {
+		write(t, repo, "cli/main.go", "package main\n")
+	}, func(t *testing.T, repo string) {
+		for name, source := range files {
+			write(t, repo, name, source)
+		}
+	}, "run=^("+strings.Join(functions, "|")+")$")
+}
+
+// A pull request runs only the tests the script chose, and no job but the one
+// that chooses when it chose none. Main runs them all, on a push and nightly,
+// and a later push never cancels a run of main's.
+func TestE2EWorkflowRunsTheChosenTests(t *testing.T) {
+	data, err := os.ReadFile("../../.github/workflows/e2e-cli.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow struct {
+		On struct {
+			PullRequest struct {
+				Paths []string `yaml:"paths"`
+			} `yaml:"pull_request"`
+			Push struct {
+				Branches []string `yaml:"branches"`
+			} `yaml:"push"`
+			Schedule []map[string]string `yaml:"schedule"`
+		} `yaml:"on"`
+		Concurrency struct {
+			CancelInProgress any `yaml:"cancel-in-progress"`
+		} `yaml:"concurrency"`
+		Jobs map[string]struct {
+			Needs any    `yaml:"needs"`
+			If    string `yaml:"if"`
+			Steps []struct {
+				With map[string]any `yaml:"with"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(workflow.On.PullRequest.Paths, ","), "test/e2e/cli/*_test.go"; got != want {
+		t.Errorf("a pull request runs it for %q, want %q", got, want)
+	}
+	if got := strings.Join(workflow.On.Push.Branches, ","); got != "main" {
+		t.Errorf("a push runs it on %q, want main", got)
+	}
+	if len(workflow.On.Schedule) != 1 {
+		t.Errorf("it has %d schedules, want the nightly one", len(workflow.On.Schedule))
+	}
+	if got, want := fmt.Sprint(workflow.Concurrency.CancelInProgress), "${{ github.event_name == 'pull_request' }}"; got != want {
+		t.Errorf("cancel-in-progress %q, want %q", got, want)
+	}
+	job := workflow.Jobs["e2e-cli"]
+	if job.Needs != "choose" || job.If != "needs.choose.outputs.run != ''" {
+		t.Errorf("the tests' job needs %v and runs if %q, want choose and its answer not empty", job.Needs, job.If)
+	}
+	target := ""
+	for _, step := range job.Steps {
+		if value, ok := step.With["target"]; ok {
+			target = fmt.Sprint(value)
+		}
+	}
+	if want := "ci:e2e:cli RUN=${{ needs.choose.outputs.run }}"; target != want {
+		t.Errorf("the tests' job runs %q, want %q", target, want)
 	}
 }
 
@@ -296,6 +415,52 @@ func TestMainBuildCoalescesOnlyBuildingRuns(t *testing.T) {
 	}
 	if got := workflow.On.WorkflowRun; strings.Join(got.Workflows, ",") != "CI" || strings.Join(got.Branches, ",") != "main" {
 		t.Errorf("runs after %v on %v, want CI on main", got.Workflows, got.Branches)
+	}
+}
+
+// checkScript runs a script of scripts/ on a pull request, a commit of base then
+// one of pr, merged the way GitHub's refs/pull/N/merge is. It checks the line
+// the script prints and writes to GITHUB_OUTPUT.
+func checkScript(t *testing.T, name, event string, base, pr func(t *testing.T, dir string), want string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a POSIX shell")
+	}
+	script, err := filepath.Abs("../../scripts/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	git(t, dir, "init", "-q", "-b", "main")
+	base(t, dir)
+	commit(t, dir, "base")
+	// The base branch moves on after the PR branches off, so HEAD^1
+	// differs from the PR's own parent, as it does on GitHub.
+	git(t, dir, "checkout", "-q", "-b", "pr")
+	pr(t, dir)
+	commit(t, dir, "pr")
+	git(t, dir, "checkout", "-q", "main")
+	write(t, dir, "server/main.go", "package main\n")
+	commit(t, dir, "main moves on")
+	git(t, dir, "merge", "-q", "--no-ff", "-m", "merge", "pr")
+
+	output := filepath.Join(t.TempDir(), "output")
+	cmd := exec.CommandContext(t.Context(), script, event) //nolint:gosec // G204: a script of the repository's own, run on a fixture event name.
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GITHUB_OUTPUT="+output)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("%s: %v", out, err)
+	}
+	if got := strings.TrimSpace(string(out)); got != want {
+		t.Errorf("printed %q, want %q", got, want)
+	}
+	written, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(written)); got != want {
+		t.Errorf("wrote %q to GITHUB_OUTPUT, want %q", got, want)
 	}
 }
 

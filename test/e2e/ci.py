@@ -31,6 +31,8 @@ ROOT = Path(__file__).resolve().parents[2]
 # base image's build from the bound it is given, so it is given the rest.
 LIMIT = int(os.environ.get("E2E_LIMIT", "2700"))
 SUITE_LIMIT = 1200
+# Which tests to run, as a pattern for go test -run. "." is every test.
+RUN = os.environ.get("E2E_RUN", ".")
 # How long the pool may take to build its snapshot.
 SNAPSHOT_LIMIT = 300
 os.environ["UX_SMOKE_LIMIT"] = str(LIMIT - SUITE_LIMIT)
@@ -180,6 +182,7 @@ def tested():
     stack.command(["go", "build", "-o", stack.ARTIFACTS, "./cli/cmd/discobox"], limit=600)
     version = stack.command([stack.ARTIFACTS / "discobox", "version", "--client"]).strip()
     lines.append(f"`discobox version`: `{version}`")
+    lines.append("Tests: all" if RUN == "." else f"Tests: only those that match `{RUN}`")
     return "".join(f"- {line}\n" for line in lines)
 
 
@@ -236,7 +239,7 @@ def suite():
                DISCOBOX_E2E_SERVER=stack.URL, DISCOBOX_E2E_SUMMARY=str(SUMMARY),
                DISCOBOX_E2E_MUST_PAUSE="1")
     test = subprocess.Popen(
-        ["go", "test", "-count=1", "-json", f"-timeout={SUITE_LIMIT}s", "./test/e2e/cli"],
+        ["go", "test", "-count=1", "-json", f"-timeout={SUITE_LIMIT}s", "-run", RUN, "./test/e2e/cli"],
         cwd=ROOT, env=env, start_new_session=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     output = Output(test.stdout)
     output.start()
