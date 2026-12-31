@@ -16,8 +16,9 @@ type check struct {
 	setupName, verifyName string
 	// about is what a failure names: "pool" or "box".
 	about string
-	// needsBox skips verify for a box that is not running, which boxesCheck
-	// has already failed for.
+	// needsBox skips verify for a box that is not running, which boxesCheck or
+	// the box's restart has already failed for. The recording before the upgrade
+	// verifies these checks first.
 	needsBox      bool
 	setup, verify func(b *box) error
 }

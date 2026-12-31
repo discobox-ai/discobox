@@ -53,6 +53,10 @@ var boxesCheck = check{
 		return b.waitReady(readyLimit)
 	},
 	verify: func(b *box) error {
+		if !b.usable {
+			// Its restart failed, and has said so.
+			return notUsable{fmt.Sprintf("box %d is not running", b.n)}
+		}
 		b.usable = false
 		if err := b.waitReady(waitLimit); err != nil {
 			return err
