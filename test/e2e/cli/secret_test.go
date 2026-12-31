@@ -11,9 +11,11 @@ import (
 
 // The value of each secret the tests make. A box gets a stand-in for it with
 // other digits, so there are enough of them that the two are never the same.
+// otherValue has two digits more than firstValue, so that the format the server
+// reads from a secret's value shows which of the two the secret has.
 const (
 	firstValue   = "newvalue-582047193366"
-	otherValue   = "newvalue-482915730264"
+	otherValue   = "newvalue-48291573026481"
 	noSecret     = "nosuchsecret"
 	noMatchError = "no secret ID matches short ID \"nosuchsecret\""
 )
@@ -157,15 +159,25 @@ func TestSecret(t *testing.T) {
 		checkRefused(t, try(t, "secret", "get", secretName(t, "sec")), "request failed: 404 Not Found: secret not found\n")
 	})
 
-	t.Run("Updating a secret's value and longest binding does not print the value", func(t *testing.T) {
+	t.Run("Updating a secret's value and longest binding stores them and does not print the value", func(t *testing.T) {
 		t.Parallel()
-		createSecret(t, "sec")
-		res := try(t, "secret", "update", secretName(t, "sec"), "--token", otherValue, "--max-binding-ttl", "3d", "--route", "*")
-		if res.code != 0 {
-			t.Fatalf("exit code = %d, want 0", res.code)
+		name := secretName(t, "sec")
+		created := run(t, "secret", "create", "--name", name, "--token", firstValue, "--route", "api.example.com")
+		checkFields(t, created, map[string]string{
+			"SENT TO": "api.example.com", "MAX BINDING TTL": "1h", "FORMAT": "newvalue-{digits:12} (read from the value)",
+		})
+		want := map[string]string{
+			"SENT TO": "*", "MAX BINDING TTL": "72h", "FORMAT": "newvalue-{digits:14} (read from the value)",
 		}
-		checkFields(t, res.stdout, map[string]string{"SENT TO": "*", "MAX BINDING TTL": "72h"})
-		checkNoValue(t, res, otherValue)
+		updated := try(t, "secret", "update", name, "--token", otherValue, "--max-binding-ttl", "3d", "--route", "*")
+		got := try(t, "secret", "get", name)
+		for _, res := range []result{updated, got} {
+			if res.code != 0 {
+				t.Fatalf("exit code = %d, want 0", res.code)
+			}
+			checkFields(t, res.stdout, want)
+			checkNoValue(t, res, otherValue)
+		}
 	})
 
 	t.Run("Updating a secret with a wrong lifetime or route is refused and changes nothing", func(t *testing.T) {
