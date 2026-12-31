@@ -110,8 +110,8 @@ func collectLogs(phase string) {
 
 var commandLog sync.Mutex
 
-// logCommand adds a CLI command and what it did to the run's commands.log.
-func logCommand(args []string, stdout, stderr string, code int, err error) {
+// logCommand adds a command and what it did to the run's commands.log.
+func logCommand(command, stdout, stderr string, err error) {
 	commandLog.Lock()
 	defer commandLog.Unlock()
 	file, openErr := os.OpenFile(filepath.Join(suite.dir, "commands.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
@@ -120,5 +120,5 @@ func logCommand(args []string, stdout, stderr string, code int, err error) {
 		return
 	}
 	defer file.Close() //nolint:errcheck // A log.
-	fmt.Fprintf(file, "%s discobox %q\nexit code: %d, error: %v\nstdout:\n%s\nstderr:\n%s\n", time.Now().UTC().Format(time.RFC3339), args, code, err, stdout, stderr)
+	fmt.Fprintf(file, "%s %s\nerror: %v\nstdout:\n%s\nstderr:\n%s\n", time.Now().UTC().Format(time.RFC3339), command, err, stdout, stderr)
 }

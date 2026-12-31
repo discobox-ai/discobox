@@ -22,18 +22,24 @@ type container struct {
 	}
 }
 
-// docker runs the docker command, which must exit with 0, and returns its
-// stdout.
+// docker runs the docker command and returns its stdout.
 func docker(limit time.Duration, args ...string) (string, error) {
+	stdout, _, err := execute(limit, nil, "", "docker", args...)
+	return stdout, err
+}
+
+// execute runs a command that is not the discobox CLI, which must exit with 0.
+// With no env, it has the test's own.
+func execute(limit time.Duration, env []string, stdin, name string, args ...string) (stdout, stderr string, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "docker", args...) //nolint:gosec // The test's own arguments.
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		return stdout.String(), fmt.Errorf("docker %s: %w: %s", strings.Join(args, " "), errors.Join(err, ctx.Err()), strings.TrimSpace(stderr.String()))
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // The test's own arguments.
+	var out, errs bytes.Buffer
+	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr, cmd.WaitDelay = env, strings.NewReader(stdin), &out, &errs, 5*time.Second
+	if err = cmd.Run(); err != nil {
+		err = fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), errors.Join(err, ctx.Err()), strings.TrimSpace(errs.String()))
 	}
-	return stdout.String(), nil
+	return out.String(), errs.String(), err
 }
 
 // findContainer is the one container that the filter finds.

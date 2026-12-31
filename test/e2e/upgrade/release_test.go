@@ -2,6 +2,7 @@ package upgrade
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"path"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -18,6 +18,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/releasemanifest"
 	"github.com/discobox-ai/discobox/pkg/serverstage"
 	"github.com/discobox-ai/discobox/pkg/version"
+	"github.com/discobox-ai/discobox/test/e2e/testcli"
 )
 
 const (
@@ -32,10 +33,11 @@ const (
 type release struct {
 	version  string
 	manifest releasemanifest.Manifest
-	// manifestFile is the manifest on disk, which the server reads.
-	manifestFile string
-	// cli and server are the release's binaries.
-	cli, server string
+	// manifestURL and manifestText are where the manifest came from and all of
+	// it.
+	manifestURL, manifestText string
+	// cli is a copy of the release's CLI, once it was installed.
+	cli testcli.Client
 }
 
 // published is a release as GitHub's API lists it. A release is stable once a
@@ -158,62 +160,55 @@ func get(url string) ([]byte, error) {
 	return data, err
 }
 
-// downloadReleases downloads both releases at the same time.
-func downloadReleases() error {
-	done := make(chan error, 2)
-	for _, r := range []*release{&suite.from, &suite.to} {
-		go func() { done <- r.download() }()
-	}
-	return errors.Join(<-done, <-done)
+// downloadManifests gets what each release says of its binaries, images, and
+// bundles. The checks compare the running server and boxes with it.
+func downloadManifests() error {
+	return errors.Join(suite.from.downloadManifest(), suite.to.downloadManifest())
 }
 
-// download gets the release's CLI, server, and base image. The CLI and server
-// must have the digests that the release's manifest gives.
-func (r *release) download() error {
-	const platform = "linux-amd64"
+func (r *release) downloadManifest() error {
 	repo := "discobox"
 	if version.MainBuild(r.version) {
 		repo = "discobox-main"
 	}
-	data, err := get(fmt.Sprintf("https://github.com/%s/%s/releases/download/%s/discobox-manifest-%s.json", owner, repo, r.version, platform))
+	r.manifestURL = fmt.Sprintf("https://github.com/%s/%s/releases/download/%s/discobox-manifest-linux-amd64.json", owner, repo, r.version)
+	data, err := get(r.manifestURL)
 	if err != nil {
 		return err
 	}
+	r.manifestText = string(data)
 	if r.manifest, err = releasemanifest.Parse(data); err != nil {
 		return err
 	}
 	if r.manifest.Version != r.version {
 		return fmt.Errorf("the manifest of %s is for %q", r.version, r.manifest.Version)
 	}
-	r.manifestFile = filepath.Join(suite.dir, "manifest-"+r.version+".json")
-	if err := os.WriteFile(r.manifestFile, data, 0o600); err != nil {
-		return err
-	}
-	if r.cli, err = stage(r.manifest.Clients, "discobox"); err != nil {
-		return err
-	}
-	if r.server, err = stage(r.manifest.Servers, "discobox-server"); err != nil {
-		return err
-	}
-	// Before the upgrade, so that a slow registry does not use up the five
-	// minutes that the new server waits for its pools.
-	_, err = docker(10*time.Minute, "pull", "--quiet", r.manifest.Images.SandboxBase)
-	return err
+	return nil
 }
 
-// stage downloads the command for this platform, as the CLI downloads its
-// server: from the first of its addresses that serves the right digest.
-func stage(all []serverstage.Manifest, command string) (string, error) {
+// checkBinary compares a file with the digest that the release's manifest gives
+// for command.
+func checkBinary(all []serverstage.Manifest, command, file string) error {
+	data, err := os.ReadFile(file) //nolint:gosec // A binary that this run installed.
+	if err != nil {
+		return err
+	}
+	got := fmt.Sprintf("%x", sha256.Sum256(data))
 	for _, m := range all {
 		if m.Command != command || m.OS != "linux" || m.Arch != "amd64" {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-		defer cancel()
-		dir, err := serverstage.Stage(ctx, m, serverstage.Options{Root: filepath.Join(suite.dir, "bin", command)})
-		return filepath.Join(dir, command), err
+		for _, asset := range m.Assets {
+			if asset.Name != command {
+				continue
+			}
+			if asset.SHA256 != got {
+				return fmt.Errorf("the SHA-256 of %s = %s, want %s, which the release's manifest gives for %s", file, got, asset.SHA256, command)
+			}
+			return nil
+		}
 	}
-	return "", fmt.Errorf("the release's manifest has no %s for linux/amd64", command)
+	return fmt.Errorf("the release's manifest has no %s for linux/amd64", command)
 }
 
 func TestTheOldReleaseIsTheNewestStableOneBeforeTheNewRelease(t *testing.T) {

@@ -320,8 +320,9 @@ test runs nightly, by hand, and on a push to main that changes the CLI, the
 server, the pool or sandbox agent, `api`, `pkg`, those tests, the smoke's
 `run.py`, or the `shell` harness. A pull request runs only the tests of the
 commands whose test files it adds or changes, which `scripts/e2e-changes.sh`
-chooses. The `E2E upgrade` workflow (`ci:e2e:upgrade`) upgrades a server between
-two published releases and checks that its Docker pools and boxes survive. It
+chooses. The `E2E upgrade` workflow (`ci:e2e:upgrade`) upgrades one published
+release to another with the install script and `discobox ls`, as a person does,
+and checks that its Docker pools and boxes survive. It
 runs after each release, nightly against the newest main build, by hand, and on
 pull requests that change the test. Portable `ci:test` stays
 independent of Docker. The Linux `test-race` job runs the same suite under the

@@ -167,12 +167,26 @@ func (b *box) unchanged(path string) error {
 
 // call runs the CLI, which must exit with 0, logs it, and returns its stdout.
 func call(stdin string, args ...string) (string, error) {
-	stdout, stderr, code, err := suite.cli.Exec(testcli.Call{Stdin: stdin, Limit: commandLimit}, args...)
-	logCommand(args, stdout, stderr, code, err)
+	return callWith(suite.cli, testcli.Call{Stdin: stdin, Limit: commandLimit}, args...)
+}
+
+func callWith(cli testcli.Client, how testcli.Call, args ...string) (string, error) {
+	stdout, stderr, code, err := cli.Exec(how, args...)
 	if err == nil && code != 0 {
-		err = fmt.Errorf("discobox %q: exit code = %d, want 0: %s", args, code, strings.TrimSpace(stderr))
+		err = fmt.Errorf("discobox %q: exit code = %d, want 0: %s", args, code, lastLines(stderr, 20))
 	}
+	logCommand(fmt.Sprintf("discobox %q", args), stdout, stderr, err)
 	return stdout, err
+}
+
+// lastLines is the end of a command's output, where its error is. Before that,
+// a download may have printed a line for each second. commands.log has it all.
+func lastLines(output string, most int) string {
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	if left := len(lines) - most; left > 0 {
+		return fmt.Sprintf("(%d more lines in commands.log)\n%s", left, strings.Join(lines[left:], "\n"))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // run is call for a command whose output does not matter.

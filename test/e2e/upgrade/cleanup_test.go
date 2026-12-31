@@ -19,26 +19,29 @@ import (
 // cleanUp deletes everything the run made but its logs. It goes on after a
 // failure, to leave as little as it can.
 func cleanUp() error {
-	// The tests' time, and an interrupt that ended them, don't end this.
-	suite.end = time.Time{}
+	// The tests' time, and an interrupt that ended them, don't end this. The
+	// last two minutes are for what no longer needs the server.
+	if !suite.end.IsZero() {
+		suite.end = suite.end.Add(cleanupReserve - 2*time.Minute)
+	}
 	suite.interrupted.Store(false)
 
 	problems := []error{}
 	ids, err := poolIDs()
 	problems = append(problems, err)
-	if suite.server.release != nil {
+	if suite.server.launched {
 		problems = append(problems, deleteThroughServer())
 	}
-	if suite.server.running() {
-		if err := suite.server.shutDown(); err != nil {
-			problems = append(problems, err, suite.server.kill())
+	if old, running := suite.server.find(); running {
+		if err := suite.server.shutDown(old); err != nil {
+			problems = append(problems, err, old.kill())
 		}
 	}
 	for _, id := range ids {
 		problems = append(problems, deleteFromDocker(id))
 	}
-	problems = append(problems, os.RemoveAll(suite.server.sockets))
-	for _, name := range []string{"server", "bin", "home", "skills", "empty.env"} {
+	problems = append(problems, suite.server.keepLogs(), os.RemoveAll(suite.server.sockets))
+	for _, name := range []string{"server", "home", "cli", "skills", "empty.env"} {
 		problems = append(problems, os.RemoveAll(filepath.Join(suite.dir, name)))
 	}
 	return errors.Join(problems...)
@@ -73,8 +76,8 @@ func poolIDs() (ids []string, err error) {
 // deleteThroughServer purges the boxes and then deletes the pools, as a person
 // would. It starts the server again if the run ended with none.
 func deleteThroughServer() error {
-	if !suite.server.running() {
-		if err := suite.server.start(*suite.server.release); err != nil {
+	if !suite.server.answers() {
+		if err := suite.server.launch(); err != nil {
 			return err
 		}
 	}
@@ -82,6 +85,8 @@ func deleteThroughServer() error {
 		// A pool that did not upgrade can still be deleted.
 		fmt.Fprintln(os.Stderr, "cleanup:", err)
 	}
+	// The server may not have answered yet when it was started.
+	suite.server.matchCLI()
 	var problems []error
 	var boxes struct{ Sandboxes []struct{ ID string } }
 	// Not `discobox ls --archived`, which v0.20.0 does not have.

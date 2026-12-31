@@ -12,7 +12,7 @@ import (
 // publishSummary prints the summary, keeps it with the run's logs, and adds it
 // to the summary page of a GitHub Actions run.
 func publishSummary(cleanupErr error) error {
-	page := summary(suite.from.version, suite.to.version, phases, cleanupErr)
+	page := summary(suite.from.version, suite.to.version, suite.notes, phases, cleanupErr)
 	fmt.Println(page)
 	err := os.WriteFile(filepath.Join(suite.dir, "summary.md"), []byte(page), 0o600)
 	path := os.Getenv("GITHUB_STEP_SUMMARY")
@@ -27,14 +27,17 @@ func publishSummary(cleanupErr error) error {
 	return errors.Join(err, writeErr, file.Close())
 }
 
-// summary is the versions, one line for each phase, and what failed, as
-// Markdown.
-func summary(from, to string, phases []*phase, cleanupErr error) string {
+// summary is the versions, the notes, one line for each phase, and what failed,
+// as Markdown.
+func summary(from, to string, notes []string, phases []*phase, cleanupErr error) string {
 	if from == "" {
 		from = "the newest stable release"
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "## Upgrade %s → %s\n\n", from, to)
+	for _, note := range notes {
+		fmt.Fprintf(&b, "%s\n\n", note)
+	}
 	for _, p := range phases {
 		switch {
 		case p.passed():
@@ -81,13 +84,15 @@ func TestTheSummaryShowsThePhasesAndWhatFailed(t *testing.T) {
 		test: "A file written before the upgrade is still there with the same content (box 2)",
 		err:  errors.New(`~/upgrade-marker.txt is missing, want "upgrade-marker-home"`),
 	}}}
-	got := summary("v0.20.0", "v0.21.0-rc.2", []*phase{
+	got := summary("v0.20.0", "v0.21.0-rc.2", []string{"One mirror did not answer."}, []*phase{
 		{name: "Pre-upgrade", ran: true},
 		{name: "Upgrade", ran: true},
 		post,
 		{name: "Box upgrade", skipped: "Post-upgrade failed"},
 	}, errors.New("pool stays"))
 	want := `## Upgrade v0.20.0 → v0.21.0-rc.2
+
+One mirror did not answer.
 
 - Pre-upgrade: ✅
 - Upgrade: ✅
