@@ -1,7 +1,7 @@
 # 26-12-22-334 — Boxes and their pools run in a slice with a tenth of the host's default CPU weight
 
 - **Status**: Proposed
-- **Date**: 2026-12-22
+- **Date**: 2026-12-22; checked again on 2026-12-31 against `fbcca6756`
 - **Issue**: [#2773](https://github.com/discobox-ai/discobox/issues/2773)
 - **Relates to**:
   [26-11-23-445](26-11-23-445-a-box-may-ask-for-a-cpu-and-memory-size-and-its-pools-size-is-the-default.md)
@@ -20,15 +20,18 @@ statements ready to run and waiting for a CPU, not waiting for a lock.
 
 Boxes were not the only load. In a second burst the same night, the pool's own
 agent used 5 to 10 cores at a time, and the pool's container as a whole used
-about 13. Why the agent needs that much is not known, and
-[#2776](https://github.com/discobox-ai/discobox/issues/2776) tracks it. This ADR
-decides only who gets the CPU when there is not enough.
+about 13. Two causes of high CPU use in the agent were fixed on 2026-12-28
+([#2889](https://github.com/discobox-ai/discobox/issues/2889),
+[#2891](https://github.com/discobox-ai/discobox/issues/2891)). Whether they
+caused that burst is not known, and
+[#2776](https://github.com/discobox-ai/discobox/issues/2776) still tracks it.
+This ADR decides only who gets the CPU when there is not enough.
 
 In a third burst, boxes used about 48 cores and the pool agent almost none. The
 server's lease renewals then timed out. With several servers on one database, a
 server whose renewals keep timing out loses its lease.
 
-Today, at `5e884f112`:
+Today, at `fbcca6756`:
 
 - `boxConfig` (`pool-agent/sandboxruntime/runtime.go`) sets no parent cgroup and
   no CPU weight on a box's container. `poolContainerSpec`
@@ -48,6 +51,9 @@ Today, at `5e884f112`:
   (`sandbox-agent/workload/systemd_linux.go`), so that a large build cannot
   stall the box. Containers that Docker runs in the box are under that limit
   because Docker puts them in `system.slice`.
+- A server may use PostgreSQL instead of SQLite. `task dev:ha` runs PostgreSQL in
+  a Docker container on the server's host (`internal/cmd/discobox-dev-ha`), so
+  that database is in `system.slice` too, and a box can starve it as well.
 
 A cgroup's CPU weight counts only against its siblings, the cgroups with the
 same parent. The kernel divides the CPU between `system.slice` and `user.slice`
@@ -104,6 +110,18 @@ ran in the pool at ten times the build's weight.
 | 174 | 21 to 121 ms | 1.0 to 1.1 |
 | 639 | 8 to 9 ms | 3.3 to 5.9 |
 
+Some of these cases were run again on 2026-12-31, twice each for 2 seconds, on
+the same kind of VM. The medians were:
+
+- 294 to 350 ms on today's placement, and 10 ms in a slice at weight 10;
+- 242 to 323 ms for a pool inside a box today, and 12 to 13 ms in the nested
+  slice;
+- 281 to 445 ms beside a VM at niceness 0, and 11 to 12 ms at niceness 10.
+
+The D-Bus calls in §2 and the build step's cgroup were also checked again, with
+the sandbox base image and the pool built from `fbcca6756`. Both behaved as this
+ADR describes.
+
 ## Decision
 
 ### 1. Pool containers and box containers go in a slice of their own
@@ -118,6 +136,10 @@ The pool's container is included for two reasons. A box's image build runs in
 it, and the pool agent itself can use many cores (Context). Leaving that
 container in `system.slice` would let either one starve the server as a box does
 today.
+
+Containers that discobox's engine and pool agent do not make stay where they are.
+That includes a PostgreSQL container that the server uses, so the database ranks
+ahead of boxes as the server does.
 
 The parent is one of two slices:
 
