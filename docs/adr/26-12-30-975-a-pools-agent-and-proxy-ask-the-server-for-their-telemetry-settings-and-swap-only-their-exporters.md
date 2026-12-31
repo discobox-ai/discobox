@@ -1,7 +1,8 @@
 # 26-12-30-975 — A pool's agent and proxy ask the server for their telemetry settings, and swap only their exporters
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-30
+- Accepted by merging #2972, 2026-12-31
 - **Issue**: [#2951](https://github.com/discobox-ai/discobox/issues/2951)
 - **Relates to**:
   [0149](0149-a-host-certificate-is-trusted-for-one-sandbox-when-a-person-pins-it.md),
