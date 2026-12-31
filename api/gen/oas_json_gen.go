@@ -2879,6 +2879,12 @@ func (s *CreatePoolBody) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.Telemetry.Set {
+			e.FieldStart("telemetry")
+			s.Telemetry.Encode(e)
+		}
+	}
+	{
 		if s.Schema.Set {
 			e.FieldStart("$schema")
 			s.Schema.Encode(e)
@@ -2942,19 +2948,20 @@ func (s *CreatePoolBody) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfCreatePoolBody = [12]string{
+var jsonFieldsNameOfCreatePoolBody = [13]string{
 	0:  "proxy",
-	1:  "$schema",
-	2:  "disableAgentEndpointTls",
-	3:  "profiling",
-	4:  "cpuVcpus",
-	5:  "memoryBytes",
-	6:  "name",
-	7:  "providerInstanceId",
-	8:  "sandboxOs",
-	9:  "poolMachineCpuVcpus",
-	10: "poolMachineMemoryBytes",
-	11: "storageBytes",
+	1:  "telemetry",
+	2:  "$schema",
+	3:  "disableAgentEndpointTls",
+	4:  "profiling",
+	5:  "cpuVcpus",
+	6:  "memoryBytes",
+	7:  "name",
+	8:  "providerInstanceId",
+	9:  "sandboxOs",
+	10: "poolMachineCpuVcpus",
+	11: "poolMachineMemoryBytes",
+	12: "storageBytes",
 }
 
 // Decode decodes CreatePoolBody from json.
@@ -2975,6 +2982,16 @@ func (s *CreatePoolBody) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"proxy\"")
+			}
+		case "telemetry":
+			if err := func() error {
+				s.Telemetry.Reset()
+				if err := s.Telemetry.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"telemetry\"")
 			}
 		case "$schema":
 			if err := func() error {
@@ -3027,7 +3044,7 @@ func (s *CreatePoolBody) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"memoryBytes\"")
 			}
 		case "name":
-			requiredBitSet[0] |= 1 << 6
+			requiredBitSet[0] |= 1 << 7
 			if err := func() error {
 				v, err := d.Str()
 				s.Name = string(v)
@@ -3039,7 +3056,7 @@ func (s *CreatePoolBody) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"name\"")
 			}
 		case "providerInstanceId":
-			requiredBitSet[0] |= 1 << 7
+			requiredBitSet[1] |= 1 << 0
 			if err := func() error {
 				v, err := d.Str()
 				s.ProviderInstanceId = string(v)
@@ -3100,8 +3117,8 @@ func (s *CreatePoolBody) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [2]uint8{
-		0b11000000,
-		0b00000000,
+		0b10000000,
+		0b00000001,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -23030,6 +23047,55 @@ func (s *OptNilPoolResources) UnmarshalJSON(data []byte) error {
 	return s.Decode(d)
 }
 
+// Encode encodes PoolTelemetry as json.
+func (o OptNilPoolTelemetry) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	if o.Null {
+		e.Null()
+		return
+	}
+	o.Value.Encode(e)
+}
+
+// Decode decodes PoolTelemetry from json.
+func (o *OptNilPoolTelemetry) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptNilPoolTelemetry to nil")
+	}
+	if d.Next() == jx.Null {
+		if err := d.Null(); err != nil {
+			return err
+		}
+
+		var v PoolTelemetry
+		o.Value = v
+		o.Set = true
+		o.Null = true
+		return nil
+	}
+	o.Set = true
+	o.Null = false
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptNilPoolTelemetry) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptNilPoolTelemetry) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
 // Encode encodes []ProjectMember as json.
 func (o OptNilProjectMemberArray) Encode(e *jx.Encoder) {
 	if !o.Set {
@@ -24678,6 +24744,107 @@ func (s OptPoolStorageWalk) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *OptPoolStorageWalk) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes PoolTelemetryHeaders as json.
+func (o OptPoolTelemetryHeaders) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	o.Value.Encode(e)
+}
+
+// Decode decodes PoolTelemetryHeaders from json.
+func (o *OptPoolTelemetryHeaders) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptPoolTelemetryHeaders to nil")
+	}
+	o.Set = true
+	o.Value = make(PoolTelemetryHeaders)
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptPoolTelemetryHeaders) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptPoolTelemetryHeaders) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes PoolTelemetrySettingsTelemetry as json.
+func (o OptPoolTelemetrySettingsTelemetry) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	o.Value.Encode(e)
+}
+
+// Decode decodes PoolTelemetrySettingsTelemetry from json.
+func (o *OptPoolTelemetrySettingsTelemetry) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptPoolTelemetrySettingsTelemetry to nil")
+	}
+	o.Set = true
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptPoolTelemetrySettingsTelemetry) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptPoolTelemetrySettingsTelemetry) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes PoolTelemetrySettingsTelemetryHeaders as json.
+func (o OptPoolTelemetrySettingsTelemetryHeaders) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	o.Value.Encode(e)
+}
+
+// Decode decodes PoolTelemetrySettingsTelemetryHeaders from json.
+func (o *OptPoolTelemetrySettingsTelemetryHeaders) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptPoolTelemetrySettingsTelemetryHeaders to nil")
+	}
+	o.Set = true
+	o.Value = make(PoolTelemetrySettingsTelemetryHeaders)
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptPoolTelemetrySettingsTelemetryHeaders) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptPoolTelemetrySettingsTelemetryHeaders) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }
@@ -29066,6 +29233,12 @@ func (s *Pool) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.Telemetry.Set {
+			e.FieldStart("telemetry")
+			s.Telemetry.Encode(e)
+		}
+	}
+	{
 		if s.Egress.Set {
 			e.FieldStart("egress")
 			s.Egress.Encode(e)
@@ -29327,58 +29500,59 @@ func (s *Pool) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfPool = [51]string{
+var jsonFieldsNameOfPool = [52]string{
 	0:  "proxy",
 	1:  "outbound",
-	2:  "egress",
-	3:  "$schema",
-	4:  "disableAgentEndpointTls",
-	5:  "profiling",
-	6:  "cpuVcpus",
-	7:  "createdAt",
-	8:  "id",
-	9:  "imageKind",
-	10: "memoryBytes",
-	11: "name",
-	12: "platform",
-	13: "projectId",
-	14: "providerInstance",
-	15: "providerInstanceId",
-	16: "sandboxOs",
-	17: "poolMachineCpuVcpus",
-	18: "poolMachineMemoryBytes",
-	19: "poolMachineSize",
-	20: "poolMachineAskedSize",
-	21: "storageBytes",
-	22: "health",
-	23: "ready",
-	24: "schedulable",
-	25: "healthConditions",
-	26: "degraded",
-	27: "hostCredential",
-	28: "lastRestart",
-	29: "applyFailure",
-	30: "provisionProgress",
-	31: "provisionProgressAt",
-	32: "availableCpuVcpus",
-	33: "availableMemoryBytes",
-	34: "availableStorageBytes",
-	35: "hostMemoryPressure",
-	36: "conditions",
-	37: "resources",
-	38: "resourcesReportedAt",
-	39: "desiredState",
-	40: "state",
-	41: "stateChangedAt",
-	42: "generation",
-	43: "observedGeneration",
-	44: "errorMessage",
-	45: "keyType",
-	46: "publicKey",
-	47: "registeredAt",
-	48: "lastSeenAt",
-	49: "revokedAt",
-	50: "updatedAt",
+	2:  "telemetry",
+	3:  "egress",
+	4:  "$schema",
+	5:  "disableAgentEndpointTls",
+	6:  "profiling",
+	7:  "cpuVcpus",
+	8:  "createdAt",
+	9:  "id",
+	10: "imageKind",
+	11: "memoryBytes",
+	12: "name",
+	13: "platform",
+	14: "projectId",
+	15: "providerInstance",
+	16: "providerInstanceId",
+	17: "sandboxOs",
+	18: "poolMachineCpuVcpus",
+	19: "poolMachineMemoryBytes",
+	20: "poolMachineSize",
+	21: "poolMachineAskedSize",
+	22: "storageBytes",
+	23: "health",
+	24: "ready",
+	25: "schedulable",
+	26: "healthConditions",
+	27: "degraded",
+	28: "hostCredential",
+	29: "lastRestart",
+	30: "applyFailure",
+	31: "provisionProgress",
+	32: "provisionProgressAt",
+	33: "availableCpuVcpus",
+	34: "availableMemoryBytes",
+	35: "availableStorageBytes",
+	36: "hostMemoryPressure",
+	37: "conditions",
+	38: "resources",
+	39: "resourcesReportedAt",
+	40: "desiredState",
+	41: "state",
+	42: "stateChangedAt",
+	43: "generation",
+	44: "observedGeneration",
+	45: "errorMessage",
+	46: "keyType",
+	47: "publicKey",
+	48: "registeredAt",
+	49: "lastSeenAt",
+	50: "revokedAt",
+	51: "updatedAt",
 }
 
 // Decode decodes Pool from json.
@@ -29410,6 +29584,16 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"outbound\"")
+			}
+		case "telemetry":
+			if err := func() error {
+				s.Telemetry.Reset()
+				if err := s.Telemetry.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"telemetry\"")
 			}
 		case "egress":
 			if err := func() error {
@@ -29452,7 +29636,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"profiling\"")
 			}
 		case "cpuVcpus":
-			requiredBitSet[0] |= 1 << 6
+			requiredBitSet[0] |= 1 << 7
 			if err := func() error {
 				v, err := d.Float64()
 				s.CpuVcpus = float64(v)
@@ -29464,7 +29648,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"cpuVcpus\"")
 			}
 		case "createdAt":
-			requiredBitSet[0] |= 1 << 7
+			requiredBitSet[1] |= 1 << 0
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.CreatedAt = v
@@ -29476,7 +29660,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"createdAt\"")
 			}
 		case "id":
-			requiredBitSet[1] |= 1 << 0
+			requiredBitSet[1] |= 1 << 1
 			if err := func() error {
 				v, err := d.Str()
 				s.ID = string(v)
@@ -29498,7 +29682,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"imageKind\"")
 			}
 		case "memoryBytes":
-			requiredBitSet[1] |= 1 << 2
+			requiredBitSet[1] |= 1 << 3
 			if err := func() error {
 				v, err := d.Int64()
 				s.MemoryBytes = int64(v)
@@ -29510,7 +29694,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"memoryBytes\"")
 			}
 		case "name":
-			requiredBitSet[1] |= 1 << 3
+			requiredBitSet[1] |= 1 << 4
 			if err := func() error {
 				v, err := d.Str()
 				s.Name = string(v)
@@ -29532,7 +29716,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"platform\"")
 			}
 		case "projectId":
-			requiredBitSet[1] |= 1 << 5
+			requiredBitSet[1] |= 1 << 6
 			if err := func() error {
 				v, err := d.Str()
 				s.ProjectId = string(v)
@@ -29554,7 +29738,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"providerInstance\"")
 			}
 		case "providerInstanceId":
-			requiredBitSet[1] |= 1 << 7
+			requiredBitSet[2] |= 1 << 0
 			if err := func() error {
 				v, err := d.Str()
 				s.ProviderInstanceId = string(v)
@@ -29616,7 +29800,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"poolMachineAskedSize\"")
 			}
 		case "storageBytes":
-			requiredBitSet[2] |= 1 << 5
+			requiredBitSet[2] |= 1 << 6
 			if err := func() error {
 				v, err := d.Int64()
 				s.StorageBytes = int64(v)
@@ -29638,7 +29822,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"health\"")
 			}
 		case "ready":
-			requiredBitSet[2] |= 1 << 7
+			requiredBitSet[3] |= 1 << 0
 			if err := func() error {
 				v, err := d.Bool()
 				s.Ready = bool(v)
@@ -29650,7 +29834,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"ready\"")
 			}
 		case "schedulable":
-			requiredBitSet[3] |= 1 << 0
+			requiredBitSet[3] |= 1 << 1
 			if err := func() error {
 				v, err := d.Bool()
 				s.Schedulable = bool(v)
@@ -29679,7 +29863,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"healthConditions\"")
 			}
 		case "degraded":
-			requiredBitSet[3] |= 1 << 2
+			requiredBitSet[3] |= 1 << 3
 			if err := func() error {
 				v, err := d.Bool()
 				s.Degraded = bool(v)
@@ -29741,7 +29925,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"provisionProgressAt\"")
 			}
 		case "availableCpuVcpus":
-			requiredBitSet[4] |= 1 << 0
+			requiredBitSet[4] |= 1 << 1
 			if err := func() error {
 				v, err := d.Float64()
 				s.AvailableCpuVcpus = float64(v)
@@ -29753,7 +29937,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"availableCpuVcpus\"")
 			}
 		case "availableMemoryBytes":
-			requiredBitSet[4] |= 1 << 1
+			requiredBitSet[4] |= 1 << 2
 			if err := func() error {
 				v, err := d.Int64()
 				s.AvailableMemoryBytes = int64(v)
@@ -29765,7 +29949,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"availableMemoryBytes\"")
 			}
 		case "availableStorageBytes":
-			requiredBitSet[4] |= 1 << 2
+			requiredBitSet[4] |= 1 << 3
 			if err := func() error {
 				v, err := d.Int64()
 				s.AvailableStorageBytes = int64(v)
@@ -29818,7 +30002,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"resourcesReportedAt\"")
 			}
 		case "desiredState":
-			requiredBitSet[4] |= 1 << 7
+			requiredBitSet[5] |= 1 << 0
 			if err := func() error {
 				if err := s.DesiredState.Decode(d); err != nil {
 					return err
@@ -29828,7 +30012,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"desiredState\"")
 			}
 		case "state":
-			requiredBitSet[5] |= 1 << 0
+			requiredBitSet[5] |= 1 << 1
 			if err := func() error {
 				if err := s.State.Decode(d); err != nil {
 					return err
@@ -29848,7 +30032,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"stateChangedAt\"")
 			}
 		case "generation":
-			requiredBitSet[5] |= 1 << 2
+			requiredBitSet[5] |= 1 << 3
 			if err := func() error {
 				v, err := d.Int64()
 				s.Generation = int64(v)
@@ -29860,7 +30044,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"generation\"")
 			}
 		case "observedGeneration":
-			requiredBitSet[5] |= 1 << 3
+			requiredBitSet[5] |= 1 << 4
 			if err := func() error {
 				v, err := d.Int64()
 				s.ObservedGeneration = int64(v)
@@ -29932,7 +30116,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"revokedAt\"")
 			}
 		case "updatedAt":
-			requiredBitSet[6] |= 1 << 2
+			requiredBitSet[6] |= 1 << 3
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.UpdatedAt = v
@@ -29953,13 +30137,13 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [7]uint8{
-		0b11000000,
-		0b10101101,
-		0b10100000,
-		0b00000101,
-		0b10000111,
-		0b00001101,
-		0b00000100,
+		0b10000000,
+		0b01011011,
+		0b01000001,
+		0b00001011,
+		0b00001110,
+		0b00011011,
+		0b00001000,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -37418,6 +37602,664 @@ func (s PoolStorageWalkAdditional) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *PoolStorageWalkAdditional) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s *PoolTelemetry) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields encodes fields.
+func (s *PoolTelemetry) encodeFields(e *jx.Encoder) {
+	{
+		if s.Endpoint.Set {
+			e.FieldStart("endpoint")
+			s.Endpoint.Encode(e)
+		}
+	}
+	{
+		if s.Headers.Set {
+			e.FieldStart("headers")
+			s.Headers.Encode(e)
+		}
+	}
+	{
+		if s.HeaderNames != nil {
+			e.FieldStart("headerNames")
+			e.ArrStart()
+			for _, elem := range s.HeaderNames {
+				e.Str(elem)
+			}
+			e.ArrEnd()
+		}
+	}
+	{
+		if s.Traces.Set {
+			e.FieldStart("traces")
+			s.Traces.Encode(e)
+		}
+	}
+	{
+		if s.Metrics.Set {
+			e.FieldStart("metrics")
+			s.Metrics.Encode(e)
+		}
+	}
+	{
+		if s.SamplingRatio.Set {
+			e.FieldStart("samplingRatio")
+			s.SamplingRatio.Encode(e)
+		}
+	}
+}
+
+var jsonFieldsNameOfPoolTelemetry = [6]string{
+	0: "endpoint",
+	1: "headers",
+	2: "headerNames",
+	3: "traces",
+	4: "metrics",
+	5: "samplingRatio",
+}
+
+// Decode decodes PoolTelemetry from json.
+func (s *PoolTelemetry) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode PoolTelemetry to nil")
+	}
+
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		switch string(k) {
+		case "endpoint":
+			if err := func() error {
+				s.Endpoint.Reset()
+				if err := s.Endpoint.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"endpoint\"")
+			}
+		case "headers":
+			if err := func() error {
+				s.Headers.Reset()
+				if err := s.Headers.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"headers\"")
+			}
+		case "headerNames":
+			if err := func() error {
+				s.HeaderNames = make([]string, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem string
+					v, err := d.Str()
+					elem = string(v)
+					if err != nil {
+						return err
+					}
+					s.HeaderNames = append(s.HeaderNames, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"headerNames\"")
+			}
+		case "traces":
+			if err := func() error {
+				s.Traces.Reset()
+				if err := s.Traces.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"traces\"")
+			}
+		case "metrics":
+			if err := func() error {
+				s.Metrics.Reset()
+				if err := s.Metrics.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"metrics\"")
+			}
+		case "samplingRatio":
+			if err := func() error {
+				s.SamplingRatio.Reset()
+				if err := s.SamplingRatio.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"samplingRatio\"")
+			}
+		default:
+			return errors.Errorf("unexpected field %q", k)
+		}
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode PoolTelemetry")
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *PoolTelemetry) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *PoolTelemetry) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s PoolTelemetryHeaders) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields implements json.Marshaler.
+func (s PoolTelemetryHeaders) encodeFields(e *jx.Encoder) {
+	for k, elem := range s {
+		e.FieldStart(k)
+
+		e.Str(elem)
+	}
+}
+
+// Decode decodes PoolTelemetryHeaders from json.
+func (s *PoolTelemetryHeaders) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode PoolTelemetryHeaders to nil")
+	}
+	m := s.init()
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		var elem string
+		if err := func() error {
+			v, err := d.Str()
+			elem = string(v)
+			if err != nil {
+				return err
+			}
+			return nil
+		}(); err != nil {
+			return errors.Wrapf(err, "decode field %q", k)
+		}
+		m[string(k)] = elem
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode PoolTelemetryHeaders")
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s PoolTelemetryHeaders) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *PoolTelemetryHeaders) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s *PoolTelemetrySettings) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields encodes fields.
+func (s *PoolTelemetrySettings) encodeFields(e *jx.Encoder) {
+	{
+		if s.Telemetry.Set {
+			e.FieldStart("telemetry")
+			s.Telemetry.Encode(e)
+		}
+	}
+	{
+		e.FieldStart("destinations")
+		s.Destinations.Encode(e)
+	}
+}
+
+var jsonFieldsNameOfPoolTelemetrySettings = [2]string{
+	0: "telemetry",
+	1: "destinations",
+}
+
+// Decode decodes PoolTelemetrySettings from json.
+func (s *PoolTelemetrySettings) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode PoolTelemetrySettings to nil")
+	}
+	var requiredBitSet [1]uint8
+
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		switch string(k) {
+		case "telemetry":
+			if err := func() error {
+				s.Telemetry.Reset()
+				if err := s.Telemetry.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"telemetry\"")
+			}
+		case "destinations":
+			requiredBitSet[0] |= 1 << 1
+			if err := func() error {
+				if err := s.Destinations.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"destinations\"")
+			}
+		default:
+			return d.Skip()
+		}
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode PoolTelemetrySettings")
+	}
+	// Validate required fields.
+	var failures []validate.FieldError
+	for i, mask := range [1]uint8{
+		0b00000010,
+	} {
+		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
+			// Mask only required fields and check equality to mask using XOR.
+			//
+			// If XOR result is not zero, result is not equal to expected, so some fields are missed.
+			// Bits of fields which would be set are actually bits of missed fields.
+			missed := bits.OnesCount8(result)
+			for bitN := 0; bitN < missed; bitN++ {
+				bitIdx := bits.TrailingZeros8(result)
+				fieldIdx := i*8 + bitIdx
+				var name string
+				if fieldIdx < len(jsonFieldsNameOfPoolTelemetrySettings) {
+					name = jsonFieldsNameOfPoolTelemetrySettings[fieldIdx]
+				} else {
+					name = strconv.Itoa(fieldIdx)
+				}
+				failures = append(failures, validate.FieldError{
+					Name:  name,
+					Error: validate.ErrFieldRequired,
+				})
+				// Reset bit.
+				result &^= 1 << bitIdx
+			}
+		}
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *PoolTelemetrySettings) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *PoolTelemetrySettings) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s *PoolTelemetrySettingsDestinations) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields encodes fields.
+func (s *PoolTelemetrySettingsDestinations) encodeFields(e *jx.Encoder) {
+	{
+		if s.PublicOnly.Set {
+			e.FieldStart("publicOnly")
+			s.PublicOnly.Encode(e)
+		}
+	}
+	{
+		if s.Allowed != nil {
+			e.FieldStart("allowed")
+			e.ArrStart()
+			for _, elem := range s.Allowed {
+				e.Str(elem)
+			}
+			e.ArrEnd()
+		}
+	}
+	{
+		if s.CheckUpstream.Set {
+			e.FieldStart("checkUpstream")
+			s.CheckUpstream.Encode(e)
+		}
+	}
+}
+
+var jsonFieldsNameOfPoolTelemetrySettingsDestinations = [3]string{
+	0: "publicOnly",
+	1: "allowed",
+	2: "checkUpstream",
+}
+
+// Decode decodes PoolTelemetrySettingsDestinations from json.
+func (s *PoolTelemetrySettingsDestinations) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode PoolTelemetrySettingsDestinations to nil")
+	}
+
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		switch string(k) {
+		case "publicOnly":
+			if err := func() error {
+				s.PublicOnly.Reset()
+				if err := s.PublicOnly.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"publicOnly\"")
+			}
+		case "allowed":
+			if err := func() error {
+				s.Allowed = make([]string, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem string
+					v, err := d.Str()
+					elem = string(v)
+					if err != nil {
+						return err
+					}
+					s.Allowed = append(s.Allowed, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"allowed\"")
+			}
+		case "checkUpstream":
+			if err := func() error {
+				s.CheckUpstream.Reset()
+				if err := s.CheckUpstream.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"checkUpstream\"")
+			}
+		default:
+			return d.Skip()
+		}
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode PoolTelemetrySettingsDestinations")
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *PoolTelemetrySettingsDestinations) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *PoolTelemetrySettingsDestinations) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s *PoolTelemetrySettingsTelemetry) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields encodes fields.
+func (s *PoolTelemetrySettingsTelemetry) encodeFields(e *jx.Encoder) {
+	{
+		if s.Endpoint.Set {
+			e.FieldStart("endpoint")
+			s.Endpoint.Encode(e)
+		}
+	}
+	{
+		if s.Headers.Set {
+			e.FieldStart("headers")
+			s.Headers.Encode(e)
+		}
+	}
+	{
+		e.FieldStart("traces")
+		e.Bool(s.Traces)
+	}
+	{
+		e.FieldStart("metrics")
+		e.Bool(s.Metrics)
+	}
+	{
+		e.FieldStart("samplingRatio")
+		e.Float64(s.SamplingRatio)
+	}
+}
+
+var jsonFieldsNameOfPoolTelemetrySettingsTelemetry = [5]string{
+	0: "endpoint",
+	1: "headers",
+	2: "traces",
+	3: "metrics",
+	4: "samplingRatio",
+}
+
+// Decode decodes PoolTelemetrySettingsTelemetry from json.
+func (s *PoolTelemetrySettingsTelemetry) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode PoolTelemetrySettingsTelemetry to nil")
+	}
+	var requiredBitSet [1]uint8
+
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		switch string(k) {
+		case "endpoint":
+			if err := func() error {
+				s.Endpoint.Reset()
+				if err := s.Endpoint.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"endpoint\"")
+			}
+		case "headers":
+			if err := func() error {
+				s.Headers.Reset()
+				if err := s.Headers.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"headers\"")
+			}
+		case "traces":
+			requiredBitSet[0] |= 1 << 2
+			if err := func() error {
+				v, err := d.Bool()
+				s.Traces = bool(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"traces\"")
+			}
+		case "metrics":
+			requiredBitSet[0] |= 1 << 3
+			if err := func() error {
+				v, err := d.Bool()
+				s.Metrics = bool(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"metrics\"")
+			}
+		case "samplingRatio":
+			requiredBitSet[0] |= 1 << 4
+			if err := func() error {
+				v, err := d.Float64()
+				s.SamplingRatio = float64(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"samplingRatio\"")
+			}
+		default:
+			return d.Skip()
+		}
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode PoolTelemetrySettingsTelemetry")
+	}
+	// Validate required fields.
+	var failures []validate.FieldError
+	for i, mask := range [1]uint8{
+		0b00011100,
+	} {
+		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
+			// Mask only required fields and check equality to mask using XOR.
+			//
+			// If XOR result is not zero, result is not equal to expected, so some fields are missed.
+			// Bits of fields which would be set are actually bits of missed fields.
+			missed := bits.OnesCount8(result)
+			for bitN := 0; bitN < missed; bitN++ {
+				bitIdx := bits.TrailingZeros8(result)
+				fieldIdx := i*8 + bitIdx
+				var name string
+				if fieldIdx < len(jsonFieldsNameOfPoolTelemetrySettingsTelemetry) {
+					name = jsonFieldsNameOfPoolTelemetrySettingsTelemetry[fieldIdx]
+				} else {
+					name = strconv.Itoa(fieldIdx)
+				}
+				failures = append(failures, validate.FieldError{
+					Name:  name,
+					Error: validate.ErrFieldRequired,
+				})
+				// Reset bit.
+				result &^= 1 << bitIdx
+			}
+		}
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *PoolTelemetrySettingsTelemetry) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *PoolTelemetrySettingsTelemetry) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s PoolTelemetrySettingsTelemetryHeaders) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields implements json.Marshaler.
+func (s PoolTelemetrySettingsTelemetryHeaders) encodeFields(e *jx.Encoder) {
+	for k, elem := range s {
+		e.FieldStart(k)
+
+		e.Str(elem)
+	}
+}
+
+// Decode decodes PoolTelemetrySettingsTelemetryHeaders from json.
+func (s *PoolTelemetrySettingsTelemetryHeaders) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode PoolTelemetrySettingsTelemetryHeaders to nil")
+	}
+	m := s.init()
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		var elem string
+		if err := func() error {
+			v, err := d.Str()
+			elem = string(v)
+			if err != nil {
+				return err
+			}
+			return nil
+		}(); err != nil {
+			return errors.Wrapf(err, "decode field %q", k)
+		}
+		m[string(k)] = elem
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode PoolTelemetrySettingsTelemetryHeaders")
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s PoolTelemetrySettingsTelemetryHeaders) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *PoolTelemetrySettingsTelemetryHeaders) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }
@@ -76172,6 +77014,12 @@ func (s *UpdatePoolBody) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.Telemetry.Set {
+			e.FieldStart("telemetry")
+			s.Telemetry.Encode(e)
+		}
+	}
+	{
 		if s.Egress.Set {
 			e.FieldStart("egress")
 			s.Egress.Encode(e)
@@ -76233,18 +77081,19 @@ func (s *UpdatePoolBody) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfUpdatePoolBody = [11]string{
+var jsonFieldsNameOfUpdatePoolBody = [12]string{
 	0:  "proxy",
-	1:  "egress",
-	2:  "$schema",
-	3:  "disableAgentEndpointTls",
-	4:  "profiling",
-	5:  "cpuVcpus",
-	6:  "memoryBytes",
-	7:  "name",
-	8:  "poolMachineCpuVcpus",
-	9:  "poolMachineMemoryBytes",
-	10: "storageBytes",
+	1:  "telemetry",
+	2:  "egress",
+	3:  "$schema",
+	4:  "disableAgentEndpointTls",
+	5:  "profiling",
+	6:  "cpuVcpus",
+	7:  "memoryBytes",
+	8:  "name",
+	9:  "poolMachineCpuVcpus",
+	10: "poolMachineMemoryBytes",
+	11: "storageBytes",
 }
 
 // Decode decodes UpdatePoolBody from json.
@@ -76264,6 +77113,16 @@ func (s *UpdatePoolBody) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"proxy\"")
+			}
+		case "telemetry":
+			if err := func() error {
+				s.Telemetry.Reset()
+				if err := s.Telemetry.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"telemetry\"")
 			}
 		case "egress":
 			if err := func() error {

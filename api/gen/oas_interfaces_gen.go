@@ -249,6 +249,10 @@ type GetPoolSandboxRuntimeIntentRes interface {
 	getPoolSandboxRuntimeIntentRes()
 }
 
+type GetPoolTelemetryRes interface {
+	getPoolTelemetryRes()
+}
+
 type GetProjectGatewayRes interface {
 	getProjectGatewayRes()
 }

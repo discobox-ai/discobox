@@ -654,6 +654,30 @@ A person's pool settings cannot reach the server's own network settings
 server does not probe that proxy itself and the pool's proxy checks what it
 sends through it.
 
+## Pool telemetry settings
+
+`telemetry` on a pool says where its agent and proxy export their own traces
+and metrics
+([ADR 26-12-30-975](../../../../docs/adr/26-12-30-975-a-pools-agent-and-proxy-ask-the-server-for-their-telemetry-settings-and-swap-only-their-exporters.md)).
+`telemetry.go` owns it.
+
+- An update replaces the whole object, except for stored headers. A read
+  returns only the headers' names, so an update that leaves `headers` out keeps
+  the stored values. An empty object clears them. `null` removes all the
+  settings.
+- An update that changes the endpoint while headers are stored must say what
+  happens to them. The request is refused if it leaves `headers` out, because
+  the credential would go to a collector it was not given for.
+- Headers need an `https` endpoint and a configured encryption provider.
+- A change of telemetry alone does not move the pool's generation. Every pool
+  update marks the pool dirty, so a reconcile pass runs, but it finds no new
+  intent and leaves the pool's host alone. The two processes read the
+  settings from `GET /api/pool-agent/{poolId}/telemetry`, which answers only
+  that pool's own credential, and is the only read that has header values.
+- That answer also has the destination rule the pool's sandboxes have
+  (`DestinationRule`), which limits the collector's address.
+- Copying a project does not copy telemetry settings.
+
 ## A broken host is repaired
 
 A registered pool whose host is broken is restarted (`RepairPool`), with

@@ -16,6 +16,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
+	"github.com/discobox-ai/discobox/pkg/telemetry"
 	"github.com/discobox-ai/discobox/proxy/gateway"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
@@ -515,6 +516,9 @@ type PoolService interface {
 	SetDefaultPool(ctx context.Context, projectID, poolID string) (*model.Project, error)
 	UnsetDefaultPool(ctx context.Context, projectID, poolID string) (*model.Project, error)
 	ReconcilePool(ctx context.Context, projectID, poolID string) (*model.Pool, error)
+	// GetPoolTelemetry returns the pool's telemetry settings with their header
+	// values, for the pool's own agent and proxy.
+	GetPoolTelemetry(ctx context.Context, poolID string) (*telemetry.PoolSettings, error)
 	// ClearPoolCache has the pool agent stop every running sandbox on the pool
 	// and empty the pool's caches, and returns the sandboxes it stopped once the
 	// cache is empty.

@@ -655,6 +655,14 @@ Pool outbound intent is sealed as `encryption.PoolProxyIntent(projectID,poolID)`
 Credential writes require encryption configuration. Intent replacement/removal
 runs in the same store transaction as the pool generation and dirty mark.
 
+## Pool telemetry settings
+
+`pools.telemetry_settings` is sealed as
+`encryption.PoolTelemetrySettings(projectID,poolID)`, headers and all.
+`SetPoolTelemetry` refuses headers when no encryption provider is configured.
+`UpdatePoolTelemetry` writes that one column, and leaves the pool's generation
+as it is.
+
 ## Initial bootstrap persistence
 
 `RecordPoolBootstrap` locks the pool and fences reports by attempt and target

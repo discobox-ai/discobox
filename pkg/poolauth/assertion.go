@@ -38,6 +38,11 @@ const (
 	// role, and never as the pool.
 	ScopeSandboxForward = "sandbox:forward"
 
+	// ScopeTelemetryRead authorizes reading the pool's own telemetry settings,
+	// header values included. The proxy unit's token carries it, and so does
+	// the one the pool agent makes for its own reads.
+	ScopeTelemetryRead = "telemetry:read"
+
 	// ForwardedSandboxHeader names the sandbox a forwarded call is for, and
 	// ForwardingPoolHeader the pool that forwarded it, whose assertion rides
 	// the Authorization header. A pool can only name a sandbox the control

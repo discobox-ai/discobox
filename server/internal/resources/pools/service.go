@@ -82,6 +82,9 @@ func (s *Service) ListPools(ctx context.Context, projectID string) ([]model.Pool
 	}
 	types := map[string]string{}
 	for i := range listed {
+		if err := s.readTelemetry(ctx, &listed[i]); err != nil {
+			return nil, err
+		}
 		if err := s.readPoolMachine(ctx, &listed[i], types); err != nil {
 			return nil, err
 		}
@@ -166,6 +169,11 @@ func (s *Service) CreatePool(ctx context.Context, projectID string, input servic
 			}
 			pool.PersonSetProxy = model.PersonWrite(ctx)
 		}
+		if value, ok := input.Telemetry.Get(); ok {
+			if err := setTelemetry(ctx, txStore, pool, &value, nil); err != nil {
+				return err
+			}
+		}
 		if err := txStore.CreatePool(ctx, pool); err != nil {
 			return poolNameTaken(err, pool.Name)
 		}
@@ -222,6 +230,9 @@ func (s *Service) GetPool(ctx context.Context, projectID, poolID string) (*model
 		if err := s.pools.ResolveOutbound(ctx, pool); err != nil {
 			return nil, err
 		}
+	}
+	if err := s.readTelemetry(ctx, pool); err != nil {
+		return nil, err
 	}
 	if err := s.readPoolMachine(ctx, pool, nil); err != nil {
 		return nil, err
@@ -368,6 +379,14 @@ func (s *Service) UpdatePool(ctx context.Context, projectID, poolID string, inpu
 		}
 		if err := txStore.UpdatePool(ctx, pool); err != nil {
 			return poolNameTaken(err, pool.Name)
+		}
+		// After UpdatePool, which locks the row: a header another request just
+		// cleared is not read back here and kept. The pool's generation stays as
+		// it is, since its processes ask for the settings while they run.
+		if input.Telemetry.IsSet() {
+			if err := updateTelemetry(ctx, txStore, projectID, poolID, input.Telemetry); err != nil {
+				return err
+			}
 		}
 		// An edit is intent, so its mark preempts a failure backoff: a pool
 		// failing on a setting this fixes is retried now, not when its backoff

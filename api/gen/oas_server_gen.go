@@ -406,6 +406,12 @@ type Handler interface {
 	//
 	// GET /api/pool-agent/{poolId}/runtime-intent
 	GetPoolSandboxRuntimeIntent(ctx context.Context, params GetPoolSandboxRuntimeIntentParams) (GetPoolSandboxRuntimeIntentRes, error)
+	// GetPoolTelemetry implements get-pool-telemetry operation.
+	//
+	// Read the pool's own telemetry settings.
+	//
+	// GET /api/pool-agent/{poolId}/telemetry
+	GetPoolTelemetry(ctx context.Context, params GetPoolTelemetryParams) (GetPoolTelemetryRes, error)
 	// GetProject implements get-project operation.
 	//
 	// Get a project.
