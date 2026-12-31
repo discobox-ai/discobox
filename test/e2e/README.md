@@ -238,9 +238,10 @@ The `E2E upgrade` workflow runs the same target:
 - after the `Release` workflow succeeds, to upgrade to the new tag
 - every night, to upgrade to the newest main build
 - by hand, with the two versions as inputs
-- on a pull request that changes the test, to upgrade to the newest release
+- on a pull request that changes the test, to upgrade to the newest main build
 
-A failed run does not block or undo a release.
+A failed run does not block or undo a release. A bug on main can fail the run of a
+pull request that changes only the test. That check is not required to merge.
 
 ### Phases and checks
 
