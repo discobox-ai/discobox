@@ -110,7 +110,9 @@ esac
 	ticks, presence := make(chan time.Time), make(chan time.Time)
 	done := make(chan error, 1)
 	base := imageSpec{name: "base", baseImage: "base:local", devPrefix: "base:dev-", buildDir: dir, files: []string{metadata}, buildArgs: []string{"build", "base"}}
-	go func() { done <- watchImages(ctx, dir, []imageSpec{spec, base}, ticks, presence, nil, nil) }()
+	go func() {
+		done <- watchImages(ctx, dir, []imageSpec{spec, base}, ticks, presence, nil, nil, func(context.Context) {})
+	}()
 	t.Cleanup(func() { cancel(); <-done })
 	send := func(ch chan time.Time) {
 		t.Helper()

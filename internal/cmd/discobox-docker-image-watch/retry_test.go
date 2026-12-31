@@ -50,7 +50,18 @@ esac
 			ticks := make(chan time.Time)
 			presence := make(chan time.Time)
 			done := make(chan error, 1)
-			go func() { done <- watchImages(ctx, dir, specs, ticks, presence, nil, nil) }()
+			boundCaches := func(context.Context) {
+				f, err := os.OpenFile(filepath.Join(dir, "bounds"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer f.Close()
+				if _, err := f.WriteString("bound\n"); err != nil {
+					t.Error(err)
+				}
+			}
+			go func() { done <- watchImages(ctx, dir, specs, ticks, presence, nil, nil, boundCaches) }()
 			t.Cleanup(func() { cancel(); <-done })
 			now := time.Now()
 			tick := func(ch chan time.Time, elapsed time.Duration) {
@@ -118,6 +129,10 @@ esac
 			tick(ticks, 3*time.Minute)
 			if got := strings.Count(readFile(t, filepath.Join(dir, "calls")), "build\n"); got != wantBeforeRetry+1 {
 				t.Fatalf("build attempts = %d, want %d after one successful retry", got, wantBeforeRetry+1)
+			}
+			// Every pass bounds the build cache, the failed one included.
+			if got := strings.Count(readFile(t, filepath.Join(dir, "bounds")), "bound\n"); got != wantBeforeRetry+1 {
+				t.Fatalf("cache bounds = %d, want one for each of %d build passes", got, wantBeforeRetry+1)
 			}
 			if env := readFile(t, filepath.Join(dir, envFile)); !strings.Contains(env, "TEST_IMAGE=test:dev-0123456789ab") {
 				t.Fatalf("retry did not publish image environment: %s", env)
