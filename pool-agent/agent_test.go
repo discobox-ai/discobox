@@ -26,6 +26,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/layout"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/poolauth"
+	"github.com/discobox-ai/discobox/pkg/telemetry"
 	"github.com/discobox-ai/discobox/pkg/wire"
 	poolagent "github.com/discobox-ai/discobox/pool-agent"
 	workerclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
@@ -776,6 +777,11 @@ func TestServeReportsTheStatesItsRuntimeObserves(t *testing.T) {
 		t.Fatal(err)
 	}
 	front.Start()
+	measure, err := telemetry.NewPool(ctx, telemetry.PoolOptions{Service: telemetry.ServicePoolAgent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = measure.Shutdown(context.Background()) })
 	served := make(chan error, 1)
 	go func() {
 		served <- poolagent.Serve(ctx, slog.New(slog.DiscardHandler), layout.ContainerAt(t.TempDir()), poolagent.Bootstrap{
@@ -784,7 +790,7 @@ func TestServeReportsTheStatesItsRuntimeObserves(t *testing.T) {
 			PoolID:          "pool-1",
 			ControlPlaneKey: controlPlaneKey,
 			AgentListenURL:  listenURL,
-		}, &poolagent.Identity{PrivateKey: privateKey}, runtime, client, nil, front, nil, poolagent.Lifecycle{})
+		}, &poolagent.Identity{PrivateKey: privateKey}, runtime, client, nil, front, nil, poolagent.Lifecycle{}, measure)
 	}()
 
 	baseURL, httpClient, err := wire.HTTPClient(listenURL, 0)
