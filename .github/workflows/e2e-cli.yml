@@ -1,41 +1,30 @@
 # The real CLI, run against a server and boxes this job makes and deletes
-# (test/e2e/README.md). Every test runs on a push to main that changes what they
-# test or what boots their server, every night against main, and by hand. A pull
-# request runs only the tests of the commands whose test files it adds or
-# changes, and one that changes no test file runs nothing.
+# (test/e2e/README.md). Every test runs after each main build and every night,
+# against the newest published main build, and by hand, against a build of the
+# commit the run is started on. A pull request runs only the tests of the commands
+# whose test files it adds or changes, and one that changes no test file runs
+# nothing. scripts/e2e-changes.sh says which pull requests build from source.
 #
 # It is not a required check. A workflow that its paths leave out reports
 # nothing, so a required check would wait on it forever.
 name: E2E CLI
 # Without this, a pull request's run has the pull request's title. The quotes
-# keep YAML from reading "#" as the start of a comment.
-run-name: "${{ github.event_name == 'pull_request' && format('CLI commands run for PR #{0}', github.event.pull_request.number) || format('CLI commands run on {0} at {1}', github.ref_name, github.sha) }}"
+# keep YAML from reading "#" as the start of a comment. A run of a main build
+# cannot name it here, since the `choose` job finds it, so the job's name does.
+run-name: "${{ github.event_name == 'pull_request' && format('CLI commands run for PR #{0}', github.event.pull_request.number) || github.event_name == 'workflow_dispatch' && format('CLI commands run on {0} at {1}', github.ref_name, github.sha) || 'CLI commands run on the newest main build' }}"
 
 on:
   pull_request:
     paths:
       # A command's tests or a helper: the `choose` job tells which.
       - "test/e2e/cli/*_test.go"
-  push:
-    branches:
-      - main
-    paths:
-      - "cli/**"
-      - "server/**"
-      - "api/**"
-      - "pkg/**"
-      # What runs a box, and what runs in it.
-      - "pool-agent/**"
-      - "sandbox-agent/**"
-      # Not test/e2e/upgrade, which has a workflow of its own.
-      - "test/e2e/ci.py"
-      - "test/e2e/cli/**"
-      - "test/e2e/testcli/**"
-      # Builds and boots the server the tests run against.
-      - "test/ux-smoke/run.py"
-      # The harness every test's box runs.
-      - "harness/shell/**"
-      - ".github/workflows/e2e-cli.yml"
+  # Not a push to main: the push's own build is published only after CI passes,
+  # so a run on the push would test an older build. A workflow_run workflow
+  # always runs from the default branch's copy of this file.
+  workflow_run:
+    workflows: [Main build]
+    types: [completed]
+    branches: [main]
   schedule:
     - cron: "41 4 * * *"
   workflow_dispatch:
@@ -43,21 +32,29 @@ on:
 permissions:
   contents: read
 
+# A main build that failed or was skipped completes too, and starts a run that
+# tests nothing. That run has a group of its own, since in main's group it would
+# replace a run that waits there to test a build.
 concurrency:
-  group: e2e-cli-${{ github.event.pull_request.number || github.ref }}
-  # On main a run in progress finishes, and the newest push waits for it. Pushes
+  group: e2e-cli-${{ (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success') && github.run_id || github.event.pull_request.number || github.ref }}
+  # On main a run in progress finishes, and the newest build waits for it. Builds
   # that come faster than the suite ends would otherwise leave main untested, and
   # would cancel the nightly run.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Which tests this run runs (scripts/e2e-changes.sh). Run as a script rather
-  # than through .github/actions/task, since it needs only git.
+  # Which tests this run runs, and what it runs them against. These are scripts
+  # rather than a target of .github/actions/task, since they need only git, curl,
+  # and jq.
   choose:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       run: ${{ steps.choose.outputs.run }}
+      # Both are empty when the run builds from source.
+      version: ${{ steps.main-build.outputs.version }}
+      revision: ${{ steps.main-build.outputs.revision }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -68,12 +65,15 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: scripts/e2e-changes.sh "$EVENT"
+      - id: main-build
+        if: steps.choose.outputs.run != '' && steps.choose.outputs.build == 'published'
+        run: scripts/e2e-main-build.sh
 
   e2e-cli:
     needs: choose
     if: needs.choose.outputs.run != ''
     # The pull request's own commit: github.sha is its merge with main.
-    name: CLI commands run ${{ github.event.pull_request.head.sha || github.sha }}
+    name: CLI commands run ${{ github.event.pull_request.head.sha || needs.choose.outputs.version || github.sha }}
     # GitHub-hosted, not Depot's: a box installs its tools with their vendors'
     # unpinned installers, as root in a privileged container, and root on a
     # Depot runner can write the Go cache other jobs trust.
@@ -83,12 +83,16 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+          # The tests of the commit that the main build was made from, so that
+          # they match it. A pull request brings its own tests. Empty is the
+          # commit that started the run.
+          ref: ${{ github.event_name != 'pull_request' && needs.choose.outputs.revision || '' }}
           # The run says which commits and which release it tests.
           fetch-depth: 0
           fetch-tags: true
       - uses: ./.github/actions/task
         with:
-          target: ci:e2e:cli RUN=${{ needs.choose.outputs.run }}
+          target: ci:e2e:cli RUN=${{ needs.choose.outputs.run }} VERSION=${{ needs.choose.outputs.version }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: failure()
         with:

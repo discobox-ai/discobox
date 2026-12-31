@@ -315,16 +315,17 @@ The required Linux `ci:ux-smoke` job boots an isolated Docker stack and drives
 the terminal, harness reset, and adoption flows through real boxes. Its
 fixtures, bounds, ownership and failure evidence are described in
 [`test/ux-smoke/README.md`](test/ux-smoke/README.md). The `E2E CLI` workflow
-(`ci:e2e:cli`) boots the same stack and runs the real CLI against it.
+(`ci:e2e:cli`) runs the real CLI against a server and boxes of its own.
 [`test/e2e/README.md`](test/e2e/README.md) lists the commands it covers. Every
-test runs nightly, by hand, and on a push to main that changes the CLI, the
-server, the pool or sandbox agent, `api`, `pkg`, those tests, the smoke's
-`run.py`, or the `shell` harness. A pull request runs only the tests of the
-commands whose test files it adds or changes, which `scripts/e2e-changes.sh`
-chooses. The `E2E upgrade` workflow (`ci:e2e:upgrade`) upgrades one published
-release to another with the install script and `discobox ls`, as a person does,
-and checks that its Docker pools and boxes survive. It
-runs after each release, nightly against the newest main build, by hand, and on
+test runs after each main build and nightly, against the newest published main
+build, and by hand, against a build of the chosen commit. A pull request runs
+only the tests of the commands whose test files it adds or changes. It runs them
+against the published main build too, unless it also changes a file that is
+neither in `test/` or `docs/` nor Markdown at the top of the repository.
+`scripts/e2e-changes.sh` makes both choices. The `E2E upgrade` workflow
+(`ci:e2e:upgrade`) upgrades one published release to another with the install
+script and `discobox ls`, as a person does, and checks that its Docker pools and
+boxes survive. It runs after each release, nightly against the newest main build, by hand, and on
 pull requests that change the test. Portable `ci:test` stays
 independent of Docker. The Linux `test-race` job runs the same suite under the
 race detector (`test:race`), apart from `ci:test` because `-race` multiplies
@@ -363,9 +364,10 @@ flowchart TD
   Every job body is one Taskfile target, run by the `.github/actions/task`
   composite action as `nix develop -c go tool task <target>` on Linux, or as
   plain `go tool task <target>` on macOS and Windows (ADR 26-11-02-173). Two
-  jobs are exceptions, because each needs only git to decide what the rest of
-  its workflow runs. The `choose` job of `E2E CLI` runs
-  `scripts/e2e-changes.sh`. CI's first job, `changes`, runs
+  jobs are exceptions, because each only decides what the rest of its workflow
+  runs and needs no toolchain. The `choose` job of `E2E CLI` runs
+  `scripts/e2e-changes.sh`, and `scripts/e2e-main-build.sh` to find the newest
+  main build. CI's first job, `changes`, runs
   `scripts/ci-changes.sh` on eligible pull request events. Every
   other CI job waits on `changes`. A docs-only pull request runs `docs` (`ci:docs`, the
   checks that read `docs/`) after `changes`. Other eligible runs, including
