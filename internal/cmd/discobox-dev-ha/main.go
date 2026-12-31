@@ -6,7 +6,9 @@
 //   - PostgreSQL runs in a Docker container of its own, kept between runs
 //     with its data, so a restarted loop keeps its boxes and pools.
 //   - Each server has a data directory, state directory and asset store of
-//     its own under -dir, and listens only on a socket there.
+//     its own under -dir, and serves its API only on a socket there. It also
+//     serves pprof on a loopback port of its own, behind the token in its
+//     state directory (-pprof-port).
 //   - The manager listens on the local socket the CLI dials (the one `task
 //     dev` serves), and hands each connection to a server whose /healthz says
 //     ready. A Docker pool reaches the control plane over the channel the
@@ -79,6 +81,7 @@ type options struct {
 	postgresPort int
 	container    string
 	image        string
+	pprofPort    int
 }
 
 func main() {
@@ -91,6 +94,7 @@ func main() {
 	flag.IntVar(&opts.postgresPort, "postgres-port", 15432, "the loopback port PostgreSQL is published on")
 	flag.StringVar(&opts.container, "postgres-container", "discobox-dev-ha-postgres", "the PostgreSQL container's name")
 	flag.StringVar(&opts.image, "postgres-image", "postgres:17-alpine", "the PostgreSQL image")
+	flag.IntVar(&opts.pprofPort, "pprof-port", 18060, "the loopback port server-1 serves pprof on; each later server takes the next port, and each writes its token to pprof.token in its state directory; 0 turns pprof off")
 	flag.Parse()
 	// The servers share a Docker default pool. A Mac's default is a vz VM, and
 	// Windows's a WSL one, whose machines belong to the one server that made
@@ -100,6 +104,9 @@ func main() {
 	}
 	if opts.servers < 2 || opts.servers > 3 {
 		log.Fatalf("discobox-dev-ha: -servers is %d; run 2 or 3", opts.servers)
+	}
+	if last := opts.pprofPort + opts.servers - 1; opts.pprofPort < 0 || last > 65535 {
+		log.Fatalf("discobox-dev-ha: -pprof-port is %d; the servers need ports %d to %d, and a port is 1 to 65535 (0 turns pprof off)", opts.pprofPort, opts.pprofPort, last)
 	}
 	log.SetFlags(log.Ltime)
 	log.SetPrefix("[dev:ha] ")
@@ -390,6 +397,15 @@ func newServer(index int, dir string) *server {
 
 func (s *server) name() string { return fmt.Sprintf("server-%d", s.index) }
 
+// pprofListen returns the address s serves pprof on, or "off" when
+// -pprof-port is 0. The ports count up from -pprof-port by server index.
+func (m *manager) pprofListen(s *server) string {
+	if m.opts.pprofPort == 0 {
+		return "off"
+	}
+	return fmt.Sprintf("127.0.0.1:%d", m.opts.pprofPort+s.index-1)
+}
+
 // start runs the server, and supervises it: one that exits while not being
 // stopped is started again with backoff, as watchnbuild's retry does. The
 // caller holds s.startMu.
@@ -413,7 +429,11 @@ func (m *manager) start(ctx context.Context, s *server) error {
 		// written without a lock another process would honor.
 		"DISCOBOX_CACHE_DIR="+filepath.Join(s.dir, "cache"),
 		"DISCOBOX_SERVER_LISTEN=unix://"+s.socket,
-		"DISCOBOX_PPROF_LISTEN=off",
+		"DISCOBOX_PPROF_LISTEN="+m.pprofListen(s),
+		// This is the server's default path. It is set here because an
+		// inherited DISCOBOX_PPROF_TOKEN_FILE would give every server the
+		// same file.
+		"DISCOBOX_PPROF_TOKEN_FILE="+filepath.Join(s.dir, "state", "pprof.token"),
 	)
 	prefix := "[" + s.name() + "] "
 	cmd.Stdout = &prefixWriter{prefix: prefix, w: os.Stdout}

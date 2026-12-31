@@ -737,7 +737,10 @@ tasks:
       - build:cp-relay
     # What every server shares, as dev:server sets it and for the same
     # reasons (see there); the manager sets what is each server's own (its
-    # directories, socket and database) and inherits these.
+    # directories, socket, database, and pprof address and token file) and
+    # inherits these. Server N serves pprof on 127.0.0.1:18060+N-1, so
+    # `go tool task dev:pprof SERVER=N` profiles it. `-- -pprof-port 0` turns
+    # pprof off.
     env:
       DISCOBOX_ENV_FILE: .env
       DISCOBOX_ARCHIVE_RETENTION: '{{.DISCOBOX_ARCHIVE_RETENTION | default "15m"}}'
@@ -785,16 +788,19 @@ tasks:
       - ./{{.CLI_BINARY}} admin server
 
   dev:pprof:
-    desc: "Profile the running dev server and open it in go tool pprof: a CPU profile of SECONDS (30), or PROFILE=heap|goroutine|allocs|block|mutex|threadcreate (`-- -http=:` opens the web UI)"
+    desc: "Profile the running dev server and open it in go tool pprof: a CPU profile of SECONDS (30), or PROFILE=heap|goroutine|allocs|block|mutex|threadcreate; SERVER=N profiles `task dev:ha`'s server-N (`-- -http=:` opens the web UI)"
     vars:
       PROFILE: '{{.PROFILE | default "profile"}}'
       SECONDS: '{{.SECONDS | default "30"}}'
-      PPROF_LISTEN: '{{.DISCOBOX_PPROF_LISTEN | default .DEV_PPROF_LISTEN}}'
-      TOKEN_FILE: '{{.DISCOBOX_PPROF_TOKEN_FILE | default .DEV_PPROF_TOKEN_FILE}}'
-      OUT: '{{.ROOT_DIR}}/.tmp/pprof/{{.PROFILE}}.pb.gz'
+      # Server N of dev:ha serves pprof on port 18060+N-1, counted from
+      # discobox-dev-ha's default -pprof-port, and keeps its token in its own
+      # state directory.
+      PPROF_LISTEN: '{{if .SERVER}}127.0.0.1:{{add 18059 (atoi .SERVER)}}{{else}}{{.DISCOBOX_PPROF_LISTEN | default .DEV_PPROF_LISTEN}}{{end}}'
+      TOKEN_FILE: '{{if .SERVER}}{{.ROOT_DIR}}/.tmp/dev-ha/server-{{.SERVER}}/state/pprof.token{{else}}{{.DISCOBOX_PPROF_TOKEN_FILE | default .DEV_PPROF_TOKEN_FILE}}{{end}}'
+      OUT: '{{.ROOT_DIR}}/.tmp/pprof/{{if .SERVER}}server-{{.SERVER}}-{{end}}{{.PROFILE}}.pb.gz'
     preconditions:
       - sh: test -f "{{.TOKEN_FILE}}"
-        msg: "no pprof token at {{.TOKEN_FILE}}: is `task dev` running, with DISCOBOX_PPROF_LISTEN not off?"
+        msg: "no pprof token at {{.TOKEN_FILE}}: is `task dev` (or, with SERVER=N, `task dev:ha`) running, with pprof not off?"
     cmds:
       - mkdir -p "{{.ROOT_DIR}}/.tmp/pprof"
       # Fetched by curl with the token as the basic-auth password, given on

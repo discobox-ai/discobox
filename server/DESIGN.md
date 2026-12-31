@@ -1223,7 +1223,12 @@ request also needs the token `Run` writes on each start to `pprofTokenFile`
 password. A bind failure fails startup. `task dev` serves it at
 `127.0.0.1:18060` with the token in `.tmp/pprof.token`, and `task dev:pprof`
 fetches a profile with curl, the token on stdin rather than in an argument any
-local user can read, and opens it in `go tool pprof`. Outside the dev loop,
+local user can read, and opens it in `go tool pprof`. `task dev:ha` gives each
+server its own port and token: server-N serves pprof at port `18060 + N - 1`,
+with the token in `.tmp/dev-ha/server-N/state/pprof.token`, and
+`task dev:pprof SERVER=N` profiles it. `discobox-dev-ha`'s `-pprof-port` moves
+the first port, and `-pprof-port 0` turns pprof off. `task dev:pprof SERVER=N`
+expects the default port. Outside the dev loop,
 set `pprofListen` in `server.yaml`: the environment variable does not reach a
 server the CLI launches as a systemd user unit, which takes only the variables
 the CLI forwards.
