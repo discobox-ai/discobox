@@ -7,13 +7,13 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
-	"unicode"
+
+	"github.com/discobox-ai/discobox/test/e2e/testcli"
 )
 
 const (
@@ -98,7 +98,7 @@ func runLive(m *testing.M) int {
 // person is one test's user of the CLI. Each has a home directory of its own,
 // and so its own SSH key and state, as somebody new to the server.
 type person struct {
-	client
+	testcli.Client
 	// tag is on every box the test makes, and name starts the name of each box
 	// and secret, so tests never see each other's.
 	tag, name string
@@ -118,7 +118,7 @@ func me(t *testing.T) *person {
 	if p, ok := suite.people.Load(t); ok {
 		return p.(*person) //nolint:errcheck,forcetypeassert // Only this function stores one.
 	}
-	if err := checkName(t.Name()); err != nil {
+	if err := testcli.CheckName(t.Name()); err != nil {
 		t.Fatal(err)
 	}
 	if suite.server == "" {
@@ -136,7 +136,7 @@ func me(t *testing.T) *person {
 	}
 	id := fmt.Sprintf("%s-%d", suite.id, suite.tests.Add(1))
 	// The home's own cleanup is registered here, so it runs after this one.
-	p := &person{client: newClient(t.TempDir()), tag: cleanupTag + "=" + id, name: personName(id), end: end}
+	p := &person{Client: testcli.New(suite.bin, t.TempDir(), suite.server), tag: cleanupTag + "=" + id, name: personName(id), end: end}
 	suite.people.Store(t, p)
 	t.Cleanup(func() {
 		p.cleanUp(t)
@@ -152,31 +152,4 @@ func me(t *testing.T) *person {
 		}
 	})
 	return p
-}
-
-// checkName holds a test to its place, TestCommand/Sentence. Every `go test`
-// checks it, since a test asks who it is before it is skipped.
-func checkName(name string) error {
-	_, sentence, ok := strings.Cut(name, "/")
-	if !ok {
-		return fmt.Errorf("%s: call this from a t.Run named with a sentence", name)
-	}
-	if strings.Contains(sentence, "/") {
-		return fmt.Errorf("%q: go test reads a slash in a test's name as another subtest", sentence)
-	}
-	if len(strings.Split(sentence, "_")) < 4 || !unicode.IsUpper([]rune(sentence)[0]) {
-		return fmt.Errorf("%q: name the test with a plain sentence that says what it checks", sentence)
-	}
-	return nil
-}
-
-func TestATestIsNamedWithASentence(t *testing.T) {
-	if err := checkName("TestStop/Stopping_a_box_ends_it"); err != nil {
-		t.Errorf("a sentence is refused: %v", err)
-	}
-	for _, name := range []string{"TestStop", "TestStop/stopped", "TestStop/stopping_a_box_ends_it", "TestStop/Stopping_a_box/and_starting_it"} {
-		if err := checkName(name); err == nil {
-			t.Errorf("checkName(%q) = nil, want an error", name)
-		}
-	}
 }

@@ -105,7 +105,7 @@ func TestSkills(t *testing.T) {
 		// list is what the box last reported, so it can lag behind the box.
 		p := me(t)
 		wait(t, id, "skagent-alpha unknown unknown installed\nskagent-beta unknown unknown installed\n", func() (string, error) {
-			out, err := p.output("skills", "ls", id)
+			out, err := p.Output("skills", "ls", id)
 			var made strings.Builder
 			for line := range strings.Lines(skillsTable(out)) {
 				if strings.HasPrefix(line, "skagent-") {
@@ -209,7 +209,7 @@ func waitSkills(t *testing.T, id string, revision int, source string, names ...s
 	}
 	p := me(t)
 	wait(t, id, want.String(), func() (string, error) {
-		out, err := p.output("skills", "ls", id)
+		out, err := p.Output("skills", "ls", id)
 		return skillsTable(out), err
 	})
 	installed := rows(slices.Concat(builtinSkills, names)...)

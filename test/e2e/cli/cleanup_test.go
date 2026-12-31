@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/discobox-ai/discobox/test/e2e/testcli"
 )
 
 // cleanUp deletes all the test made on the server, and fails the test if any
@@ -25,14 +27,14 @@ func (p *person) cleanUp(t *testing.T) {
 		p.logBoxes(t)
 	}
 	// The secrets go first: one can be bound to every box of the project.
-	if _, err := p.deleteSecrets(p.name + "-"); err != nil {
+	if _, err := deleteSecrets(p.Client, p.name+"-"); err != nil {
 		t.Errorf("cleanup: %v", err)
 	}
-	madeBox, err := p.deleteBoxes(p.tag)
+	madeBox, err := deleteBoxes(p.Client, p.tag)
 	if err != nil {
 		t.Errorf("cleanup: %v", err)
 	}
-	if err := p.revokeKeys(madeBox); err != nil {
+	if err := revokeKeys(p.Client, madeBox); err != nil {
 		t.Errorf("cleanup: revoke the test's SSH key: %v", err)
 	}
 }
@@ -43,7 +45,7 @@ func (p *person) cleanUp(t *testing.T) {
 // found wrong must be among them.
 func (p *person) logBoxes(t *testing.T) {
 	t.Helper()
-	table, err := p.output("ls", "--archived", "--tag", p.tag)
+	table, err := p.Output("ls", "--archived", "--tag", p.tag)
 	if err != nil {
 		t.Logf("the test's boxes when it failed: %v", err)
 		return
@@ -54,7 +56,7 @@ func (p *person) logBoxes(t *testing.T) {
 		if id == "" {
 			continue
 		}
-		out, err := p.output("-o", "json", "admin", "box", "get", id)
+		out, err := p.Output("-o", "json", "admin", "box", "get", id)
 		var line bytes.Buffer
 		if err == nil {
 			err = json.Compact(&line, []byte(out))
@@ -70,12 +72,12 @@ func (p *person) logBoxes(t *testing.T) {
 // deleteBoxes deletes the boxes tagged tag, waits until they are gone, and
 // reports whether there were any. It goes on after a command that fails, to
 // leave nothing behind, and returns that failure even when a later try works.
-func (c client) deleteBoxes(tag string) (bool, error) {
+func deleteBoxes(c testcli.Client, tag string) (bool, error) {
 	const limit = 2 * time.Minute
 	asked := map[string]bool{}
 	var problems, pending []error
 	for deadline := time.Now().Add(limit); ; time.Sleep(time.Second) {
-		out, err := c.output("ls", "-q", "--archived", "--tag", tag)
+		out, err := c.Output("ls", "-q", "--archived", "--tag", tag)
 		ids := strings.Fields(out)
 		if err == nil && len(ids) == 0 {
 			return len(asked) > 0, errors.Join(problems...)
@@ -92,17 +94,17 @@ func (c client) deleteBoxes(tag string) (bool, error) {
 			}
 			// A protected box refuses a purge, and unprotecting one that is
 			// not protected changes nothing.
-			if _, err := c.output("unprotect", id); err != nil {
+			if _, err := c.Output("unprotect", id); err != nil {
 				problems = append(problems, err)
 			}
-			_, err := c.output("admin", "box", "purge", id)
+			_, err := c.Output("admin", "box", "purge", id)
 			// A purge the server could not finish at once answers 409 and goes
 			// on in the background; the listing above says when it is done. Its
 			// reason matters only if the box stays. No other failure is expected.
 			switch {
 			case err == nil:
 				asked[id] = true
-			case strings.Contains(err.Error(), "it will be retried in the background"):
+			case strings.Contains(err.Error(), testcli.PurgePending):
 				asked[id] = true
 				pending = append(pending, err)
 			default:
@@ -114,8 +116,8 @@ func (c client) deleteBoxes(tag string) (bool, error) {
 
 // deleteSecrets deletes the secrets whose names start with prefix, and returns
 // those names. The server deletes a secret's bindings with it.
-func (c client) deleteSecrets(prefix string) ([]string, error) {
-	out, err := c.output("-o", "json", "secret", "ls")
+func deleteSecrets(c testcli.Client, prefix string) ([]string, error) {
+	out, err := c.Output("-o", "json", "secret", "ls")
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +132,7 @@ func (c client) deleteSecrets(prefix string) ([]string, error) {
 			continue
 		}
 		names = append(names, secret.Name)
-		if _, err := c.output("secret", "rm", secret.ID); err != nil {
+		if _, err := c.Output("secret", "rm", secret.ID); err != nil {
 			problems = append(problems, err)
 		}
 	}
@@ -139,10 +141,10 @@ func (c client) deleteSecrets(prefix string) ([]string, error) {
 
 // revokeKeys removes from the server the keys this client has made in its own
 // home directory. madeBox says whether the client made a box.
-func (c client) revokeKeys(madeBox bool) error {
+func revokeKeys(c testcli.Client, madeBox bool) error {
 	own := map[string]bool{}
 	var files []string
-	if err := filepath.WalkDir(c.home, func(path string, _ fs.DirEntry, err error) error {
+	if err := filepath.WalkDir(c.Home(), func(path string, _ fs.DirEntry, err error) error {
 		if strings.HasSuffix(path, ".pub") {
 			files = append(files, path)
 		}
@@ -169,7 +171,7 @@ func (c client) revokeKeys(madeBox bool) error {
 		}
 		return nil
 	}
-	out, err := c.output("-o", "json", "admin", "ssh-key", "ls")
+	out, err := c.Output("-o", "json", "admin", "ssh-key", "ls")
 	if err != nil {
 		return err
 	}
@@ -181,7 +183,7 @@ func (c client) revokeKeys(madeBox bool) error {
 	}
 	for _, key := range listed.SSHKeys {
 		if own[key.Fingerprint] {
-			if _, err := c.output("admin", "ssh-key", "rm", key.ID); err != nil {
+			if _, err := c.Output("admin", "ssh-key", "rm", key.ID); err != nil {
 				return err
 			}
 		}
@@ -197,16 +199,16 @@ func checkNothingLeft() error {
 		return err
 	}
 	defer os.RemoveAll(home) //nolint:errcheck // An empty directory of the system's temporary ones.
-	c := newClient(home)
-	names, err := c.deleteSecrets(personName(suite.id) + "-")
+	c := testcli.New(suite.bin, home, suite.server)
+	names, err := deleteSecrets(c, personName(suite.id)+"-")
 	for _, name := range names {
 		err = errors.Join(err, fmt.Errorf("secret %s was left behind", name))
 	}
-	return errors.Join(err, c.checkNoBoxLeft())
+	return errors.Join(err, checkNoBoxLeft(c))
 }
 
-func (c client) checkNoBoxLeft() error {
-	out, err := c.output("-o", "json", "ls", "--archived", "--tag", cleanupTag)
+func checkNoBoxLeft(c testcli.Client) error {
+	out, err := c.Output("-o", "json", "ls", "--archived", "--tag", cleanupTag)
 	if err != nil {
 		return fmt.Errorf("list what the run left: %w", err)
 	}
@@ -223,7 +225,7 @@ func (c client) checkNoBoxLeft() error {
 	for _, box := range listed.Sandboxes {
 		tag := box.Meta.Tags[cleanupTag]
 		if strings.HasPrefix(tag, suite.id+"-") {
-			_, err := c.deleteBoxes(cleanupTag + "=" + tag)
+			_, err := deleteBoxes(c, cleanupTag+"="+tag)
 			problems = append(problems, fmt.Errorf("box %s of test %s was left behind", box.ID, tag), err)
 		}
 	}
