@@ -9,7 +9,7 @@
 name: E2E upgrade
 # Without this, a run after a release has the release workflow's title. The
 # quotes keep YAML from reading "#" as the start of a comment.
-run-name: "${{ github.event_name == 'pull_request' && format('Upgrade to the newest release, tested by PR #{0}', github.event.pull_request.number) || format('Upgrade to {0}', github.event.workflow_run.head_branch || inputs.to || 'the newest main build') }}"
+run-name: "${{ github.event_name == 'pull_request' && format('Upgrade to the newest main build, tested by PR #{0}', github.event.pull_request.number) || format('Upgrade to {0}', github.event.workflow_run.head_branch || inputs.to || 'the newest main build') }}"
 
 on:
   # A workflow_run workflow always runs from the default branch's copy of this
@@ -59,7 +59,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/task
         env:
-          DISCOBOX_E2E_UPGRADE_TO: ${{ github.event.workflow_run.head_branch || inputs.to || (github.event_name == 'pull_request' && 'edge') || 'main' }}
+          DISCOBOX_E2E_UPGRADE_TO: ${{ github.event.workflow_run.head_branch || inputs.to || 'main' }}
           DISCOBOX_E2E_UPGRADE_FROM: ${{ inputs.from }}
           # Reads the list of releases, which GitHub limits by address without
           # a token. It can read this public repository and nothing else.
