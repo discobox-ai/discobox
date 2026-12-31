@@ -235,13 +235,13 @@ func (p *Pool) exporters(target Target) (*exporter[sdktrace.SpanExporter], *expo
 	// An empty map rather than none: it replaces OTEL_EXPORTER_OTLP_HEADERS.
 	headers := map[string]string{}
 	maps.Copy(headers, target.Headers)
-	var spans *exporter[sdktrace.SpanExporter]
+	traceClient, traceStatus := recordingClient(target.Client)
+	var madeTraces sdktrace.SpanExporter
 	if target.Traces {
-		client, status := recordingClient(target.Client)
-		made, err := otlptracehttp.New(p.ctx,
+		madeTraces, err = otlptracehttp.New(p.ctx,
 			otlptracehttp.WithEndpointURL(signalURL(endpoint, "v1/traces")),
 			otlptracehttp.WithTLSClientConfig(nil),
-			otlptracehttp.WithHTTPClient(client),
+			otlptracehttp.WithHTTPClient(traceClient),
 			otlptracehttp.WithHeaders(headers),
 			otlptracehttp.WithEncoding(otlptracehttp.EncodingProtobuf),
 			otlptracehttp.WithCompression(otlptracehttp.GzipCompression),
@@ -250,15 +250,14 @@ func (p *Pool) exporters(target Target) (*exporter[sdktrace.SpanExporter], *expo
 		if err != nil {
 			return nil, nil, fmt.Errorf("make the trace exporter: %w", err)
 		}
-		spans = newExporter[sdktrace.SpanExporter](p.ctx, made, client, status)
 	}
-	var metrics *exporter[sdkmetric.Exporter]
+	metricClient, metricStatus := recordingClient(target.Client)
+	var madeMetrics sdkmetric.Exporter
 	if target.Metrics {
-		client, status := recordingClient(target.Client)
-		made, err := otlpmetrichttp.New(p.ctx,
+		madeMetrics, err = otlpmetrichttp.New(p.ctx,
 			otlpmetrichttp.WithEndpointURL(signalURL(endpoint, "v1/metrics")),
 			otlpmetrichttp.WithTLSClientConfig(nil),
-			otlpmetrichttp.WithHTTPClient(client),
+			otlpmetrichttp.WithHTTPClient(metricClient),
 			otlpmetrichttp.WithHeaders(headers),
 			otlpmetrichttp.WithCompression(otlpmetrichttp.GzipCompression),
 			otlpmetrichttp.WithRetry(otlpmetrichttp.RetryConfig(retry)),
@@ -268,7 +267,16 @@ func (p *Pool) exporters(target Target) (*exporter[sdktrace.SpanExporter], *expo
 		if err != nil {
 			return nil, nil, fmt.Errorf("make the metric exporter: %w", err)
 		}
-		metrics = newExporter[sdkmetric.Exporter](p.ctx, made, client, status)
+	}
+	// Last, once nothing can fail: newExporter takes a context from p.ctx that
+	// only retire gives back, and an exporter dropped here is never retired.
+	var spans *exporter[sdktrace.SpanExporter]
+	if target.Traces {
+		spans = newExporter(p.ctx, madeTraces, traceClient, traceStatus)
+	}
+	var metrics *exporter[sdkmetric.Exporter]
+	if target.Metrics {
+		metrics = newExporter(p.ctx, madeMetrics, metricClient, metricStatus)
 	}
 	return spans, metrics, nil
 }

@@ -127,7 +127,7 @@ func (s *slot[E]) export(ctx context.Context, send func(ctx context.Context, exp
 			close(e.idle)
 		}
 	}()
-	ctx, cancel := context.WithCancel(ctx) //nolint:gosec // G118: retire calls it.
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(e.ctx, cancel)()
 	err = send(ctx, e.exporter)
