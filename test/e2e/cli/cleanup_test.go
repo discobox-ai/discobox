@@ -30,11 +30,14 @@ func (p *person) cleanUp(t *testing.T) {
 	if _, err := deleteSecrets(p.Client, p.name+"-"); err != nil {
 		t.Errorf("cleanup: %v", err)
 	}
-	madeBox, err := deleteBoxes(p.Client, p.tag)
+	boxes, err := deleteBoxes(p.Client, p.tag)
 	if err != nil {
 		t.Errorf("cleanup: %v", err)
 	}
-	if err := revokeKeys(p.Client, madeBox); err != nil {
+	if err := checkRequestsClosed(p.Client, boxes); err != nil {
+		t.Errorf("cleanup: %v", err)
+	}
+	if err := revokeKeys(p.Client, len(boxes) > 0); err != nil {
 		t.Errorf("cleanup: revoke the test's SSH key: %v", err)
 	}
 }
@@ -70,9 +73,9 @@ func (p *person) logBoxes(t *testing.T) {
 }
 
 // deleteBoxes deletes the boxes tagged tag, waits until they are gone, and
-// reports whether there were any. It goes on after a command that fails, to
+// returns the IDs of those it deleted. It goes on after a command that fails, to
 // leave nothing behind, and returns that failure even when a later try works.
-func deleteBoxes(c testcli.Client, tag string) (bool, error) {
+func deleteBoxes(c testcli.Client, tag string) (map[string]bool, error) {
 	const limit = 2 * time.Minute
 	asked := map[string]bool{}
 	var problems, pending []error
@@ -80,13 +83,13 @@ func deleteBoxes(c testcli.Client, tag string) (bool, error) {
 		out, err := c.Output("ls", "-q", "--archived", "--tag", tag)
 		ids := strings.Fields(out)
 		if err == nil && len(ids) == 0 {
-			return len(asked) > 0, errors.Join(problems...)
+			return asked, errors.Join(problems...)
 		}
 		if err != nil {
 			problems = append(problems, err)
 		}
 		if time.Now().After(deadline) {
-			return len(asked) > 0, errors.Join(append(append(problems, pending...), fmt.Errorf("boxes %v tagged %s are not gone after %s", ids, tag, limit))...)
+			return asked, errors.Join(append(append(problems, pending...), fmt.Errorf("boxes %v tagged %s are not gone after %s", ids, tag, limit))...)
 		}
 		for _, id := range ids {
 			if asked[id] {
@@ -137,6 +140,43 @@ func deleteSecrets(c testcli.Client, prefix string) ([]string, error) {
 		}
 	}
 	return names, errors.Join(problems...)
+}
+
+// checkRequestsClosed checks that no API access request of these deleted boxes
+// still waits for an answer, and denies one that does. The server keeps an
+// answered request on record for good: the CLI has no command that deletes it.
+func checkRequestsClosed(c testcli.Client, boxes map[string]bool) error {
+	if len(boxes) == 0 {
+		return nil
+	}
+	requests, err := accessRequests(c)
+	if err != nil {
+		return err
+	}
+	var problems []error
+	for _, request := range requests {
+		if boxes[request.RequesterSandboxID] && request.Status == "pending" {
+			_, err := c.Output("api-access", "deny", request.ID)
+			problems = append(problems, fmt.Errorf("API access request %s outlived its box %s", request.ID, request.RequesterSandboxID), err)
+		}
+	}
+	return errors.Join(problems...)
+}
+
+// accessRequest is one API access request, as `api-access ls -o json` gives it.
+type accessRequest struct{ ID, RequesterSandboxID, Status string }
+
+// accessRequests are all the server's API access requests.
+func accessRequests(c testcli.Client) ([]accessRequest, error) {
+	out, err := c.Output("-o", "json", "api-access", "ls")
+	if err != nil {
+		return nil, err
+	}
+	var listed struct{ APIAccessRequests []accessRequest }
+	if err := json.Unmarshal([]byte(out), &listed); err != nil {
+		return nil, fmt.Errorf("list the API access requests: %w", err)
+	}
+	return listed.APIAccessRequests, nil
 }
 
 // revokeKeys removes from the server the keys this client has made in its own

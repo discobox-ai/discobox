@@ -482,6 +482,11 @@ Global review expectations:
 - A test in `test/e2e/cli` that checks that no event comes waits longer than
   15 seconds. The pool agent asks a box's agent for its state that often, so
   a check made sooner passes even when the event is on its way.
+- The CLI that a test in `test/e2e/cli` runs gets a `DBUS_SESSION_BUS_ADDRESS`
+  that nothing listens on. Without the variable, `discobox notify` on Linux
+  raises real notifications on the desktop of whoever runs the tests. On a
+  machine that has no session bus, it starts a `dbus-daemon` that keeps running
+  after the test, and the cleanup does not see it (#2989).
 - A helper in `test/e2e/cli` never hides a CLI command that failed. A cleanup
   or a wait that tries again after an unexpected error still fails the test,
   or a server that sometimes answers 500 passes with no trace.

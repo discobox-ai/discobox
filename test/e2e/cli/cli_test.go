@@ -161,12 +161,25 @@ func runWithInput(t *testing.T, input string, args ...string) string {
 	return res.stdout
 }
 
+// runIn is run from the directory dir.
+func runIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	res := tryIn(t, dir, args...)
+	if res.code != 0 {
+		t.Fatalf("discobox %q: exit code = %d, want 0", args, res.code)
+	}
+	return res.stdout
+}
+
 // stream is a CLI command that runs until it is interrupted, such as `discobox
 // events`.
 type stream struct {
 	args           []string
 	cmd            *exec.Cmd
 	stdout, stderr lockedBuffer
+	// printed is what lines and waitLine read: stdout, or stderr after
+	// onStderr.
+	printed *lockedBuffer
 	// done is closed once the command has ended, with err.
 	done chan struct{}
 	err  error
@@ -194,12 +207,22 @@ func (b *lockedBuffer) String() string {
 // test's boxes are deleted, and logs what it printed.
 func follow(t *testing.T, args ...string) *stream {
 	t.Helper()
+	return followWithInput(t, nil, args...)
+}
+
+// followWithInput is follow with stdin as the command's input. The command
+// doesn't see the input end until the test closes the other end of stdin.
+func followWithInput(t *testing.T, stdin *os.File, args ...string) *stream {
+	t.Helper()
 	p := me(t)
 	refuseBox(t, args)
 	checkTime(t, p)
 	ctx, kill := context.WithCancel(context.Background())
 	s := &stream{args: args, cmd: p.Command(ctx, "", args...), done: make(chan struct{})}
-	s.cmd.Stdout, s.cmd.Stderr = &s.stdout, &s.stderr
+	s.cmd.Stdout, s.cmd.Stderr, s.printed = &s.stdout, &s.stderr, &s.stdout
+	if stdin != nil {
+		s.cmd.Stdin = stdin
+	}
 	if err := s.cmd.Start(); err != nil {
 		kill()
 		t.Fatalf("discobox %q: %v", args, err)
@@ -216,9 +239,28 @@ func follow(t *testing.T, args ...string) *stream {
 	return s
 }
 
+// onStderr makes lines and waitLine read stderr, for a command that prints its
+// progress there.
+func (s *stream) onStderr() *stream {
+	s.printed = &s.stderr
+	return s
+}
+
+// waitEnd waits until the command has ended, and returns how it ended.
+func (s *stream) waitEnd(t *testing.T) *os.ProcessState {
+	t.Helper()
+	select {
+	case <-s.done:
+		return s.cmd.ProcessState
+	case <-time.After(min(waitLimit, checkTime(t, me(t)))):
+		t.Fatalf("discobox %q is still running after %s, want it to end", s.args, waitLimit)
+		return nil
+	}
+}
+
 // lines are the whole lines the command has printed so far.
 func (s *stream) lines() []string {
-	lines := strings.Split(s.stdout.String(), "\n")
+	lines := strings.Split(s.printed.String(), "\n")
 	return lines[:len(lines)-1]
 }
 
