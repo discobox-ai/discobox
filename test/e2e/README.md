@@ -261,6 +261,12 @@ To add a check, write a new file like `upgrade/files_test.go` and add the check
 to the `checks` list in `upgrade/checks_test.go`. Set `needsBox` if `verify` runs
 something in the box, so that it is skipped when the box is not running.
 
+A box goes on installing tools such as `nix` after it is ready, and the upgrade
+happens meanwhile. The post-upgrade phase therefore waits until each old box has
+installed all its tools. The box tries a failed one again up to three times, and
+the test fails if a tool is still failed after that. The box upgrade phase
+repeats this for the first box, because a restart starts its installs again.
+
 ### Logs and cleanup
 
 Each run has a folder in `build/e2e-upgrade`, whether it passed or failed. The
