@@ -230,7 +230,7 @@ func TestSecret(t *testing.T) {
 		// The variable reaches the box a moment after the command returns.
 		p := me(t)
 		wait(t, id, variable+" is set", func() (string, error) {
-			out, err := p.output("exec", id, "--", "sh", "-c", `[ -z "$`+variable+`" ] || echo "`+variable+` is set"`)
+			out, err := p.Output("exec", id, "--", "sh", "-c", `[ -z "$`+variable+`" ] || echo "`+variable+` is set"`)
 			return strings.TrimSpace(out), err
 		})
 		env := run(t, "exec", id, "--", "env")

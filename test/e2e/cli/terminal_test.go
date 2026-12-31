@@ -50,12 +50,12 @@ func waitPrompt(t *testing.T, id, terminal string) string {
 	p := me(t)
 	// A box starts its terminal after it is ready, and `capture` fails until
 	// then. `wait` waits for the terminal.
-	if _, err := p.output("wait", id, "-t", terminal, "--until", "idle=1s", "--for", "30s"); err != nil {
+	if _, err := p.Output("wait", id, "-t", terminal, "--until", "idle=1s", "--for", "30s"); err != nil {
 		t.Fatal(err)
 	}
 	var prompt string
 	wait(t, id, "showing a prompt", func() (string, error) {
-		out, err := p.output("capture", "--trim", "-t", terminal, id)
+		out, err := p.Output("capture", "--trim", "-t", terminal, id)
 		if err != nil {
 			return "", err
 		}
@@ -98,6 +98,6 @@ func waitScreen(t *testing.T, id string, want ...string) {
 	t.Helper()
 	p := me(t)
 	wait(t, id, rows(want...), func() (string, error) {
-		return p.output("capture", "--trim", id)
+		return p.Output("capture", "--trim", id)
 	})
 }

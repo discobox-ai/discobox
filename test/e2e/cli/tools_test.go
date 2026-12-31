@@ -122,7 +122,7 @@ func addTool(t *testing.T, name, runs, script string) {
 		}
 	}
 	// Anywhere else is the real directory of whoever runs the tests.
-	if home := me(t).home; !strings.HasPrefix(dir, home+string(filepath.Separator)) {
+	if home := me(t).Home(); !strings.HasPrefix(dir, home+string(filepath.Separator)) {
 		t.Fatalf("the user's tool directory = %q, want one in the test's home, %s", dir, home)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {

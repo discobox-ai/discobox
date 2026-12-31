@@ -1,12 +1,12 @@
 package cli
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/discobox-ai/discobox/test/e2e/testcli"
 )
 
 const (
@@ -45,7 +45,7 @@ func newNamedBox(t *testing.T, name string) string {
 // made from inside another box: newChild makes that one, and adds the tag itself.
 func createBox(t *testing.T, dir string, args ...string) result {
 	t.Helper()
-	return invoke(t, call{dir: dir, makesBox: true}, append([]string{"run", "-d", "--tag", me(t).tag}, args...)...)
+	return invoke(t, call{makesBox: true, Call: testcli.Call{Dir: dir}}, append([]string{"run", "-d", "--tag", me(t).tag}, args...)...)
 }
 
 // printedBox is the ID in the one row of the table `discobox run -d` prints.
@@ -82,7 +82,7 @@ func waitColumn(t *testing.T, id, column, want string) {
 	t.Helper()
 	p := me(t)
 	wait(t, id, column+" "+want, func() (string, error) {
-		out, err := p.output("ls", "--archived", "--tag", p.tag)
+		out, err := p.Output("ls", "--archived", "--tag", p.tag)
 		if err != nil {
 			return "", err
 		}
@@ -104,7 +104,7 @@ func waitReady(t *testing.T, id string) {
 	t.Helper()
 	p := me(t)
 	wait(t, id, "ready", func() (string, error) {
-		state, _, err := p.readiness(id)
+		state, _, err := p.Readiness(id)
 		return state, err
 	})
 }
@@ -112,7 +112,7 @@ func waitReady(t *testing.T, id string) {
 // bootOf is what tells this boot of the box from its next one.
 func bootOf(t *testing.T, id string) string {
 	t.Helper()
-	_, boot, err := me(t).readiness(id)
+	_, boot, err := me(t).Readiness(id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,62 +126,23 @@ func bootOf(t *testing.T, id string) string {
 // bootOf returned.
 func waitRestarted(t *testing.T, id, before string) {
 	t.Helper()
-	p := me(t)
-	wait(t, id, "ready", func() (string, error) {
-		state, boot, err := p.readiness(id)
-		if boot == before {
-			state = "not restarted yet"
-		}
-		return state, err
-	})
+	wait(t, id, "ready", me(t).Restarted(id, before))
 }
 
 // wait polls look until it returns want. An error from look fails the test: a
 // box that is not there yet, or not as wanted yet, is a value and not an error.
 func wait(t *testing.T, id, want string, look func() (string, error)) {
 	t.Helper()
-	var got string
-	for end := time.Now().Add(waitLimit); time.Now().Before(end); time.Sleep(500 * time.Millisecond) {
+	got, err := testcli.Poll(waitLimit, want, func() error {
 		checkTime(t, me(t))
-		var err error
-		if got, err = look(); err != nil {
-			t.Fatalf("waiting for box %s to be %q: %v", id, want, err)
-		}
-		if got == want {
-			return
-		}
-	}
-	t.Fatalf("box %s after %s = %q, want %q", id, waitLimit, got, want)
-}
-
-// readiness is "ready", or how far the box has got, and when it started
-// provisioning, which it does once each boot.
-func (c client) readiness(id string) (state, boot string, err error) {
-	out, err := c.output("-o", "json", "admin", "box", "get", id)
+		return nil
+	}, look)
 	if err != nil {
-		return "", "", err
+		t.Fatalf("waiting for box %s to be %q: %v", id, want, err)
 	}
-	var box struct {
-		Runtime struct {
-			DisplayState string
-			AgentStatus  struct {
-				Provision struct {
-					Ready        bool
-					State        string
-					RunStartedAt string
-				}
-			}
-		}
+	if got != want {
+		t.Fatalf("box %s after %s = %q, want %q", id, waitLimit, got, want)
 	}
-	if err := json.Unmarshal([]byte(out), &box); err != nil {
-		return "", "", err
-	}
-	provision := box.Runtime.AgentStatus.Provision
-	state = box.Runtime.DisplayState
-	if state == "running" && provision.Ready {
-		return "ready", provision.RunStartedAt, nil
-	}
-	return fmt.Sprintf("%s, provisioning %q", state, provision.State), provision.RunStartedAt, nil
 }
 
 // boxState is the box's STATE in out, the table `discobox ls` printed.

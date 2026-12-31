@@ -126,7 +126,7 @@ func newProvisionedBox(t *testing.T) string {
 	id := newBox(t)
 	p := me(t)
 	wait(t, id, "ready", func() (string, error) {
-		out, err := p.output("provision", "-o", "json", id)
+		out, err := p.Output("provision", "-o", "json", id)
 		if err != nil {
 			return "", err
 		}

@@ -4,16 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/discobox-ai/discobox/test/e2e/testcli"
 )
 
 const (
@@ -22,22 +21,6 @@ const (
 	// waitLimit bounds one wait for a box to change.
 	waitLimit = 2 * time.Minute
 )
-
-// client is a discobox CLI with a home directory of its own.
-type client struct {
-	home string
-	env  []string
-}
-
-func newClient(home string) client {
-	return client{home: home, env: []string{
-		"PATH=" + os.Getenv("PATH"),
-		"HOME=" + home,
-		"XDG_STATE_HOME=" + filepath.Join(home, "state"),
-		"DISCOBOX_SERVER=" + suite.server,
-		"DISCOBOX_PROJECT=default",
-	}}
-}
 
 // result is what one CLI call printed and exited with.
 type result struct {
@@ -49,49 +32,7 @@ type result struct {
 type call struct {
 	// makesBox is set by createBox alone, which adds the cleanup tag.
 	makesBox bool
-	dir      string
-	stdin    string
-	limit    time.Duration
-}
-
-// exec runs the CLI. The error is for a call that did not run to its end.
-func (c client) exec(how call, args ...string) (result, error) {
-	// Not the test's context, which has ended by the time the cleanup runs.
-	ctx, cancel := context.WithTimeout(context.Background(), how.limit)
-	defer cancel()
-	cmd := c.command(ctx, how.dir, args...)
-	if how.stdin != "" {
-		cmd.Stdin = strings.NewReader(how.stdin)
-	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
-	res := result{stdout: stdout.String(), stderr: stderr.String(), code: cmd.ProcessState.ExitCode()}
-	if ctx.Err() != nil {
-		return res, fmt.Errorf("discobox %s: not done after %s", strings.Join(args, " "), how.limit)
-	}
-	var exit *exec.ExitError
-	if err != nil && !errors.As(err, &exit) {
-		return res, fmt.Errorf("discobox %s: %w", strings.Join(args, " "), err)
-	}
-	return res, nil
-}
-
-// command is the CLI with args, not started yet. It is killed when ctx ends.
-func (c client) command(ctx context.Context, dir string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, suite.bin, args...) //nolint:gosec // The binary under test, which the caller names.
-	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, c.env, 5*time.Second
-	return cmd
-}
-
-// output runs the CLI for the helpers' own polls and cleanup, which a test's
-// log does not show. Any exit code but 0 is an error.
-func (c client) output(args ...string) (string, error) {
-	res, err := c.exec(call{limit: time.Minute}, args...)
-	if err == nil && res.code != 0 {
-		err = fmt.Errorf("discobox %s: exit code %d: %s", strings.Join(args, " "), res.code, strings.TrimSpace(res.stderr))
-	}
-	return res.stdout, err
+	testcli.Call
 }
 
 // invoke runs one of the test's commands, logs it, and returns what it did,
@@ -102,8 +43,10 @@ func invoke(t *testing.T, how call, args ...string) result {
 	if !how.makesBox {
 		refuseBox(t, args)
 	}
-	how.limit = min(commandLimit, checkTime(t, p))
-	res, err := p.exec(how, args...)
+	how.Limit = min(commandLimit, checkTime(t, p))
+	var res result
+	var err error
+	res.stdout, res.stderr, res.code, err = p.Exec(how.Call, args...)
 	t.Logf("discobox %q\nexit code: %d\nstdout:\n%s\nstderr:\n%s", args, res.code, indent(res.stdout), indent(res.stderr))
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +82,7 @@ func try(t *testing.T, args ...string) result {
 // paths.
 func tryIn(t *testing.T, dir string, args ...string) result {
 	t.Helper()
-	return invoke(t, call{dir: dir}, args...)
+	return invoke(t, call{Call: testcli.Call{Dir: dir}}, args...)
 }
 
 // checkRefused checks a command that failed with 1 and printed only stderr.
@@ -211,7 +154,7 @@ func run(t *testing.T, args ...string) string {
 // empty and never a terminal.
 func runWithInput(t *testing.T, input string, args ...string) string {
 	t.Helper()
-	res := invoke(t, call{stdin: input}, args...)
+	res := invoke(t, call{Call: testcli.Call{Stdin: input}}, args...)
 	if res.code != 0 {
 		t.Fatalf("discobox %q: exit code = %d, want 0", args, res.code)
 	}
@@ -255,7 +198,7 @@ func follow(t *testing.T, args ...string) *stream {
 	refuseBox(t, args)
 	checkTime(t, p)
 	ctx, kill := context.WithCancel(context.Background())
-	s := &stream{args: args, cmd: p.command(ctx, "", args...), done: make(chan struct{})}
+	s := &stream{args: args, cmd: p.Command(ctx, "", args...), done: make(chan struct{})}
 	s.cmd.Stdout, s.cmd.Stderr = &s.stdout, &s.stderr
 	if err := s.cmd.Start(); err != nil {
 		kill()
