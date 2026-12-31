@@ -88,6 +88,9 @@ transports hand-wired unless the generator can own them behavior-compatibly.
 The project sandbox list serves a `view`
 ([ADR 26-12-07-683](../docs/adr/26-12-07-683-sandbox-listings-offer-an-agent-status-summary.md)).
 `full`, the default, is the single-sandbox conversion of every row.
+A listing converts each pool and each harness config once, however many of its
+sandboxes name it (`services.SandboxesToAPI`). The rows share the converted
+value, so no code may change a row's pool or harness config in place.
 `summary` converts the same rows, then the handler replaces each row's
 `runtime.agentStatus` and its timestamp with `runtime.agentSummary`
 (`pkg/agentsummary.Derive`, over the report after the current-harness
