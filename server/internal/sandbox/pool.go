@@ -290,6 +290,8 @@ type PoolBox struct {
 	// (agentlayer.ExtractAgent).
 	AgentLayer string
 	Bundles    []BundlePin
+	// Version is the pool bundle's version, "" when its reference names none.
+	Version string
 	// Blobs is every manifest and layer of Bundles the box's content store
 	// reads for the box's platform, by digest: each bundle's manifest — under
 	// an index, the index and the platform's manifest — and that manifest's

@@ -210,6 +210,7 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 		Service:      telemetry.ServicePoolAgent,
 		PoolID:       bootstrap.PoolID,
 		OutboundFile: root.System(pooloutbound.RuntimeFile),
+		VersionFile:  root.System(poolbundle.VersionFile),
 		Fetch: func(ctx context.Context) (telemetry.PoolSettings, error) {
 			return client.TelemetrySettings(ctx, bootstrap.ProjectID, bootstrap.PoolID, identity.PrivateKey)
 		},

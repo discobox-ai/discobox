@@ -27,6 +27,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 	"github.com/discobox-ai/discobox/pkg/telemetry"
 	"github.com/discobox-ai/discobox/pkg/telemetry/telemetrytest"
+	poolbundle "github.com/discobox-ai/discobox/pool-agent/bundle"
 	"github.com/discobox-ai/discobox/pool-agent/poolunits"
 	"github.com/discobox-ai/discobox/proxy"
 )
@@ -128,7 +129,7 @@ func TestTheProxyUnitExportsWhatThePoolTurnedOn(t *testing.T) {
 				t.Error("with telemetry off the collector was reached")
 			}
 			for _, resource := range collector.Resources() {
-				if resource["service.name"] != telemetry.ServicePoolProxy || resource["discobox.pool.id"] != "pool-1" {
+				if resource["service.name"] != telemetry.ServicePoolProxy || resource["discobox.pool.id"] != "pool-1" || resource["service.version"] != "v1.2.3" {
 					t.Errorf("resource = %v", resource)
 				}
 			}
@@ -211,6 +212,14 @@ func startProxyUnit(t *testing.T, settings telemetry.PoolSettings, outbound pool
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(routeFile, route, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	versionFile := root.System(poolbundle.VersionFile)
+	if err := os.MkdirAll(filepath.Dir(versionFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(versionFile, []byte("v1.2.3"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

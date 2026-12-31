@@ -17,6 +17,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 	"github.com/discobox-ai/discobox/pkg/telemetry"
 	"github.com/discobox-ai/discobox/pkg/telemetry/telemetrytest"
+	"github.com/discobox-ai/discobox/pkg/version"
 )
 
 // server is what the control plane answers a pool.
@@ -177,6 +178,65 @@ func TestAPoolsChangeReachesOnlyItsOwnProcess(t *testing.T) {
 		if resource["discobox.pool.id"] != "pool-b" {
 			t.Errorf("the second collector got data of %v", resource)
 		}
+	}
+}
+
+// A process reports the version its maker placed. The file is empty when the
+// maker knows none, and absent on a pool from before it: the process then
+// reports its own version, or leaves the attribute out, never "unknown".
+func TestAProcessReportsTheVersionPlacedWithItsBundle(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "version")
+	placed := func(content string) string {
+		path := filepath.Join(t.TempDir(), "version")
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	for _, tc := range []struct {
+		name, file, own, want string
+	}{
+		{"placed", placed("v0.19.7\n"), "", "v0.19.7"},
+		{"placed over its own", placed("v0.19.7"), "v0.1.0", "v0.19.7"},
+		{"empty", placed(""), "", ""},
+		{"absent", missing, "", ""},
+		{"absent, its own known", missing, "v0.1.0", "v0.1.0"},
+		{"unreadable", t.TempDir(), "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			previous := version.Version
+			version.Version = tc.own
+			t.Cleanup(func() { version.Version = previous })
+			if tc.own == "" && version.String() != version.Unknown {
+				t.Skip("this test binary carries a commit")
+			}
+			collector := telemetrytest.NewCollector(t)
+			outbound := telemetrytest.NewOutbound(t, map[string]string{"collector.example:80": collector.Listener.Addr().String()})
+			route := filepath.Join(t.TempDir(), "runtime.json")
+			writeOutbound(t, route, pooloutbound.Resolved{HTTP: outbound.URL})
+			p := process{server: &server{}, log: &lockedBuffer{}}
+			p.set(settingsFor("http://collector.example", "token"), nil)
+			var err error
+			p.pool, err = Start(t.Context(), Config{
+				Service: telemetry.ServicePoolAgent, PoolID: "pool-a", OutboundFile: route, VersionFile: tc.file, Fetch: p.fetch,
+				Logger: slog.New(slog.NewTextHandler(p.log, nil)), Interval: 5 * time.Millisecond,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.polled(t)
+			p.span(t, "op")
+			Stop(t.Context(), slog.Default(), p.pool)
+			resources := collector.Resources()
+			if len(resources) == 0 {
+				t.Fatal("nothing was exported")
+			}
+			for _, resource := range resources {
+				if got, sent := resource["service.version"]; got != tc.want || sent != (tc.want != "") {
+					t.Errorf("service.version = %q, sent %v; want %q", got, sent, tc.want)
+				}
+			}
+		})
 	}
 }
 

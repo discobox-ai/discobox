@@ -209,8 +209,10 @@ discobox admin pool update my-pool \
 
 That one command covers both processes. They show up in the collector as the
 services `discobox-pool-agent` and `discobox-pool-proxy`, each with the pool's
-ID in `discobox.pool.id`. The sampling ratio is the share of traces to record,
-and does not affect metrics.
+ID in `discobox.pool.id` and a Discobox version in `service.version`. The
+version is the one the process started with, so an upgrade that does not restart
+the process does not change it. The sampling ratio is the share of traces to
+record, and does not affect metrics.
 
 A running pool takes a change within a minute. Nothing restarts, and open
 connections stay up. Delete `headers.txt` once the command succeeds. Discobox

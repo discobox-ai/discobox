@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
@@ -43,6 +44,9 @@ type Config struct {
 	// (pooloutbound.RuntimeFile). A pool without the file uses the process's
 	// environment.
 	OutboundFile string
+	// VersionFile is where the pool's maker placed the version of the pool
+	// bundle (bundle.VersionFile).
+	VersionFile string
 	// Fetch asks the server for the settings.
 	Fetch  func(ctx context.Context) (telemetry.PoolSettings, error)
 	Logger *slog.Logger
@@ -54,9 +58,14 @@ type Config struct {
 // settings until ctx ends. It exports nothing until the server has answered, and
 // a request that fails changes nothing. Its caller ends it with Stop.
 func Start(ctx context.Context, cfg Config) (*telemetry.Pool, error) {
+	release, err := readVersion(cfg.VersionFile)
+	if err != nil {
+		// Telemetry is optional: it must not stop a process.
+		cfg.Logger.Warn("telemetry carries no version", "error", err)
+	}
 	pool, err := telemetry.NewPool(ctx, telemetry.PoolOptions{
 		Service: cfg.Service,
-		Version: version.String(),
+		Version: release,
 		PoolID:  cfg.PoolID,
 		Logger:  cfg.Logger,
 	})
@@ -200,6 +209,22 @@ func (p *poller) failed(err error) {
 	}
 	p.logged = time.Now()
 	p.cfg.Logger.Warn("cannot read the pool's telemetry settings; keeping the ones in use", "error", err, "failures", p.failures)
+}
+
+// readVersion is the version placed with the pool bundle, or else the one this
+// binary carries, or "" when neither is known.
+func readVersion(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("read the pool bundle's version: %w", err)
+	}
+	if placed := strings.TrimSpace(string(data)); placed != "" {
+		return placed, nil
+	}
+	if own := version.String(); own != version.Unknown {
+		return own, nil
+	}
+	return "", nil
 }
 
 func readOutbound(path string) (*pooloutbound.Resolved, error) {

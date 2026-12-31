@@ -29,6 +29,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/telemetry"
 	"github.com/discobox-ai/discobox/pkg/wire"
+	poolbundle "github.com/discobox-ai/discobox/pool-agent/bundle"
 	"github.com/discobox-ai/discobox/pool-agent/handover"
 	"github.com/discobox-ai/discobox/pool-agent/pooltelemetry"
 	"github.com/discobox-ai/discobox/pool-agent/poolunits"
@@ -377,6 +378,7 @@ func RunProxy(ctx context.Context, root layout.Root, logger *slog.Logger) error 
 		Service:      telemetry.ServicePoolProxy,
 		PoolID:       poolID,
 		OutboundFile: root.System(pooloutbound.RuntimeFile),
+		VersionFile:  root.System(poolbundle.VersionFile),
 		Fetch:        controlPlane.telemetrySettings,
 		Logger:       logger,
 	})

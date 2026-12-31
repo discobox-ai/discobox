@@ -697,7 +697,7 @@ func TestAPoolsBoxIsPlacedWithEveryBlobOfItsPoolBundle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if box.AgentLayer != agent.layer || len(box.Bundles) != 1 || box.Bundles[0].Name != "discobox-pool" || box.Bundles[0].Digest != f.registry.tags[poolRef] {
+	if box.AgentLayer != agent.layer || len(box.Bundles) != 1 || box.Bundles[0].Name != "discobox-pool" || box.Bundles[0].Digest != f.registry.tags[poolRef] || box.Version != "v1" {
 		t.Fatalf("box = %+v", box)
 	}
 	want := []string{f.registry.tags[poolRef], pool.manifest, pool.layer}
@@ -719,6 +719,24 @@ func TestAPoolsBoxIsPlacedWithEveryBlobOfItsPoolBundle(t *testing.T) {
 		if body, _, err := box.OpenBlob(context.Background(), digest); err == nil {
 			body.Close()
 			t.Fatalf("opened %s, which no box's store reads", digest)
+		}
+	}
+}
+
+func TestAPinsVersionIsItsTag(t *testing.T) {
+	const repository, digest = "ghcr.io/discobox-ai/discobox-pool-agent-bundle", "@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	for ref, want := range map[string]string{
+		repository + ":v0.19.7":                       "v0.19.7",
+		repository + ":v0.19.7" + digest:              "v0.19.7",
+		repository + ":v0.19.8-main.12.g0123abc":      "v0.19.8-main.12.g0123abc",
+		"discobox-pool-agent-bundle:dev-ae8bdfd8ff5d": "dev-ae8bdfd8ff5d",
+		"discobox-pool-agent-bundle:local":            "",
+		repository + ":latest":                        "",
+		repository + digest:                           "",
+		repository:                                    "",
+	} {
+		if got := (pin{ref: ref}).version(); got != want {
+			t.Errorf("version of %s = %q, want %q", ref, got, want)
 		}
 	}
 }

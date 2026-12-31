@@ -14,6 +14,7 @@ import (
 	"log"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -29,21 +30,22 @@ const ShutdownTimeout = 5 * time.Second
 const DefaultMetricInterval = time.Minute
 
 // NewResource describes a process to the telemetry backend: its service name
-// and version, the SDK, and then opts, which win over both. The semconv version
-// matches the SDK's own detectors, because resource.New does not merge
-// resources with different schema URLs.
+// and version, the SDK, and then opts, which win over both. An empty version is
+// left out. The semconv version matches the SDK's own detectors, because
+// resource.New does not merge resources with different schema URLs.
 //
 // Attributes that do not parse, such as a malformed OTEL_RESOURCE_ATTRIBUTES
 // entry, are logged and skipped. Telemetry is optional, so a typo in it must
 // not stop a process.
 func NewResource(ctx context.Context, service, version string, opts ...resource.Option) (*resource.Resource, error) {
+	attributes := []attribute.KeyValue{semconv.ServiceName(service)}
+	if version != "" {
+		attributes = append(attributes, semconv.ServiceVersion(version))
+	}
 	res, err := resource.New(ctx, append([]resource.Option{
 		resource.WithSchemaURL(semconv.SchemaURL),
 		resource.WithTelemetrySDK(),
-		resource.WithAttributes(
-			semconv.ServiceName(service),
-			semconv.ServiceVersion(version),
-		),
+		resource.WithAttributes(attributes...),
 	}, opts...)...)
 	if errors.Is(err, resource.ErrPartialResource) {
 		log.Printf("OpenTelemetry resource: %v; exporting the attributes that parsed", err)

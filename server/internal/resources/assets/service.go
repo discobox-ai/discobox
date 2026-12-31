@@ -330,6 +330,7 @@ func (s *Service) PoolBox(ctx context.Context, platform imagecache.Platform) (sa
 		Agent:      sandbox.BundlePin{Name: agent.name(), Digest: agent.digest},
 		AgentLayer: agentLayer,
 		Bundles:    []sandbox.BundlePin{{Name: pool.name(), Digest: pool.digest}},
+		Version:    pool.version(),
 		Blobs:      blobs,
 		OpenBlob: func(ctx context.Context, digest string) (io.ReadCloser, int64, error) {
 			owner, ok := owners[digest]

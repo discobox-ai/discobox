@@ -50,6 +50,7 @@ const (
 type PoolOptions struct {
 	// Service is ServicePoolAgent or ServicePoolProxy.
 	Service string
+	// Version is the process's release, left out of what it exports when empty.
 	Version string
 	PoolID  string
 	Logger  *slog.Logger
