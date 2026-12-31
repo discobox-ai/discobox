@@ -5,18 +5,24 @@
   §4, which keeps `agent_status` in the `sandboxes` row. It would amend
   [26-12-07-683](26-12-07-683-sandbox-listings-offer-an-agent-status-summary.md)
   §1, by removing one member from the report that the full view serves. It
-  would also amend
+  would amend
   [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
   §2, so that a report that changes no fact is not compared with the
-  sandbox's latest event.
+  sandbox's latest event. It would amend
+  [0030](0030-pool-agent-polls-and-pushes-sandbox-agent-status.md), which
+  keeps the reported status on the `Sandbox` row, and
+  [26-12-12-853](26-12-12-853-a-power-operation-fails-on-silence-not-elapsed-time-and-an-unknown-outcome-is-stalled-not-failed.md)
+  §5, which keeps the order of power operation reports in three columns of
+  that row. It would narrow
+  [26-12-08-417](26-12-08-417-several-servers-share-one-postgresql-database-and-lease-what-only-one-may-do.md)
+  §7 for one release: rolling back past it one server at a time still works,
+  but loses the data that §5 names.
 - **Date**: 2026-12-31
 - **Issue**: [#3027](https://github.com/discobox-ai/discobox/issues/3027)
 - **Relates to**: [0017](0017-resource-state-is-desired-and-observed-with-no-operations.md)
-  §10 on the order of state reports,
-  [0030](0030-pool-agent-polls-and-pushes-sandbox-agent-status.md) on the
-  agent status report, and
-  [26-12-08-417](26-12-08-417-several-servers-share-one-postgresql-database-and-lease-what-only-one-may-do.md)
-  §7 on schema changes while servers are upgraded one at a time.
+  §10 on the order of state reports, and
+  [26-12-18-506](26-12-18-506-save-back-is-removed-and-what-it-saved-stays-with-its-config.md)
+  §3, whose move of old columns also repeats while an older server is live.
 
 ## Context
 
@@ -136,7 +142,8 @@ differ, it updates `sandboxes` and records an event, as it does today.
 **Order against power transitions.** `sandboxes.agent_probe_at` stays, with
 a narrower meaning: the time of the last power transition. Only a power
 transition writes it. A status is accepted only if its probe is no older
-than both that time and the last probe in `sandbox_agent_reports`.
+than both that time and the last probe in `sandbox_agent_reports`. A status
+that is refused changes neither table.
 
 **Name, description, and tags.** They are recorded in the status report's
 transaction, and only when they differ from the row. A report that repeats
@@ -159,47 +166,106 @@ handed to the reconciler when its row does not change. The API's
 `stateReportedAt` is served from the watermark.
 
 **Lock order.** A transaction that needs both a report row and the
-`sandboxes` row locks the report row first. Deleting a sandbox follows the
+`sandboxes` row locks the report row first. One that needs several report
+rows locks them in one fixed order of tables. Deleting a sandbox follows the
 same rule: it locks the three report rows, then the sandbox, then deletes
 all four. The one exception is a transaction that creates the report rows
-(§5). It locks the sandbox first, and it cannot deadlock on report rows that
-do not exist yet.
+(§5). It locks the sandbox first. If it then finds that another transaction
+has created the rows, it ends and starts again in the usual order.
 
-### 5. Each sandbox moves once, after the last older server is gone
+**Correcting events.** Today the next state report, within about 60 seconds,
+corrects an event that does not match its sandbox, because every report is
+compared. One known case depends on that. When a binding or a sign-in changes
+which harness configs own a secret, the store does not record an event for
+the sandboxes whose refusals change (`server/internal/store/DESIGN.md`, on
+`noteRejectionsTx`). To keep the correction, one server at a time compares
+every sandbox with its latest event once a minute. It uses the comparison
+that every server start makes (`BackfillSandboxEvents`), which reads without
+locks and locks only the sandboxes that do not match.
 
-An older server reads and writes the old columns, so data must not move
-while one is live. The release that carries this change raises
-`model.ServerLevel`, and `MembersBelow` says whether an older server is
-live.
+### 5. Data moves after the last older server is gone, and the move tolerates one that returns
 
-- **At startup**, the migration adds the tables and `agent_facts`. It copies
-  nothing and drops nothing.
-- **While an older server is live**, a sandbox with no report rows is
-  handled exactly as it is today, by old and new servers alike: both use the
-  old columns. This includes sandboxes created during the upgrade by any
-  server. New servers create report rows only once no older server is live.
-- **Once no older server is live**, a sandbox's report rows are created by
-  its next report or by a background pass, whichever is first. The
-  transaction locks the sandbox, copies the old columns into the three
-  tables without the raw counters, computes `agent_facts`, and clears the
-  old columns. The background pass handles a small batch at a time. It is
-  what moves a stopped sandbox, which sends no more reports.
-- **The next release** drops the old columns: `agent_status`,
-  `agent_status_observed_at`, `resources`, `resources_observed_at`, and the
-  six state and power operation report columns. It first moves any sandbox
-  that has not moved. ADR 26-12-08-417 §7 requires the wait of one release.
+An older server reads and writes the old columns, so a sandbox's data does
+not move while one is live. The release that carries this change raises
+`model.ServerLevel`, and `MembersBelow` lists the live servers below it.
 
-A sandbox whose report rows exist has moved, and new servers then ignore its
-old columns. No separate flag records progress, so a server that dies
-partway loses nothing. SQLite has one server, so its sandboxes move as soon
-as that server starts.
+That list is true only when it is read. An older server whose lease lapsed is
+not on it and can renew the lease later, and an older build can be started
+again. So the rules below also cover an older server that returns after
+sandboxes have moved.
 
-**Rolling back** after sandboxes have moved requires stopping every server
-first. The older release starts, because the old columns still exist. It
-shows no agent status for a sandbox until the sandbox's next report, and
-none for a stopped sandbox until it runs again. It writes the old columns.
-After a second upgrade, the background pass finds old columns that are not
-empty and keeps whichever copy was observed later.
+**What marks a moved sandbox.** A sandbox has moved when its report rows
+exist. No other flag records progress, so a server that dies partway loses
+nothing.
+
+**At startup**, the migration adds the tables and `agent_facts`, and drops
+nothing. It moves no sandbox. For sandboxes that have already moved, it runs
+the merge described below, before `BackfillSandboxEvents` reads
+`agent_facts`.
+
+**A sandbox that has not moved** is handled as it is today, by old and new
+servers alike: both use the old columns, and its events are computed from
+`agent_status`. This includes sandboxes created while an older server is
+live, by any server.
+
+**The move.** Once no older server is live, a sandbox is moved by its next
+report or by the pass described below, whichever is first. The transaction
+locks the sandbox, copies the old columns into the three tables without the
+raw counters, computes `agent_facts`, and clears the two documents,
+`agent_status` and `resources`, with their observation times. It leaves the
+old state report columns as they are. They are small, and they stop an older
+server that returns from accepting a report from before the move.
+
+**The merge.** An older server that returns writes a moved sandbox's old
+columns. For each kind of report, the merge compares the old columns with the
+report row and keeps the later copy. A sandbox whose report rows are already
+the later copy is not written. The later agent status or resource document is the one with the
+later observation time. The later state report is the one that today's rule
+for accepting state reports would accept over the other. The merge then
+computes `agent_facts` from the document it kept. It clears any old documents
+only if no older server is live, so that it does not take them from a server
+that still reads them.
+
+**The pass.** One server at a time runs a pass at its start and every minute,
+for as long as it runs this release. The pass moves sandboxes if no older
+server is live, merges those that need it, and deletes report rows whose
+sandbox no longer exists, which is what an older server leaves when it
+deletes a moved sandbox. It works in small batches. It is what moves a
+stopped sandbox, which sends no more reports. It then makes §4's comparison
+of events, but skips it while an older server is live. Otherwise the two
+releases would keep replacing each other's events.
+
+**What a returning older server costs.** Until it stops:
+
+- It serves a moved sandbox without its agent status and resources until the
+  sandbox's next report reaches it. A stopped sandbox sends none.
+- An event that it records can lack the program's state, the title, or the
+  last out-of-memory kill. The first pass after it stops corrects the event.
+- It may accept a state report that is older than one a new server accepted
+  after the move. The next complete report, within 60 seconds, corrects the
+  runtime state.
+- Reports that it receives reach new servers at the next pass, within a
+  minute.
+
+**Rolling back** one server at a time has the same costs. After it, the older
+release shows no agent status or resources for a sandbox that was stopped
+when it moved, until that sandbox runs again. A second upgrade merges what
+the older release wrote, by the rules above.
+
+**The old columns go two releases later.** They are `agent_status`,
+`agent_status_observed_at`, `resources`, `resources_observed_at`, and the six
+state and power operation report columns.
+
+1. This release reads and writes them as described above.
+2. The next release runs the move and the merge once at startup, for any
+   sandbox that is left. No other statement in it names the columns.
+3. The release after that runs the same startup step, for a server that
+   skipped the release before, and drops the columns.
+
+Dropping them in the next release would break servers of this release that
+are still running beside it, because their statements name the columns.
+
+SQLite has one server, so its sandboxes move when that server starts.
 
 ## Alternatives rejected
 
@@ -233,6 +299,17 @@ empty and keeps whichever copy was observed later.
   Every new server would have to compare the two copies on each read and
   each event. Using only the old columns until the last older server is gone
   keeps one copy at every moment.
+- **Move over two releases.** The first release would read moved sandboxes
+  and move none, and the next would move them. An older server that returned
+  would then always understand what it read, and a rollback would lose
+  nothing. But the row would keep its size, its updates, and its locks for
+  another release, and the server in #3027 is already close to unusable. The
+  costs of one release are short, except that a rollback loses the last
+  report of stopped sandboxes.
+- **Record events from binding and sign-in changes, with no regular
+  comparison.** It would fix the one known case. Any other writer that fails
+  to record a change would leave a wrong event until the sandbox changes or a
+  server starts.
 - **Copy every sandbox in the startup migration.** An older server that is
   still live would then find empty or stale columns, and would record events
   that report the wrong program state.
@@ -253,14 +330,15 @@ empty and keeps whichever copy was observed later.
   a sandbox is cheaper.
 - A sandbox and its reports are read by separate queries, so one response
   can combine a row with a report that is slightly newer.
-- An event that is missing or wrong is no longer repaired by the next
-  unchanged report. It is repaired by the next change to the sandbox, or by
-  the check that every server start makes (`BackfillSandboxEvents`).
+- An event that is missing or wrong is still corrected within about a minute.
+  Once a minute, one server reads the event columns of every sandbox to do
+  it.
 - A state report can miss a change that another transaction commits while
   the report is being applied. The next complete report, up to 60 seconds
   later, applies it.
 - The row does not shrink during an upgrade until every older server has
   stopped.
+- The old columns stay in the schema for two more releases.
 - A new server-side use of the agent status must either add a fact to
   `agent_facts` or load the report. A fact that changes on every report must
   not be added, because it would bring back the constant updates.
@@ -270,8 +348,7 @@ empty and keeps whichever copy was observed later.
 - How servers of two later releases avoid overwriting each other's
   `agent_facts` when one of them knows a fact that the other does not, and
   how a stopped sandbox gains a new fact. Its stored report has the data.
-- The exact column names, the batch size, and how often a server asks
-  whether an older one is live.
+- The exact column names and the batch size.
 - Whether the index on `last_active_at` is dropped. No store query uses it.
 - The implementation's pull request records the median and mean size of
   `agent_status` before and after the change, and #3027's three acceptance
