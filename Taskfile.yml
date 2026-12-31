@@ -1667,6 +1667,23 @@ tasks:
     cmds:
       - E2E_LIMIT={{.LIMIT}} E2E_RUN={{.RUN | shellQuote}} timeout --signal=TERM --kill-after=300s {{.LIMIT}}s python3 -B test/e2e/ci.py
 
+  ci:e2e:upgrade:
+    desc: "Upgrade a server between two published releases, as the E2E upgrade workflow does (Linux amd64 and Docker required; TO=<tag>|main|edge, FROM=<tag>)"
+    platforms: [linux/amd64]
+    vars:
+      # The workflow gives the versions in the environment, since a run by hand
+      # takes them from a person: on a command line, one would be shell text.
+      TO: '{{.TO | default .DISCOBOX_E2E_UPGRADE_TO | default "main"}}'
+      FROM: '{{.FROM | default .DISCOBOX_E2E_UPGRADE_FROM}}'
+    cmds:
+      # The timeout ends the process with no cleanup, so the tests end
+      # themselves 12 minutes before it.
+      - >-
+        DISCOBOX_E2E_UPGRADE_TO={{.TO | shellQuote}}
+        DISCOBOX_E2E_UPGRADE_FROM={{.FROM | shellQuote}}
+        DISCOBOX_E2E_UPGRADE_DIR="$PWD/build/e2e-upgrade"
+        go test -count=1 -v -timeout 60m ./test/e2e/upgrade
+
   ci:live-run:
     desc: "Live run of one remote driver on this commit's own server, as the daily Live providers workflow runs it; skips when the driver's key is unset (usage: go tool task ci:live-run DRIVER=boxd|archil)"
     # scripts/live-run-ci.sh says what it builds, how its server is isolated,

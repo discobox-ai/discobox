@@ -418,6 +418,46 @@ func TestMainBuildCoalescesOnlyBuildingRuns(t *testing.T) {
 	}
 }
 
+// The upgrade test runs after every release that succeeded. GitHub matches the
+// workflow to wait for by its name and says nothing when none has that name, so
+// a renamed release workflow would end those runs without an error.
+func TestUpgradeTestRunsAfterEachRelease(t *testing.T) {
+	var release struct {
+		Name string `yaml:"name"`
+	}
+	var upgrade struct {
+		On struct {
+			WorkflowRun struct {
+				Workflows []string `yaml:"workflows"`
+				Types     []string `yaml:"types"`
+			} `yaml:"workflow_run"`
+			Schedule []map[string]string `yaml:"schedule"`
+		} `yaml:"on"`
+		Jobs map[string]struct {
+			If string `yaml:"if"`
+		} `yaml:"jobs"`
+	}
+	for name, workflow := range map[string]any{"release.yml": &release, "e2e-upgrade.yml": &upgrade} {
+		data, err := os.ReadFile("../../.github/workflows/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := yaml.Unmarshal(data, workflow); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	after := upgrade.On.WorkflowRun
+	if strings.Join(after.Workflows, ",") != release.Name || strings.Join(after.Types, ",") != "completed" {
+		t.Errorf("e2e-upgrade.yml runs after %v of %v, want completed of %q", after.Types, after.Workflows, release.Name)
+	}
+	if len(upgrade.On.Schedule) != 1 {
+		t.Errorf("e2e-upgrade.yml has %d schedules, want the nightly one", len(upgrade.On.Schedule))
+	}
+	if got, want := upgrade.Jobs["e2e-upgrade"].If, "github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'"; got != want {
+		t.Errorf("the job's if = %q, want %q", got, want)
+	}
+}
+
 // checkScript runs a script of scripts/ on a pull request, a commit of base then
 // one of pr, merged the way GitHub's refs/pull/N/merge is. It checks the line
 // the script prints and writes to GITHUB_OUTPUT.

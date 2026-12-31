@@ -27,7 +27,10 @@ on:
       # What runs a box, and what runs in it.
       - "pool-agent/**"
       - "sandbox-agent/**"
-      - "test/e2e/**"
+      # Not test/e2e/upgrade, which has a workflow of its own.
+      - "test/e2e/ci.py"
+      - "test/e2e/cli/**"
+      - "test/e2e/testcli/**"
       # Builds and boots the server the tests run against.
       - "test/ux-smoke/run.py"
       # The harness every test's box runs.

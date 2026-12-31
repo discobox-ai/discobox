@@ -1,6 +1,11 @@
 # End-to-end tests
 
-These tests run the real `discobox` CLI against a real server and real boxes.
+There are two sets of tests here. [`cli`](cli) tests the CLI's commands, and most
+of this page is about it. [`upgrade`](upgrade) upgrades a server from one release
+to another. [The upgrade test](#the-upgrade-test) describes it. The code that
+both use to run the CLI is in [`testcli`](testcli).
+
+The CLI tests run the real `discobox` CLI against a real server and real boxes.
 Each test checks what a person sees: the output, the exit code, and the error
 text.
 
@@ -32,10 +37,11 @@ server, the pool agent, the sandbox agent, `api`, `pkg`, the `shell` harness,
 
 On a pull request, the workflow runs only the tests of the commands whose test
 files the pull request adds or changes. A change to `cli/stop_test.go` runs all
-of `TestStop`. A pull request that changes only a helper file, `ci.py`,
-`test/ux-smoke/run.py`, or the code under test runs no end-to-end test. Run
+of `TestStop`. A pull request that changes only a helper file, `testcli`,
+`ci.py`, `test/ux-smoke/run.py`, or the code under test runs no end-to-end CLI
+test. Run
 `go tool task ci:e2e:cli` yourself before you merge a change to a helper file,
-`ci.py`, or `run.py`.
+`testcli`, `ci.py`, or `run.py`.
 
 `go tool task test:e2e:cli` runs the tests against a `task dev` that is already
 running. Add `RUN=TestStop` for one command's tests, and `SERVER=<url>` for
@@ -183,3 +189,86 @@ can take minutes. A `task dev` pool builds its snapshot after its first box.
 Until then the `provision` tests are slow and can fail, because they wait two
 minutes for a box's tools. Run them once `discobox admin pool ls -o json` lists
 the snapshot under `held`.
+
+## The upgrade test
+
+The upgrade test starts a published release's server, makes two Docker pools
+with one box in each, and replaces the server with a newer release's. It then
+checks that the pools and boxes still work. It needs Linux on amd64, a Docker
+daemon, and internet access. Nothing is built from the checkout.
+
+The host's default pool must be a Docker one, because the test covers only Docker
+pools. A server prefers libkrun, so the test fails in its first phase on a host
+that can run libkrun VMs. A discobox can't run them, and the test works there.
+
+```bash
+go tool task ci:e2e:upgrade                     # to the newest main build
+go tool task ci:e2e:upgrade TO=edge             # to the newest release, prereleases included
+go tool task ci:e2e:upgrade TO=v0.21.0-rc.2     # to this release
+go tool task ci:e2e:upgrade FROM=v0.20.0 TO=v0.21.0-rc.1
+```
+
+Without `FROM`, the test upgrades from the newest stable release that is older
+than `TO`. A release is stable when its prerelease mark on GitHub is cleared.
+`TO` must be newer than v0.20.0. Boxes of older releases do not report when they
+started, so the test could not tell that a box had restarted.
+
+Set `GITHUB_TOKEN` if GitHub refuses to list the releases because your address
+asked too often.
+
+The `E2E upgrade` workflow runs the same target:
+
+- after the `Release` workflow succeeds, to upgrade to the new tag
+- every night, to upgrade to the newest main build
+- by hand, with the two versions as inputs
+- on a pull request that changes the test, to upgrade to the newest release
+
+A failed run does not block or undo a release.
+
+### Phases and checks
+
+The test has four phases, which are the test functions in
+`upgrade/upgrade_test.go`: pre-upgrade, upgrade, post-upgrade, and box upgrade.
+A phase is skipped when the one before it failed. The first failure ends the
+pre-upgrade and upgrade phases. The other two phases run every check, even after
+one fails.
+
+A check is one thing that must survive the upgrade, such as the files in a box.
+It has two halves. `setup` runs in the pre-upgrade phase. `verify` runs in the
+post-upgrade phase, and again in the box upgrade phase after the first box was
+stopped and started. Both halves run for each of the two boxes and return an
+error that says what they got and what they wanted.
+
+To add a check, write a new file like `upgrade/files_test.go` and add the check
+to the `checks` list in `upgrade/checks_test.go`. Set `needsBox` if `verify` runs
+something in the box, so that it is skipped when the box is not running.
+
+### Logs and cleanup
+
+Each run has a folder in `build/e2e-upgrade`, whether it passed or failed. The
+workflow uploads these files from it:
+
+| File | What it holds |
+|---|---|
+| `summary.md` | The two versions, each phase's result, and each failure. The workflow's summary page shows the same. |
+| `server-<version>.log` | The log of each release's server. |
+| `healthz-<version>.json` | Each server's last answer on `/healthz` while the test waited for it to be ready. The cleanup's own is in `healthz-cleanup.json`. |
+| `commands.log` | The CLI commands that changed something or ran in a box, with their output. |
+| `recorded.json` | The containers and the checksums of the files before the upgrade. |
+| `<phase>/` | What `admin pool get`, `admin box get`, and `docker inspect` say of each pool and box after the phase, and each pool agent's journal. |
+
+At its end the test deletes its boxes, pools, and server, and then any container,
+image, or network that Docker still has for those pools. The run fails if any of
+them stays. The two releases' base images stay in Docker, so that the next run
+does not download them again.
+
+An interrupt ends the test the same way. If the test process itself is killed,
+its pools stay. `docker ps --filter label=discobox.pool_id` lists the containers
+of every pool on the machine, including those of other servers.
+
+### In a discobox
+
+The test also runs in a discobox. A pool made with `discobox admin pool create`
+has no internet access there, because only the server's default pool gets the
+discobox's proxy. The test then makes its second pool through the API, with the
+default pool's proxy.

@@ -38,6 +38,9 @@ waivers:
   - rule: ci.runners
     path: .github/workflows/e2e-cli.yml
     reason: its boxes run vendors' unpinned installers as root on the runner's Docker, so it must not have access to Depot's shared Go cache
+  - rule: ci.runners
+    path: .github/workflows/e2e-upgrade.yml
+    reason: its boxes run vendors' unpinned installers as root on the runner's Docker, so it must not have access to Depot's shared Go cache
   - rule: ci.release
     path: .github/workflows/release.yml
     reason: publish runs brew:refresh after release:publish to update the Homebrew tap
