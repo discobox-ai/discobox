@@ -192,10 +192,27 @@ the snapshot under `held`.
 
 ## The upgrade test
 
-The upgrade test starts a published release's server, makes two Docker pools
-with one box in each, and replaces the server with a newer release's. It then
-checks that the pools and boxes still work. It needs Linux on amd64, a Docker
-daemon, and internet access. Nothing is built from the checkout.
+The upgrade test installs a published release, makes two Docker pools with one
+box in each, and upgrades to a newer release. It then checks that the pools and
+boxes still work. It needs Linux on amd64, a Docker daemon, `curl`, and internet
+access. Nothing is built from the checkout.
+
+The test installs and upgrades the way a person does:
+
+1. It installs the old release with the install script:
+   `curl -sSfL https://discobox.ai | sh -s -- --version <FROM>`.
+2. It runs `discobox ls`, which downloads and starts the old server.
+3. It installs the new release over the old one with the same script and
+   `--version <TO>`.
+4. It runs `discobox ls`, which stops the old server and starts the new one.
+
+The CLI, the server, and their data are in the run's own folder, apart from any
+discobox on the machine. The test refuses to run as root, because the install
+script then replaces the machine's own discobox.
+
+Some networks get an error from `https://discobox.ai`. The test then downloads
+the install script from the newest stable release on GitHub, and the summary says
+so.
 
 The host's default pool must be a Docker one, because the test covers only Docker
 pools. A server prefers libkrun, so the test fails in its first phase on a host
@@ -251,9 +268,9 @@ workflow uploads these files from it:
 | File | What it holds |
 |---|---|
 | `summary.md` | The two versions, each phase's result, and each failure. The workflow's summary page shows the same. |
-| `server-<version>.log` | The log of each release's server. |
+| `server.log` | The log of both servers, one after the other. |
 | `healthz-<version>.json` | Each server's last answer on `/healthz` while the test waited for it to be ready. The cleanup's own is in `healthz-cleanup.json`. |
-| `commands.log` | The CLI commands that changed something or ran in a box, with their output. |
+| `commands.log` | The install script's runs, and the CLI commands that changed something or ran in a box, with their output. |
 | `recorded.json` | The containers and the checksums of the files before the upgrade. |
 | `<phase>/` | What `admin pool get`, `admin box get`, and `docker inspect` say of each pool and box after the phase, and each pool agent's journal. |
 

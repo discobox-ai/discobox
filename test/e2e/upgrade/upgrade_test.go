@@ -11,9 +11,12 @@ import (
 func TestPreUpgrade(t *testing.T) {
 	p := begin(t, 0)
 	p.step(t, "Both releases are found, and the one to upgrade from is the older one", findReleases)
-	p.step(t, "Both releases download and match their release manifests", downloadReleases)
-	p.step(t, "The old server starts on an empty database and reports ready", func() error {
-		if err := suite.server.start(suite.from); err != nil {
+	p.step(t, "The release manifests of both releases download", downloadManifests)
+	p.step(t, "The install script installs the old release", func() error {
+		return suite.server.install(&suite.from)
+	})
+	p.step(t, "Running `discobox ls` starts the old server, which reports ready", func() error {
+		if err := suite.server.launch(); err != nil {
 			return err
 		}
 		return suite.server.waitSettled(suite.from.version)
@@ -24,11 +27,11 @@ func TestPreUpgrade(t *testing.T) {
 
 func TestUpgrade(t *testing.T) {
 	p := begin(t, 1)
-	p.step(t, "Shutting down the old server succeeds and ends its process", func() error {
-		return suite.server.shutDown()
+	p.step(t, "The install script installs the new release over the old one", func() error {
+		return suite.server.install(&suite.to)
 	})
-	p.step(t, "The new server starts on the same database and data directory", func() error {
-		return suite.server.start(suite.to)
+	p.step(t, "Running `discobox ls` replaces the old server with the new one", func() error {
+		return suite.server.replace()
 	})
 	p.step(t, "The new server reports ready with every pool upgraded", func() error {
 		return suite.server.waitSettled(suite.to.version)

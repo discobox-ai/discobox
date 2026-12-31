@@ -76,7 +76,7 @@ jobs:
             build/e2e-upgrade/*/summary.md
             build/e2e-upgrade/*/commands.log
             build/e2e-upgrade/*/recorded.json
-            build/e2e-upgrade/*/server-*.log
+            build/e2e-upgrade/*/server.log*
             build/e2e-upgrade/*/healthz-*.json
             build/e2e-upgrade/*/*/pool-*.json
             build/e2e-upgrade/*/*/pool-*-agent.log

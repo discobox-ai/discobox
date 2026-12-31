@@ -486,6 +486,11 @@ Global review expectations:
 - `test/e2e/upgrade` runs the CLI of the old release as well as the new one, so
   it uses only commands and flags that both have. `discobox ls --archived`, for
   one, is not in v0.20.0. Its cleanup can run on either release.
+- `test/e2e/upgrade` installs with the install script and has `discobox ls` start
+  and replace the server, as `docs/public/getting-started.md` tells people to.
+  It never runs `discobox-server` itself, which would skip the replacement. Its
+  other commands set `DISCOBOX_SERVER_AUTOLAUNCH=false`, or the next command
+  after a server crash would start a new one and hide the crash.
 - The cleanup of `test/e2e/upgrade` never overwrites a file that a phase
   wrote. It waits for the server's health too, and once replaced the answer kept
   from the upgrade with its own.

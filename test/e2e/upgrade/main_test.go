@@ -6,7 +6,6 @@ package upgrade
 import (
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -45,8 +44,12 @@ var suite struct {
 	// are what the caller asked for.
 	from, to release
 	server   *server
-	// cli is the CLI of the release whose server is running.
+	// cli is the CLI of the release whose server is running. It never starts a
+	// server, so a server that has crashed fails the next check instead of
+	// coming back unseen.
 	cli testcli.Client
+	// notes are lines for the summary that are not failures.
+	notes []string
 	// boxes are the two boxes made before the upgrade, each in a pool of its
 	// own.
 	boxes [2]*box
@@ -73,6 +76,10 @@ func TestMain(m *testing.M) {
 // runLive upgrades the server, then deletes everything the run made and writes
 // the summary.
 func runLive(m *testing.M) int {
+	if os.Getuid() == 0 {
+		fmt.Fprintln(os.Stderr, "run this as a user who is not root: as root, the install script replaces the machine's own discobox")
+		return 2
+	}
 	if err := makeRunDir(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
@@ -112,6 +119,10 @@ func makeRunDir() error {
 	if err := os.MkdirAll(root, 0o750); err != nil {
 		return err
 	}
+	// A server is found by the path of its binary, which has no links in it.
+	if root, err = filepath.EvalSymlinks(root); err != nil {
+		return err
+	}
 	suite.dir, err = os.MkdirTemp(root, time.Now().UTC().Format("20060102-150405-"))
 	if err != nil {
 		return err
@@ -131,6 +142,14 @@ func checkTime() error {
 	return nil
 }
 
+// within is limit, or the time the run has left if that is less.
+func within(limit time.Duration) time.Duration {
+	if suite.end.IsZero() {
+		return limit
+	}
+	return min(limit, time.Until(suite.end))
+}
+
 // poll waits until look returns want. what names the thing it looks at.
 func poll(limit time.Duration, what, want string, look func() (string, error)) error {
 	got, err := testcli.Poll(limit, want, checkTime, look)
@@ -141,14 +160,4 @@ func poll(limit time.Duration, what, want string, look func() (string, error)) e
 		return fmt.Errorf("%s after %s = %q, want %q", what, limit, got, want)
 	}
 	return nil
-}
-
-// freePort is a TCP port of this machine that nothing listens on.
-func freePort() (int, error) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx // It returns at once.
-	if err != nil {
-		return 0, err
-	}
-	defer listener.Close()                          //nolint:errcheck // Nothing was sent on it.
-	return listener.Addr().(*net.TCPAddr).Port, nil //nolint:errcheck,forcetypeassert // A TCP listener has a TCP address.
 }

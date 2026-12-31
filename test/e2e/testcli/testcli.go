@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -27,15 +28,16 @@ type Client struct {
 	env       []string
 }
 
-// New is a client that runs the discobox binary bin against server.
-func New(bin, home, server string) Client {
-	return Client{bin: bin, home: home, env: []string{
-		"PATH=" + os.Getenv("PATH"),
-		"HOME=" + home,
-		"XDG_STATE_HOME=" + filepath.Join(home, "state"),
-		"DISCOBOX_SERVER=" + server,
+// New is a client that runs the discobox binary bin against server. It gets the
+// variables in env too, but not in place of its own.
+func New(bin, home, server string, env ...string) Client {
+	return Client{bin: bin, home: home, env: append(slices.Clone(env),
+		"PATH="+os.Getenv("PATH"),
+		"HOME="+home,
+		"XDG_STATE_HOME="+filepath.Join(home, "state"),
+		"DISCOBOX_SERVER="+server,
 		"DISCOBOX_PROJECT=default",
-	}}
+	)}
 }
 
 // Home is the client's home directory.
