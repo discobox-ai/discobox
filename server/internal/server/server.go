@@ -21,6 +21,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/goroutinedump"
 	"github.com/discobox-ai/discobox/pkg/imagecache"
 	"github.com/discobox-ai/discobox/pkg/pprofserve"
+	"github.com/discobox-ai/discobox/pkg/telemetry"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/config"
@@ -105,7 +106,7 @@ func Run(ctx context.Context) error {
 		return err
 	}
 	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), telemetryShutdownTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), telemetry.ShutdownTimeout)
 		defer cancel()
 		if err := shutdownTelemetry(ctx); err != nil {
 			log.Printf("shutdown telemetry: %v", err)

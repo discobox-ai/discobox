@@ -1190,7 +1190,11 @@ before anything stops:
 ## Runtime Observability
 
 `internal/server` owns optional process-level OpenTelemetry metrics, trace and
-log startup as part of HTTP server composition. When metrics are enabled (`otelMetricsEnabled`,
+log startup as part of HTTP server composition. The providers, the resource and
+the exporters come from [`pkg/telemetry`](../pkg/telemetry), which a pool's
+agent and proxy share. Those two take their settings from their pool, never
+from the server's `OTEL_*`
+([Telemetry](../pool-agent/DESIGN.md#telemetry)). When metrics are enabled (`otelMetricsEnabled`,
 or `OTEL_METRICS_EXPORTER=otlp`), startup initializes the global meter provider
 and exports metrics through OTLP/HTTP every `otelMetricExportInterval`, using
 the standard OpenTelemetry exporter environment variables for the destination.
@@ -1211,7 +1215,7 @@ under otelhttp's request span. otelhttp's server span records `url.path` but
 not the query string. Of the request headers it records only `User-Agent`, and
 `X-Forwarded-For` as `client.address` when a client sends it, so
 `Authorization` stays out of spans. On exit the
-server flushes metrics and spans for at most `telemetryShutdownTimeout` (5s),
+server flushes metrics and spans for at most `telemetry.ShutdownTimeout` (5s),
 so an unreachable collector, which the exporters would retry for a minute,
 does not hold the exit.
 When logs are enabled (`otelLogsEnabled`, or `OTEL_LOGS_EXPORTER=otlp`),
