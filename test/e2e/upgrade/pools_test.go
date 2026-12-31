@@ -24,6 +24,8 @@ type pool struct {
 	id string
 	// container is the pool's container as it was before the upgrade.
 	container string
+	// usable says that the pool was ready when it was last checked.
+	usable bool
 }
 
 var poolsCheck = check{
@@ -44,7 +46,9 @@ var poolsCheck = check{
 		return b.pool.waitReady(poolLimit)
 	},
 	verify: func(b *box) error {
-		if err := b.pool.waitReady(waitLimit); err != nil {
+		err := b.pool.waitReady(waitLimit)
+		b.pool.usable = err == nil
+		if err != nil {
 			return err
 		}
 		now, err := b.pool.find()

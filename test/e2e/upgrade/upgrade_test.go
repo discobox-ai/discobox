@@ -39,6 +39,9 @@ func TestPostUpgrade(t *testing.T) {
 	p := begin(t, 2)
 	p.verify(t)
 	p.each(t, "A new box made after the upgrade starts and runs a command", "pool", func(b *box) error {
+		if !b.pool.usable {
+			return notUsable{fmt.Sprintf("pool %d is not ready", b.pool.n)}
+		}
 		made := &box{n: b.n, name: fmt.Sprintf("new-%d", b.n), pool: b.pool}
 		if err := made.create(); err != nil {
 			return err
@@ -70,8 +73,8 @@ func TestBoxUpgrade(t *testing.T) {
 // release, and records the new container.
 func (b *box) upgrade() error {
 	// Empty for a box whose agent is of v0.20.0 or older, which does not say
-	// when it started. The new agent does (checkVersions), so the wait below still ends only
-	// once the box runs it.
+	// when it started. The new agent does (checkVersions), so the wait below
+	// still ends only once the box runs it.
 	_, before, err := suite.cli.Readiness(b.id)
 	if err != nil {
 		return err
@@ -86,12 +89,11 @@ func (b *box) upgrade() error {
 	if err := run("admin", "box", "start", b.id); err != nil {
 		return err
 	}
-	ready := poll(readyLimit, "the started box", "ready", suite.cli.Restarted(b.id, before))
+	if err := poll(readyLimit, "the started box", "ready", suite.cli.Restarted(b.id, before)); err != nil {
+		return err
+	}
 	old := b.container.ID
-	// Even if the box is not ready, so that boxesCheck does not fail as well
-	// for a container that this replaced on purpose.
-	b.container, err = b.find()
-	if err := errors.Join(ready, err); err != nil {
+	if b.container, err = b.find(); err != nil {
 		return err
 	}
 	b.usable = true
