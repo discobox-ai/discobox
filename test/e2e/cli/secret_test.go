@@ -36,14 +36,14 @@ func TestSecret(t *testing.T) {
 	// start. While its binding is there, `secret bound` lists it for every box
 	// of the project, and the others check what is printed for a box with none.
 	t.Run("Binding a secret to the project gives it to every box until it is unbound", func(t *testing.T) {
-		id := newBox(t)
+		first, second := newNamedBox(t, "first"), newNamedBox(t, "second")
 		createSecret(t, "sec", "--max-binding-ttl", "3d")
 		name, variable := secretName(t, "sec"), secretVar(t, "sec")+"_PW"
 		want := fmt.Sprintf("%s is now %s in every discobox of the project, sent to *; it lasts 3 days", name, variable)
 		if got := run(t, "secret", "bind", name, "--project-wide", "--as", variable); !strings.HasPrefix(got, want) {
 			t.Fatalf("stdout = %q, want it to start %q", got, want)
 		}
-		for _, args := range [][]string{{"secret", "bound"}, {"secret", "bound", id}} {
+		for _, args := range [][]string{{"secret", "bound"}, {"secret", "bound", first}, {"secret", "bound", second}} {
 			table := run(t, args...)
 			if got := cell(t, table, variable, "SECRET"); got != name {
 				t.Fatalf("SECRET of %s = %q, want %q", variable, got, name)
@@ -56,8 +56,10 @@ func TestSecret(t *testing.T) {
 		if got := run(t, "secret", "unbind", name, "--project-wide"); got != want {
 			t.Fatalf("stdout = %q, want %q", got, want)
 		}
-		if got := run(t, "secret", "bound", id); strings.Contains(got, variable) {
-			t.Fatalf("stdout after the unbind = %q, want no %s", got, variable)
+		for _, id := range []string{first, second} {
+			if got := run(t, "secret", "bound", id); strings.Contains(got, variable) {
+				t.Fatalf("stdout for %s after the unbind = %q, want no %s", id, got, variable)
+			}
 		}
 	})
 
