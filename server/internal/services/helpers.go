@@ -326,7 +326,56 @@ func SandboxGitFromModel(sandbox *model.Sandbox) *serverapi.SandboxGitIdentity {
 	return git
 }
 
+// sharedConversions holds the pools and harness configs already converted for
+// one response, by the loaded row. A preload hands every sandbox that names a
+// pool the same *model.Pool, and its converted form is a function of that row
+// and of who asks, so a listing converts each once, not once per sandbox. The
+// sandboxes it answers with share what the converted value points to: nothing
+// may change a pool or a harness config in place through one of them. It is
+// for one response, never kept: a pool's health is judged at the moment it is
+// converted, and what a harness config shows depends on the caller.
+type sharedConversions struct {
+	pools          map[*model.Pool]serverapi.OptPool
+	harnessConfigs map[*model.HarnessConfig]serverapi.OptHarnessConfig
+}
+
+func newSharedConversions() sharedConversions {
+	return sharedConversions{
+		pools:          map[*model.Pool]serverapi.OptPool{},
+		harnessConfigs: map[*model.HarnessConfig]serverapi.OptHarnessConfig{},
+	}
+}
+
+func (c sharedConversions) pool(ctx context.Context, pool *model.Pool) (serverapi.OptPool, error) {
+	if converted, ok := c.pools[pool]; ok {
+		return converted, nil
+	}
+	view, err := PoolToAPI(ctx, pool)
+	if err != nil {
+		return serverapi.OptPool{}, err
+	}
+	converted := serverapi.NewOptPool(view)
+	c.pools[pool] = converted
+	return converted, nil
+}
+
+func (c sharedConversions) harnessConfig(ctx context.Context, config *model.HarnessConfig) (serverapi.OptHarnessConfig, error) {
+	if converted, ok := c.harnessConfigs[config]; ok {
+		return converted, nil
+	}
+	converted, err := Convert[serverapi.OptHarnessConfig](HarnessConfigFor(ctx, config))
+	if err != nil {
+		return serverapi.OptHarnessConfig{}, err
+	}
+	c.harnessConfigs[config] = converted
+	return converted, nil
+}
+
 func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, usage model.RawJSON, basis SandboxUpgradeBasis) (serverapi.Sandbox, error) {
+	return sandboxToAPI(ctx, sandbox, usage, basis, newSharedConversions())
+}
+
+func sandboxToAPI(ctx context.Context, sandbox *model.Sandbox, usage model.RawJSON, basis SandboxUpgradeBasis, shared sharedConversions) (serverapi.Sandbox, error) {
 	if sandbox == nil {
 		return serverapi.Sandbox{}, nil
 	}
@@ -396,7 +445,7 @@ func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, usage model.RawJS
 		result.Protected = serverapi.NewOptBool(true)
 	}
 	if sandbox.HarnessConfig != nil {
-		converted, err := Convert[serverapi.OptHarnessConfig](HarnessConfigFor(ctx, sandbox.HarnessConfig))
+		converted, err := shared.harnessConfig(ctx, sandbox.HarnessConfig)
 		if err != nil {
 			return serverapi.Sandbox{}, fmt.Errorf("sandbox harnessConfig: %w", err)
 		}
@@ -432,11 +481,11 @@ func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, usage model.RawJS
 		result.Usage = converted
 	}
 	if sandbox.Pool != nil {
-		pool, err := PoolToAPI(ctx, sandbox.Pool)
+		pool, err := shared.pool(ctx, sandbox.Pool)
 		if err != nil {
 			return result, err
 		}
-		result.Pool = serverapi.NewOptPool(pool)
+		result.Pool = pool
 	}
 	result.Warnings = sandbox.Warnings
 	if warning := SandboxSignInWarning(sandbox, basis); warning != "" {
@@ -871,8 +920,9 @@ func SandboxUpgrade(sandbox *model.Sandbox, basis SandboxUpgradeBasis) map[strin
 // model usage by its ID.
 func SandboxesToAPI(ctx context.Context, sandboxes []model.Sandbox, usage map[string]model.RawJSON, basis SandboxUpgradeBasis) ([]serverapi.Sandbox, error) {
 	out := make([]serverapi.Sandbox, 0, len(sandboxes))
+	shared := newSharedConversions()
 	for i := range sandboxes {
-		converted, err := SandboxToAPI(ctx, &sandboxes[i], usage[sandboxes[i].ID], basis)
+		converted, err := sandboxToAPI(ctx, &sandboxes[i], usage[sandboxes[i].ID], basis, shared)
 		if err != nil {
 			return nil, err
 		}
