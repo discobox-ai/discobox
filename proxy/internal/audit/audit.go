@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/discobox-ai/x/gormdb"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -397,6 +396,8 @@ type Recorder struct {
 	flushBound   time.Duration
 	// redactor is what each client's trail is kept clean of (SetRedactor).
 	redactor atomic.Pointer[func(clientID string) Redactor]
+	// measure is the recorder's own spans and metrics.
+	measure *instruments
 	// usage is the usage extractor's state (extract.go).
 	usage *extractor
 	// headerLimit is how many bytes of each header set an HTTP row keeps
@@ -568,6 +569,9 @@ func (r *Recorder) BeginUpgradeStream(clientID, upgradeType, extensions, usageFo
 		return nil, nil, nil
 	}
 	record, session, err := beginUpgradeStream(r.streamDir, clientID, upgradeType, extensions, r.streamQueueSize, &r.streamWg)
+	if err != nil {
+		r.measure.writeFailed(storeStream, err)
+	}
 	if err != nil || record == nil {
 		return record, session, err
 	}
@@ -576,6 +580,7 @@ func (r *Recorder) BeginUpgradeStream(clientID, upgradeType, extensions, usageFo
 	}
 	session.onClose = r.trackSpool(record.File, session)
 	session.onWrite = r.addSpoolBytes
+	session.onError = func(err error) { r.measure.writeFailed(storeStream, err) }
 	if usageFormat != "" && session.websocket {
 		sessionID := record.SessionID
 		session.onMessage = func(position int64, message wsrecord.Record) {
@@ -594,17 +599,22 @@ func (r *Recorder) BeginBody(clientID, kind string) (*BodyRecord, *BodySpool, er
 		return nil, nil, nil
 	}
 	record, spool, err := BeginBody(r.bodyDir, clientID, kind)
+	if err != nil {
+		r.measure.writeFailed(storeBody, err)
+	}
 	if err != nil || record == nil {
 		return record, spool, err
 	}
 	spool.redaction = newSpoolRedaction(r.redactorFor(clientID))
 	spool.onClose = r.trackSpool(record.File, spool)
 	spool.onWrite = r.addSpoolBytes
+	spool.onError = func(err error) { r.measure.writeFailed(storeBody, err) }
 	return record, spool, nil
 }
 
-// Open creates the audit store and starts its background writer.
-func Open(ctx context.Context, dsn string, queueSize int, enabled bool) (*Recorder, error) {
+// Open creates the audit store and starts its background writer, which reports
+// through providers.
+func Open(ctx context.Context, dsn string, queueSize int, enabled bool, providers Telemetry) (*Recorder, error) {
 	if !enabled {
 		return &Recorder{enabled: false}, nil
 	}
@@ -640,6 +650,10 @@ func Open(ctx context.Context, dsn string, queueSize int, enabled bool) (*Record
 		dnsCh:        make(chan any, queueSize),
 		done:         make(chan struct{}),
 		usage:        newExtractor(),
+	}
+	if r.measure, err = newInstruments(providers, r); err != nil {
+		_ = pools.Close()
+		return nil, err
 	}
 	r.wg.Add(1)
 	go r.run()
@@ -975,9 +989,9 @@ func (r *Recorder) enqueue(clientID string, event any) {
 		}
 		client.queued.Add(-1)
 	} else {
-		_, span := tracer().Start(eventContext(event), "proxy.audit.enqueue")
+		_, span := r.measure.tracer.Start(eventContext(event), "proxy.audit.enqueue")
 		span.SetAttributes(attribute.Bool("proxy.audit.enqueued", false))
-		span.SetStatus(codes.Error, "client over its audit queue budget")
+		span.SetStatus(codes.Error, "")
 		span.End()
 	}
 	r.dropped.Add(1)
@@ -990,13 +1004,13 @@ func (r *Recorder) enqueueOn(ch chan any, event any) bool {
 	if r == nil || !r.enabled {
 		return true
 	}
-	_, span := tracer().Start(eventContext(event), "proxy.audit.enqueue")
+	_, span := r.measure.tracer.Start(eventContext(event), "proxy.audit.enqueue")
 	defer span.End()
 	r.enqueueMu.RLock()
 	defer r.enqueueMu.RUnlock()
 	if r.closed.Load() {
 		span.SetAttributes(attribute.Bool("proxy.audit.enqueued", false))
-		span.SetStatus(codes.Error, "audit recorder closed")
+		span.SetStatus(codes.Error, "")
 		return false
 	}
 	select {
@@ -1005,7 +1019,7 @@ func (r *Recorder) enqueueOn(ch chan any, event any) bool {
 		return true
 	default:
 		span.SetAttributes(attribute.Bool("proxy.audit.enqueued", false))
-		span.SetStatus(codes.Error, "audit queue full")
+		span.SetStatus(codes.Error, "")
 		return false
 	}
 }
@@ -1143,7 +1157,7 @@ func (r *Recorder) writeRows(rows []any) []any {
 	if len(rows) == 0 {
 		return rows
 	}
-	_, span := tracer().Start(context.Background(), "proxy.audit.commit", trace.WithAttributes(attribute.Int("proxy.audit.rows", len(rows))))
+	_, span := r.measure.tracer.Start(context.Background(), "proxy.audit.commit", trace.WithAttributes(attribute.Int("proxy.audit.rows", len(rows))))
 	defer span.End()
 	db := r.db.WithContext(r.flushing)
 	var err error
@@ -1165,6 +1179,7 @@ func (r *Recorder) writeRows(rows []any) []any {
 			clear(rows)
 			return rows[:0]
 		}
+		r.measure.writeFailed(storeDatabase, err)
 		span.SetAttributes(attribute.Int("proxy.audit.attempts", attempt))
 	}
 	if r.flushing.Err() != nil {
@@ -1181,7 +1196,8 @@ func (r *Recorder) writeRows(rows []any) []any {
 		span.SetAttributes(attribute.Bool("proxy.audit.rows_one_by_one", true))
 		pending = pending[:0]
 		for _, row := range rows {
-			if r.insert(db, row, &pending) != nil {
+			if err := r.insert(db, row, &pending); err != nil {
+				r.measure.writeFailed(storeDatabase, err)
 				r.lost(row)
 				if r.flushing.Err() != nil {
 					r.unwritten.Add(1)
@@ -1230,7 +1246,7 @@ func (r *Recorder) insert(db *gorm.DB, event any, pending *[]usageJob) error {
 	var err error
 	switch e := event.(type) {
 	case HTTPEvent:
-		_, span := tracer().Start(eventContext(e), "proxy.audit.write", trace.WithAttributes(attribute.String("proxy.audit.type", "http")))
+		_, span := r.measure.tracer.Start(eventContext(e), "proxy.audit.write", trace.WithAttributes(attribute.String("proxy.audit.type", "http")))
 		writtenAt := time.Now().UTC()
 		row := &HTTPExchange{
 			CreatedAt:                nonZeroTime(e.Time),
@@ -1293,7 +1309,7 @@ func (r *Recorder) insert(db *gorm.DB, event any, pending *[]usageJob) error {
 			*pending = append(*pending, usageJob{exchange: row.ID})
 		}
 	case SOCKSEvent:
-		_, span := tracer().Start(eventContext(e), "proxy.audit.write", trace.WithAttributes(attribute.String("proxy.audit.type", "socks")))
+		_, span := r.measure.tracer.Start(eventContext(e), "proxy.audit.write", trace.WithAttributes(attribute.String("proxy.audit.type", "socks")))
 		writtenAt := time.Now().UTC()
 		err = db.Create(&SOCKSConnect{
 			ConnectionID:       e.ConnectionID,
@@ -1316,7 +1332,7 @@ func (r *Recorder) insert(db *gorm.DB, event any, pending *[]usageJob) error {
 		recordError(span, err)
 		span.End()
 	case DNSEvent:
-		_, span := tracer().Start(eventContext(e), "proxy.audit.write", trace.WithAttributes(attribute.String("proxy.audit.type", "dns")))
+		_, span := r.measure.tracer.Start(eventContext(e), "proxy.audit.write", trace.WithAttributes(attribute.String("proxy.audit.type", "dns")))
 		err = db.Create(&DNSQuery{
 			CreatedAt:      nonZeroTime(e.Time),
 			EnqueuedAt:     nonZeroTime(e.EnqueuedAt),
@@ -1348,10 +1364,6 @@ func pendingUsage(e HTTPEvent) Usage {
 	return Usage{State: UsageStatePending, Format: e.UsageFormat}
 }
 
-func tracer() trace.Tracer {
-	return otel.Tracer(tracerName)
-}
-
 func eventContext(event any) context.Context {
 	switch e := event.(type) {
 	case heldEvent:
@@ -1370,14 +1382,6 @@ func eventContext(event any) context.Context {
 		}
 	}
 	return context.Background()
-}
-
-func recordError(span trace.Span, err error) {
-	if err == nil {
-		return
-	}
-	span.RecordError(err)
-	span.SetStatus(codes.Error, err.Error())
 }
 
 func nonZeroTime(t time.Time) time.Time {

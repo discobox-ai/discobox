@@ -36,7 +36,7 @@ func redactFor(clientID string) Redactor {
 // the reason, and the live request's headers are left as they were.
 func TestRecordHTTPRedactsTheClientsRawSecrets(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "audit.db")
-	recorder, err := Open(context.Background(), dsn, 8, true)
+	recorder, err := Open(context.Background(), dsn, 8, true, Telemetry{})
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
@@ -63,7 +63,7 @@ func TestRecordHTTPRedactsTheClientsRawSecrets(t *testing.T) {
 	if live.Get("X-Key") != "k="+redactSecret {
 		t.Fatalf("the live request's header was changed: %q", live.Get("X-Key"))
 	}
-	reader, err := Open(context.Background(), dsn, 8, true)
+	reader, err := Open(context.Background(), dsn, 8, true, Telemetry{})
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}

@@ -18,6 +18,10 @@ func TestRecorderDropsInsteadOfBlocking(t *testing.T) {
 		enabled: true,
 		ch:      make(chan any),
 	}
+	var err error
+	if recorder.measure, err = newInstruments(Telemetry{}, recorder); err != nil {
+		t.Fatal(err)
+	}
 	recorder.RecordHTTP(HTTPEvent{Method: http.MethodGet})
 	if got := recorder.Drops(""); got != (Drops{Dropped: 1}) {
 		t.Fatalf("Drops(\"\") = %+v, want one HTTP event dropped", got)
@@ -27,7 +31,7 @@ func TestRecorderDropsInsteadOfBlocking(t *testing.T) {
 // Each drop counts against the client whose event it was as well as the pool,
 // and a client's counts go with its purge while the pool's totals keep them.
 func TestRecorderCountsDropsPerClient(t *testing.T) {
-	recorder, err := Open(context.Background(), filepath.Join(t.TempDir(), "audit.db"), 1, true)
+	recorder, err := Open(context.Background(), filepath.Join(t.TempDir(), "audit.db"), 1, true, Telemetry{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +73,7 @@ func TestRecorderCountsDropsPerClient(t *testing.T) {
 
 func TestRecorderPersistsHTTPEvent(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "audit.db")
-	recorder, err := Open(context.Background(), dsn, 8, true)
+	recorder, err := Open(context.Background(), dsn, 8, true, Telemetry{})
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
@@ -139,7 +143,7 @@ func TestRecorderPersistsHTTPEvent(t *testing.T) {
 
 func TestRecorderPersistsSOCKSEvent(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "audit.db")
-	recorder, err := Open(context.Background(), dsn, 8, true)
+	recorder, err := Open(context.Background(), dsn, 8, true, Telemetry{})
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
@@ -178,7 +182,7 @@ func TestRecorderPersistsSOCKSEvent(t *testing.T) {
 
 func TestRecorderListsAuditRows(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "audit.db")
-	recorder, err := Open(context.Background(), dsn, 8, true)
+	recorder, err := Open(context.Background(), dsn, 8, true, Telemetry{})
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
@@ -194,7 +198,7 @@ func TestRecorderListsAuditRows(t *testing.T) {
 	// Close released the recorder's database handle, so read through a fresh
 	// one. That is also how the rows are read in practice: the proxy writes
 	// them, and the control endpoint serves them from a live recorder.
-	reader, err := Open(context.Background(), dsn, 8, true)
+	reader, err := Open(context.Background(), dsn, 8, true, Telemetry{})
 	if err != nil {
 		t.Fatalf("reopen recorder: %v", err)
 	}
@@ -231,7 +235,7 @@ func TestRecorderListsAuditRows(t *testing.T) {
 // later, which is what the recorder's queue produces under load; reading
 // forward by id cannot.
 func TestListHTTPCursorReadsRowsWrittenOutOfTimeOrder(t *testing.T) {
-	recorder, err := Open(context.Background(), filepath.Join(t.TempDir(), "audit.db"), 8, true)
+	recorder, err := Open(context.Background(), filepath.Join(t.TempDir(), "audit.db"), 8, true, Telemetry{})
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
@@ -302,7 +306,7 @@ func TestListHTTPCursorReadsRowsWrittenOutOfTimeOrder(t *testing.T) {
 
 func TestRecorderPersistsDNSEvent(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "audit.db")
-	recorder, err := Open(context.Background(), dsn, 8, true)
+	recorder, err := Open(context.Background(), dsn, 8, true, Telemetry{})
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
@@ -340,7 +344,7 @@ func TestRecorderPersistsDNSEvent(t *testing.T) {
 }
 
 func TestRecorderListsDNSByClientNameAndCursor(t *testing.T) {
-	recorder, err := Open(context.Background(), filepath.Join(t.TempDir(), "audit.db"), 8, true)
+	recorder, err := Open(context.Background(), filepath.Join(t.TempDir(), "audit.db"), 8, true, Telemetry{})
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
@@ -394,7 +398,7 @@ func waitForDNSRows(t *testing.T, recorder *Recorder, want int) {
 // One sandbox's flood of lookups spends its own budget, not the trail every
 // sandbox's lookups share.
 func TestRecorderBoundsEachSandboxsDNS(t *testing.T) {
-	recorder, err := Open(context.Background(), filepath.Join(t.TempDir(), "audit.db"), 100000, true)
+	recorder, err := Open(context.Background(), filepath.Join(t.TempDir(), "audit.db"), 100000, true, Telemetry{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +429,7 @@ func TestRecorderBoundsEachSandboxsDNS(t *testing.T) {
 // DNS has a queue of its own: lookups dropped there are not HTTP rows lost,
 // and do not stop an HTTP event from being taken.
 func TestRecorderKeepsDNSOffTheHTTPQueue(t *testing.T) {
-	recorder, err := Open(context.Background(), filepath.Join(t.TempDir(), "audit.db"), 1, true)
+	recorder, err := Open(context.Background(), filepath.Join(t.TempDir(), "audit.db"), 1, true, Telemetry{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,7 +450,7 @@ func TestRecorderKeepsDNSOffTheHTTPQueue(t *testing.T) {
 // rows read the new column as empty rather than failing the read.
 func TestRecorderRecordsSecretsAndUpgradesAnOlderDatabase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.db")
-	recorder, err := Open(context.Background(), path, 8, true)
+	recorder, err := Open(context.Background(), path, 8, true, Telemetry{})
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
@@ -461,7 +465,7 @@ func TestRecorderRecordsSecretsAndUpgradesAnOlderDatabase(t *testing.T) {
 		t.Fatalf("Close() error = %v", err)
 	}
 
-	recorder, err = Open(context.Background(), path, 8, true)
+	recorder, err = Open(context.Background(), path, 8, true, Telemetry{})
 	if err != nil {
 		t.Fatalf("reopening an older database: %v", err)
 	}
@@ -491,7 +495,7 @@ func TestRecorderRecordsSecretsAndUpgradesAnOlderDatabase(t *testing.T) {
 // the drop once none is keeps the rows.
 func TestTheRetiredUseIDColumnIsDroppedOnceNoOtherProxyWrites(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.db")
-	recorder, err := Open(context.Background(), path, 8, true)
+	recorder, err := Open(context.Background(), path, 8, true, Telemetry{})
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
@@ -507,7 +511,7 @@ func TestTheRetiredUseIDColumnIsDroppedOnceNoOtherProxyWrites(t *testing.T) {
 		t.Fatalf("Close() error = %v", err)
 	}
 
-	recorder, err = Open(context.Background(), path, 8, true)
+	recorder, err = Open(context.Background(), path, 8, true, Telemetry{})
 	if err != nil {
 		t.Fatalf("reopening an older database: %v", err)
 	}
@@ -537,7 +541,7 @@ func TestTheRetiredUseIDColumnIsDroppedOnceNoOtherProxyWrites(t *testing.T) {
 func TestRecorderKeepsNothingOfAnUnauditedClient(t *testing.T) {
 	dir := t.TempDir()
 	dsn := filepath.Join(dir, "audit.db")
-	recorder, err := Open(context.Background(), dsn, 8, true)
+	recorder, err := Open(context.Background(), dsn, 8, true, Telemetry{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -590,7 +594,7 @@ func TestRecorderKeepsNothingOfAnUnauditedClient(t *testing.T) {
 // has for DNS.
 func TestRecorderBoundsEachSandboxsHTTPAndSOCKS(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "audit.db")
-	recorder, err := Open(context.Background(), dsn, 64, true)
+	recorder, err := Open(context.Background(), dsn, 64, true, Telemetry{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -619,7 +623,7 @@ func TestRecorderBoundsEachSandboxsHTTPAndSOCKS(t *testing.T) {
 // writer has caught up, rather than losing its trail for good.
 func TestRecorderGivesASlotBackAsItWrites(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "audit.db")
-	recorder, err := Open(context.Background(), dsn, 8, true)
+	recorder, err := Open(context.Background(), dsn, 8, true, Telemetry{})
 	if err != nil {
 		t.Fatal(err)
 	}

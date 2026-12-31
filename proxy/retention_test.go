@@ -56,7 +56,7 @@ func TestZeroRetentionSweepsNothing(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate() rejected an opted-out retention: %v", err)
 	}
-	server := &Server{cfg: cfg, closed: make(chan struct{})}
+	server := &Server{cfg: cfg, closed: make(chan struct{}), measure: testInstruments(t)}
 	server.startRetentionSweeper()
 	// Nothing was started, so nothing is waiting to be waited on.
 	done := make(chan struct{})
@@ -109,7 +109,7 @@ func TestSpoolBudgetValidation(t *testing.T) {
 func TestADrainStopsTheSweepUnderWay(t *testing.T) {
 	dir := t.TempDir()
 	dsn := filepath.Join(dir, "audit.db")
-	seeded, err := audit.Open(context.Background(), dsn, 8, true)
+	seeded, err := audit.Open(context.Background(), dsn, 8, true, audit.Telemetry{})
 	if err != nil {
 		t.Fatal(err)
 	}

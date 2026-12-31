@@ -291,18 +291,18 @@ func (r *Recorder) runUsage(ctx context.Context) {
 }
 
 func (r *Recorder) runUsageJob(ctx context.Context, job usageJob) {
-	ctx, span := tracer().Start(ctx, "proxy.audit.usage")
+	spanCtx, span := r.measure.tracer.Start(ctx, "proxy.audit.usage")
 	defer span.End()
 	var err error
 	switch {
 	case job.message != nil:
 		span.SetAttributes(attribute.String("proxy.audit.usage.kind", "websocket"))
-		err = r.recordMessage(ctx, *job.message)
+		err = r.recordMessage(spanCtx, *job.message)
 	default:
 		span.SetAttributes(attribute.String("proxy.audit.usage.kind", "http"))
-		err = r.readExchange(ctx, job.exchange, "")
+		err = r.readExchange(spanCtx, job.exchange, "")
 	}
-	recordError(span, err)
+	r.measure.usageFailed(ctx, span, err)
 }
 
 // usageWrite is a change the extractor makes to a client's records, on its
@@ -451,7 +451,7 @@ func (r *Recorder) readExchange(ctx context.Context, id auditid.ExchangeID, form
 		if lost && current.counted() {
 			return nil
 		}
-		if err := observePlan(ctx, tx, row, windows); err != nil {
+		if err := r.observePlan(ctx, tx, row, windows); err != nil {
 			return err
 		}
 		if err := tx.Model(&HTTPExchange{}).Where("id = ?", row.ID).Updates(usageUpdates(next)).Error; err != nil {
@@ -682,7 +682,7 @@ func usageUpdates(u Usage) map[string]any {
 
 // observePlan keeps a response's plan windows for each secret it spent, when
 // they are newer than what is kept (§8).
-func observePlan(ctx context.Context, tx *gorm.DB, row usageRow, windows []modelusage.PlanWindow) error {
+func (r *Recorder) observePlan(ctx context.Context, tx *gorm.DB, row usageRow, windows []modelusage.PlanWindow) error {
 	secrets := splitList(row.SwappedSecretIDs)
 	if len(secrets) == 0 || len(windows) == 0 {
 		return nil
@@ -692,8 +692,8 @@ func observePlan(ctx context.Context, tx *gorm.DB, row usageRow, windows []model
 		// Windows that cannot be kept are dropped, not the response's
 		// tokens: failing here would roll back the token write it shares a
 		// transaction with, and leave the row pending.
-		_, span := tracer().Start(ctx, "proxy.audit.usage.plan")
-		recordError(span, fmt.Errorf("encode the plan windows of exchange %s: %w", row.ID, err))
+		_, span := r.measure.tracer.Start(ctx, "proxy.audit.usage.plan")
+		r.measure.usageFailed(ctx, span, fmt.Errorf("encode the plan windows of exchange %s: %w", row.ID, err))
 		span.End()
 		return nil
 	}
@@ -723,8 +723,8 @@ func (r *Recorder) backPopulate(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		_, span := tracer().Start(ctx, "proxy.audit.usage.backpopulate", traceClient(clientID))
-		recordError(span, r.backPopulateClient(ctx, clientID))
+		_, span := r.measure.tracer.Start(ctx, "proxy.audit.usage.backpopulate", traceClient(clientID))
+		r.measure.usageFailed(ctx, span, r.backPopulateClient(ctx, clientID))
 		span.End()
 	}
 }
@@ -833,7 +833,7 @@ func (r *Recorder) readPending(ctx context.Context) {
 			Where("usage_state = ? AND id > ?", UsageStatePending, after).Order("id ASC").Limit(usageBatch).
 			Find(&rows).Error; err != nil {
 			if ctx.Err() == nil {
-				recordUsageError(ctx, fmt.Errorf("list the records pending a usage read: %w", err))
+				r.recordUsageError(ctx, fmt.Errorf("list the records pending a usage read: %w", err))
 			}
 			return
 		}
@@ -845,7 +845,7 @@ func (r *Recorder) readPending(ctx context.Context) {
 			// A job still queued for this row reads it too; both reads
 			// land on the same record, and the rollup moves by the change.
 			if err := r.readExchange(ctx, row.ID, row.Usage.Format); err != nil && ctx.Err() == nil {
-				recordUsageError(ctx, fmt.Errorf("read the usage of exchange %s: %w", row.ID, err))
+				r.recordUsageError(ctx, fmt.Errorf("read the usage of exchange %s: %w", row.ID, err))
 			}
 		}
 	}
@@ -854,9 +854,9 @@ func (r *Recorder) readPending(ctx context.Context) {
 // recordUsageError reports a usage read that failed, as the writer reports a
 // failed write: on a span of its own. The row stays pending and is read again
 // on the next pass.
-func recordUsageError(ctx context.Context, err error) {
-	_, span := tracer().Start(ctx, "proxy.audit.usage.read")
-	recordError(span, err)
+func (r *Recorder) recordUsageError(ctx context.Context, err error) {
+	_, span := r.measure.tracer.Start(ctx, "proxy.audit.usage.read")
+	r.measure.usageFailed(ctx, span, err)
 	span.End()
 }
 
@@ -880,7 +880,7 @@ func bufioReader(r io.Reader) *bufio.Reader {
 }
 
 func traceClient(clientID string) trace.SpanStartOption {
-	return trace.WithAttributes(attribute.String("proxy.client_id", clientID))
+	return trace.WithAttributes(attribute.String("proxy.client.id", clientID))
 }
 
 // ClientUsage is what a client's records sum to (§§5–6): its rollup, which

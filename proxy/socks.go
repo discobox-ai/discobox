@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -36,12 +37,14 @@ type socksProxy struct {
 	ssh *sshTerminator
 	// credentialKey checks a client's SOCKS credential (SOCKSCredential).
 	credentialKey []byte
+	// measure is the proxy's own spans and metrics.
+	measure *instruments
 }
 
-func newSOCKSProxy(flt *filter.Filter, recorder *audit.Recorder, dial func(ctx context.Context, addr string) (net.Conn, error), terminator *sshTerminator, credentialKey []byte) *socksProxy {
+func newSOCKSProxy(flt *filter.Filter, recorder *audit.Recorder, dial func(ctx context.Context, addr string) (net.Conn, error), terminator *sshTerminator, credentialKey []byte, measure *instruments) *socksProxy {
 	return &socksProxy{
 		audit: recorder, dial: dial, buffers: bufferpool.NewPool(32 * 1024), filter: flt,
-		ssh: terminator, credentialKey: credentialKey,
+		ssh: terminator, credentialKey: credentialKey, measure: measure,
 	}
 }
 
@@ -58,7 +61,7 @@ func (s *socksProxy) currentFilter() *filter.Filter {
 }
 
 func (s *socksProxy) serveConn(ctx context.Context, conn net.Conn, identity clientIdentity) error {
-	_, span := proxyTracer().Start(ctx, "proxy.socks.connection", trace.WithAttributes(clientAttrs(identity)...))
+	_, span := s.measure.tracer.Start(ctx, "proxy.socks.connection", trace.WithAttributes(clientAttrs(identity)...))
 	defer span.End()
 	rule := &socksRule{proxy: s, client: identity}
 	server := socks5.NewServer(
@@ -186,12 +189,9 @@ func (r *socksRule) Allow(ctx context.Context, req *socks5.Request) (context.Con
 	case !validName:
 		reason = socksInvalidHostReason
 	}
-	ctx, span := proxyTracer().Start(ctx, "proxy.socks.connect",
-		trace.WithAttributes(append(clientAttrs(client),
-			attribute.String("server.address", host),
-			attribute.Int("server.port", req.DestAddr.Port),
-			attribute.Bool("proxy.allowed", allowed),
-		)...),
+	ctx, span := r.proxy.measure.tracer.Start(ctx, "proxy.socks.connect",
+		trace.WithAttributes(append(clientAttrs(client), attribute.Bool("proxy.allowed", allowed))...),
+		trace.WithAttributes(r.proxy.measure.serverAttrs(net.JoinHostPort(host, strconv.Itoa(req.DestAddr.Port)), client.ID)...),
 	)
 	defer span.End()
 	event := audit.SOCKSEvent{

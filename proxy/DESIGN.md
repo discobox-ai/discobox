@@ -10,10 +10,9 @@ caching, and audit persistence.
 
 The component lives in the root module so pool-agent and sandbox-agent share its
 configuration and certificate material contracts without depending on server
-internals. It has no logger of its own: the datapath, cache, audit writer, and
-retention sweep report through OpenTelemetry spans (`proxy.*`). The one
-exception is reclaiming the audit database's free pages, whose conversion and
-failures are also written to the standard logger.
+internals. The datapath, the cache, the audit writer, and the retention sweep
+report through OpenTelemetry spans and metrics ([Telemetry](#telemetry)). A
+failure of background work is also written to the standard logger.
 
 The process that runs it, the pool's proxy unit, can also be profiled: on a
 pool with profiling on it serves Go's pprof profiles on its own loopback
@@ -1434,9 +1433,9 @@ flowchart LR
   raw stream spool holds back the same way, per direction: up to the longest
   pattern less a byte of each direction waits for that direction's next chunk
   or the close. WebSocket spools are redacted after assembling and
-  decompressing each message. Span attributes that carry request text —
-  `url.full`, `proxy.gateway.forwarded_url`, `proxy.cache.key` — are redacted
-  too.
+  decompressing each message. A span has no redactor. The one piece of client
+  text on it is `server.address`, which is left out when it may hold a value
+  ([Telemetry](#telemetry)).
 - **What it does not catch**: another encoding, a value split, hashed or
   encrypted, a connection the proxy does not read, a value kept for later.
   The ADR accepts that; the binding records that a person did.
@@ -2170,6 +2169,43 @@ terminated SSH session leaves through the upstream too. Going direct, a
 tunnel dials after `refuseHop` and SOCKS through `DialDestination`.
 Upstream credentials stay private; diagnostics and tunnel metadata omit all
 URL userinfo.
+
+A pool's agent and proxy reach a telemetry collector through `NewExportClient`.
+It uses the same upstream selection and the same `destinationDialer` as sandbox
+traffic, and trusts the outbound document's CA certificates beside the
+system's. It refuses the pool's loopback, link-local, and metadata addresses at
+connect. It follows no redirect, because a redirect would send the collector's
+credential to another host.
+
+## Telemetry
+
+The caller passes the providers in `Config.TracerProvider` and
+`Config.MeterProvider`. The pool's proxy unit passes the ones
+[`pool-agent/pooltelemetry`](../pool-agent/DESIGN.md#telemetry) keeps in step
+with the pool's settings. A provider left nil is the process's global one.
+
+| Metric | Type | Attributes |
+| --- | --- | --- |
+| `proxy.request.duration` | histogram, seconds | `http.request.method`, `http.response.status_code`, `proxy.blocked` |
+| `proxy.cache.lookups` | counter | `proxy.cache.hit` |
+| `proxy.audit.queue.depth` | gauge | `proxy.audit.queue`: `events` or `dns` |
+| `proxy.audit.dropped` | counter | `proxy.audit.queue` |
+| `proxy.audit.write_failures` | counter | `proxy.audit.store`: `database`, `body`, or `stream` |
+
+- **What a span may hold.** A request's path, query, headers, and body never go
+  on a span, and neither does an error's text. A failed span has an error
+  status with no message. `server.address` is text the client wrote, so
+  `serverAttrs` records it only when it can be a host and cannot hold one of
+  the client's raw secrets, in any letter case. A span starts before its
+  request waits for values the proxy has not fetched, so while one is missing
+  the host is left out (`Swapper.MayHoldRaw`). `pkg/telemetry` also drops every attribute that is not
+  on its list before a span or a metric leaves the process.
+- **Metrics name no sandbox and no host.** Each distinct value makes another
+  time series in the collector.
+- **Failures are logged.** The sweep, the budget pass, the reclaim, the
+  handover purge, and the audit writer log their failures whether or not
+  traces are exported or sampled. The audit writer logs at most one line a
+  minute for each store, because on a full disk every write fails.
 
 ## Machine sandbox resolver
 

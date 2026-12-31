@@ -191,7 +191,23 @@ func (w *rawWatch) await(ctx context.Context, clientID string, retryUntil time.T
 		return nil
 	}
 	now := w.now()
+	var errs []string
+	for _, key := range w.unanswered(clientID, now, negTTL) {
+		_, err := RetryTransient(ctx, retryUntil, func(attempt context.Context) (rawEntry, error) {
+			return w.resolve(attempt, key, now)
+		}, func(err error) bool { return errors.Is(err, ErrDenied) })
+		if err != nil && !errors.Is(err, ErrDenied) {
+			errs = append(errs, "raw secret value unavailable: "+err.Error())
+		}
+	}
+	return errs
+}
+
+// unanswered are the raw sentinels configured for clientID that have neither a
+// value held nor a denial within negTTL.
+func (w *rawWatch) unanswered(clientID string, now time.Time, negTTL time.Duration) []rawKey {
 	w.mu.Lock()
+	defer w.mu.Unlock()
 	var missing []rawKey
 	for _, sentinel := range w.sentinels[clientID] {
 		key := rawKey{clientID: clientID, sentinel: sentinel}
@@ -203,17 +219,19 @@ func (w *rawWatch) await(ctx context.Context, clientID string, retryUntil time.T
 		}
 		missing = append(missing, key)
 	}
-	w.mu.Unlock()
-	var errs []string
-	for _, key := range missing {
-		_, err := RetryTransient(ctx, retryUntil, func(attempt context.Context) (rawEntry, error) {
-			return w.resolve(attempt, key, now)
-		}, func(err error) bool { return errors.Is(err, ErrDenied) })
-		if err != nil && !errors.Is(err, ErrDenied) {
-			errs = append(errs, "raw secret value unavailable: "+err.Error())
-		}
+	return missing
+}
+
+// mayHold is Swapper.MayHoldRaw.
+func (w *rawWatch) mayHold(clientID, text string, negTTL time.Duration) bool {
+	if w == nil {
+		return false
 	}
-	return errs
+	if len(w.unanswered(clientID, w.now(), negTTL)) > 0 {
+		return true
+	}
+	set := w.set(clientID)
+	return len(set.Find(text)) > 0 || set.holdsAnyCase(text)
 }
 
 // values is every raw value clientID holds now, each asked for again once its
@@ -509,6 +527,18 @@ func (s *RawSet) Find(text string) []RawHit {
 		}
 	}
 	return hits
+}
+
+// holdsAnyCase reports whether text holds a raw value in letters of any case,
+// as a host name does once something on its way lower-cased it.
+func (s *RawSet) holdsAnyCase(text string) bool {
+	if s == nil {
+		return false
+	}
+	folded := strings.ToLower(text)
+	return slices.ContainsFunc(s.patterns, func(pattern []byte) bool {
+		return strings.Contains(folded, strings.ToLower(string(pattern)))
+	})
 }
 
 func (w rawWatched) foundIn(text string) bool {

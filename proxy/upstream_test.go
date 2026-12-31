@@ -76,12 +76,12 @@ func TestUpstreamProxyURL(t *testing.T) {
 // one and not the other leaves half of the traffic dialing origins directly,
 // which is exactly what fails inside a sandbox.
 func TestApplyUpstreamProxySetsBothPaths(t *testing.T) {
-	h := newHTTPProxy(nil, nil, nil, nil, nil, nil, nil)
+	h := newHTTPProxy(nil, nil, nil, nil, nil, nil, nil, testInstruments(t))
 	u, err := upstreamProxyURL(Config{UpstreamProxy: "http://172.30.0.1:17008"})
 	if err != nil {
 		t.Fatalf("upstreamProxyURL: %v", err)
 	}
-	applyUpstreamProxy(h, u, u, "")
+	applyUpstreamProxy(h, upstreamRoute{http: u, https: u})
 
 	if h.proxy.Tr == nil || h.proxy.Tr.Proxy == nil {
 		t.Fatal("Transport.Proxy not set: MITM'd traffic would dial origins directly")
@@ -101,14 +101,14 @@ func TestApplyUpstreamProxySetsBothPaths(t *testing.T) {
 // A pool with direct egress must be left exactly as goproxy configured it,
 // rather than being pointed at an upstream that does not exist.
 func TestApplyUpstreamProxyNilLeavesDirect(t *testing.T) {
-	h := newHTTPProxy(nil, nil, nil, nil, nil, nil, nil)
+	h := newHTTPProxy(nil, nil, nil, nil, nil, nil, nil, testInstruments(t))
 	beforeDial := h.proxy.ConnectDial
 	var beforeProxy bool
 	if h.proxy.Tr != nil {
 		beforeProxy = h.proxy.Tr.Proxy != nil
 	}
 
-	applyUpstreamProxy(h, nil, nil, "")
+	applyUpstreamProxy(h, upstreamRoute{})
 
 	if fmt.Sprintf("%p", h.proxy.ConnectDial) != fmt.Sprintf("%p", beforeDial) {
 		t.Fatal("ConnectDial was changed despite there being no upstream")
@@ -133,12 +133,12 @@ func mustURL(t *testing.T, raw string) *url.URL {
 // it is what made the existing proxy tests fail, since they talk to 127.0.0.1
 // while the surrounding sandbox sets NO_PROXY=127.0.0.1,localhost.
 func TestApplyUpstreamProxyHonoursNoProxy(t *testing.T) {
-	h := newHTTPProxy(nil, nil, nil, nil, nil, nil, nil)
+	h := newHTTPProxy(nil, nil, nil, nil, nil, nil, nil, testInstruments(t))
 	u, err := upstreamProxyURL(Config{UpstreamProxy: "http://172.30.0.1:17008"})
 	if err != nil {
 		t.Fatalf("upstreamProxyURL: %v", err)
 	}
-	applyUpstreamProxy(h, u, u, "127.0.0.1,localhost,::1")
+	applyUpstreamProxy(h, upstreamRoute{http: u, https: u, noProxy: "127.0.0.1,localhost,::1"})
 
 	// Transport path: exempt host goes direct, other host goes via upstream.
 	got, err := h.proxy.Tr.Proxy(&http.Request{URL: mustURL(t, "http://127.0.0.1:8080/x")})
@@ -173,12 +173,12 @@ func proxyFuncFor(t *testing.T, upstream *url.URL, noProxy string) func(*url.URL
 
 func TestDistinctSchemeUpstreamsAndExplicitDirectScheme(t *testing.T) {
 	for _, https := range []string{"http://https-proxy:3129", ""} {
-		h := newHTTPProxy(nil, nil, nil, nil, nil, nil, nil)
+		h := newHTTPProxy(nil, nil, nil, nil, nil, nil, nil, testInstruments(t))
 		var secure *url.URL
 		if https != "" {
 			secure = mustURL(t, https)
 		}
-		applyUpstreamProxy(h, mustURL(t, "http://http-proxy:3128"), secure, ".internal.example")
+		applyUpstreamProxy(h, upstreamRoute{http: mustURL(t, "http://http-proxy:3128"), https: secure, noProxy: ".internal.example"})
 		for _, tc := range []struct{ target, want string }{{"http://public.example/", "http://http-proxy:3128"}, {"https://public.example/", https}, {"https://a.internal.example/", ""}} {
 			got, err := h.proxy.Tr.Proxy(&http.Request{URL: mustURL(t, tc.target)})
 			if err != nil || proxyURLString(got) != tc.want {
@@ -219,8 +219,8 @@ func TestPassthroughConnectUsesUpstreamBasicAuthentication(t *testing.T) {
 	defer upstream.Close()
 	address := mustURL(t, upstream.URL)
 	address.User = url.UserPassword("fixture", "credential")
-	h := newHTTPProxy(nil, nil, nil, nil, nil, nil, nil)
-	applyUpstreamProxy(h, nil, address, "")
+	h := newHTTPProxy(nil, nil, nil, nil, nil, nil, nil, testInstruments(t))
+	applyUpstreamProxy(h, upstreamRoute{https: address})
 	if got := h.upstreamProxyFor("public.example:443"); got != upstream.URL {
 		t.Fatalf("tunnel audit upstream = %q, want userinfo-free %q", got, upstream.URL)
 	}
@@ -306,8 +306,8 @@ func TestPassthroughThroughAnUpstreamCarriesAHalfClose(t *testing.T) {
 		_, _ = conn.Write(append([]byte("answer to "), got...))
 	}))
 	defer upstream.Close()
-	h := newHTTPProxy(nil, nil, nil, nil, nil, nil, nil)
-	applyUpstreamProxy(h, nil, mustURL(t, upstream.URL), "")
+	h := newHTTPProxy(nil, nil, nil, nil, nil, nil, nil, testInstruments(t))
+	applyUpstreamProxy(h, upstreamRoute{https: mustURL(t, upstream.URL)})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	conn, err := h.dialTunnel(ctx, "tcp", "public.example:443")

@@ -39,6 +39,8 @@ type BodySpool struct {
 	onClose func()
 	// onWrite counts written bytes toward the recorder's spool budget.
 	onWrite func(int64)
+	// onError is told of a write to the file, or its close, that failed.
+	onError func(error)
 	// redaction keeps the client's raw secrets out of the file
 	// (Recorder.SetRedactor); nil writes what passes as it is.
 	redaction *spoolRedaction
@@ -101,6 +103,9 @@ func (s *BodySpool) writeLocked(p []byte) (int, error) {
 	}
 	if err != nil {
 		s.writeErr = err
+		if s.onError != nil {
+			s.onError(err)
+		}
 	}
 	return n, err
 }
@@ -116,7 +121,9 @@ func (s *BodySpool) Close() error {
 		if s.redaction != nil && s.writeErr == nil {
 			_, _ = s.writeLocked(s.redaction.flush())
 		}
-		s.closeErr = s.file.Close()
+		if s.closeErr = s.file.Close(); s.closeErr != nil && s.onError != nil {
+			s.onError(s.closeErr)
+		}
 	})
 	if s.onClose != nil {
 		s.onClose()
