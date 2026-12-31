@@ -315,9 +315,11 @@ fixtures, bounds, ownership and failure evidence are described in
 [`test/ux-smoke/README.md`](test/ux-smoke/README.md). The `E2E CLI` workflow
 (`ci:e2e:cli`) boots the same stack and tests the real CLI: the commands that
 make, change, and delete a box, and those that drive its terminal, copy files,
-and show its skills, provisioning, and events. It runs nightly, by hand, and on
-pull requests that change the CLI, the server, the pool or sandbox agent,
-`api`, `pkg`, those tests, the smoke's `run.py`, or the `shell` harness
+and show its skills, provisioning, and events. Every test runs nightly, by
+hand, and on a push to main that changes the CLI, the server, the pool or
+sandbox agent, `api`, `pkg`, those tests, the smoke's `run.py`, or the `shell`
+harness. A pull request runs only the tests of the commands whose test files it
+adds or changes, which `scripts/e2e-changes.sh` chooses
 ([`test/e2e/README.md`](test/e2e/README.md)). Portable `ci:test` stays
 independent of Docker. The Linux `test-race` job runs the same suite under the
 race detector (`test:race`), apart from `ci:test` because `-race` multiplies
@@ -355,10 +357,12 @@ flowchart TD
 - `.github/workflows/` decides only *when* a target runs and on which runner.
   Every job body is one Taskfile target, run by the `.github/actions/task`
   composite action as `nix develop -c go tool task <target>` on Linux, or as
-  plain `go tool task <target>` on macOS and Windows (ADR 26-11-02-173). The
-  one exception is CI's first job, `changes`, which runs
-  `scripts/ci-changes.sh` with only git on eligible pull request events. Every
-  other job waits on it. A docs-only pull request runs `docs` (`ci:docs`, the
+  plain `go tool task <target>` on macOS and Windows (ADR 26-11-02-173). Two
+  jobs are exceptions, because each needs only git to decide what the rest of
+  its workflow runs. The `choose` job of `E2E CLI` runs
+  `scripts/e2e-changes.sh`. CI's first job, `changes`, runs
+  `scripts/ci-changes.sh` on eligible pull request events. Every
+  other CI job waits on `changes`. A docs-only pull request runs `docs` (`ci:docs`, the
   checks that read `docs/`) after `changes`. Other eligible runs, including
   main pushes, merge groups, and runs where `changes` fails, run the code checks.
   The Darwin jobs also require the `macos` label on pull requests. Adding any other

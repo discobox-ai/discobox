@@ -456,7 +456,9 @@ Global review expectations:
   repeats the steps of its `main()`: the builder choice, the manifest, the
   server's environment, and the list of built-in harnesses. A change to those
   steps in `main()` is made in `ci.py` too, until #2534 gives them one owner.
-  The `E2E CLI` workflow runs on a pull request that changes `run.py`.
+  No pull request runs the end-to-end tests because `run.py`, `ci.py`, or a
+  helper in `test/e2e/cli` changed. The first run is the one on main, so run
+  `go tool task ci:e2e:cli` before the merge.
 - A test in `test/e2e/cli` waits with a helper, such as `waitState`, after a
   command that changes a box's state. The command returns before the state
   changes, so a check of `ls` right after it passes or fails by chance. After a

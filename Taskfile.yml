@@ -1647,16 +1647,17 @@ tasks:
       - UX_SMOKE_LIMIT={{.LIMIT}} timeout --signal=TERM --kill-after=60s {{.LIMIT}}s python3 test/ux-smoke/run.py
 
   ci:e2e:cli:
-    desc: Run the end-to-end CLI tests against a server and boxes of their own, as the E2E CLI workflow does (Linux and Docker required)
+    desc: Run the end-to-end CLI tests against a server and boxes of their own, as the E2E CLI workflow does (Linux and Docker required; RUN=<go test -run pattern>)
     platforms: [linux]
     vars:
+      RUN: '{{.RUN | default "."}}'
       # The whole run's bound, in seconds (45 minutes): the builds, the tests
       # and the cleanup. After it, the runner has five minutes to delete what
       # it made: up to 150 seconds for the tests to delete their boxes, then
       # the server and its pool.
       LIMIT: 2700
     cmds:
-      - E2E_LIMIT={{.LIMIT}} timeout --signal=TERM --kill-after=300s {{.LIMIT}}s python3 -B test/e2e/ci.py
+      - E2E_LIMIT={{.LIMIT}} E2E_RUN={{.RUN | shellQuote}} timeout --signal=TERM --kill-after=300s {{.LIMIT}}s python3 -B test/e2e/ci.py
 
   ci:live-run:
     desc: "Live run of one remote driver on this commit's own server, as the daily Live providers workflow runs it; skips when the driver's key is unset (usage: go tool task ci:live-run DRIVER=boxd|archil)"

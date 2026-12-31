@@ -1,7 +1,8 @@
 # The real CLI, run against a server and boxes this job makes and deletes
-# (test/e2e/README.md). It runs on a pull request that changes the CLI, the
-# server, the agents, the packages they share, the tests or what boots their
-# server, every night against main, and by hand.
+# (test/e2e/README.md). Every test runs on a push to main that changes what they
+# test or what boots their server, every night against main, and by hand. A pull
+# request runs only the tests of the commands whose test files it adds or
+# changes, and one that changes no test file runs nothing.
 #
 # It is not a required check. A workflow that its paths leave out reports
 # nothing, so a required check would wait on it forever.
@@ -12,6 +13,12 @@ run-name: "${{ github.event_name == 'pull_request' && format('CLI commands run f
 
 on:
   pull_request:
+    paths:
+      # A command's tests or a helper: the `choose` job tells which.
+      - "test/e2e/cli/*_test.go"
+  push:
+    branches:
+      - main
     paths:
       - "cli/**"
       - "server/**"
@@ -35,10 +42,33 @@ permissions:
 
 concurrency:
   group: e2e-cli-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # On main a run in progress finishes, and the newest push waits for it. Pushes
+  # that come faster than the suite ends would otherwise leave main untested, and
+  # would cancel the nightly run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Which tests this run runs (scripts/e2e-changes.sh). Run as a script rather
+  # than through .github/actions/task, since it needs only git.
+  choose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.choose.outputs.run }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          # The merge commit and its parents: HEAD^1 is the base branch.
+          fetch-depth: 2
+      - id: choose
+        env:
+          EVENT: ${{ github.event_name }}
+        run: scripts/e2e-changes.sh "$EVENT"
+
   e2e-cli:
+    needs: choose
+    if: needs.choose.outputs.run != ''
     # The pull request's own commit: github.sha is its merge with main.
     name: CLI commands run ${{ github.event.pull_request.head.sha || github.sha }}
     # GitHub-hosted, not Depot's: a box installs its tools with their vendors'
@@ -55,7 +85,7 @@ jobs:
           fetch-tags: true
       - uses: ./.github/actions/task
         with:
-          target: ci:e2e:cli
+          target: ci:e2e:cli RUN=${{ needs.choose.outputs.run }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: failure()
         with:

@@ -19,9 +19,19 @@ They cover these commands:
 
 `go tool task ci:e2e:cli` builds this checkout, starts a server of its own with
 Docker, runs every test, and deletes all of it. It needs Linux and a Docker
-daemon. The `E2E CLI` workflow runs this target every night, by hand, and on a
-pull request that changes the CLI, the server, the pool agent, the sandbox
-agent, `api`, `pkg`, or the tests.
+daemon. Add `RUN='^TestStop$'` for one command's tests.
+
+The `E2E CLI` workflow runs this target. It runs every test each night, when
+someone starts it by hand, and on a push to `main` that changes the CLI, the
+server, the pool agent, the sandbox agent, `api`, `pkg`, the `shell` harness,
+`test/ux-smoke/run.py`, or the tests.
+
+On a pull request, the workflow runs only the tests of the commands whose test
+files the pull request adds or changes. A change to `cli/stop_test.go` runs all
+of `TestStop`. A pull request that changes only a helper file, `ci.py`,
+`test/ux-smoke/run.py`, or the code under test runs no end-to-end test. Run
+`go tool task ci:e2e:cli` yourself before you merge a change to a helper file,
+`ci.py`, or `run.py`.
 
 `go tool task test:e2e:cli` runs the tests against a `task dev` that is already
 running. Add `RUN=TestStop` for one command's tests, and `SERVER=<url>` for
@@ -35,6 +45,8 @@ still checks their names, so every CI run does too.
 The tests are in [`cli`](cli). Each command has one file and one test function,
 such as `TestStop` in `cli/stop_test.go`. The tests of `send-key` are in
 `TestSendKey` in `cli/send_key_test.go`, and the totals call them `send-key`.
+Keep to these names, because a pull request's run finds a changed file's tests
+by them.
 Each test is a `t.Run` in it:
 
 ```go
@@ -131,8 +143,8 @@ If the test process itself is killed, its boxes stay on a `task dev` server.
 The last lines of a run give the totals. The workflow's summary page shows them
 for each command, with the result of every test, why a test was skipped, and the end
 of each failed test's log. The job log and the summary page both start with what was tested: the
-commit, the output of `git describe --tags`, and the version the built CLI
-prints. On a pull request they give the pull request's commit and the `main`
+commit, the output of `git describe --tags`, the version the built CLI
+prints, and which tests the run chose. On a pull request they give the pull request's commit and the `main`
 commit it was merged with.
 
 ## The server
