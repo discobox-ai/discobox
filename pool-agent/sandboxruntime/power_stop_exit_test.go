@@ -17,8 +17,9 @@ import (
 // slowExitDocker is a Docker daemon that answers a stop the way dockerd does
 // when a killed container's exit event is late: it fails the stop, after
 // stopDelay, and the container exits exitAfter later. A negative exitAfter
-// never exits. It counts the waits it is asked for.
-func slowExitDocker(t *testing.T, stopDelay, exitAfter time.Duration) (*DockerSandboxRuntime, *atomic.Int32) {
+// never exits. It calls onStop when the stop reaches it, before stopDelay, and
+// counts the waits it is asked for.
+func slowExitDocker(t *testing.T, stopDelay, exitAfter time.Duration, onStop func()) (*DockerSandboxRuntime, *atomic.Int32) {
 	t.Helper()
 	var waits atomic.Int32
 	var stopped atomic.Bool
@@ -35,6 +36,7 @@ func slowExitDocker(t *testing.T, stopDelay, exitAfter time.Duration) (*DockerSa
 		case strings.HasSuffix(r.URL.Path, "/containers/json"):
 			_, _ = w.Write([]byte(`[{"Id":"ctr-1"}]`))
 		case strings.HasSuffix(r.URL.Path, "/containers/ctr-1/stop"):
+			onStop()
 			time.Sleep(stopDelay)
 			stopped.Store(true)
 			exitAt.Store(time.Now().Add(exitAfter).UnixNano())
@@ -94,7 +96,7 @@ func recordStates(r *DockerSandboxRuntime) func() []string {
 // later. A stop must wait that exit out, not fail and leave the sandbox
 // reading as stopping.
 func TestStopWaitsOutAContainerSlowToExitAfterItsKill(t *testing.T) {
-	runtime, waits := slowExitDocker(t, 0, 300*time.Millisecond)
+	runtime, waits := slowExitDocker(t, 0, 300*time.Millisecond, func() {})
 	states := recordStates(runtime)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -113,7 +115,7 @@ func TestStopWaitsOutAContainerSlowToExitAfterItsKill(t *testing.T) {
 // A stop's report, and the one every create ends on, say what the container
 // was made from. No Docker event covers a create that starts nothing.
 func TestAContainersOwnReportsSayWhatItStartedFrom(t *testing.T) {
-	runtime, _ := slowExitDocker(t, 0, 0)
+	runtime, _ := slowExitDocker(t, 0, 0, func() {})
 	ctx := context.Background()
 	var mu sync.Mutex
 	var reports []SandboxStateObservation
@@ -145,11 +147,13 @@ func TestAContainersOwnReportsSayWhatItStartedFrom(t *testing.T) {
 // container then, in its grace period, would report it running over the
 // stopping just published.
 func TestStopAbandonedByItsCallerReportsNothingMore(t *testing.T) {
-	runtime, waits := slowExitDocker(t, 300*time.Millisecond, -1)
+	// The caller goes away once Docker has the stop, which is sent only after
+	// stopping is published, so the test does not depend on how fast it runs.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runtime, waits := slowExitDocker(t, 300*time.Millisecond, -1, cancel)
 	states := recordStates(runtime)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
 	if err := runtime.StopSandbox(ctx, "sbx_1", nil); err == nil {
 		t.Fatal("StopSandbox = nil, want the abandoned stop's error")
 	}
@@ -164,7 +168,7 @@ func TestStopAbandonedByItsCallerReportsNothingMore(t *testing.T) {
 // A container that does not exit in the wait fails the stop with a reason, and
 // the sandbox is reported as Docker reports it, not left reading as stopping.
 func TestStopOfAContainerThatNeverExitsReportsItRunning(t *testing.T) {
-	runtime, _ := slowExitDocker(t, 0, -1)
+	runtime, _ := slowExitDocker(t, 0, -1, func() {})
 	states := recordStates(runtime)
 	wait := containerStopExitWait
 	containerStopExitWait = 300 * time.Millisecond
