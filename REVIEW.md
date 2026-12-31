@@ -458,7 +458,13 @@ Global review expectations:
   steps in `main()` is made in `ci.py` too, until #2534 gives them one owner.
   No pull request runs the end-to-end CLI tests because `run.py`, `ci.py`, or a
   helper in `test/e2e/cli` or `test/e2e/testcli` changed. The first run is the
-  one on main, so run `go tool task ci:e2e:cli` before the merge.
+  one after the next main build, so run `go tool task ci:e2e:cli` before the
+  merge. A change to `ci.py` needs a second run with `VERSION=main`, because the
+  runs on main install a published build and never build from source.
+- The run that starts after `Main build` never uses
+  `github.event.workflow_run.head_sha` as the commit that was built. `Main build`
+  is itself started by a `workflow_run`, so its `head_sha` is the newest commit on
+  main at that time. The commit is `revision` in the build's release manifest.
 - A test in `test/e2e/cli` waits with a helper, such as `waitState`, after a
   command that changes a box's state. The command returns before the state
   changes, so a check of `ls` right after it passes or fails by chance. After a

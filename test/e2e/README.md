@@ -30,18 +30,38 @@ Docker, runs every test, and deletes all of it. It runs four tests at a time,
 which `PARALLEL` in `ci.py` sets. It needs Linux and a Docker daemon. Add
 `RUN='^TestStop$'` for one command's tests.
 
-The `E2E CLI` workflow runs this target. It runs every test each night, when
-someone starts it by hand, and on a push to `main` that changes the CLI, the
-server, the pool agent, the sandbox agent, `api`, `pkg`, the `shell` harness,
-`test/ux-smoke/run.py`, or the tests.
+Add `VERSION=main` to test the newest published main build. Nothing is built
+from this checkout then, except the tests. `VERSION=<version>` tests an older
+main build, such as `v0.20.1-main.5050.gfbcca67`. Main builds are kept for 14
+days.
+
+The `E2E CLI` workflow runs this target. What it tests depends on what started
+the run:
+
+| Started by | Tests | Run against |
+|---|---|---|
+| A main build that was published | All | The newest published main build |
+| The nightly schedule | All | The newest published main build |
+| A pull request that changes only files in `test` and `docs`, and Markdown files at the top of the repository | Those of the changed test files | The newest published main build |
+| Any other pull request that changes a test file | Those of the changed test files | A build of the pull request |
+| A person | All | A build of the commit that the run is started on |
+
+After a main build and at night, the workflow checks out the commit that the
+main build was made from. The tests and the build then match. Not every commit
+on `main` gets a build of its own, so a commit can be tested first in a later
+commit's build.
 
 On a pull request, the workflow runs only the tests of the commands whose test
 files the pull request adds or changes. A change to `cli/stop_test.go` runs all
-of `TestStop`. A pull request that changes only a helper file, `testcli`,
-`ci.py`, `test/ux-smoke/run.py`, or the code under test runs no end-to-end CLI
-test. Run
+of `TestStop`. If a test depends on a change that is on `main` but not yet in a
+published build, it fails on a pull request that changes only tests. Run the
+workflow again after the next main build.
+
+A pull request that changes only a helper file, `testcli`, `ci.py`,
+`test/ux-smoke/run.py`, or the code under test runs no end-to-end CLI test. Run
 `go tool task ci:e2e:cli` yourself before you merge a change to a helper file,
-`testcli`, `ci.py`, or `run.py`.
+`testcli`, `ci.py`, or `run.py`. After a change to `ci.py`, run it with
+`VERSION=main` too.
 
 `go tool task test:e2e:cli` runs the tests against a `task dev` that is already
 running. Add `RUN=TestStop` for one command's tests, and `SERVER=<url>` for
@@ -169,8 +189,9 @@ lists the secrets, whose names start with `e2e-`.
 The last lines of a run give the totals. The workflow's summary page shows them
 for each command, with the result of every test, why a test was skipped, and the end
 of each failed test's log. The job log and the summary page both start with what was tested: the
-commit, the output of `git describe --tags`, the version the built CLI
-prints, and which tests the run chose. On a pull request they give the pull request's commit and the `main`
+published main build if there is one, the commit, the output of
+`git describe --tags`, the version the CLI prints, and which tests the run
+chose. When the run tests a main build, the commit is the commit of the tests. On a pull request they give the pull request's commit and the `main`
 commit it was merged with.
 
 ## The server
@@ -180,6 +201,15 @@ commit it was merged with.
 cleanup. The UX smoke gives every built-in harness a synthetic bundle.
 `ci.py` replaces the one for `shell` with the real `harness/shell` bundle,
 because every test's box runs it.
+
+With `VERSION`, `ci.py` builds none of this. It runs the installer that the main
+build uploaded, in a home directory of its own. The installed CLI then downloads
+its server and the images from `ghcr.io/discobox-ai`. Every harness has the
+bundle that the main build published. Run it as a user other than root, because
+the installer would replace the machine's own `discobox` when root runs it.
+
+The default pool must be a Docker pool. A server prefers libkrun on a machine
+that has it, so `ci.py` fails on such a machine and says why.
 
 Before the tests, `ci.py` has the pool build its snapshot, which is a box with
 every tool installed. If that takes more than five minutes, the run fails and

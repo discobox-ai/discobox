@@ -63,8 +63,9 @@ func TestChanges(t *testing.T) {
 	}
 }
 
-// Each case is a pull request merged as GitHub merges it, and the end-to-end
-// tests that scripts/e2e-changes.sh chooses for it.
+// Each case is a pull request merged as GitHub merges it, and what
+// scripts/e2e-changes.sh chooses for it: the end-to-end tests, and whether they
+// run against the published main build or a build of the pull request's source.
 func TestE2EChanges(t *testing.T) {
 	const dir = "test/e2e/cli/"
 	command := func(name string) string {
@@ -79,35 +80,59 @@ func TestE2EChanges(t *testing.T) {
 		{"no end-to-end test", "pull_request", func(t *testing.T, repo string) {
 			write(t, repo, "cli/main.go", "package main // changed\n")
 			write(t, repo, "test/e2e/ci.py", "# changed\n")
-		}, "run="},
+		}, "run=\nbuild=source"},
 		{"a changed command", "pull_request", func(t *testing.T, repo string) {
 			write(t, repo, dir+"send_test.go", command("TestSend")+"// changed\n")
-		}, "run=^(TestSend)$"},
+		}, "run=^(TestSend)$\nbuild=published"},
 		{"a changed command and a new one of two words", "pull_request", func(t *testing.T, repo string) {
 			write(t, repo, dir+"send_test.go", command("TestSend")+"// changed\n")
 			write(t, repo, dir+"new_key_test.go", command("TestNewKey"))
-		}, "run=^(TestNewKey|TestSend)$"},
+		}, "run=^(TestNewKey|TestSend)$\nbuild=published"},
 		{"a helper file, though it has tests of its own", "pull_request", func(t *testing.T, repo string) {
 			write(t, repo, dir+"box_test.go", command("TestABoxHelperWorks")+"// changed\n")
 			write(t, repo, dir+"main_test.go", "package cli\n\nfunc TestMain(m *testing.M) {\n}\n")
-		}, "run="},
+		}, "run=\nbuild=published"},
 		{"a deleted command", "pull_request", func(t *testing.T, repo string) {
 			git(t, repo, "rm", "-q", dir+"send_test.go")
-		}, "run="},
+		}, "run=\nbuild=published"},
 		{"a renamed command", "pull_request", func(t *testing.T, repo string) {
 			git(t, repo, "rm", "-q", dir+"send_test.go")
 			write(t, repo, dir+"type_test.go", command("TestType"))
-		}, "run=^(TestType)$"},
+		}, "run=^(TestType)$\nbuild=published"},
 		{"a file elsewhere under test/e2e", "pull_request", func(t *testing.T, repo string) {
 			write(t, repo, "test/e2e/other/send_test.go", command("TestSend"))
 			write(t, repo, dir+"deeper/send_test.go", command("TestSend"))
-		}, "run="},
-		{"a push runs everything", "push", func(t *testing.T, repo string) {
+		}, "run=\nbuild=published"},
+		{"a changed command and its documentation", "pull_request", func(t *testing.T, repo string) {
 			write(t, repo, dir+"send_test.go", command("TestSend")+"// changed\n")
-		}, "run=."},
+			write(t, repo, "docs/public/cli.md", "changed\n")
+			write(t, repo, "REVIEW.md", "changed\n")
+		}, "run=^(TestSend)$\nbuild=published"},
+		{"a changed command and the code it tests", "pull_request", func(t *testing.T, repo string) {
+			write(t, repo, dir+"send_test.go", command("TestSend")+"// changed\n")
+			write(t, repo, "cli/main.go", "package main // changed\n")
+		}, "run=^(TestSend)$\nbuild=source"},
+		{"a changed command and a new directory of code", "pull_request", func(t *testing.T, repo string) {
+			write(t, repo, dir+"send_test.go", command("TestSend")+"// changed\n")
+			write(t, repo, "brand-new/image/Dockerfile", "FROM scratch\n")
+		}, "run=^(TestSend)$\nbuild=source"},
+		{"a changed command and Markdown that a program embeds", "pull_request", func(t *testing.T, repo string) {
+			write(t, repo, dir+"send_test.go", command("TestSend")+"// changed\n")
+			write(t, repo, "cli/skill/SKILL.md", "changed\n")
+		}, "run=^(TestSend)$\nbuild=source"},
+		{"a changed command and code moved under test", "pull_request", func(t *testing.T, repo string) {
+			write(t, repo, dir+"send_test.go", command("TestSend")+"// changed\n")
+			git(t, repo, "mv", "cli/main.go", "test/main.go")
+		}, "run=^(TestSend)$\nbuild=source"},
+		{"a main build runs everything", "workflow_run", func(t *testing.T, repo string) {
+			write(t, repo, "cli/main.go", "package main // changed\n")
+		}, "run=.\nbuild=published"},
+		{"a run by hand builds the commit it is started on", "workflow_dispatch", func(t *testing.T, repo string) {
+			write(t, repo, dir+"send_test.go", command("TestSend")+"// changed\n")
+		}, "run=.\nbuild=source"},
 		{"the nightly run runs everything", "schedule", func(t *testing.T, repo string) {
 			write(t, repo, "cli/main.go", "package main // changed\n")
-		}, "run=."},
+		}, "run=.\nbuild=published"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			checkScript(t, "e2e-changes.sh", tc.event, func(t *testing.T, repo string) {
@@ -155,12 +180,64 @@ func TestE2EChangesFindsEveryCommand(t *testing.T) {
 		for name, source := range files {
 			write(t, repo, name, source)
 		}
-	}, "run=^("+strings.Join(functions, "|")+")$")
+	}, "run=^("+strings.Join(functions, "|")+")$\nbuild=published")
+}
+
+// The run of a main build finds the newest one through curl, so this puts a
+// curl of its own on the PATH: the first call is for the redirect to the newest
+// build's page, and the second for that build's manifest.
+func TestE2EMainBuild(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a POSIX shell")
+	}
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("requires jq")
+	}
+	const (
+		page   = "https://github.com/discobox-ai/discobox-main/releases/tag/"
+		build  = "v0.20.1-main.5050.gfbcca67"
+		commit = "fbcca6756e930435ab11531fbb68a2869f22310d"
+	)
+	for _, tc := range []struct {
+		name, page, manifest string
+		// want is empty when the script must fail.
+		want string
+	}{
+		{"the newest build", page + build, `{"revision":"` + commit + `"}`, "version=" + build + "\nrevision=" + commit + "\n"},
+		{"no build is published", "https://github.com/discobox-ai/discobox-main/releases", `{}`, ""},
+		{"a release that is no main build", page + "v0.20.1", `{"revision":"` + commit + `"}`, ""},
+		{"a manifest without a commit", page + build, `{}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := t.TempDir()
+			fake := "#!/bin/sh\ncase \"$*\" in\n*/releases/latest) printf %s '" + tc.page + "' ;;\n" +
+				"*/releases/download/" + build + "/discobox-manifest-linux-amd64.json) printf %s '" + tc.manifest + "' ;;\n*) exit 22 ;;\nesac\n"
+			if err := os.WriteFile(filepath.Join(bin, "curl"), []byte(fake), 0o700); err != nil { //nolint:gosec // G306: a script has to be executable.
+				t.Fatal(err)
+			}
+			output := filepath.Join(t.TempDir(), "output")
+			cmd := exec.CommandContext(t.Context(), "../../scripts/e2e-main-build.sh")
+			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "GITHUB_OUTPUT="+output)
+			out, err := cmd.Output()
+			if (err == nil) != (tc.want != "") || string(out) != tc.want {
+				t.Fatalf("printed %q with error %v, want %q", out, err, tc.want)
+			}
+			written, err := os.ReadFile(output)
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			if string(written) != tc.want {
+				t.Errorf("wrote %q to GITHUB_OUTPUT, want %q", written, tc.want)
+			}
+		})
+	}
 }
 
 // A pull request runs only the tests the script chose, and no job but the one
-// that chooses when it chose none. Main runs them all, on a push and nightly,
-// and a later push never cancels a run of main's.
+// that chooses when it chose none. Main runs them all, after each main build and
+// nightly, with the tests of the commit the build was made from. A later build
+// never cancels a run of main's, nor does one that published nothing take the
+// place of a run that waits.
 func TestE2EWorkflowRunsTheChosenTests(t *testing.T) {
 	data, err := os.ReadFile("../../.github/workflows/e2e-cli.yml")
 	if err != nil {
@@ -171,13 +248,17 @@ func TestE2EWorkflowRunsTheChosenTests(t *testing.T) {
 			PullRequest struct {
 				Paths []string `yaml:"paths"`
 			} `yaml:"pull_request"`
-			Push struct {
-				Branches []string `yaml:"branches"`
-			} `yaml:"push"`
+			Push        any `yaml:"push"`
+			WorkflowRun struct {
+				Workflows []string `yaml:"workflows"`
+				Types     []string `yaml:"types"`
+				Branches  []string `yaml:"branches"`
+			} `yaml:"workflow_run"`
 			Schedule []map[string]string `yaml:"schedule"`
 		} `yaml:"on"`
 		Concurrency struct {
-			CancelInProgress any `yaml:"cancel-in-progress"`
+			Group            string `yaml:"group"`
+			CancelInProgress any    `yaml:"cancel-in-progress"`
 		} `yaml:"concurrency"`
 		Jobs map[string]struct {
 			Needs any    `yaml:"needs"`
@@ -193,8 +274,30 @@ func TestE2EWorkflowRunsTheChosenTests(t *testing.T) {
 	if got, want := strings.Join(workflow.On.PullRequest.Paths, ","), "test/e2e/cli/*_test.go"; got != want {
 		t.Errorf("a pull request runs it for %q, want %q", got, want)
 	}
-	if got := strings.Join(workflow.On.Push.Branches, ","); got != "main" {
-		t.Errorf("a push runs it on %q, want main", got)
+	if workflow.On.Push != nil {
+		t.Errorf("a push runs it (%v), but the push's build is not published yet", workflow.On.Push)
+	}
+	// GitHub matches the workflow to wait for by its name, and says nothing when
+	// none has that name.
+	var mainBuild struct {
+		Name string `yaml:"name"`
+	}
+	data, err = os.ReadFile("../../.github/workflows/main-build.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal(data, &mainBuild); err != nil {
+		t.Fatal(err)
+	}
+	after := workflow.On.WorkflowRun
+	if strings.Join(after.Workflows, ",") != mainBuild.Name || strings.Join(after.Types, ",") != "completed" || strings.Join(after.Branches, ",") != "main" {
+		t.Errorf("it runs after %v of %v on %v, want completed of %q on main", after.Types, after.Workflows, after.Branches, mainBuild.Name)
+	}
+	if want := "(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success') && github.run_id || "; !strings.Contains(workflow.Concurrency.Group, want) {
+		t.Errorf("concurrency group %q lacks %q", workflow.Concurrency.Group, want)
+	}
+	if got, want := workflow.Jobs["choose"].If, "github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'"; got != want {
+		t.Errorf("the choose job runs if %q, want %q", got, want)
 	}
 	if len(workflow.On.Schedule) != 1 {
 		t.Errorf("it has %d schedules, want the nightly one", len(workflow.On.Schedule))
@@ -206,14 +309,20 @@ func TestE2EWorkflowRunsTheChosenTests(t *testing.T) {
 	if job.Needs != "choose" || job.If != "needs.choose.outputs.run != ''" {
 		t.Errorf("the tests' job needs %v and runs if %q, want choose and its answer not empty", job.Needs, job.If)
 	}
-	target := ""
+	target, ref := "", ""
 	for _, step := range job.Steps {
+		if value, ok := step.With["ref"]; ok {
+			ref = fmt.Sprint(value)
+		}
 		if value, ok := step.With["target"]; ok {
 			target = fmt.Sprint(value)
 		}
 	}
-	if want := "ci:e2e:cli RUN=${{ needs.choose.outputs.run }}"; target != want {
+	if want := "ci:e2e:cli RUN=${{ needs.choose.outputs.run }} VERSION=${{ needs.choose.outputs.version }}"; target != want {
 		t.Errorf("the tests' job runs %q, want %q", target, want)
+	}
+	if want := "${{ github.event_name != 'pull_request' && needs.choose.outputs.revision || '' }}"; ref != want {
+		t.Errorf("the tests' job checks out %q, want %q", ref, want)
 	}
 }
 

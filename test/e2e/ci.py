@@ -2,13 +2,17 @@
 """Run the end-to-end CLI tests against a server of their own (ci:e2e:cli).
 
 The server, its bundles and its teardown are the Docker UX smoke's: this
-imports test/ux-smoke/run.py and calls the same functions. Four things differ
-from the smoke's main(). The built-in `shell` harness is the real one, since
-the suite's boxes run it. The flows are `go test` on test/e2e/cli. And
-pull_images() runs before the builds, because this runs on a GitHub-hosted
-runner, where ECR Public answered the builds' burst of requests with 429. And
-build_snapshot() runs before the tests, so that their boxes start with every
-tool installed.
+imports test/ux-smoke/run.py and calls the same functions.
+
+With E2E_VERSION, the CLI, the server, and the images are those of a published
+main build, and nothing is built. Without it, they are built from this checkout.
+
+Four things differ from the smoke's main() then. The built-in `shell` harness is
+the real one, since the suite's boxes run it. The flows are `go test` on
+test/e2e/cli. And pull_images() runs before the builds, because this runs on a
+GitHub-hosted runner, where ECR Public answered the builds' burst of requests
+with 429. And build_snapshot() runs before the tests, so that their boxes start
+with every tool installed.
 
 The rest of build() and boot() repeats main()'s own steps, which run.py has no
 function for.
@@ -33,6 +37,10 @@ LIMIT = int(os.environ.get("E2E_LIMIT", "2700"))
 SUITE_LIMIT = 1200
 # Which tests to run, as a pattern for go test -run. "." is every test.
 RUN = os.environ.get("E2E_RUN", ".")
+# The published main build to test. "main" is the newest one, and "" is this
+# checkout.
+VERSION = os.environ.get("E2E_VERSION", "")
+MAIN_BUILDS = "https://github.com/discobox-ai/discobox-main/releases/download"
 # How many tests run at once. On the workflow's runner, which has 4 CPUs, 8 was
 # not measurably faster. The tests took 232 s on average in seven runs with 4,
 # and 213 s in nine with 8, but single runs with 8 took from 152 to 298 s. No
@@ -52,6 +60,47 @@ SUMMARY = stack.ARTIFACTS / "summary.md"
 # What the reference of every bundle this run builds starts with.
 RUN_BUNDLE = "discobox-ux-"
 HARNESSES = ("CLAUDE_CODE", "CODEX", "OPENCODE", "COPILOT", "OMP", "PI")
+# The main build's images that Docker did not have before this run, by name.
+NEW_IMAGES = []
+
+
+def install_cli():
+    """Install the main build's CLI, with the installer that the build uploaded.
+
+    https://main.discobox.ai runs this same installer for a build. This does not
+    ask that site, which can answer a cloud machine with a page that wants a
+    browser."""
+    global VERSION
+    if os.geteuid() == 0:
+        # HOME does not move root's install, which is in /usr/local/lib/discobox.
+        raise RuntimeError("the installer would replace this machine's own discobox when root runs it; "
+                           "test a published main build as another user")
+    if VERSION == "main":
+        VERSION = re.search(r"^version=(\S+)$", stack.command(["scripts/e2e-main-build.sh"]), re.M).group(1)
+    installer = stack.ARTIFACTS / "install.sh"
+    stack.command(["curl", "-sSfL", "--retry", "3", "-o", installer, f"{MAIN_BUILDS}/{VERSION}/install.sh"])
+    # A home directory of its own, since the installer keeps the CLI in there
+    # and would replace the one that a developer has.
+    home = stack.ARTIFACTS / "home"
+    home.mkdir()
+    stack.command(["env", f"HOME={home}", "DISCOBOX_NO_MODIFY_PATH=1", "sh", installer,
+                   "--version", VERSION, "--dir", stack.ARTIFACTS], limit=600)
+
+
+def download_server():
+    """Have the installed CLI download its server and the images, and return the
+    server's path. The CLI checks each digest."""
+    started = time.monotonic()
+    staged = json.loads(stack.command([stack.ARTIFACTS / "discobox", "--output", "json",
+                                       "admin", "server", "stage"], limit=900))
+    print(f"TIMING download {time.monotonic() - started:.1f}s", flush=True)
+    NEW_IMAGES[:] = [image["reference"] for image in staged["images"]
+                     if not docker("image", "ls", "-q", image["reference"])]
+    stack.configure_server()
+    # The CLI passes this to a server that it starts. Without it, the server
+    # would download the images again.
+    stack.ENV["DISCOBOX_IMAGE_CACHE_DIR"] = staged["imageCache"]
+    return staged["command"]
 
 
 def build():
@@ -122,17 +171,24 @@ def ask(args, **kwargs):
 
 
 def boot():
-    build()
+    server = download_server() if VERSION else build()
     stack.CLI = [str(stack.ARTIFACTS / "discobox"), "--server", stack.URL, "--project", "default",
                  "--auto-start-server=false", "--output", "json"]
-    stack.start_server()
-    # A built-in that HARNESSES misses would run its released bundle.
-    released = [h["slug"] for h in stack.obj("admin", "harness", "ls")["harnessConfigs"]
-                if RUN_BUNDLE not in json.dumps(h)]
-    if released:
-        raise RuntimeError(f"harnesses {released} have no bundle of this run's; add them to HARNESSES")
+    stack.start_server(server)
+    # When this run built the bundles, a built-in that HARNESSES misses would
+    # run its released one.
+    ours = VERSION or RUN_BUNDLE
+    others = [h["slug"] for h in stack.obj("admin", "harness", "ls")["harnessConfigs"] if ours not in json.dumps(h)]
+    if others:
+        raise RuntimeError(f"harnesses {others} have no bundle with {ours!r} in its name. "
+                           "If this run built its bundles, add the harnesses to HARNESSES")
     stack.eventually("pool ready", lambda: any(p.get("ready") and p.get("schedulable")
                                                for p in stack.obj("admin", "pool", "ls")["pools"]), seconds=180)
+    # A server prefers libkrun for its default pool on a host that has it. The
+    # tests need the pool that every other run has.
+    for pool in pools():
+        if not docker("ps", "-q", "--filter", "label=discobox.pool_id=" + pool):
+            raise RuntimeError(f"pool {pool} has no Docker container, want a Docker pool")
     build_snapshot()
 
 
@@ -171,20 +227,25 @@ def snapshots(*states):
 
 
 def tested():
-    """What this run tests, as Markdown: the commit, and the CLI built from it."""
+    """What this run tests, as Markdown: the main build or the commit, and the
+    version that the CLI prints. It installs or builds that CLI."""
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
 
     def commit(name):
         return git("show", "--no-patch", "--format=`%H`", name)
 
-    lines = ["Commit: " + commit("HEAD")]
+    lines = [("Commit of the tests: " if VERSION else "Commit: ") + commit("HEAD")]
     if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
         # GitHub checks out a merge of the two, which is on no branch.
         lines = ["Pull request's commit: " + commit("HEAD^2"), "Merged with `main` at: " + commit("HEAD^1")]
     lines.append(f"`git describe --tags`: `{git('describe', '--tags', '--always')}`")
-    # Built here for its version. build() has it from Go's cache afterwards.
-    stack.command(["go", "build", "-o", stack.ARTIFACTS, "./cli/cmd/discobox"], limit=600)
+    if VERSION:
+        install_cli()
+        lines.insert(0, f"Published main build: `{VERSION}`. The CLI, the server, and the images are from this build.")
+    else:
+        # Built here for its version. build() has it from Go's cache afterwards.
+        stack.command(["go", "build", "-o", stack.ARTIFACTS, "./cli/cmd/discobox"], limit=600)
     version = stack.command([stack.ARTIFACTS / "discobox", "version", "--client"]).strip()
     lines.append(f"`discobox version`: `{version}`")
     lines.append("Tests: all" if RUN == "." else f"Tests: only those that match `{RUN}`")
@@ -303,6 +364,8 @@ def left(ids, volumes):
     removes each kind."""
     found = {("rm", "-f", "-v"): [], ("image", "rm", "-f"): docker("image", "ls", "-q", stack.BASE),
              ("network", "rm"): [], ("volume", "rm", "-f"): sorted(volumes & set(docker("volume", "ls", "-q")))}
+    # By name and not by ID, which would delete an image's other names too.
+    found["image", "rm", "-f"] += [name for name in NEW_IMAGES if docker("image", "ls", "-q", name)]
     for pool in ids:
         label = "label=discobox.pool_id=" + pool
         found["rm", "-f", "-v"] += docker("ps", "-aq", "--filter", label)
@@ -322,7 +385,7 @@ def delete_the_rest(ids, volumes):
     if still := left(ids, volumes):
         raise RuntimeError(f"cleanup left Docker resources behind: {still}")
     # The logs stay, for a failed run. The server's state does not.
-    for name in ("data", "config", "cache", "state", "xdg-config", "xdg-data", "xdg-cache", "xdg-state"):
+    for name in ("data", "config", "cache", "state", "xdg-config", "xdg-data", "xdg-cache", "xdg-state", "home"):
         shutil.rmtree(stack.ARTIFACTS / name, ignore_errors=True)
     for path in [stack.ARTIFACTS / "shell.tar", *stack.ARTIFACTS.glob("db.sqlite*")]:
         path.unlink(missing_ok=True)
