@@ -13,6 +13,7 @@ require (
 	github.com/discobox-ai/x v0.0.0-20261221190947-2199881cb0f4
 	github.com/ebitengine/purego v0.11.1
 	github.com/elazarl/goproxy v1.9.5
+	github.com/glebarez/go-sqlite v1.21.2
 	github.com/go-faster/errors v0.7.1
 	github.com/go-faster/jx v1.2.0
 	github.com/hashicorp/golang-lru/v2 v2.0.7
@@ -162,7 +163,6 @@ require (
 	github.com/fzipp/gocyclo v0.6.0 // indirect
 	github.com/ghodss/yaml v1.0.0 // indirect
 	github.com/ghostiam/protogetter v1.0.1 // indirect
-	github.com/glebarez/go-sqlite v1.21.2 // indirect
 	github.com/glebarez/sqlite v1.11.0 // indirect
 	github.com/go-critic/go-critic v0.15.0 // indirect
 	github.com/go-faster/yaml v0.4.6 // indirect

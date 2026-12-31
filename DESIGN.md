@@ -320,7 +320,10 @@ test runs nightly, by hand, and on a push to main that changes the CLI, the
 server, the pool or sandbox agent, `api`, `pkg`, those tests, the smoke's
 `run.py`, or the `shell` harness. A pull request runs only the tests of the
 commands whose test files it adds or changes, which `scripts/e2e-changes.sh`
-chooses. Portable `ci:test` stays
+chooses. The `E2E upgrade` workflow (`ci:e2e:upgrade`) upgrades a server between
+two published releases and checks that its Docker pools and boxes survive. It
+runs after each release, nightly against the newest main build, by hand, and on
+pull requests that change the test. Portable `ci:test` stays
 independent of Docker. The Linux `test-race` job runs the same suite under the
 race detector (`test:race`), apart from `ci:test` because `-race` multiplies
 its time and needs cgo, which the Windows job does not promise. The Linux
@@ -381,9 +384,9 @@ flowchart TD
   lacks it. Any run but a pull request or a branch push turns Depot Cache off
   (a tag's release, a dispatched one), since a pull request can write what it
   would read.
-  The `rex` job (`ci:rex`) and the `E2E CLI` workflow run on a
-  GitHub-hosted runner, which has no Depot Cache. Root on a Depot runner can
-  write the cache other jobs trust, and both run unpinned installers as root:
+  The `rex` job (`ci:rex`) and the `E2E CLI` and `E2E upgrade` workflows run on
+  a GitHub-hosted runner, which has no Depot Cache. Root on a Depot runner can
+  write the cache other jobs trust, and all three run unpinned installers as root:
   `rex` runs rex's own, and the features of a real box run several.
   golangci-lint's analysis cache is Depot Cache too, through the
   `GOLANGCI_LINT_CACHEPROG` Depot's Linux runner sets. Nothing else is cached:

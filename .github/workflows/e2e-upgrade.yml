@@ -1,0 +1,84 @@
+# A server upgraded from one published release to another, with its pools and
+# boxes checked before and after (test/e2e/README.md). It runs for every tag
+# once its release is out, every night for the newest main build, by hand for
+# any two versions, and on a pull request that changes the test itself, since a
+# workflow can be run by hand only once it is on main.
+#
+# It tests published binaries, not a pull request's code, so it is not a
+# required check, and a failed run does not hold back or undo a release.
+name: E2E upgrade
+# Without this, a run after a release has the release workflow's title. The
+# quotes keep YAML from reading "#" as the start of a comment.
+run-name: "${{ github.event_name == 'pull_request' && format('Upgrade to the newest release, tested by PR #{0}', github.event.pull_request.number) || format('Upgrade to {0}', github.event.workflow_run.head_branch || inputs.to || 'the newest main build') }}"
+
+on:
+  # A workflow_run workflow always runs from the default branch's copy of this
+  # file, and so does the test it checks out. head_branch is the release's tag,
+  # whether the tag was pushed or its release dispatched by hand.
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+    inputs:
+      to:
+        description: "Version to upgrade to: a v* tag, a main build, main (the newest main build), or edge (the newest release, prereleases included)"
+        default: main
+        required: true
+      from:
+        description: "Version to upgrade from (default: the newest stable release older than that)"
+        required: false
+  pull_request:
+    paths:
+      - "test/e2e/upgrade/**"
+      - "test/e2e/testcli/**"
+      - ".github/workflows/e2e-upgrade.yml"
+
+permissions:
+  contents: read
+
+# Each version that is tested has a group of its own, so a release's run never
+# takes the place of another's. Only a pull request's newer push cancels a run.
+concurrency:
+  group: e2e-upgrade-${{ github.event.workflow_run.id || github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  e2e-upgrade:
+    name: Pools and boxes survive a server upgrade
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    # GitHub-hosted, not Depot's: a box installs its tools with their vendors'
+    # unpinned installers, as root in a privileged container, and root on a
+    # Depot runner can write the Go cache other jobs trust.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/task
+        env:
+          DISCOBOX_E2E_UPGRADE_TO: ${{ github.event.workflow_run.head_branch || inputs.to || (github.event_name == 'pull_request' && 'edge') || 'main' }}
+          DISCOBOX_E2E_UPGRADE_FROM: ${{ inputs.from }}
+          # Reads the list of releases, which GitHub limits by address without
+          # a token. It can read this public repository and nothing else.
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          target: ci:e2e:upgrade
+      # Passed or failed. The files are named, and none is a terminal's screen.
+      # The login in the boxes is a made-up one.
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: e2e-upgrade
+          path: |
+            build/e2e-upgrade/*/summary.md
+            build/e2e-upgrade/*/commands.log
+            build/e2e-upgrade/*/recorded.json
+            build/e2e-upgrade/*/server-*.log
+            build/e2e-upgrade/*/healthz-*.json
+            build/e2e-upgrade/*/*/pool-*.json
+            build/e2e-upgrade/*/*/pool-*-agent.log
+            build/e2e-upgrade/*/*/box-*.json
+          retention-days: 14

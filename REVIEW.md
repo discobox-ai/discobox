@@ -456,9 +456,9 @@ Global review expectations:
   repeats the steps of its `main()`: the builder choice, the manifest, the
   server's environment, and the list of built-in harnesses. A change to those
   steps in `main()` is made in `ci.py` too, until #2534 gives them one owner.
-  No pull request runs the end-to-end tests because `run.py`, `ci.py`, or a
-  helper in `test/e2e/cli` changed. The first run is the one on main, so run
-  `go tool task ci:e2e:cli` before the merge.
+  No pull request runs the end-to-end CLI tests because `run.py`, `ci.py`, or a
+  helper in `test/e2e/cli` or `test/e2e/testcli` changed. The first run is the
+  one on main, so run `go tool task ci:e2e:cli` before the merge.
 - A test in `test/e2e/cli` waits with a helper, such as `waitState`, after a
   command that changes a box's state. The command returns before the state
   changes, so a check of `ls` right after it passes or fails by chance. After a
@@ -483,6 +483,17 @@ Global review expectations:
   full value from JSON, never the text the CLI prints. The CLI rounds to the
   minute, so a comparison of the text fails when a minute passes and misses a
   change of seconds.
+- `test/e2e/upgrade` runs the CLI of the old release as well as the new one, so
+  it uses only commands and flags that both have. `discobox ls --archived`, for
+  one, is not in v0.20.0. Its cleanup can run on either release.
+- The cleanup of `test/e2e/upgrade` never overwrites a file that a phase
+  wrote. It waits for the server's health too, and once replaced the answer kept
+  from the upgrade with its own.
+- A failure in `test/e2e/upgrade` names what the test got and what it wanted.
+  A check that fails only because an earlier one did is skipped instead, so that
+  the summary lists each problem once.
+- A helper that `test/e2e/cli` and `test/e2e/upgrade` both need goes in
+  `test/e2e/testcli`, never in both.
 - `scripts/live-run-ci.sh` copies the UX smoke's bundle build, builder choice
   and manifest from `test/ux-smoke/run.py`, and nothing tests the copy: it
   runs only in the daily Live providers workflow. A change to the smoke's
@@ -496,7 +507,7 @@ Global review expectations:
 - A public artifact names the files it uploads. A pool journal or terminal
   capture holds whatever a program wrote there: boxd's exec runs through
   `sudo`, which logs each command line with its variables.
-- A process a script backgrounds and still needs after an interrupt is
+- A process a script or a Go test backgrounds and still needs after an interrupt is
   started with `setsid`, as `scripts/live-run-ci.sh` starts its server. The
   shell starts a background job with SIGINT ignored, but a Go program that
   calls `signal.Notify` takes it again, so Ctrl-C reaches it with the group.
