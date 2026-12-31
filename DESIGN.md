@@ -313,14 +313,13 @@ The required Linux `ci:ux-smoke` job boots an isolated Docker stack and drives
 the terminal, harness reset, and adoption flows through real boxes. Its
 fixtures, bounds, ownership and failure evidence are described in
 [`test/ux-smoke/README.md`](test/ux-smoke/README.md). The `E2E CLI` workflow
-(`ci:e2e:cli`) boots the same stack and tests the real CLI: the commands that
-make, change, and delete a box, and those that drive its terminal, copy files,
-and show its skills, provisioning, and events. Every test runs nightly, by
-hand, and on a push to main that changes the CLI, the server, the pool or
-sandbox agent, `api`, `pkg`, those tests, the smoke's `run.py`, or the `shell`
-harness. A pull request runs only the tests of the commands whose test files it
-adds or changes, which `scripts/e2e-changes.sh` chooses
-([`test/e2e/README.md`](test/e2e/README.md)). Portable `ci:test` stays
+(`ci:e2e:cli`) boots the same stack and runs the real CLI against it.
+[`test/e2e/README.md`](test/e2e/README.md) lists the commands it covers. Every
+test runs nightly, by hand, and on a push to main that changes the CLI, the
+server, the pool or sandbox agent, `api`, `pkg`, those tests, the smoke's
+`run.py`, or the `shell` harness. A pull request runs only the tests of the
+commands whose test files it adds or changes, which `scripts/e2e-changes.sh`
+chooses. Portable `ci:test` stays
 independent of Docker. The Linux `test-race` job runs the same suite under the
 race detector (`test:race`), apart from `ci:test` because `-race` multiplies
 its time and needs cgo, which the Windows job does not promise. The Linux

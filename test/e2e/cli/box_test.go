@@ -13,6 +13,11 @@ const (
 	// noBox is a name no box has, and noBoxError what a command says about it.
 	noBox      = "nosuchbox-zz9"
 	noBoxError = "no discobox named \"nosuchbox-zz9\"; run `discobox ls` to see them, or write the discobox ID\n"
+
+	// noShortID is written as the start of a box's ID can be, but no box has
+	// that ID or name. noShortIDError is what a command says about it.
+	noShortID      = "nosuchbox"
+	noShortIDError = "no discobox for \"nosuchbox\": none is named that, and no discobox ID matches short ID \"nosuchbox\"\n"
 )
 
 // newBox makes a box called boxName(t, "box"), waits until it can be used, and
@@ -36,7 +41,8 @@ func newNamedBox(t *testing.T, name string) string {
 }
 
 // createBox runs `discobox run -d` from dir with the test's cleanup tag and
-// args, and returns what it did. Every box is made through it.
+// args, and returns what it did. Every box is made through it, except one that is
+// made from inside another box: newChild makes that one, and adds the tag itself.
 func createBox(t *testing.T, dir string, args ...string) result {
 	t.Helper()
 	return invoke(t, call{dir: dir, makesBox: true}, append([]string{"run", "-d", "--tag", me(t).tag}, args...)...)
@@ -181,18 +187,25 @@ func (c client) readiness(id string) (state, boot string, err error) {
 // boxState is the box's STATE in out, the table `discobox ls` printed.
 func boxState(t *testing.T, out, id string) string {
 	t.Helper()
-	state, err := tableCell(out, id, "STATE")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return state
+	return cell(t, out, id, "STATE")
 }
 
-// errNotListed says that a table has no row for the box.
-var errNotListed = errors.New("discobox ls does not list the box")
+// cell is what table, which a command printed, has in the row that starts with
+// row, in the column of that name.
+func cell(t *testing.T, table, row, column string) string {
+	t.Helper()
+	value, err := tableCell(table, row, column)
+	if err != nil {
+		t.Fatalf("%v in:\n%s", err, table)
+	}
+	return value
+}
+
+// errNotListed says that a table has no such row.
+var errNotListed = errors.New("the table has no row")
 
 // tableCell reads one cell of a table by the position of its heading, since a
-// box's name can hold spaces.
+// box's name can hold spaces. id is the row's first cell.
 func tableCell(table, id, name string) (string, error) {
 	lines := strings.Split(strings.TrimRight(table, "\n"), "\n")
 	header := []rune(lines[0])
@@ -204,7 +217,7 @@ func tableCell(table, id, name string) (string, error) {
 		}
 	}
 	if start < 0 {
-		return "", fmt.Errorf("discobox ls has no %s column: %s", name, lines[0])
+		return "", fmt.Errorf("the table has no %s column: %s", name, lines[0])
 	}
 	end := start + len([]rune(name))
 	for end < len(header) && header[end] == ' ' {
