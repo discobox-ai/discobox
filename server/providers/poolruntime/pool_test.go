@@ -40,7 +40,11 @@ type fakePoolManager struct {
 	scheduledReconciles     int
 	scheduledPoolID         string
 	scheduledRepairs        []string
-	scheduleUnblocks        bool
+	// schedulableOnCheck makes the pool schedulable from that call to
+	// SchedulablePoolForSandbox on. It does not depend on a reconcile, so a
+	// create that schedules none fails the test's assertion instead of hanging.
+	schedulableOnCheck int
+	schedulableChecks  int
 	// issuerKey is what AgentIssuerKey answers: the server's key a
 	// control-plane channel's TLS presents.
 	issuerKey ed25519.PrivateKey
@@ -80,6 +84,10 @@ func (m *fakePoolManager) ListPools(context.Context, string) ([]model.Pool, erro
 func (m *fakePoolManager) SchedulablePoolForSandbox(context.Context, *model.Sandbox) (*model.Pool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.schedulableChecks++
+	if m.schedulableOnCheck > 0 && m.schedulableChecks >= m.schedulableOnCheck {
+		m.schedulable = true
+	}
 	if m.pool == nil || !m.schedulable {
 		return nil, apperrors.ErrNotFound
 	}
@@ -133,12 +141,6 @@ func (m *fakePoolManager) CreateSandboxAgentToken(_ context.Context, claims pool
 func (m *fakePoolManager) SchedulePoolReconciliation(_ context.Context, _, poolID string) error {
 	m.scheduledReconciles++
 	m.scheduledPoolID = poolID
-	if m.scheduleUnblocks {
-		m.schedulable = true
-		if m.pool != nil {
-			m.pool.ErrorMessage = nil
-		}
-	}
 	return nil
 }
 
@@ -305,11 +307,16 @@ func TestPoolProviderCreateCallsPoolAgentRuntime(t *testing.T) {
 func TestPoolProviderCreateWaitsForSchedulablePool(t *testing.T) {
 	oldTimeout := poolCapacityWaitTimeout
 	oldInterval := poolCapacityPollInterval
-	poolCapacityWaitTimeout = 50 * time.Millisecond
+	oldCeiling := poolAgentWaitCeiling
+	// The test counts polls, not time. An hour is longer than go test lets the
+	// package run, so the wait never expires on a slow machine.
+	poolCapacityWaitTimeout = time.Hour
+	poolAgentWaitCeiling = time.Hour
 	poolCapacityPollInterval = time.Millisecond
 	t.Cleanup(func() {
 		poolCapacityWaitTimeout = oldTimeout
 		poolCapacityPollInterval = oldInterval
+		poolAgentWaitCeiling = oldCeiling
 	})
 
 	runtimeProvider := newTestRuntimeProvider(t, "project-1", "pool-1")
@@ -317,7 +324,7 @@ func TestPoolProviderCreateWaitsForSchedulablePool(t *testing.T) {
 	pool.Ready = false
 	pool.Schedulable = false
 	pool.ObservedGeneration = pool.Generation - 1 // a retry is pending
-	manager := &fakePoolManager{pool: pool, schedulable: false, scheduleUnblocks: true}
+	manager := &fakePoolManager{pool: pool, schedulableOnCheck: 4}
 	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	runtimeSandbox, _, err := provider.Create(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{PoolID: "pool-1"})
@@ -326,6 +333,9 @@ func TestPoolProviderCreateWaitsForSchedulablePool(t *testing.T) {
 	}
 	if manager.scheduledReconciles == 0 {
 		t.Fatal("expected pool reconcile to be scheduled for missing capacity")
+	}
+	if manager.schedulableChecks != 4 {
+		t.Fatalf("schedulable checks = %d, want 4: one before the wait and three polls", manager.schedulableChecks)
 	}
 	if runtimeSandbox == nil || runtimeSandbox.Metadata["pool_id"] != "pool-1" {
 		t.Fatalf("runtime sandbox = %#v, want pool-1", runtimeSandbox)
