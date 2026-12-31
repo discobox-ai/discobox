@@ -162,8 +162,8 @@ API stays up through it; see `server/DESIGN.md` "Several Servers on One
 Database".
 
 `go tool task dev:pprof` profiles the running dev server (`DISCOBOX_PPROF_LISTEN=off
-go tool task dev` turns its listener off); see `server/DESIGN.md` "Runtime
-Observability".
+go tool task dev` turns its listener off), and `go tool task dev:pprof SERVER=N`
+profiles server-N of `dev:ha`; see `server/DESIGN.md` "Runtime Observability".
 
 Prefer adding or updating `Taskfile.yml` targets instead of documenting ad hoc
 commands here.

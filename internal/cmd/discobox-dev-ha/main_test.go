@@ -181,6 +181,53 @@ func TestACrashRestartStartsNothingOnceTheServerWasStartedAgain(t *testing.T) {
 	}
 }
 
+// Each server serves pprof on its own port, with its token in its own state
+// directory, whatever the environment dev:ha was started from says.
+func TestStartGivesEachServerItsOwnPprof(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in server is a shell script")
+	}
+	t.Setenv("DISCOBOX_PPROF_LISTEN", "127.0.0.1:1")
+	t.Setenv("DISCOBOX_PPROF_TOKEN_FILE", "/inherited/pprof.token")
+	// Run in place of the server's wrapper, it records what it was given.
+	wrapper := filepath.Join(shortDir(t), "wrapper")
+	script := "#!/bin/sh\nprintf '%s %s' \"$DISCOBOX_PPROF_LISTEN\" \"$DISCOBOX_PPROF_TOKEN_FILE\" >\"$DISCOBOX_STATE_DIR/got\"\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil { //nolint:gosec // The test runs it.
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		port   int
+		listen []string
+	}{
+		{18060, []string{"127.0.0.1:18060", "127.0.0.1:18061", "127.0.0.1:18062"}},
+		{0, []string{"off", "off", "off"}},
+	} {
+		m := &manager{opts: options{wrapper: wrapper, binary: "unused", pprofPort: c.port}}
+		for i, listen := range c.listen {
+			s := newServer(i+1, shortDir(t))
+			// The manager takes the script's exit for a crash. Canceling
+			// ends its wait to start the script again.
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			s.startMu.Lock()
+			err := m.start(ctx, s)
+			s.startMu.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			<-s.exited
+			got, err := os.ReadFile(filepath.Join(s.dir, "state", "got"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := listen + " " + filepath.Join(s.dir, "state", "pprof.token")
+			if string(got) != want {
+				t.Errorf("-pprof-port %d, %s: got %q, want %q", c.port, s.name(), got, want)
+			}
+		}
+	}
+}
+
 // A password is made only with a new volume: PostgreSQL reads it only when it
 // initializes its data, so replacing one kept for an existing volume would
 // lock the manager out of it.
