@@ -3203,9 +3203,12 @@ flowchart LR
   of the plan. `deliveredMoved` reads a snapshot's base as its container's,
   so a moved pin still restarts a box started from one, and `placeAgent`
   places no layer the snapshot already holds.
-- **What a build mounts** is its own tree's bound directory and nothing of a
-  sandbox's: no primary volume, no pool cache, no declared volume. It
-  provisions onto the root filesystem the snapshot keeps, as an image is
+- **What a build mounts** is its own tree's bound directory, an anonymous
+  volume at each container runtime's state path
+  ([Orphaned box volumes](#orphaned-box-volumes-boxvolumes)), and nothing of a
+  sandbox's: no primary volume, no pool cache, no declared volume. What a step
+  writes under a container runtime's state path is not in the snapshot. A
+  build provisions onto the root filesystem the snapshot keeps, as an image is
   built: content a step installs under a declared `data` path is image
   content the box's wiring overlays (ADR 0007 §3), and one under a `cache`
   path, which a plain bind hides, is the step's to ship aside, as `nix` does.
