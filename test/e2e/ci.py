@@ -33,6 +33,11 @@ LIMIT = int(os.environ.get("E2E_LIMIT", "2700"))
 SUITE_LIMIT = 1200
 # Which tests to run, as a pattern for go test -run. "." is every test.
 RUN = os.environ.get("E2E_RUN", ".")
+# How many tests run at once. On the workflow's runner, which has 4 CPUs, 8 was
+# not measurably faster. The tests took 232 s on average in seven runs with 4,
+# and 213 s in nine with 8, but single runs with 8 took from 152 to 298 s. No
+# test failed with either (#2999).
+PARALLEL = 4
 # How long the pool may take to build its snapshot.
 SNAPSHOT_LIMIT = 300
 os.environ["UX_SMOKE_LIMIT"] = str(LIMIT - SUITE_LIMIT)
@@ -239,7 +244,8 @@ def suite():
                DISCOBOX_E2E_SERVER=stack.URL, DISCOBOX_E2E_SUMMARY=str(SUMMARY),
                DISCOBOX_E2E_MUST_PAUSE="1")
     test = subprocess.Popen(
-        ["go", "test", "-count=1", "-json", f"-timeout={SUITE_LIMIT}s", "-run", RUN, "./test/e2e/cli"],
+        ["go", "test", "-count=1", "-json", f"-parallel={PARALLEL}", f"-timeout={SUITE_LIMIT}s", "-run", RUN,
+         "./test/e2e/cli"],
         cwd=ROOT, env=env, start_new_session=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     output = Output(test.stdout)
     output.start()

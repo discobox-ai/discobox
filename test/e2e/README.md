@@ -18,8 +18,9 @@ They cover these commands:
 ## Run them
 
 `go tool task ci:e2e:cli` builds this checkout, starts a server of its own with
-Docker, runs every test, and deletes all of it. It needs Linux and a Docker
-daemon. Add `RUN='^TestStop$'` for one command's tests.
+Docker, runs every test, and deletes all of it. It runs four tests at a time,
+which `PARALLEL` in `ci.py` sets. It needs Linux and a Docker daemon. Add
+`RUN='^TestStop$'` for one command's tests.
 
 The `E2E CLI` workflow runs this target. It runs every test each night, when
 someone starts it by hand, and on a push to `main` that changes the CLI, the
