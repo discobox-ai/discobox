@@ -34,6 +34,11 @@ const (
 	pollInterval     = 2 * time.Second
 	backstopInterval = 30 * time.Second
 
+	// watchAttempts is how many times in all watchDir adds the directory when
+	// an entry vanishes during the call, watchRetryDelay apart.
+	watchAttempts   = 5
+	watchRetryDelay = 20 * time.Millisecond
+
 	// missingTimeout bounds how long a read on Windows waits for a file that
 	// is not there: a replace can hide the name for an instant, and a miss
 	// read as an answer would drop every secret until the next event. Most
@@ -71,7 +76,7 @@ func Watch(ctx context.Context, path, metadataPath string, onError func(error)) 
 	}
 	w := &Watcher{path: path, metadataPath: metadataPath, onError: onError}
 	w.Reload()
-	go w.run(ctx)
+	go w.run(ctx, (*fsnotify.Watcher).Add)
 	return w
 }
 
@@ -126,25 +131,24 @@ func (w *Watcher) report(err error) {
 	}
 }
 
-func (w *Watcher) run(ctx context.Context) {
+func (w *Watcher) run(ctx context.Context, add addFunc) {
 	// The file is written atomically (write temp + rename), so watch the
 	// containing directory for the rename rather than the file itself.
-	watcher, err := fsnotify.NewWatcher()
+	watcher, err := watchDir(ctx, filepath.Dir(w.path), add)
+	if ctx.Err() != nil {
+		if watcher != nil {
+			_ = watcher.Close()
+		}
+		return
+	}
 	if err != nil {
 		w.report(err)
 		w.poll(ctx)
 		return
 	}
 	defer watcher.Close()
-	// The directory is not there at boot where /run starts empty, so it is
-	// made rather than waited for: a watch cannot be added from this loop once
-	// it is draining events.
-	if err := watchDir(watcher, filepath.Dir(w.path)); err != nil {
-		w.report(err)
-		w.poll(ctx)
-		return
-	}
-	// What was written before the watch was on had no event.
+	// What was written before the watch was on had no event. The rename that
+	// makes watchDir try again is one such write.
 	w.Reload()
 
 	// Backstop the event stream in case an fsnotify event is dropped.
@@ -180,21 +184,51 @@ func (w *Watcher) run(ctx context.Context) {
 	}
 }
 
-// watchDir watches dir, making it first: the secrets directory, the agent's
-// alone, under parents others pass through.
-func watchDir(watcher *fsnotify.Watcher, dir string) error {
+// addFunc adds a directory to an fsnotify watcher. It is
+// (*fsnotify.Watcher).Add everywhere but in tests, which make it fail the way
+// only kqueue does.
+type addFunc func(watcher *fsnotify.Watcher, dir string) error
+
+// watchDir returns a watcher on dir. It makes dir first, because the directory
+// is not there at boot where /run starts empty. dir is the agent's alone, under
+// parents others pass through.
+//
+// On kqueue (macOS), Add lists the directory and then stats each entry, so it
+// fails when a writer renames its temp file away between the two. watchDir then
+// tries again, and gives up after watchAttempts in all. Each attempt needs a
+// new watcher: the failed Add leaves the directory registered, so a second Add
+// on the same watcher succeeds without watching the files in it.
+func watchDir(ctx context.Context, dir string, add addFunc) (*fsnotify.Watcher, error) {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
-		return err
+		return nil, err
 	}
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return err
+		return nil, err
 	}
-	return watcher.Add(dir)
+	for attempt := 1; ; attempt++ {
+		watcher, err := fsnotify.NewWatcher()
+		if err != nil {
+			return nil, err
+		}
+		if err = add(watcher, dir); err == nil {
+			return watcher, nil
+		}
+		_ = watcher.Close()
+		if !vanished(err) || attempt == watchAttempts {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(watchRetryDelay):
+		}
+	}
 }
 
-// vanished reports a watch error that says something was gone when the
+// vanished reports whether a watch error says something was gone when the
 // backend went to stat it: a temp file renamed away, or the directory itself.
-// Neither is a failure to report, since the backstop reload sees the outcome.
+// From a running watch it is not a failure to report, since the reload that
+// follows the error sees the outcome. From Add it means there is no watch yet.
 func vanished(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 
 // reloadMetadata reads the metadata file. Missing is none: a pool that sends
