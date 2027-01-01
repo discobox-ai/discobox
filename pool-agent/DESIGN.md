@@ -289,9 +289,8 @@ poller sends the control plane only the members that package lists, and drops
 every other one. The computed figures travel in this agent's own resource
 report. They are never merged into the sandbox agent's status.
 
-**The pool's snapshots ride every report** (`snapshots`, from
-`Runtime.Snapshots`): an image list and a few small records, cheap enough
-for the tick rather than the sweep ([Reporting](#reporting)).
+**The report carries no snapshots and no processes.** The server asks for both
+when someone reads them ([Live reads](#live-reads)).
 
 **Both loops share one poll.** The resource reporter reads the counters the
 status poller already collected (`sandboxAgentStatusPoller.ResourceSamples`)
@@ -299,11 +298,51 @@ rather than polling each sandbox a second time for the same two numbers.
 
 **Attribution reaches processes.** Each sandbox offers a candidate list — the
 union of the busiest by cumulative CPU and the largest by RSS — and this agent
-differences them per `(pid, startTicks)` and keeps the top few by *rate*. The
+differences them per `(pid, startTicks)` and keeps the top few by *rate*. It
+keeps them in memory and does not report them ([Live reads](#live-reads)). The
 start time is in the key because PIDs are reused; without it a recycled PID
 differences into a spike that never happened. Ranking by the cumulative counter
 would put a day-old language server above a test run that has just started
 eating the box.
+
+### Live reads
+
+The pool agent answers these reads from its own records
+([ADR 27-01-01-163](../docs/adr/27-01-01-163-a-pools-snapshots-and-a-boxs-processes-and-status-are-read-live-not-reported.md);
+`server/live_reads.go`). None of them reaches a sandbox or starts one. Every path
+is under `/api/project/{projectId}/pool/{poolId}`. The two reads of the whole pool
+are operations of `api/openapi/pool.yaml`. The read of one sandbox is wired by
+hand, because its refusal of a stopped sandbox carries a header that the
+generated error cannot carry.
+
+| Route | Scope | Answer |
+| --- | --- | --- |
+| `/snapshots` | `snapshot:read` | `Runtime.Snapshots`, listed at that moment ([Reporting](#reporting)). A listing that fails is an error, never an empty list. A token that names a sandbox is refused. |
+| `/processes` | `process:read` | The processes of every running sandbox. A token that names a sandbox is refused. |
+| `/sandboxes/{sandboxId}/processes` | `process:read` | The processes of one sandbox. A sandbox that is not running gets the marked 409 (`X-Discobox-Sandbox-Not-Running`), whatever use the token is marked for. |
+
+- **The ranking is the resource reporter's.** It hands each new ranking to the
+  status poller (`KeepProcesses`), which holds it beside the sandbox's sample.
+  The entry carries the time of the sample and the window that the rates cover.
+- **A sample that did not change keeps the ranking made from it.** A sandbox
+  whose agent has stopped answering offers the same sample at the next report,
+  and a sample has no rate against itself.
+- **A stop drops the sample and the ranking together** (`forgetSampleLocked`).
+  The next run of the sandbox does not show the last one's processes. A poll that was under way when the sandbox stopped does not
+  put its sample back.
+- **A rate is between two samples of one run.** Each sample names the run of the
+  sandbox that it was taken of (`sandboxResourceSample.run`). The resource
+  reporter keeps its own copy of the last sample that it measured against, and a
+  stop does not clear that copy. So it compares the runs, and a sandbox that
+  started again between two reports has no rate until the second sample of its
+  new run. `KeepProcesses` refuses a ranking from a run that has ended.
+- **A running sandbox that is not ranked yet has an entry with no `observedAt`.**
+  That means "not measured yet", which is different from having no processes.
+- **The agent declares the reads** (`liveReads` on its status). The CLI
+  asks only for a pool that declares them. An agent that stops answering one of
+  these routes must stop declaring `liveReads`.
+
+### Disk
 
 **Disk is two measurements on two schedules.** `statfs` on `/var/lib/discobox`
 is one syscall and rides every report — it is the figure that answers "is this
@@ -3274,8 +3313,8 @@ for a build's progress, the build's own word, which nothing acts on
 ([ADR 26-11-23-004](../docs/adr/26-11-23-004-a-snapshot-build-reports-its-progress-and-an-admin-reaches-it-through-its-pool.md)
 §3):
 
-- **What it holds, builds and failed to build** rides every resource report
-  as `snapshots` (`Runtime.Snapshots`): each held snapshot by key with its
+- **What it holds, builds and failed to build** is listed when the server asks
+  (`Runtime.Snapshots`, [Live reads](#live-reads)): each held snapshot by key with its
   plan, when it was built, its size where the pool can measure it (a Docker
   image's; none for a committed VM), when a create last used it where the
   pool keeps that (a machine pool's done record), and how many boxes were
@@ -3284,8 +3323,7 @@ for a build's progress, the build's own word, which nothing acts on
   the box it runs in, and its latest progress); each plan failed within the
   retry, with its error and its last progress. A machine
   snapshot dropped because a box made from it never came up is a failed
-  plan. A listing that fails leaves `snapshots` out, which reads as not
-  reported, never as none.
+  plan. A listing that fails is an error, never an empty list.
 - **A plan is named** (`SnapshotPlanName`) by its base, agent and bundles in
   order and the features off — not the project, pool or egress the key also
   holds. Every record keeps it: the Docker image's `snapshotPlanLabel`, the

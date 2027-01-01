@@ -1,17 +1,22 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 
 	poolapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 
+	"github.com/discobox-ai/discobox/server/internal/auth"
 	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
 	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/sandboxagentclient"
@@ -166,6 +171,11 @@ func sandboxAgentTerminalProxyHandler(service services.SandboxService, use servi
 			// hop on the way that is briefly down: the attach waits it out.
 			proxy.Transport = poolOutageRetry{base: proxy.Transport}
 		}
+		withoutResources := statusWithoutResources(r)
+		if withoutResources {
+			// Left to the transport, which then hands on the body decoded.
+			r.Header.Del("Accept-Encoding")
+		}
 		if onlyRunning {
 			// The pool agent found the sandbox not running — stopped, or not
 			// yet done starting — and refused rather than start it, saying
@@ -173,6 +183,9 @@ func sandboxAgentTerminalProxyHandler(service services.SandboxService, use servi
 			proxy.ModifyResponse = func(resp *http.Response) error {
 				if resp.StatusCode == http.StatusConflict && resp.Header.Get(poolapimodel.SandboxNotRunningHeader) != "" {
 					return errSandboxNotRunning
+				}
+				if withoutResources {
+					return dropStatusResources(resp)
 				}
 				return nil
 			}
@@ -212,6 +225,53 @@ func answeredOnlyRunning(r *http.Request, use services.SandboxUse) bool {
 	// chi has matched the route, so an exec named "screen" is still an exec.
 	pattern := strings.TrimPrefix(chi.RouteContext(r.Context()).RoutePattern(), sandboxAgentRoutePrefix)
 	return pattern == "/status" || pattern == "/execs/{execId}/screen"
+}
+
+// maxFilteredStatus bounds the status read whole to take a part out of it. The
+// pool agent reads no more than 1 MiB of one.
+const maxFilteredStatus = 4 << 20
+
+// statusWithoutResources reports whether a request is for a status whose
+// resources its caller may not read: they hold the sandbox's processes, and a
+// command line can hold a secret (ADR 27-01-01-163 §4). A person who may read
+// the status may read those too.
+func statusWithoutResources(r *http.Request) bool {
+	if strings.TrimPrefix(chi.RouteContext(r.Context()).RoutePattern(), sandboxAgentRoutePrefix) != "/status" {
+		return false
+	}
+	principal, ok := auth.PrincipalFromContext(r.Context())
+	return ok && services.ReadsAsProgram(principal)
+}
+
+// dropStatusResources takes the resources out of a status. Every other member
+// is handed on as the sandbox wrote it, since a newer agent's status can have
+// members this server does not know. A status that cannot be read is an error,
+// not handed on as it came.
+func dropStatusResources(resp *http.Response) error {
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxFilteredStatus+1))
+	_ = resp.Body.Close()
+	if err != nil {
+		return err
+	}
+	if len(body) > maxFilteredStatus {
+		return fmt.Errorf("the sandbox's status is more than %d bytes", maxFilteredStatus)
+	}
+	var status map[string]json.RawMessage
+	if err := json.Unmarshal(body, &status); err != nil {
+		return fmt.Errorf("decode the sandbox's status: %w", err)
+	}
+	// Any spelling a reader that ignores case would take for it.
+	maps.DeleteFunc(status, func(name string, _ json.RawMessage) bool { return strings.EqualFold(name, "resources") })
+	if body, err = json.Marshal(status); err != nil {
+		return err
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	resp.ContentLength = int64(len(body))
+	resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
+	return nil
 }
 
 func writeSandboxAgentProxyError(w http.ResponseWriter, status int, message string) {

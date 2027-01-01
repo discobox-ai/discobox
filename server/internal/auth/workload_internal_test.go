@@ -61,3 +61,16 @@ func TestWorkloadRoleCannotClearProtection(t *testing.T) {
 		}
 	}
 }
+
+// A workload reads no processes, of its own sandboxes or of a pool, and no
+// pool's snapshots (ADR 27-01-01-163 §4).
+func TestWorkloadRoleReadsNoProcessesOrSnapshots(t *testing.T) {
+	authorizer := WorkloadRoleAuthorizer{Store: roleStore(t)}
+	for _, path := range []string{"sandboxes/sbx-persons/processes", "pools/pool-1/processes", "pools/pool-1/snapshots"} {
+		ctx := WithPrincipal(t.Context(), Principal{Type: PrincipalTypeWorkload, UserID: "user-1", ProjectID: "proj-1"})
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/projects/default/"+path, nil)
+		if allowed, err := authorizer.Authorize(req); allowed || err == nil {
+			t.Errorf("%s: allowed = %v, err = %v, want it refused", path, allowed, err)
+		}
+	}
+}

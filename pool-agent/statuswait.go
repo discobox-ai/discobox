@@ -96,6 +96,11 @@ func (p *sandboxAgentStatusPoller) waitOn(ctx context.Context, running []string,
 			p.fenceEarlierProbes(sandboxID)
 		}
 	}
+	for sandboxID := range p.samples {
+		if _, changed := p.stateChangedAt[sandboxID]; !keep[sandboxID] && !changed {
+			p.forgetSampleLocked(sandboxID)
+		}
+	}
 }
 
 // sandboxStateChanged starts a waiter on a sandbox the runtime has just seen
@@ -115,6 +120,7 @@ func (p *sandboxAgentStatusPoller) sandboxStateChanged(ctx context.Context, sand
 	p.stateChangedAt[sandboxID] = p.stateChanges
 	delete(p.reports, sandboxID)
 	delete(p.failures, sandboxID)
+	p.forgetSampleLocked(sandboxID)
 	p.fenceEarlierProbes(sandboxID)
 	if state == sandboxruntime.StateRunning {
 		p.startWaiterLocked(ctx, sandboxID)

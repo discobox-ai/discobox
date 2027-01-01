@@ -239,6 +239,24 @@ func (h *Handler) ClearPoolCache(ctx context.Context, params serverapi.ClearPool
 	return &apimodel.ClearPoolCacheBody{StoppedSandboxIds: stopped}, nil
 }
 
+// GetPoolSnapshots lists a pool's snapshots, as its agent does now.
+func (h *Handler) GetPoolSnapshots(ctx context.Context, params serverapi.GetPoolSnapshotsParams) (serverapi.GetPoolSnapshotsRes, error) {
+	snapshots, err := h.services.Pools.PoolSnapshots(ctx, params.ProjectId, params.PoolId)
+	if err != nil {
+		return apiError(err), nil
+	}
+	return snapshots, nil
+}
+
+// ListPoolProcesses lists the busiest processes of a pool's sandboxes.
+func (h *Handler) ListPoolProcesses(ctx context.Context, params serverapi.ListPoolProcessesParams) (serverapi.ListPoolProcessesRes, error) {
+	processes, err := h.services.Pools.PoolProcesses(ctx, params.ProjectId, params.PoolId)
+	if err != nil {
+		return apiError(err), nil
+	}
+	return processes, nil
+}
+
 func (h *Handler) UpdatePoolStatus(ctx context.Context, req *apimodel.UpdatePoolStatusBody, params serverapi.UpdatePoolStatusParams) (serverapi.UpdatePoolStatusRes, error) {
 	pool, err := h.services.Pools.UpdatePoolStatus(ctx, params.PoolId, *req)
 	if err != nil {

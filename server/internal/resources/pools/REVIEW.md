@@ -48,9 +48,13 @@
   place with nothing to add says so to its reviewer. A display-only field
   once updated this package's doc alone.
 - A new writer of a pool column updates "Who owns which status field" in
-  this package's `DESIGN.md`, and `server/internal/store/DESIGN.md` where it
-  is a narrow store write: a mid-pass save of the provider's record
-  (`RecordPoolHost`) once left the table naming the reconciler its only
+  this package's `DESIGN.md`. A new declaration of the pool agent, which is a
+  field of `store.AgentDeclarations`, is a new column with the pool agent as its
+  writer, so it goes in that table too: `SignIns`, `WakeStarts`, `UsageRoutes`,
+  `DestinationRules` and `LiveReads` were each left out at first. A new writer
+  that is a narrow store write also updates `server/internal/store/DESIGN.md`: a
+  mid-pass save of the provider's record (`RecordPoolHost`) once left the table
+  naming the reconciler its only
   writer. A column `RecordPoolHost` saves (`runtime_state`,
   `host_credential`, `pool_machine_size`) is named in that table's row, in
   `server/internal/store/DESIGN.md`'s ownership bullet, and in both of the

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
@@ -316,6 +317,23 @@ func (s *routerTestServices) SandboxNotRunning(_ context.Context, _, sandboxID s
 	defer s.mu.Unlock()
 	s.notRunning = append(s.notRunning, sandboxID)
 	return apperrors.NewStatusError(http.StatusConflict, "discobox "+sandboxID+" is not running")
+}
+
+func (s *routerTestServices) SandboxProcesses(_ context.Context, projectID, sandboxID string) (*apimodel.SandboxProcesses, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.getSandbox(projectID, sandboxID); err != nil {
+		return nil, err
+	}
+	return &apimodel.SandboxProcesses{SandboxId: sandboxID, Processes: []apimodel.ProcessConsumption{}}, nil
+}
+
+func (s *routerTestServices) PoolSnapshots(context.Context, string, string) (*apimodel.PoolSnapshots, error) {
+	return &apimodel.PoolSnapshots{Held: []apimodel.PoolSnapshot{}, Building: []apimodel.PoolSnapshotBuild{}, Failed: []apimodel.PoolSnapshotFailure{}}, nil
+}
+
+func (s *routerTestServices) PoolProcesses(context.Context, string, string) (*apimodel.ListPoolProcessesBody, error) {
+	return &apimodel.ListPoolProcessesBody{Sandboxes: []apimodel.SandboxProcesses{}}, nil
 }
 
 func (s *routerTestServices) UpdateSandbox(_ context.Context, projectID, sandboxID string, input services.UpdateSandboxBody) (*model.Sandbox, error) {

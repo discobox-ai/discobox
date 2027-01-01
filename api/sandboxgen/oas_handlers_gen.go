@@ -1420,7 +1420,8 @@ func (s *Server) handleExportSandboxFilesRequest(args [2]string, argsEscaped boo
 //
 // Reads what the sandbox's agent says of the sandbox now: the state of its sources, its terminal
 // sessions, the ports it serves, its processes, its idle-stop policy and its provisioning. runtime.
-// agentStatus on the sandbox has only the part of it that listings show.
+// agentStatus on the sandbox has only the part of it that listings show. The answer to another
+// sandbox or to a workload has no resources, because a process's command line can hold a secret.
 // It never starts the sandbox: it conflicts (409) when the sandbox is not running.
 //
 // GET /api/projects/{projectId}/sandboxes/{sandboxId}/status

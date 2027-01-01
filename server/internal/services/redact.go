@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"slices"
 
+	"github.com/go-faster/jx"
+
 	serverapi "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/proxy/gateway"
 	"github.com/discobox-ai/discobox/server/internal/auth"
@@ -19,6 +21,10 @@ import (
 // of a discobox's failure. That text is a pool's or a provider's, and can be
 // the guest's own stderr from applying its provisioning.
 const FailureTextWithheld = "The discobox failed. A project member can read why."
+
+// StartedFromReasonWithheld stands in for why a discobox was not made from its
+// plan's snapshot, which can hold the output of the snapshot's failed build.
+const StartedFromReasonWithheld = "A project member can read why."
 
 // FailureTextFor is text, the words of a discobox's failure, as the caller may
 // read it: below project_member, FailureTextWithheld in its place. Text that
@@ -38,11 +44,21 @@ func FailureTextFor(ctx context.Context, text string) string {
 // agent reported, which carries the state of its source. A variable keeps its
 // name. creator is the sandbox's. Below project_member it also replaces the
 // text of its failures: its error, its delete error, and the failure an
-// automatic repair answers (FailureTextFor).
+// automatic repair answers (FailureTextFor). Why it was not made from a snapshot
+// goes for them too, and for a sandbox or a workload, which reads no snapshot's
+// failure (ADR 27-01-01-163 §4).
 func redactSandbox(ctx context.Context, creator string, sb *serverapi.Sandbox) {
 	principal, ok := auth.PrincipalFromContext(ctx)
 	if !ok {
 		return
+	}
+	if !mayReadProcesses(principal, creator) {
+		withoutProcesses(sb)
+	}
+	if from, set := sb.Runtime.StartedFrom.Get(); set && from.Reason.Or("") != "" &&
+		(ReadsAsProgram(principal) || principal.Lacks(model.ProjectRoleMember)) {
+		from.Reason = serverapi.NewOptString(StartedFromReasonWithheld)
+		sb.Runtime.StartedFrom = serverapi.NewOptSandboxStartedFrom(from)
 	}
 	if message, set := sb.Runtime.ErrorMessage.Get(); set {
 		sb.Runtime.ErrorMessage = serverapi.NewOptString(FailureTextFor(ctx, message))
@@ -85,6 +101,88 @@ func redactSandbox(ctx context.Context, creator string, sb *serverapi.Sandbox) {
 	}
 	sb.Runtime.AgentStatus.Reset()
 	sb.Runtime.AgentStatusObservedAt.Reset()
+}
+
+// mayReadProcesses reports whether the principal may read the processes of the
+// sandbox creator made: a member their own sandbox's, and an admin any. Their
+// command lines can hold a secret, so no sandbox or workload reads another's,
+// whoever it acts as (ADR 27-01-01-163 §4).
+func mayReadProcesses(principal auth.Principal, creator string) bool {
+	return !ReadsAsProgram(principal) && principal.MayReadPrivate(creator)
+}
+
+// ReadsAsProgram reports whether the principal is a sandbox or a workload
+// calling the API, which is sent no other sandbox's processes.
+func ReadsAsProgram(principal auth.Principal) bool {
+	return principal.Type == auth.PrincipalTypeSandbox || principal.Type == auth.PrincipalTypeWorkload
+}
+
+// withoutProcesses takes the two stored copies of a sandbox's processes out of
+// it: the ranking in its resource report, from a pool agent that still reports
+// one, and the raw counters in an agent status stored whole by an earlier
+// release.
+func withoutProcesses(sb *serverapi.Sandbox) {
+	if resources, set := sb.Runtime.Resources.Get(); set {
+		delete(resources, "processes")
+	}
+	if status, set := sb.Runtime.AgentStatus.Get(); set {
+		delete(status, "resources")
+	}
+}
+
+// redactPool takes out of pool what the caller may not read of the snapshots
+// its report carries, from a pool agent that still reports them.
+func redactPool(ctx context.Context, pool *serverapi.Pool) {
+	principal, ok := auth.PrincipalFromContext(ctx)
+	if !ok || !principal.Lacks(model.ProjectRoleMember) {
+		return
+	}
+	resources, set := pool.Resources.Get()
+	if !set {
+		return
+	}
+	raw, reported := resources["snapshots"]
+	if !reported {
+		return
+	}
+	var snapshots serverapi.PoolSnapshots
+	if err := snapshots.UnmarshalJSON(raw); err != nil {
+		// What cannot be read cannot be redacted.
+		delete(resources, "snapshots")
+		return
+	}
+	RedactPoolSnapshots(ctx, &snapshots)
+	var encoder jx.Encoder
+	snapshots.Encode(&encoder)
+	resources["snapshots"] = jx.Raw(encoder.Bytes())
+}
+
+// RedactPoolSnapshots replaces the text of snapshots' failures for a caller
+// below project_member (FailureTextFor): it can end with the output of the
+// build it is about (ADR 27-01-01-163 §4).
+func RedactPoolSnapshots(ctx context.Context, snapshots *serverapi.PoolSnapshots) {
+	redact := func(text *serverapi.OptString) {
+		if value, set := text.Get(); set {
+			text.SetTo(FailureTextFor(ctx, value))
+		}
+	}
+	progress := func(reported *serverapi.OptPoolSnapshotProgress) {
+		if !reported.Set {
+			return
+		}
+		redact(&reported.Value.Error)
+		for name, feature := range reported.Value.Features.Value {
+			redact(&feature.Error)
+			reported.Value.Features.Value[name] = feature
+		}
+	}
+	for i := range snapshots.Building {
+		progress(&snapshots.Building[i].Progress)
+	}
+	for i := range snapshots.Failed {
+		redact(&snapshots.Failed[i].Error)
+		progress(&snapshots.Failed[i].Progress)
+	}
 }
 
 // withoutUserinfo is source without the credential its remote's URL may carry.

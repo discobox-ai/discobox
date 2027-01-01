@@ -1407,3 +1407,19 @@ func TestAReportOfGitRoutesResendsItsSentinels(t *testing.T) {
 		t.Fatalf("marked %v, want pool-a's sentinels once more, when its agent first declared Git routes", recorded.sentinels)
 	}
 }
+
+// An agent that answers live reads says so on each status, and the pool is
+// recorded as it last said: an older agent that replaces it does not, and its
+// stored report is read again (ADR 27-01-01-163 §5).
+func TestAReportRecordsWhetherAnAgentAnswersLiveReads(t *testing.T) {
+	svc, _ := newAgentServiceTestFixture(t)
+	ctx := auth.WithPrincipal(context.Background(), auth.Principal{Type: auth.PrincipalTypePool, PoolID: "pool-a"})
+	for _, declared := range []serverapi.OptBool{serverapi.NewOptBool(true), {}, serverapi.NewOptBool(true), serverapi.NewOptBool(false)} {
+		if _, err := svc.UpdatePoolStatus(ctx, "pool-a", services.UpdatePoolStatusBody{Ready: true, Schedulable: true, LiveReads: declared}); err != nil {
+			t.Fatalf("report: %v", err)
+		}
+		if pool, err := svc.store.GetPoolByID(context.Background(), "pool-a"); err != nil || pool.LiveReads != declared.Or(false) {
+			t.Fatalf("pool = %+v, %v; want live reads recorded as %+v", pool, err, declared)
+		}
+	}
+}

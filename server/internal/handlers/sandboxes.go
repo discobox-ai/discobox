@@ -355,3 +355,12 @@ func sourceRefreshToAPI(refresh sourcecache.Refresh) *apimodel.SourceRefresh {
 	}
 	return out
 }
+
+// ListSandboxProcesses lists a running sandbox's busiest processes.
+func (h *Handler) ListSandboxProcesses(ctx context.Context, params serverapi.ListSandboxProcessesParams) (serverapi.ListSandboxProcessesRes, error) {
+	processes, err := h.services.Sandboxes.SandboxProcesses(ctx, params.ProjectId, params.SandboxId)
+	if err != nil {
+		return apiError(err), nil
+	}
+	return processes, nil
+}

@@ -288,7 +288,7 @@ hand-wired beside the console, and unlike it forwarded to the pool agent,
 which alone holds a build's box on every runtime
 ([ADR 26-11-23-004](../docs/adr/26-11-23-004-a-snapshot-build-reports-its-progress-and-an-admin-reaches-it-through-its-pool.md)
 §4). The server keeps nothing of a build: `key` is the pool's, as
-`Pool.resources.snapshots` lists it.
+`.../pools/{poolId}/snapshots` lists it ([Live Pool Reads](#live-pool-reads)).
 
 - `logs` is a streaming GET (`feature`, `tail`, `follow`) the provider
   forwards with a `snapshot-build:read` token and the server copies through,
@@ -302,6 +302,32 @@ which alone holds a build's box on every runtime
   becomes a 409 about the pool, not a missing build.
 - Authorization is `ProjectAuthorizer`, as the console's. Neither has a
   legacy `/api` alias.
+
+### Live Pool Reads
+
+Three routes ask the pool agent and store nothing
+([ADR 27-01-01-163](../docs/adr/27-01-01-163-a-pools-snapshots-and-a-boxs-processes-and-status-are-read-live-not-reported.md)):
+`GET .../pools/{poolId}/snapshots`, `GET .../pools/{poolId}/processes` and `GET
+.../sandboxes/{sandboxId}/processes`. They are ordinary OpenAPI operations.
+
+- **The pool agent answers each one from its own records**, so none reaches a
+  sandbox or starts one. Each request waits at most 10 seconds. A pool that
+  cannot be reached is an error and not an empty list.
+- **`Pool.liveReads` is the only signal that a pool answers.** The pool agent
+  sends it on each status, and `sandboxPoolView` copies it. A client without the
+  signal reads the stored report, which an older agent still fills. Do not read
+  the signal from a missing field or from a failed call.
+- **An agent too old for the routes** answers a plain-text 404, which becomes a
+  409 that says to upgrade the pool.
+- **A command line can hold a secret.** A member reads the processes of their own
+  sandbox, and an admin reads any sandbox's or a whole pool's. A sandbox and a
+  workload read none. The server applies the same rule to the stored copies
+  (`withoutProcesses`) and to `agent/status` (`dropStatusResources`).
+- **A snapshot's failure text can end with its build's output.** A caller below
+  `project_member` gets the withheld text in its place, from the route and from
+  the stored copy (`RedactPoolSnapshots`). A sandbox's `startedFrom.reason` can
+  quote the same text, so it is withheld from the same callers, and from a
+  sandbox and a workload (`redactSandbox`).
 
 ### Pool Proxy Audit Recordings
 
@@ -448,6 +474,9 @@ copy of what these reads answer.
 `GET .../agent/status` is the sandbox's whole status, as its agent computes it
 now. The row's `runtime.agentStatus` is the reduced one that the pool reports
 (`pkg/agentreport`), which has no ports. `only=ports` asks for the ports alone.
+The proxy removes `resources` from the answer to a sandbox or a workload
+(`dropStatusResources`), because it holds command lines. An answer that it cannot
+decode becomes an error and is not passed on.
 
 ```mermaid
 sequenceDiagram

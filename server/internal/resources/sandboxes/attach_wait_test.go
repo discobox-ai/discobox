@@ -37,9 +37,14 @@ type provisioningProvider struct {
 	hostDown atomic.Bool
 	// refused, when set, runs each time the acquire answers "not yet".
 	refused func()
+	// agent, when set, is the pool agent's address that clients lead to. scopes
+	// and use are what the last one was asked for with.
+	agent  string
+	scopes []string
+	use    sandbox.Use
 }
 
-func (p *provisioningProvider) AcquireHTTPClient(context.Context, sandbox.SandboxRef, []byte, []string, sandbox.Use, execcaller.Caller) (*transport.HTTPClientLease, error) {
+func (p *provisioningProvider) AcquireHTTPClient(_ context.Context, _ sandbox.SandboxRef, _ []byte, scopes []string, use sandbox.Use, _ execcaller.Caller) (*transport.HTTPClientLease, error) {
 	if !p.ready.Load() {
 		if p.refused != nil {
 			p.refused()
@@ -48,6 +53,10 @@ func (p *provisioningProvider) AcquireHTTPClient(context.Context, sandbox.Sandbo
 	}
 	if p.hostDown.Load() {
 		return nil, fmt.Errorf(`pool "pool-1": %w: container abc health check is starting`, sandbox.ErrPoolNotReachable)
+	}
+	if p.agent != "" {
+		p.scopes, p.use = scopes, use
+		return transport.NewHTTPClientLeaseWithBaseURLAndAuth(http.DefaultClient, p.agent, "pool-token", func() {}), nil
 	}
 	return transport.NewHTTPClientLease(http.DefaultClient, func() {}), nil
 }

@@ -370,6 +370,8 @@ whether they created the sandbox named. Services decide what the body says:
 | `services` redaction | environment values, the prompt, the agent's report, and credentials in a source URL, except on the person's own sandbox |
 | `services` redaction, below `project_member` | harness file contents and environment values, and the text of a discobox's failures (a fixed message in its place, on the API and the event stream) |
 | `services` redaction | gateway header values |
+| `services` redaction | the stored processes of a discobox, except on the person's own |
+| `services` redaction, below `project_member` | the failure text of a pool's snapshots, and why a discobox was not made from one (`startedFrom.reason`), which a discobox and a workload do not read either |
 | `rexproject` | sandboxes the person did not create |
 | sandbox Git proxy and source cache keys | a source cache shared with other creators |
 

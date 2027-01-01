@@ -15,9 +15,9 @@ import (
 
 	apimodel "github.com/discobox-ai/discobox/api/model"
 	sandboxapi "github.com/discobox-ai/discobox/api/sandboxgen"
-	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pkg/layout"
 	"github.com/discobox-ai/discobox/pkg/modelusage"
+	poolapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 	"github.com/discobox-ai/discobox/proxy"
 )
@@ -77,10 +77,17 @@ func proc(pid, startTicks, cpuUsec int64, command string, rss int64) sandboxapi.
 }
 
 type stubResourceSource struct {
-	samples map[string]sandboxResourceSample
+	samples   map[string]sandboxResourceSample
+	processes map[string]poolapimodel.SandboxProcesses
 }
 
 func (s stubResourceSource) ResourceSamples() map[string]sandboxResourceSample { return s.samples }
+
+func (s stubResourceSource) KeepProcesses(_ uint64, processes poolapimodel.SandboxProcesses) {
+	if s.processes != nil {
+		s.processes[processes.SandboxId] = processes
+	}
+}
 
 func TestSandboxUsageDifferencesAgainstThePreviousReport(t *testing.T) {
 	base := time.Date(2026, 8, 27, 12, 0, 0, 0, time.UTC)
@@ -192,8 +199,8 @@ func TestRankProcessesRanksByRateNotCumulative(t *testing.T) {
 	if got[0].Command != "vitest" {
 		t.Errorf("top process = %q, want vitest (the one actually burning CPU now)", got[0].Command)
 	}
-	if got[0].VCPUs == nil || math.Abs(*got[0].VCPUs-2.0) > 1e-9 {
-		t.Errorf("vitest rate = %v, want 2.0", got[0].VCPUs)
+	if !got[0].Vcpus.Set || math.Abs(got[0].Vcpus.Value-2.0) > 1e-9 {
+		t.Errorf("vitest rate = %v, want 2.0", got[0].Vcpus)
 	}
 }
 
@@ -210,8 +217,8 @@ func TestRankProcessesDoesNotDifferenceARecycledPID(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("got %d processes", len(got))
 	}
-	if got[0].VCPUs != nil {
-		t.Errorf("a recycled PID was differenced against its predecessor: rate %v", *got[0].VCPUs)
+	if got[0].Vcpus.Set {
+		t.Errorf("a recycled PID was differenced against its predecessor: rate %v", got[0].Vcpus.Value)
 	}
 }
 
@@ -445,7 +452,6 @@ func TestPoolResourceReportRequestMatchesTheGeneratedContract(t *testing.T) {
 			CPU:          &SandboxCPUUsage{UsageUsec: 8_204_113_000, VCPUs: &rate, WindowSeconds: 30},
 			Memory:       &SandboxMemoryUsage{CurrentBytes: 6 << 30, VirtualBytes: 12 << 30, ResidentBytes: 5 << 30},
 			ProcessCount: &processCount,
-			Processes:    []ProcessResourceUsage{{PID: 100, Command: "node", Cmdline: "node vitest", CPUUsec: 90, VCPUs: &rate, ResidentBytes: 1 << 30}},
 			Storage:      &SandboxStorage{SandboxID: "sbx_a", DataBytes: 2048, TotalBytes: 6144},
 		}},
 	}
@@ -525,9 +531,6 @@ func TestPoolResourceReportRequestMatchesTheGeneratedContract(t *testing.T) {
 	}
 	if sandbox.ProcessCount.Or(0) != 42 {
 		t.Errorf("processCount = %v", sandbox.ProcessCount.Or(0))
-	}
-	if len(sandbox.Processes) != 1 || sandbox.Processes[0].Command != "node" {
-		t.Errorf("processes = %+v", sandbox.Processes)
 	}
 	if storage, ok := sandbox.Storage.Get(); !ok || storage.TotalBytes != 6144 {
 		t.Errorf("sandbox storage = %+v (present=%v)", storage, ok)
@@ -610,76 +613,54 @@ func TestWalkPoolTreesSumsEverySandboxIntoTheDataTotal(t *testing.T) {
 	}
 }
 
-// The pool's snapshots ride the report as the runtime lists them, and the
-// control plane decodes them into the generated type: a renamed field would
-// otherwise be dropped in silence and read as a pool holding none (#339).
-func TestPoolSnapshotsMatchTheGeneratedContract(t *testing.T) {
-	builtAt := time.Date(2026, 11, 17, 9, 0, 0, 0, time.UTC)
-	size := int64(3 << 30)
-	started := builtAt.Add(time.Minute)
-	plan := sandboxruntime.SnapshotPlanName{
-		Base:    "sha256:base",
-		Agent:   "sha256:" + strings.Repeat("c", 64),
-		Bundles: agentlayer.Pins{{Name: "discobox-platform", Digest: "sha256:" + strings.Repeat("a", 64)}, {Name: "discobox-harness-shell", Digest: "sha256:" + strings.Repeat("b", 64)}},
-		Off:     []string{"docker"},
+// Processes and snapshots are read from the pool when someone asks (ADR
+// 27-01-01-163 §§2, 3). The report carries neither: a command line in it would
+// be stored by the server.
+func TestTheResourceReportCarriesNoProcessesOrSnapshots(t *testing.T) {
+	base := time.Date(2026, 8, 27, 12, 0, 0, 0, time.UTC)
+	source := stubResourceSource{
+		samples:   map[string]sandboxResourceSample{"sbx_a": sample(base, 10_000_000, proc(7, 1, 5, "secretcmd", 1<<20))},
+		processes: map[string]poolapimodel.SandboxProcesses{},
 	}
-	sent := PoolResourceReportRequest{Report: PoolReport{
-		ReportedAt: builtAt,
-		Storage:    PoolStorage{Root: layout.ContainerRoot},
-		Snapshots: &sandboxruntime.SnapshotReport{
-			Held:     []sandboxruntime.HeldSnapshot{{Key: "k1", Plan: &plan, BuiltAt: builtAt, SizeBytes: &size, LastUsedAt: &builtAt, Boxes: 2}, {Key: "k0", BuiltAt: builtAt}},
-			Building: []sandboxruntime.BuildingSnapshot{{Key: "k2", Plan: plan, RequestedAt: builtAt, StartedAt: &started}, {Key: "k3", Plan: plan, RequestedAt: started}},
-			Failed:   []sandboxruntime.FailedSnapshot{{Key: "k4", Plan: &plan, FailedAt: builtAt, RetryAfter: builtAt.Add(time.Hour), Error: "feature go failed: exit status 2"}, {Key: "k5", FailedAt: builtAt, RetryAfter: builtAt.Add(time.Hour)}},
-		},
-	}, Sandboxes: []SandboxResourceUsage{}}
-	body, err := json.Marshal(sent)
+	reporter := &poolResourceReporter{samples: source, previous: map[string]sandboxResourceSample{}}
+	body, err := json.Marshal(PoolResourceReportRequest{Sandboxes: reporter.sandboxUsage([]string{"sbx_a"}, nil)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got apimodel.ReportPoolResourcesBody
-	if err := got.UnmarshalJSON(body); err != nil {
-		t.Fatalf("the control plane could not decode this agent's report: %v\n%s", err, body)
+	for _, unwanted := range []string{"secretcmd", `"processes"`, `"snapshots"`} {
+		if strings.Contains(string(body), unwanted) {
+			t.Errorf("the report carries %s: %s", unwanted, body)
+		}
 	}
-	snapshots, ok := got.Report.Snapshots.Get()
-	if !ok {
-		t.Fatalf("the snapshots did not survive the encoding:\n%s", body)
+	if !strings.Contains(string(body), `"processCount":1`) {
+		t.Errorf("the report lost the process count: %s", body)
 	}
-	if len(snapshots.Held) != 2 || len(snapshots.Building) != 2 || len(snapshots.Failed) != 2 {
-		t.Fatalf("snapshots = %+v", snapshots)
+	if kept := source.processes["sbx_a"]; len(kept.Processes) != 1 || kept.Processes[0].Command != "secretcmd" {
+		t.Errorf("kept = %+v, want the ranking kept for reads", kept)
 	}
-	held := snapshots.Held[0]
-	heldPlan, ok := held.Plan.Get()
-	if held.Key != "k1" || held.Boxes != 2 || held.SizeBytes.Or(0) != size || !held.BuiltAt.Equal(builtAt) || !held.LastUsedAt.Set || !ok {
-		t.Errorf("held = %+v", held)
-	}
-	if heldPlan.Base != plan.Base || heldPlan.Agent.Or("") != plan.Agent || len(heldPlan.Bundles) != 2 || heldPlan.Bundles[1].Name != "discobox-harness-shell" || len(heldPlan.Off) != 1 {
-		t.Errorf("held plan = %+v", heldPlan)
-	}
-	if snapshots.Held[1].Plan.Set || snapshots.Held[1].SizeBytes.Set {
-		t.Errorf("a snapshot with no plan or size reported one: %+v", snapshots.Held[1])
-	}
-	if b := snapshots.Building[0]; b.Key != "k2" || !b.StartedAt.Set || b.Plan.Base != plan.Base {
-		t.Errorf("building = %+v", b)
-	}
-	if snapshots.Building[1].StartedAt.Set {
-		t.Error("a queued build reported a start")
-	}
-	if f := snapshots.Failed[0]; f.Key != "k4" || f.Error.Or("") != "feature go failed: exit status 2" || !f.RetryAfter.Equal(builtAt.Add(time.Hour)) {
-		t.Errorf("failed = %+v", f)
-	}
+}
 
-	// A report whose listing failed carries none, which a reader tells from
-	// a pool that has none.
-	sent.Report.Snapshots = nil
-	if body, err = json.Marshal(sent); err != nil {
-		t.Fatal(err)
+// What is kept carries its sample's time and the window its rates cover. A
+// sandbox whose agent stops answering offers the same sample again, which has
+// no rate against itself, so the ranking made from it stands.
+func TestTheRankingIsKeptWithItsSampleAndOutlivesASilentAgent(t *testing.T) {
+	base := time.Date(2026, 8, 27, 12, 0, 0, 0, time.UTC)
+	source := stubResourceSource{
+		samples:   map[string]sandboxResourceSample{"sbx_a": sample(base, 0, proc(7, 1, 0, "go", 1<<20))},
+		processes: map[string]poolapimodel.SandboxProcesses{},
 	}
-	got = apimodel.ReportPoolResourcesBody{}
-	if err := got.UnmarshalJSON(body); err != nil {
-		t.Fatal(err)
+	reporter := &poolResourceReporter{samples: source, previous: map[string]sandboxResourceSample{}}
+	reporter.sandboxUsage([]string{"sbx_a"}, nil)
+	if first := source.processes["sbx_a"]; !first.ObservedAt.Set || first.WindowSeconds.Set || first.Processes[0].Vcpus.Set {
+		t.Fatalf("after one sample: %+v, want its time and no rate", first)
 	}
-	if got.Report.Snapshots.Set {
-		t.Error("a report with no listing carried snapshots")
+	source.samples["sbx_a"] = sample(base.Add(30*time.Second), 60_000_000, proc(7, 1, 60_000_000, "go", 1<<20))
+	for _, report := range []string{"the second sample", "the same sample again"} {
+		reporter.sandboxUsage([]string{"sbx_a"}, nil)
+		kept := source.processes["sbx_a"]
+		if !kept.ObservedAt.Value.Equal(base.Add(30*time.Second)) || kept.WindowSeconds.Or(0) != 30 || kept.Processes[0].Vcpus.Or(0) != 2 {
+			t.Errorf("after %s: %+v, want 2 vCPU over 30s", report, kept)
+		}
 	}
 }
 

@@ -90,12 +90,28 @@ type Handler interface {
 	//
 	// GET /api/project/{projectId}/pool/{poolId}/audit/http
 	PoolListHTTPAudit(ctx context.Context, params PoolListHTTPAuditParams) (*PoolHTTPAuditResponse, error)
+	// PoolListProcesses implements pool-list-processes operation.
+	//
+	// The processes of every running sandbox as the agent last ranked them. It
+	// reaches no sandbox. A request token that names a
+	// sandbox is refused.
+	//
+	// GET /api/project/{projectId}/pool/{poolId}/processes
+	PoolListProcesses(ctx context.Context, params PoolListProcessesParams) (*PoolProcesses, error)
 	// PoolListSandboxes implements pool-list-sandboxes operation.
 	//
 	// List pool sandboxes.
 	//
 	// GET /api/project/{projectId}/pool/{poolId}/sandboxes
 	PoolListSandboxes(ctx context.Context, params PoolListSandboxesParams) (*PoolSandboxListResponse, error)
+	// PoolListSnapshots implements pool-list-snapshots operation.
+	//
+	// The snapshots the pool holds, builds and failed to build, listed at this
+	// moment. A listing that fails is an error, never an
+	// empty list. A request token that names a sandbox is refused.
+	//
+	// GET /api/project/{projectId}/pool/{poolId}/snapshots
+	PoolListSnapshots(ctx context.Context, params PoolListSnapshotsParams) (*PoolSnapshots, error)
 	// PoolListSocksAudit implements pool-list-socks-audit operation.
 	//
 	// The SOCKS connects the pool proxy audited, and what happened on the SSH

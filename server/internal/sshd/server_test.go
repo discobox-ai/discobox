@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 
 	"github.com/coder/websocket"
@@ -76,6 +77,10 @@ func (f *fakeSandboxService) AcquireSandboxHTTPClient(ctx context.Context, proje
 func (f *fakeSandboxService) AcquireRunningSandboxHTTPClient(context.Context, string, string, []string, services.SandboxUse) (*services.HTTPClientLease, *model.Sandbox, error) {
 	panic("not implemented")
 }
+func (f *fakeSandboxService) SandboxProcesses(context.Context, string, string) (*apimodel.SandboxProcesses, error) {
+	return nil, errors.New("not used")
+}
+
 func (f *fakeSandboxService) SandboxNotRunning(context.Context, string, string) error {
 	panic("not implemented")
 }

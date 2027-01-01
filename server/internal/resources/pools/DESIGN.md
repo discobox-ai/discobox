@@ -163,9 +163,12 @@ flowchart LR
   because an older pool agent sends it whole
   ([ADR 26-12-31-025](../../../../docs/adr/26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md) §2).
   `ReportPoolResources` stores the pool-wide half on the pool row and each
-  sandbox's half in `sandbox_resource_reports`; the pool's snapshots ride the
-  pool-wide half, stored as reported and read by nothing on the server
-  ([ADR 26-11-17-316](../../../../docs/adr/26-11-17-316-a-pool-reports-its-snapshots-and-each-box-what-it-started-from.md) §4).
+  sandbox's half in `sandbox_resource_reports`. Only an older pool agent puts
+  its snapshots and its sandboxes' processes on the report. They are stored as
+  reported, and nothing on the server acts on them. A current agent is asked for
+  them (`PoolSnapshots`, `PoolProcesses`,
+  [Live Pool Reads](../../../DESIGN.md#live-pool-reads)), and its next report
+  replaces the stored copies.
   A sandbox entry's `models` is not stored with its resources
   ([ADR 26-12-01-953](../../../../docs/adr/26-12-01-953-a-model-responses-tokens-are-recorded-on-its-proxy-audit-row-and-a-boxs-totals-are-summed-from-them.md)
   §5): `store.RecordSandboxModelUsage` keeps the pool's latest running
@@ -547,7 +550,7 @@ field its owner saves by more than one path names each:
 | `HealthCheckStartedAt` | the start of a server with no other live | `Store.BeginPoolHealthChecks`, before workers/listeners |
 | `PublicKey`, `KeyType` | pool's maker | `ControlPlane.EnrollPool`, once per box it makes (ADR 26-10-24-953 §4) |
 | `RegisteredAt` | pool agent | its first `UpdatePoolStatus` heartbeat |
-| `Platform`, `ImageKind`, `SentinelGrants`, `SentinelGenerations`, `SentinelBodyPlaces`, `SentinelWebSocket`, `SentinelFormPlaces`, `SentinelGrantMarks`, `SentinelStrictMethods`, `SentinelSSH`, `SentinelGit`, `SourceDefaultBranch`, `SourceSSH`, `PoolSyncListAge`, `SecretMetadata` | pool agent | every `UpdatePoolStatus` heartbeat |
+| `Platform`, `ImageKind`, `SentinelGrants`, `SentinelGenerations`, `SentinelBodyPlaces`, `SentinelWebSocket`, `SentinelFormPlaces`, `SentinelGrantMarks`, `SentinelStrictMethods`, `SentinelSSH`, `SentinelGit`, `SourceDefaultBranch`, `SourceSSH`, `PoolSyncListAge`, `SecretMetadata`, `SignIns`, `WakeStarts`, `UsageRoutes`, `DestinationRules`, `LiveReads` | pool agent | every `UpdatePoolStatus` heartbeat |
 | `Ready`, `Schedulable`, `HealthConditions`, `Degraded`, capacity, `Conditions`, `LastSeenAt`, `StatusReportedAt` | pool agent | `UpdatePoolStatus` heartbeats |
 | `Resources`, `ResourcesReportedAt` | pool agent | `ReportPoolResources` |
 | `ProvisionProgress`, `ProvisionProgressAt` | provider driver | `ControlPlane.ReportPoolProvisionProgress` |

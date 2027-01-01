@@ -14,6 +14,7 @@ import (
 
 	sandboxapi "github.com/discobox-ai/discobox/api/sandboxgen"
 	"github.com/discobox-ai/discobox/pkg/agentreport"
+	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 	"github.com/discobox-ai/vm/pkg/machine"
 )
@@ -109,6 +110,13 @@ type sandboxAgentStatusPoller struct {
 	// the resource reporter so the two loops share one poll of each sandbox
 	// rather than each making its own (ADR 0071 resource accounting §2).
 	samples map[string]sandboxResourceSample
+	// sampledRuns counts the runs that samples were taken of, and names each
+	// (sandboxResourceSample.run).
+	sampledRuns uint64
+	// processes is each running sandbox's processes as the resource reporter
+	// last ranked them, which reads of them are answered from (ADR
+	// 27-01-01-163 §2). A sandbox's entry goes with its sample (forgetSampleLocked).
+	processes map[string]workerapimodel.SandboxProcesses
 	// reports is what the control plane last accepted about each sandbox, so
 	// that a status which says the same is not sent again (statusreport.go).
 	reports map[string]*acceptedReport
@@ -144,6 +152,53 @@ func (p *sandboxAgentStatusPoller) ResourceSamples() map[string]sandboxResourceS
 		out[id] = sample
 	}
 	return out
+}
+
+// keepSampleLocked keeps a sandbox's newest counters. The first since the
+// sandbox started is of a run of its own.
+func (p *sandboxAgentStatusPoller) keepSampleLocked(sandboxID string, usage sandboxapi.SandboxAgentResourceUsage) {
+	held, ok := p.samples[sandboxID]
+	if !ok {
+		p.sampledRuns++
+		held.run = p.sampledRuns
+	}
+	held.Usage = usage
+	p.samples[sandboxID] = held
+}
+
+// KeepProcesses keeps what the resource reporter ranked of a sandbox from a
+// sample of run. One whose run has ended since the reporter read the sample is
+// not kept: its processes ended with it.
+func (p *sandboxAgentStatusPoller) KeepProcesses(run uint64, processes workerapimodel.SandboxProcesses) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if held, ok := p.samples[processes.SandboxId]; !ok || held.run != run {
+		return
+	}
+	if p.processes == nil {
+		p.processes = map[string]workerapimodel.SandboxProcesses{}
+	}
+	p.processes[processes.SandboxId] = processes
+}
+
+// rankedProcesses is a sandbox's processes as they were last ranked, and
+// whether they have been since it started.
+func (p *sandboxAgentStatusPoller) rankedProcesses(sandboxID string) (workerapimodel.SandboxProcesses, bool) {
+	if p == nil {
+		return workerapimodel.SandboxProcesses{}, false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	processes, ok := p.processes[sandboxID]
+	return processes, ok
+}
+
+// forgetSampleLocked drops what is held of a sandbox's run that has ended, so
+// that its next run is not shown with its processes. The next sample is of a new
+// run, which the resource reporter does not measure against this one.
+func (p *sandboxAgentStatusPoller) forgetSampleLocked(sandboxID string) {
+	delete(p.samples, sandboxID)
+	delete(p.processes, sandboxID)
 }
 
 // tick polls every currently-running hosted sandbox, each independently, so
@@ -265,7 +320,12 @@ func (p *sandboxAgentStatusPoller) pollAndReport(ctx context.Context, running []
 			}
 			if entry.Resources != nil {
 				p.mu.Lock()
-				p.samples[sandboxID] = sandboxResourceSample{Usage: *entry.Resources}
+				// Checked again with the write: a stop since the check above
+				// has dropped the sandbox's sample, and this one is of the
+				// run that stopped.
+				if p.stateChangedAt[sandboxID] <= stateChanges {
+					p.keepSampleLocked(sandboxID, *entry.Resources)
+				}
 				p.mu.Unlock()
 			}
 		}(sandboxID, token)

@@ -125,12 +125,34 @@ func (UnimplementedHandler) PoolListHTTPAudit(ctx context.Context, params PoolLi
 	return r, ht.ErrNotImplemented
 }
 
+// PoolListProcesses implements pool-list-processes operation.
+//
+// The processes of every running sandbox as the agent last ranked them. It
+// reaches no sandbox. A request token that names a
+// sandbox is refused.
+//
+// GET /api/project/{projectId}/pool/{poolId}/processes
+func (UnimplementedHandler) PoolListProcesses(ctx context.Context, params PoolListProcessesParams) (r *PoolProcesses, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
 // PoolListSandboxes implements pool-list-sandboxes operation.
 //
 // List pool sandboxes.
 //
 // GET /api/project/{projectId}/pool/{poolId}/sandboxes
 func (UnimplementedHandler) PoolListSandboxes(ctx context.Context, params PoolListSandboxesParams) (r *PoolSandboxListResponse, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// PoolListSnapshots implements pool-list-snapshots operation.
+//
+// The snapshots the pool holds, builds and failed to build, listed at this
+// moment. A listing that fails is an error, never an
+// empty list. A request token that names a sandbox is refused.
+//
+// GET /api/project/{projectId}/pool/{poolId}/snapshots
+func (UnimplementedHandler) PoolListSnapshots(ctx context.Context, params PoolListSnapshotsParams) (r *PoolSnapshots, _ error) {
 	return r, ht.ErrNotImplemented
 }
 

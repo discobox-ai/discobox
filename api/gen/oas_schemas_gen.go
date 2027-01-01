@@ -3673,6 +3673,7 @@ func (*ErrorModelStatusCode) getPoolAssetBlobRes()               {}
 func (*ErrorModelStatusCode) getPoolAssetManifestRes()           {}
 func (*ErrorModelStatusCode) getPoolRes()                        {}
 func (*ErrorModelStatusCode) getPoolSandboxRuntimeIntentRes()    {}
+func (*ErrorModelStatusCode) getPoolSnapshotsRes()               {}
 func (*ErrorModelStatusCode) getProjectGatewayRes()              {}
 func (*ErrorModelStatusCode) getProjectRes()                     {}
 func (*ErrorModelStatusCode) getSSHIngressRes()                  {}
@@ -3703,6 +3704,7 @@ func (*ErrorModelStatusCode) listOidcRulesRes()                  {}
 func (*ErrorModelStatusCode) listPeersRes()                      {}
 func (*ErrorModelStatusCode) listPoolHeldSandboxesRes()          {}
 func (*ErrorModelStatusCode) listPoolHostTrustsRes()             {}
+func (*ErrorModelStatusCode) listPoolProcessesRes()              {}
 func (*ErrorModelStatusCode) listPoolsRes()                      {}
 func (*ErrorModelStatusCode) listProjectGatewaysRes()            {}
 func (*ErrorModelStatusCode) listProjectMembersRes()             {}
@@ -3711,6 +3713,7 @@ func (*ErrorModelStatusCode) listProjectsRes()                   {}
 func (*ErrorModelStatusCode) listSSHKeysRes()                    {}
 func (*ErrorModelStatusCode) listSandboxCredentialsRes()         {}
 func (*ErrorModelStatusCode) listSandboxHostTrustsRes()          {}
+func (*ErrorModelStatusCode) listSandboxProcessesRes()           {}
 func (*ErrorModelStatusCode) listSandboxProviderCatalogRes()     {}
 func (*ErrorModelStatusCode) listSandboxProviderInstancesRes()   {}
 func (*ErrorModelStatusCode) listSandboxesRes()                  {}
@@ -9331,6 +9334,47 @@ func (s *ListPeersBody) SetPeers(val []Peer) {
 }
 
 func (*ListPeersBody) listPeersRes() {}
+
+// Ref: #/components/schemas/ListPoolProcessesBody
+type ListPoolProcessesBody struct {
+	// One entry for each running sandbox on the pool, in order of ID. A sandbox that is not running has
+	// none.
+	Sandboxes       []SandboxProcesses `json:"sandboxes"`
+	AdditionalProps ListPoolProcessesBodyAdditional
+}
+
+// GetSandboxes returns the value of Sandboxes.
+func (s *ListPoolProcessesBody) GetSandboxes() []SandboxProcesses {
+	return s.Sandboxes
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *ListPoolProcessesBody) GetAdditionalProps() ListPoolProcessesBodyAdditional {
+	return s.AdditionalProps
+}
+
+// SetSandboxes sets the value of Sandboxes.
+func (s *ListPoolProcessesBody) SetSandboxes(val []SandboxProcesses) {
+	s.Sandboxes = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *ListPoolProcessesBody) SetAdditionalProps(val ListPoolProcessesBodyAdditional) {
+	s.AdditionalProps = val
+}
+
+func (*ListPoolProcessesBody) listPoolProcessesRes() {}
+
+type ListPoolProcessesBodyAdditional map[string]jx.Raw
+
+func (s *ListPoolProcessesBodyAdditional) init() ListPoolProcessesBodyAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
+}
 
 // Ref: #/components/schemas/ListPoolsBody
 type ListPoolsBody struct {
@@ -21933,6 +21977,11 @@ type Pool struct {
 	// PoolResourceReport and treats a decode failure as "not reported yet",
 	// which the next report heals.
 	Resources OptNilPoolResources `json:"resources"`
+	// The pool's agent answers reads of the pool's snapshots (pools/{poolId}/snapshots) and of the
+	// processes of its sandboxes (sandboxes/{sandboxId}/processes and pools/{poolId}/processes). It
+	// therefore leaves both out of its resource reports. Without this field, call none of the three
+	// routes, and read both from the reports.
+	LiveReads OptBool `json:"liveReads"`
 	// When resources was reported.
 	ResourcesReportedAt OptDateTime `json:"resourcesReportedAt"`
 	// Requested existence, the same vocabulary every orchestrated resource uses.
@@ -22149,6 +22198,11 @@ func (s *Pool) GetConditions() jx.Raw {
 // GetResources returns the value of Resources.
 func (s *Pool) GetResources() OptNilPoolResources {
 	return s.Resources
+}
+
+// GetLiveReads returns the value of LiveReads.
+func (s *Pool) GetLiveReads() OptBool {
+	return s.LiveReads
 }
 
 // GetResourcesReportedAt returns the value of ResourcesReportedAt.
@@ -22404,6 +22458,11 @@ func (s *Pool) SetConditions(val jx.Raw) {
 // SetResources sets the value of Resources.
 func (s *Pool) SetResources(val OptNilPoolResources) {
 	s.Resources = val
+}
+
+// SetLiveReads sets the value of LiveReads.
+func (s *Pool) SetLiveReads(val OptBool) {
+	s.LiveReads = val
 }
 
 // SetResourcesReportedAt sets the value of ResourcesReportedAt.
@@ -23865,9 +23924,10 @@ type PoolResourceReport struct {
 	// What Discobox as a whole is using here, services and sandboxes together, against what is dedicated
 	// to it.
 	Total OptPoolTotalUsage `json:"total"`
-	// The snapshots the pool holds, builds and failed to build, listed on every report. Absent from an
-	// agent that predates it, or when the pool could not list them for this report, which a reader shows
-	// as not reported; a pool that holds and builds nothing reports three empty lists.
+	// The snapshots the pool holds, builds and failed to build, from a pool whose agent does not answer
+	// live reads (the pool's liveReads). Absent from every other pool, whose snapshots are read at
+	// pools/{poolId}/snapshots, and when the pool could not list them for this report. A reader shows an
+	// absent list as not reported. A pool that holds and builds nothing reports three empty lists.
 	Snapshots       OptPoolSnapshots `json:"snapshots"`
 	AdditionalProps PoolResourceReportAdditional
 }
@@ -25280,7 +25340,7 @@ func (s *PoolSnapshotSizeAdditional) init() PoolSnapshotSizeAdditional {
 // A pool's snapshots: boxes provisioned for no sandbox, kept so that a new
 // sandbox wanting the same plan starts from one instead of provisioning from
 // scratch. The pool alone decides whether to build, use, keep or drop one; the
-// control plane only shows what the pool reports here, and nothing schedules
+// control plane only shows what the pool says here, and nothing schedules
 // on it.
 // Ref: #/components/schemas/PoolSnapshots
 type PoolSnapshots struct {
@@ -25334,6 +25394,8 @@ func (s *PoolSnapshots) SetFailed(val []PoolSnapshotFailure) {
 func (s *PoolSnapshots) SetAdditionalProps(val PoolSnapshotsAdditional) {
 	s.AdditionalProps = val
 }
+
+func (*PoolSnapshots) getPoolSnapshotsRes() {}
 
 type PoolSnapshotsAdditional map[string]jx.Raw
 
@@ -36754,6 +36816,87 @@ func (s *SandboxPowerDownReason) UnmarshalText(data []byte) error {
 	}
 }
 
+// The busiest processes of one running sandbox, as its pool's agent last ranked
+// them. The agent ranks them every 30 seconds from the samples it already takes,
+// so reading them costs the sandbox nothing.
+// Ref: #/components/schemas/SandboxProcesses
+type SandboxProcesses struct {
+	SandboxId string `json:"sandboxId"`
+	// When the sandbox took the sample that the processes come from. Absent when the pool's agent has
+	// not measured the sandbox yet, as just after either one starts. The processes are then not known,
+	// which is different from there being none.
+	ObservedAt OptDateTime `json:"observedAt"`
+	// The time between the two samples that the processes' rates come from. Absent when there was only
+	// one sample, so that no process has a rate.
+	WindowSeconds OptFloat64 `json:"windowSeconds"`
+	// The busiest by rate, then the largest by resident size, each process once.
+	Processes       []ProcessConsumption `json:"processes"`
+	AdditionalProps SandboxProcessesAdditional
+}
+
+// GetSandboxId returns the value of SandboxId.
+func (s *SandboxProcesses) GetSandboxId() string {
+	return s.SandboxId
+}
+
+// GetObservedAt returns the value of ObservedAt.
+func (s *SandboxProcesses) GetObservedAt() OptDateTime {
+	return s.ObservedAt
+}
+
+// GetWindowSeconds returns the value of WindowSeconds.
+func (s *SandboxProcesses) GetWindowSeconds() OptFloat64 {
+	return s.WindowSeconds
+}
+
+// GetProcesses returns the value of Processes.
+func (s *SandboxProcesses) GetProcesses() []ProcessConsumption {
+	return s.Processes
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *SandboxProcesses) GetAdditionalProps() SandboxProcessesAdditional {
+	return s.AdditionalProps
+}
+
+// SetSandboxId sets the value of SandboxId.
+func (s *SandboxProcesses) SetSandboxId(val string) {
+	s.SandboxId = val
+}
+
+// SetObservedAt sets the value of ObservedAt.
+func (s *SandboxProcesses) SetObservedAt(val OptDateTime) {
+	s.ObservedAt = val
+}
+
+// SetWindowSeconds sets the value of WindowSeconds.
+func (s *SandboxProcesses) SetWindowSeconds(val OptFloat64) {
+	s.WindowSeconds = val
+}
+
+// SetProcesses sets the value of Processes.
+func (s *SandboxProcesses) SetProcesses(val []ProcessConsumption) {
+	s.Processes = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *SandboxProcesses) SetAdditionalProps(val SandboxProcessesAdditional) {
+	s.AdditionalProps = val
+}
+
+func (*SandboxProcesses) listSandboxProcessesRes() {}
+
+type SandboxProcessesAdditional map[string]jx.Raw
+
+func (s *SandboxProcessesAdditional) init() SandboxProcessesAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
+}
+
 // Ref: #/components/schemas/SandboxProviderCatalogItem
 type SandboxProviderCatalogItem struct {
 	// Provider capabilities/status.
@@ -37395,7 +37538,10 @@ type SandboxResourceConsumption struct {
 	CPU          OptSandboxCPUConsumption    `json:"cpu"`
 	Memory       OptSandboxMemoryConsumption `json:"memory"`
 	ProcessCount OptInt64                    `json:"processCount"`
-	// The busiest by rate and the largest by resident size, deduplicated.
+	// The busiest by rate and the largest by resident size, deduplicated, from a pool whose agent does
+	// not answer live reads (the pool's liveReads). Absent from every other pool, whose processes are
+	// read at sandboxes/{sandboxId}/processes and pools/{poolId}/processes. Also absent for a caller who
+	// may not read the sandbox's processes.
 	Processes []ProcessConsumption `json:"processes"`
 	// This sandbox's disk footprint, present whenever its tree was walked. A stopped sandbox uses no CPU
 	// but still holds its disk, so it is reported with storage alone rather than dropped.
@@ -45555,6 +45701,10 @@ type UpdatePoolStatusBody struct {
 	// The agent takes a sandbox's usage routes, and its proxy reads the tokens of each model response on
 	// them. Declared on every report; an agent from before it sends none, and is sent no usage routes.
 	UsageRoutes OptBool `json:"usageRoutes"`
+	// The agent answers reads of its snapshots and of its sandboxes' processes, and leaves both out of
+	// its resource reports. Declared on every report; an agent from before it sends none, and clients
+	// read both from its reports.
+	LiveReads OptBool `json:"liveReads"`
 	// The agent takes a limit on the addresses its proxy connects to. Declared on every report; a pool
 	// whose agent does not declare it takes no sandbox that must be held to one.
 	DestinationRules OptBool `json:"destinationRules"`
@@ -45700,6 +45850,11 @@ func (s *UpdatePoolStatusBody) GetUsageRoutes() OptBool {
 	return s.UsageRoutes
 }
 
+// GetLiveReads returns the value of LiveReads.
+func (s *UpdatePoolStatusBody) GetLiveReads() OptBool {
+	return s.LiveReads
+}
+
 // GetDestinationRules returns the value of DestinationRules.
 func (s *UpdatePoolStatusBody) GetDestinationRules() OptBool {
 	return s.DestinationRules
@@ -45843,6 +45998,11 @@ func (s *UpdatePoolStatusBody) SetPoolSyncListAge(val OptBool) {
 // SetUsageRoutes sets the value of UsageRoutes.
 func (s *UpdatePoolStatusBody) SetUsageRoutes(val OptBool) {
 	s.UsageRoutes = val
+}
+
+// SetLiveReads sets the value of LiveReads.
+func (s *UpdatePoolStatusBody) SetLiveReads(val OptBool) {
+	s.LiveReads = val
 }
 
 // SetDestinationRules sets the value of DestinationRules.

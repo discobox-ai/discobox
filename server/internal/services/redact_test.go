@@ -1,9 +1,12 @@
 package services
 
 import (
+	"encoding/json"
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/go-faster/jx"
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/proxy/gateway"
@@ -139,5 +142,120 @@ func TestAViewerReadsAFixedFailureMessage(t *testing.T) {
 	redactSandbox(ctx, model.PersonUserPrefix+"a:other", &healthy)
 	if healthy.Runtime.ErrorMessage.IsSet() || healthy.Runtime.DeleteError.IsSet() {
 		t.Errorf("a discobox with no failure read a message: %+v", healthy.Runtime)
+	}
+}
+
+// A discobox's processes are read by a member of their own and an admin of
+// any, and by no discobox or workload, whoever it acts as: a command line can
+// hold a secret. Both stored copies go, the report's ranking and an old agent
+// status's counters, and the rest of each stays (ADR 27-01-01-163 §4).
+func TestStoredProcessesAreReadOnlyByThosePermitted(t *testing.T) {
+	const creator = model.PersonUserPrefix + "a:b"
+	person := func(userID, role string) auth.Principal {
+		return auth.Principal{Type: auth.PrincipalTypePerson, UserID: userID, ProjectRole: role}
+	}
+	for name, tc := range map[string]struct {
+		principal auth.Principal
+		want      bool
+	}{
+		"its creator":                  {person(creator, model.ProjectRoleMember), true},
+		"another member":               {person(model.PersonUserPrefix+"a:c", model.ProjectRoleMember), false},
+		"a viewer":                     {person(model.PersonUserPrefix+"a:c", model.ProjectRoleView), false},
+		"an admin":                     {person(model.PersonUserPrefix+"a:c", model.ProjectRoleAdmin), true},
+		"a discobox of its creator's":  {auth.Principal{Type: auth.PrincipalTypeSandbox, SandboxID: "sbx-lead", UserID: creator}, false},
+		"a workload that created it":   {auth.Principal{Type: auth.PrincipalTypeWorkload, UserID: creator}, false},
+		"the server's own credentials": {auth.Principal{Type: auth.PrincipalTypeUser, UserID: "user-1"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var sandbox serverapi.Sandbox
+			sandbox.Runtime.Resources = serverapi.NewOptNilSandboxRuntimeResources(serverapi.SandboxRuntimeResources{
+				"processCount": jx.Raw(`2`), "processes": jx.Raw(`[{"cmdline":"curl -H secret"}]`),
+			})
+			sandbox.Runtime.AgentStatus = serverapi.NewOptNilSandboxRuntimeAgentStatus(serverapi.SandboxRuntimeAgentStatus{
+				"sessions": jx.Raw(`[]`), "resources": jx.Raw(`{"processes":[{"cmdline":"curl -H secret"}]}`),
+			})
+			redactSandbox(auth.WithPrincipal(t.Context(), tc.principal), creator, &sandbox)
+			encoded, err := json.Marshal(&sandbox.Runtime)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Count(string(encoded), "curl -H secret"); (got == 2) != tc.want || (got == 0) == tc.want {
+				t.Errorf("the command line appears %d times, want it read: %v; %s", got, tc.want, encoded)
+			}
+			if _, ok := sandbox.Runtime.Resources.Value["processCount"]; !ok {
+				t.Error("the report lost its process count")
+			}
+		})
+	}
+}
+
+// A snapshot's failures can end with its build's output, so a viewer reads
+// that there was one and not its text, in the list a pool answers with and in
+// the copy an older agent's report left. The rest of the list is everyone's.
+func TestAViewerReadsSnapshotsWithoutTheirFailureText(t *testing.T) {
+	const listed = `{"held":[{"key":"k1","builtAt":"2026-08-27T11:00:00Z","boxes":1}],` +
+		`"building":[{"key":"k2","requestedAt":"2026-08-27T11:00:00Z","plan":{"base":"b"},"progress":{"state":"provisioning","error":"SECRET","features":{"go":{"state":"failed","error":"SECRET"}}}}],` +
+		`"failed":[{"key":"k3","failedAt":"2026-08-27T11:00:00Z","retryAfter":"2026-08-27T12:00:00Z","error":"SECRET","progress":{"state":"failed","error":"SECRET","features":{"go":{"state":"failed","error":"SECRET"}}}}]}`
+	for role, hidden := range map[string]bool{model.ProjectRoleView: true, model.ProjectRoleMember: false} {
+		ctx := auth.WithPrincipal(t.Context(), auth.Principal{Type: auth.PrincipalTypePerson, UserID: model.PersonUserPrefix + "a:b", ProjectRole: role})
+		var live serverapi.PoolSnapshots
+		if err := live.UnmarshalJSON([]byte(listed)); err != nil {
+			t.Fatal(err)
+		}
+		RedactPoolSnapshots(ctx, &live)
+		answered, err := live.MarshalJSON()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pool := serverapi.Pool{Resources: serverapi.NewOptNilPoolResources(serverapi.PoolResources{"snapshots": jx.Raw(listed), "cpu": jx.Raw(`{}`)})}
+		redactPool(ctx, &pool)
+		for where, got := range map[string]string{"the answer": string(answered), "the stored copy": string(pool.Resources.Value["snapshots"])} {
+			if secrets, withheld := strings.Count(got, "SECRET"), strings.Count(got, FailureTextWithheld); hidden && (secrets != 0 || withheld != 5) || !hidden && (secrets != 5 || withheld != 0) {
+				t.Errorf("%s: %s has %d texts and %d withheld: %s", role, where, secrets, withheld, got)
+			}
+			if !strings.Contains(got, `"k1"`) || !strings.Contains(got, `"k2"`) || !strings.Contains(got, `"k3"`) {
+				t.Errorf("%s: %s lost a snapshot: %s", role, where, got)
+			}
+		}
+	}
+
+	// A copy that cannot be read cannot be redacted, and is left out.
+	ctx := auth.WithPrincipal(t.Context(), auth.Principal{Type: auth.PrincipalTypePerson, UserID: model.PersonUserPrefix + "a:b", ProjectRole: model.ProjectRoleView})
+	pool := serverapi.Pool{Resources: serverapi.NewOptNilPoolResources(serverapi.PoolResources{"snapshots": jx.Raw(`{"failed":"SECRET"}`), "cpu": jx.Raw(`{}`)})}
+	redactPool(ctx, &pool)
+	if _, left := pool.Resources.Value["snapshots"]; left || len(pool.Resources.Value) != 1 {
+		t.Errorf("resources = %v, want the unreadable snapshots alone left out", pool.Resources.Value)
+	}
+}
+
+// Why a discobox was not made from its plan's snapshot can hold the output of
+// the snapshot's failed build, so those who do not read that build's failure on
+// its pool do not read it here. What the discobox was made from stays.
+func TestTheReasonForStartingFromTheBaseIsReadByThoseWhoReadSnapshotFailures(t *testing.T) {
+	const creator = model.PersonUserPrefix + "a:b"
+	for name, tc := range map[string]struct {
+		principal auth.Principal
+		want      string
+	}{
+		"a viewer":     {auth.Principal{Type: auth.PrincipalTypePerson, UserID: creator, ProjectRole: model.ProjectRoleView}, StartedFromReasonWithheld},
+		"a member":     {auth.Principal{Type: auth.PrincipalTypePerson, UserID: model.PersonUserPrefix + "a:c", ProjectRole: model.ProjectRoleMember}, "the plan's build failed: SECRET"},
+		"a discobox":   {auth.Principal{Type: auth.PrincipalTypeSandbox, SandboxID: "sbx-lead", UserID: creator}, StartedFromReasonWithheld},
+		"a workload":   {auth.Principal{Type: auth.PrincipalTypeWorkload, UserID: creator}, StartedFromReasonWithheld},
+		"its operator": {auth.Principal{Type: auth.PrincipalTypeUser, UserID: "user-1"}, "the plan's build failed: SECRET"},
+	} {
+		ctx := auth.WithPrincipal(t.Context(), tc.principal)
+		var sandbox, unexplained serverapi.Sandbox
+		sandbox.Runtime.StartedFrom = serverapi.NewOptSandboxStartedFrom(serverapi.SandboxStartedFrom{
+			From: serverapi.SandboxStartedFromFromBase, Reason: serverapi.NewOptString("the plan's build failed: SECRET"),
+		})
+		unexplained.Runtime.StartedFrom = serverapi.NewOptSandboxStartedFrom(serverapi.SandboxStartedFrom{From: serverapi.SandboxStartedFromFromBase})
+		redactSandbox(ctx, creator, &sandbox)
+		redactSandbox(ctx, creator, &unexplained)
+		if from := sandbox.Runtime.StartedFrom.Value; from.Reason.Or("") != tc.want || from.From != serverapi.SandboxStartedFromFromBase {
+			t.Errorf("%s: startedFrom = %+v, want the reason %q", name, from, tc.want)
+		}
+		if unexplained.Runtime.StartedFrom.Value.Reason.Set {
+			t.Errorf("%s: a discobox with no reason was given one", name)
+		}
 	}
 }

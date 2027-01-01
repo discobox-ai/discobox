@@ -57,6 +57,11 @@ const (
 	// 26-11-23-004 §§4-5).
 	ScopeSnapshotBuildRead = "snapshot-build:read"
 	ScopeSnapshotBuildExec = "snapshot-build:exec"
+	// ScopeSnapshotRead authorizes listing a pool's snapshots, and
+	// ScopeProcessRead reading its sandboxes' ranked processes, whose command
+	// lines can hold a secret (ADR 27-01-01-163 §§2-4).
+	ScopeSnapshotRead = "snapshot:read"
+	ScopeProcessRead  = "process:read"
 	// ScopePoolControlPlaneChannel authorizes opening a pool's control-plane
 	// channel (ADR 26-10-30-875 §1).
 	ScopePoolControlPlaneChannel = "pool:control-plane-channel"

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"compress/gzip"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	poolapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
+	"github.com/discobox-ai/discobox/server/internal/auth"
 	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/sandbox"
@@ -220,5 +222,55 @@ func TestTheWatchIsAnObserveAStoppedSandboxRefuses(t *testing.T) {
 	}
 	if len(stubs.notRunning) != 0 {
 		t.Fatalf("refused for %v", stubs.notRunning)
+	}
+}
+
+// A sandbox or a workload is sent a status without its resources, which hold
+// the processes of the sandbox it is of: a command line can hold a secret (ADR
+// 27-01-01-163 §4). Everything else is sent as the sandbox wrote it, a member
+// this server does not know included. A person is sent all of it.
+func TestAStatusIsSentToAProgramWithoutItsResources(t *testing.T) {
+	const status = `{"future":{"n":12345678901234567890},"ports":[{"port":8080}],"resources":{"processes":[{"cmdline":"curl -H secret"}]}}`
+	const without = `{"future":{"n":12345678901234567890},"ports":[{"port":8080}]}`
+	gzipped := func(body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+				_, _ = w.Write([]byte(body))
+				return
+			}
+			w.Header().Set("Content-Encoding", "gzip")
+			zip := gzip.NewWriter(w)
+			_, _ = zip.Write([]byte(body))
+			_ = zip.Close()
+		}
+	}
+	read := func(t *testing.T, principalType string, answer string) *httptest.ResponseRecorder {
+		t.Helper()
+		router, _, _ := runningReadFixture(t, model.SandboxRuntimeStateRunning, gzipped(answer))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/projects/"+testDefaultProjectID+"/sandboxes/sandbox-1/agent/status", nil)
+		if principalType != auth.PrincipalTypeUser {
+			req.Header.Set("Accept-Encoding", "gzip")
+		}
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, req.WithContext(auth.WithPrincipal(req.Context(), auth.Principal{
+			Type: principalType, SandboxID: "sandbox-lead", ProjectID: testDefaultProjectID, UserID: service.DefaultUserID, Scopes: []string{poolagentauth.ScopeStatusRead},
+		})))
+		return resp
+	}
+	for _, program := range []string{auth.PrincipalTypeSandbox, auth.PrincipalTypeWorkload} {
+		if resp := read(t, program, status); resp.Code != http.StatusOK || resp.Body.String() != without || resp.Header().Get("Content-Encoding") != "" {
+			t.Errorf("%s: %d %q (%s), want %s", program, resp.Code, resp.Body, resp.Header().Get("Content-Encoding"), without)
+		}
+		if resp := read(t, program, strings.Replace(status, `"resources"`, `"Resources"`, 1)); strings.Contains(resp.Body.String(), "secret") {
+			t.Errorf("%s was sent resources spelled another way: %s", program, resp.Body)
+		}
+		// One that cannot be read is not handed on.
+		if resp := read(t, program, status+"trailing"); resp.Code < 500 || strings.Contains(resp.Body.String(), "secret") {
+			t.Errorf("%s: an unreadable status = %d %s, want an error", program, resp.Code, resp.Body)
+		}
+	}
+	if resp := read(t, auth.PrincipalTypeUser, status); resp.Code != http.StatusOK || resp.Body.String() != status {
+		t.Errorf("a person: %d %s, want the status whole", resp.Code, resp.Body)
 	}
 }

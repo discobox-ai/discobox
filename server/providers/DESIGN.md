@@ -961,7 +961,11 @@ which has no intent to store: `cache/clear` is forwarded straight from the
 API request and the caller waits for the agent's answer. Reads are the same:
 `audit/http`, `audit/socks` and `audit/dns` relay the pool proxy's audit, and
 `ListHTTPAudit`, `ListSOCKSAudit` and `ListDNSAudit` put the sandbox a read names into the `audit:read` token as
-well as the query, so the agent narrows by what the control plane signed. `OpenHTTPAuditArtifact` reads a
+well as the query, so the agent narrows by what the control plane signed.
+`PoolSnapshots` and `PoolProcesses` read `snapshots` and `processes`, which the
+agent answers from its own records. They return the pool-local types of
+`pool-agent/api/model`, and `server/internal/resources/pools` makes the public
+API's from them. `OpenHTTPAuditArtifact` reads a
 recorded body over the agent's hand-wired `audit/http/{id}/{artifact}` route the
 way `ExportTree` reads a tree: the lease is released when the body is closed,
 not when the call returns. The canonical

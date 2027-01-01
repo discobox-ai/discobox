@@ -392,7 +392,7 @@ a dirty row no other reconcile returns over.
 
 `AcquireRunningSandboxHTTPClient` (`running.go`) is the acquire for a request
 that only a running sandbox answers, whose use is an inspect or, for a
-terminal's screen and the status, an observe
+terminal's screen, the status and the processes, an observe
 ([ADR 26-12-31-025](../../../../docs/adr/26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md) §6). It leases as
 `AcquireSandboxHTTPClient` does, since the pool agent, not the row, says whether
 the sandbox is running. It refuses with `sandbox.ErrNotRunning` only a sandbox
@@ -415,7 +415,7 @@ that mark.
 | action | exec attach, create, input, start, delete; service start, stop, restart; HTTP, tcp and udp; ssh; the worktree's git; save harness configuration; meta write | the pool is asked to start it before the lease is handed out | waited for | repaired, once |
 | read | exec logs, events, resources; service logs; a source's origin, and what the pool's cache holds of it | started by the pool agent when the request arrives | answered at once | answered at once |
 | inspect | exec list and get; service list and get; tools; reprovision; the provisioning log | never started: the pool agent waits out a boot under way and refuses it otherwise, with a 409 ([below](#a-sandbox-that-is-not-running-is-not-read); for reprovision and the provisioning log see [ADR 26-11-11-560](../../../../docs/adr/26-11-11-560-reprovision-reruns-a-running-boxs-failed-features-in-place.md) §5, [ADR 26-11-25-752](../../../../docs/adr/26-11-25-752-a-box-serves-its-provisioning-log-per-item-or-combined-and-a-client-waiting-on-it-tails-it.md) §5) | answered at once | answered at once |
-| observe | the status, terminal screen, exec wait, exec-events, harness-hooks, the watch ([ADR 26-12-15-192](../../../../docs/adr/26-12-15-192-a-box-streams-its-execs-and-hooks-to-a-watcher.md)) | refused by the pool agent, a boot under way included | answered at once | answered at once |
+| observe | the status, the processes (`SandboxProcesses`, which the pool agent answers itself), terminal screen, exec wait, exec-events, harness-hooks, the watch ([ADR 26-12-15-192](../../../../docs/adr/26-12-15-192-a-box-streams-its-execs-and-hooks-to-a-watcher.md)) | refused by the pool agent, a boot under way included | answered at once | answered at once |
 
 A sandbox principal may acquire exec and files scopes only for a current direct
 child in its project, with API access enabled. Attach and write scopes also

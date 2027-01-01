@@ -385,6 +385,10 @@ type StatusRequest struct {
 	// 26-12-01-953 §3). Always true from an agent that has them; one from
 	// before sends none, and is sent none, which its decoder would refuse.
 	UsageRoutes bool `json:"usageRoutes"`
+	// LiveReads declares that this agent answers reads of its snapshots and of
+	// its sandboxes' processes, and leaves both out of its resource reports
+	// (ADR 27-01-01-163 §5).
+	LiveReads bool `json:"liveReads"`
 	// DestinationRules declares that this agent takes a limit on the
 	// addresses its proxy connects to (ADR 26-12-14-049 §6).
 	DestinationRules bool `json:"destinationRules"`

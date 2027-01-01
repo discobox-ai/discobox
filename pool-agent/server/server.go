@@ -15,6 +15,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/callbudget"
 	workerapi "github.com/discobox-ai/discobox/pool-agent/api/gen"
+	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 	"github.com/discobox-ai/discobox/pool-agent/handover"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxtoken"
@@ -32,6 +33,10 @@ type Config struct {
 	// its name, description or tags has been relayed to it, whatever it
 	// answered.
 	MetaEdited func(sandboxID string)
+	// Processes is a sandbox's busiest processes as the pool last ranked them,
+	// and whether it has since the sandbox started. Nil is a pool that ranks
+	// none.
+	Processes func(sandboxID string) (workerapimodel.SandboxProcesses, bool)
 	// Audit reads the pool proxy's audit trail over its control API.
 	Audit                 AuditReader
 	ControlPlanePublicKey string
@@ -114,7 +119,7 @@ func NewRouter(cfg Config) (*chi.Mux, error) {
 			return nil, err
 		}
 	}
-	handler := newSandboxService(cfg.Identity, cfg.Runtime, cfg.MetaEdited, cfg.Audit)
+	handler := newSandboxService(cfg.Identity, cfg.Runtime, cfg.MetaEdited, cfg.Audit, cfg.Processes)
 	generated, err := workerapi.NewServer(handler, handler)
 	if err != nil {
 		return nil, err
@@ -137,6 +142,7 @@ func NewRouter(cfg Config) (*chi.Mux, error) {
 		registerAuditRoutes(protected, handler)
 		registerPprofRoutes(protected, cfg.Identity, cfg.Pprof)
 		registerSnapshotBuildRoutes(protected, handler)
+		registerLiveReadRoutes(protected, handler)
 		registerSandboxProxyRoutes(protected, handler)
 		protected.Mount("/", generated)
 	})
@@ -160,7 +166,7 @@ func NewOriginRouter(cfg Config) (*chi.Mux, error) {
 	if err != nil {
 		return nil, err
 	}
-	handler := newSandboxService(cfg.Identity, cfg.Runtime, cfg.MetaEdited, cfg.Audit)
+	handler := newSandboxService(cfg.Identity, cfg.Runtime, cfg.MetaEdited, cfg.Audit, cfg.Processes)
 	router := chi.NewRouter()
 	router.Use(authenticator.SandboxOriginMiddleware(sandboxTokens))
 	registerSandboxOriginRoutes(router, handler)
