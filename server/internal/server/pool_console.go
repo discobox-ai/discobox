@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/go-chi/chi/v5"
@@ -18,6 +20,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
 	"github.com/discobox-ai/discobox/pkg/execstream/inputqueue"
+	"github.com/discobox-ai/discobox/pkg/execstream/inputwindow"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	services "github.com/discobox-ai/discobox/server/internal/services"
 )
@@ -62,7 +65,13 @@ func poolConsoleHandler(service services.PoolService) http.Handler {
 		}
 		// Accept validates both the handshake and Origin before anything can
 		// execute on the pool host. Provider failures travel in the framed stream.
-		socket, err := websocket.Accept(w, r, nil)
+		// Only a command's frames are read here: a terminal's are relayed to
+		// its helper, which agrees no window.
+		var accept *websocket.AcceptOptions
+		if !opts.Terminal {
+			accept = &websocket.AcceptOptions{Subprotocols: []string{inputwindow.Subprotocol}}
+		}
+		socket, err := websocket.Accept(w, r, accept)
 		if err != nil {
 			return
 		}
@@ -80,7 +89,7 @@ func poolConsoleHandler(service services.PoolService) http.Handler {
 			relayPoolConsoleTerminal(r.Context(), console, conn)
 			return
 		}
-		pumpPoolConsole(r.Context(), console, conn)
+		pumpPoolConsole(r.Context(), console, conn, socket.Subprotocol() == inputwindow.Subprotocol)
 	})
 }
 
@@ -269,66 +278,144 @@ func (b *boundedBuffer) String() string {
 	return string(b.buf)
 }
 
-// consoleInputQueue is how many stdin frames wait for the command while an
-// earlier one is still being written. It bounds what a command that does not
-// read its stdin holds on the server; past it, reading frames waits for room.
-const consoleInputQueue = 8
+// consoleOverrunGrace is how long the Error frame for a client that sent past
+// its input window waits for output the client is not reading, before the
+// connection is closed under it.
+const consoleOverrunGrace = 5 * time.Second
 
 // pumpPoolConsole moves bytes between the console's command and the framed
 // websocket until one of them ends, then reports how the command ended. A
 // client that leaves kills the command.
 //
-// Stdin is written on its own goroutine, so a write that blocks behind a
-// command not reading it, or that fails, never holds up the frames behind it:
-// with no terminal, a Signal frame is the client's only interrupt, and a client
-// that leaves must still end the command.
-func pumpPoolConsole(ctx context.Context, console sandbox.Stream, conn net.Conn) {
-	// stdin carries Input and CloseInput frames to the command in order.
-	stdin := make(chan frame.Frame, consoleInputQueue)
+// Stdin is written on its own goroutine, from a queue of at most
+// inputwindow.Size bytes, so a write that blocks behind a command not reading
+// it, or that fails, does not hold up the frames behind it: with no terminal,
+// a Signal frame is the client's only interrupt, and a client that leaves must
+// still end the command.
+//
+// acknowledged is a client that agreed inputwindow.Subprotocol: it is told the
+// bytes taken off the queue and sends no more than the window past them, so
+// its frames are read without ever waiting. Any other client is bounded by
+// waiting for room in the queue, which holds up the frames behind it.
+func pumpPoolConsole(ctx context.Context, console sandbox.Stream, conn net.Conn, acknowledged bool) {
+	// A revoked peer's streams are canceled this way, and a quiet command
+	// would keep running.
+	stopOnEnd := context.AfterFunc(ctx, func() { _ = console.Close() })
+	defer stopOnEnd()
+
+	// stdout, stderr and acknowledgements are written concurrently, but frames
+	// must stay atomic. overrun is a client past its window: its Error frame
+	// is then the only one left to send.
+	var writeMu sync.Mutex
+	var overrun atomic.Bool
+	writeFrame := func(kind byte, payload []byte) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		if overrun.Load() && kind != frame.Error {
+			return nil
+		}
+		return frame.Write(conn, kind, payload)
+	}
+
+	input := inputqueue.New(inputwindow.Size)
+	// consumed is the Input bytes done with: written to the command's stdin,
+	// or dropped because that stdin is gone.
+	var consumed atomic.Uint64
+	unacknowledged := make(chan struct{}, 1)
+	consume := func(n int) {
+		consumed.Add(uint64(n))
+		select {
+		case unacknowledged <- struct{}{}:
+		default:
+		}
+	}
+	// inputClosed is a CloseInput frame, as against the queue ending because
+	// the client left or the session did.
+	var inputClosed atomic.Bool
 	go func() {
 		failed := false
-		for next := range stdin {
-			switch {
-			case failed:
-				// The command's stdin is gone; what the client still sends
-				// for it is dropped, while its other frames are still read.
-			case next.Type == frame.CloseInput:
-				_ = console.CloseWrite()
-			default:
-				if _, err := console.Write(next.Payload); err != nil {
+		for {
+			chunk, ok := input.Next()
+			if !ok {
+				break
+			}
+			if !failed {
+				if _, err := console.Write(chunk); err != nil {
 					failed = true
+				}
+			}
+			consume(len(chunk))
+		}
+		if inputClosed.Load() && !failed {
+			_ = console.CloseWrite()
+		}
+	}()
+
+	// Acknowledgements have their own goroutine, so output the client is not
+	// reading holds up neither the command's stdin nor the frame reader.
+	stopAcks := make(chan struct{})
+	acksDone := make(chan struct{})
+	go func() {
+		defer close(acksDone)
+		if !acknowledged {
+			return
+		}
+		for {
+			select {
+			case <-stopAcks:
+				return
+			case <-unacknowledged:
+				if writeFrame(frame.InputAck, inputwindow.EncodeAck(consumed.Load())) != nil {
+					return
 				}
 			}
 		}
 	}()
-	finished := make(chan struct{})
+
+	// roomCtx ends a wait for room in the queue: the request ending, or the
+	// command.
+	roomCtx, stopWaiting := context.WithCancel(ctx)
+	defer stopWaiting()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		defer close(stdin)
+		defer input.Close()
+		var received uint64
 		for {
 			next, err := frame.Read(conn)
 			if err != nil {
-				// The client is gone, and with it the command's reader. This
-				// does not wait for a pending stdin write: closing the
-				// console is what ends it.
+				// The client is gone, and with it the command's reader.
+				// Closed before the input queue, so the command does not read
+				// cut-off input as the end of its stdin.
 				_ = console.Close()
 				return
 			}
 			switch next.Type {
-			case frame.Input, frame.CloseInput:
-				select {
-				case stdin <- next:
-				case <-finished:
-					return
-				case <-ctx.Done():
-					// The request ended (a revoked peer's streams are
-					// canceled this way) while the queue is full and a
-					// write is held: nothing else is reading, and a quiet
-					// command would keep running. Closing the console ends it.
+			case frame.Input:
+				n := len(next.Payload)
+				if n == 0 {
+					continue
+				}
+				received += uint64(n)
+				switch {
+				case acknowledged && received-consumed.Load() > inputwindow.Size:
+					overrun.Store(true)
 					_ = console.Close()
+					grace := time.AfterFunc(consoleOverrunGrace, func() { _ = conn.Close() })
+					_ = writeFrame(frame.Error, []byte("the client sent more stdin than its window allows"))
+					grace.Stop()
+					return
+				case inputClosed.Load():
+					consume(n)
+				case acknowledged:
+					// The window is the queue's bound, so this has room.
+					input.Push(next.Payload)
+				case !input.PushWait(roomCtx, next.Payload):
 					return
 				}
+			case frame.CloseInput:
+				inputClosed.Store(true)
+				input.Close()
 			case frame.Signal:
 				// With no terminal, a client's Ctrl-C reaches the command
 				// only as this frame. A signal the backend cannot deliver
@@ -338,13 +425,6 @@ func pumpPoolConsole(ctx context.Context, console sandbox.Stream, conn net.Conn)
 		}
 	}()
 
-	// stdout and stderr can arrive concurrently, but frames must stay atomic.
-	var writeMu sync.Mutex
-	writeFrame := func(kind byte, payload []byte) error {
-		writeMu.Lock()
-		defer writeMu.Unlock()
-		return frame.Write(conn, kind, payload)
-	}
 	var output sync.WaitGroup
 	outputErrors := make(chan error, 2)
 	copyOutput := func(reader io.Reader, kind byte) {
@@ -374,31 +454,44 @@ func pumpPoolConsole(ctx context.Context, console sandbox.Stream, conn net.Conn)
 		go copyOutput(stderr, frame.Stderr)
 	}
 	output.Wait()
+	// A command can close its output and go on reading stdin, so
+	// acknowledgements last until it has exited, not until its output ends.
+	var outputErr error
+	var exit []byte
 	select {
-	case err := <-outputErrors:
-		_ = frame.Write(conn, frame.Error, []byte("read pool console output: "+err.Error()))
+	case outputErr = <-outputErrors:
 	default:
-		writePoolConsoleExit(ctx, console, conn)
+		if !overrun.Load() {
+			exit = poolConsoleExit(ctx, console)
+		}
+	}
+	close(stopAcks)
+	<-acksDone
+	switch {
+	case overrun.Load():
+		// The reader is sending why.
+		<-done
+	case outputErr != nil:
+		_ = writeFrame(frame.Error, []byte("read pool console output: "+outputErr.Error()))
+	case exit != nil:
+		_ = writeFrame(frame.Exit, exit)
 	}
 	_ = conn.Close()
-	close(finished)
+	stopWaiting()
 	<-done
 }
 
-// writePoolConsoleExit reports the command's exit status, or why none came.
-func writePoolConsoleExit(ctx context.Context, console sandbox.Stream, conn net.Conn) {
+// poolConsoleExit waits for the command and is the Exit frame's payload: its
+// exit status, or why none came.
+func poolConsoleExit(ctx context.Context, console sandbox.Stream) []byte {
 	code, err := console.Wait(ctx)
+	status, exitCode, message := "exited", new(int64(code)), ""
 	if err != nil {
-		payload, encodeErr := frame.EncodeExit("failed", nil, err.Error())
-		if encodeErr == nil {
-			_ = frame.Write(conn, frame.Exit, payload)
-		}
-		return
+		status, exitCode, message = "failed", nil, err.Error()
 	}
-	exitCode := int64(code)
-	payload, err := frame.EncodeExit("exited", &exitCode, "")
+	payload, err := frame.EncodeExit(status, exitCode, message)
 	if err != nil {
-		return
+		return nil
 	}
-	_ = frame.Write(conn, frame.Exit, payload)
+	return payload
 }

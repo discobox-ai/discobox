@@ -1,6 +1,7 @@
 package inputqueue
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -52,5 +53,35 @@ func TestNextWaitsAndFreesRoom(t *testing.T) {
 	}
 	if !q.Push([]byte("cd")) {
 		t.Fatal("push refused after next freed the room")
+	}
+}
+
+// PushWait waits at the bound for Next to make room, takes a chunk larger than
+// the bound into an empty queue, and gives up when its context ends.
+func TestPushWaitWaitsForRoom(t *testing.T) {
+	q := New(2)
+	if !q.PushWait(context.Background(), []byte("abc")) {
+		t.Fatal("an empty queue refused a chunk")
+	}
+	pushed := make(chan bool)
+	go func() { pushed <- q.PushWait(context.Background(), []byte("d")) }()
+	select {
+	case <-pushed:
+		t.Fatal("push past the bound did not wait")
+	case <-time.After(20 * time.Millisecond):
+	}
+	_, _ = q.Next()
+	select {
+	case ok := <-pushed:
+		if !ok {
+			t.Fatal("push refused after next freed the room")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("push did not wake for room")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if q.PushWait(ctx, []byte("ee")) {
+		t.Fatal("push past the bound taken with its context ended")
 	}
 }

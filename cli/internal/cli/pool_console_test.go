@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/discobox-ai/discobox/pkg/execstream/client"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
+	"github.com/discobox-ai/discobox/pkg/execstream/inputwindow"
 )
 
 func TestPoolConsoleCommandParsing(t *testing.T) {
@@ -207,5 +209,108 @@ func TestPoolConsoleCommandRequiresCompletion(t *testing.T) {
 				t.Fatalf("error=%v", err)
 			}
 		})
+	}
+}
+
+// A command's Ctrl-C is a Signal frame, and it reaches the server however much
+// stdin the command has left unread: the CLI sends no more than the window
+// past what the server has acknowledged, and waiting for room holds up no
+// other frame. An acknowledgement lets the input go on, and is not output.
+func TestPoolConsoleSignalPassesInputWaitingForItsWindow(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	full := make(chan struct{})
+	signal := make(chan struct{})
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		socket, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{inputwindow.Subprotocol}})
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer socket.CloseNow()
+		conn := websocket.NetConn(ctx, socket, websocket.MessageBinary)
+		received := 0
+		for {
+			next, err := frame.Read(conn)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if next.Type == frame.Signal {
+				break
+			}
+			received += len(next.Payload)
+			if received > inputwindow.Size {
+				t.Errorf("%d bytes of unacknowledged input, past the window", received)
+				return
+			}
+			if received == inputwindow.Size {
+				close(full)
+			}
+		}
+		close(signal)
+		// Room for the rest, which the client is waiting to send.
+		_ = frame.Write(conn, frame.InputAck, inputwindow.EncodeAck(uint64(received)))
+		for received < inputwindow.Size+100 {
+			next, err := frame.Read(conn)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			received += len(next.Payload)
+		}
+		code := int64(130)
+		payload, _ := frame.EncodeExit("exited", &code, "")
+		_ = frame.Write(conn, frame.Exit, payload)
+	}))
+	defer server.Close()
+	app := &App{serverURL: server.URL, autoStart: autoStartServerFalse}
+	frames, err := app.openPoolExecAttach(ctx, poolConsoleRoute("proj_1", "pool_1"), []string{"sleep", "600"}, false, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer frames.Close()
+	session := client.New(client.Options{Conn: frames, InputWindow: frames.window})
+	read := make(chan frame.Frame, 1)
+	go func() {
+		next, err := frames.ReadFrame()
+		if err != nil {
+			t.Error(err)
+		}
+		read <- next
+	}()
+	sent := make(chan error, 1)
+	// The first payload leaves less room than the second needs, so the second
+	// is split.
+	go func() {
+		err := session.WriteFrame(frame.Input, make([]byte, inputwindow.Size-100))
+		if err == nil {
+			err = session.WriteFrame(frame.Input, make([]byte, 200))
+		}
+		sent <- err
+	}()
+	select {
+	case <-full:
+	case <-ctx.Done():
+		t.Fatal("the window was not filled")
+	}
+	select {
+	case err := <-sent:
+		t.Fatalf("input past the window did not wait: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if err := session.WriteFrame(frame.Signal, []byte("INT")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-signal:
+	case <-ctx.Done():
+		t.Fatal("the signal did not pass the waiting input")
+	}
+	if err := <-sent; err != nil {
+		t.Fatal(err)
+	}
+	if next := <-read; next.Type != frame.Exit {
+		t.Fatalf("frame = %d, want the exit with no acknowledgement before it", next.Type)
 	}
 }

@@ -1,7 +1,8 @@
 # 26-12-21-918 — A pool console command's stdin is acknowledged in bytes, and its signals never wait on it
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-21
+- Accepted by merging #2653, 2026-12-23
 - **Issue**: [#2388](https://github.com/discobox-ai/discobox/issues/2388)
 - **Relates to**: [26-12-04-307](26-12-04-307-the-pool-console-runs-one-command-with-no-terminal.md)
   §2, whose Signal frame this keeps deliverable whatever stdin is piped;
