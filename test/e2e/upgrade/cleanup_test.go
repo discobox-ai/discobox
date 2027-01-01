@@ -1,7 +1,6 @@
 package upgrade
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -9,9 +8,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	// The server's database is a SQLite one.
-	_ "github.com/glebarez/go-sqlite"
 
 	"github.com/discobox-ai/discobox/test/e2e/testcli"
 )
@@ -27,8 +23,6 @@ func cleanUp() error {
 	suite.interrupted.Store(false)
 
 	problems := []error{}
-	ids, err := poolIDs()
-	problems = append(problems, err)
 	if suite.server.launched {
 		problems = append(problems, deleteThroughServer())
 	}
@@ -37,40 +31,17 @@ func cleanUp() error {
 			problems = append(problems, err, old.kill())
 		}
 	}
-	for _, id := range ids {
-		problems = append(problems, deleteFromDocker(id))
+	for _, b := range suite.boxes {
+		// A pool has no ID here if the run ended before the test learned it.
+		if b.pool.id != "" {
+			problems = append(problems, deleteFromDocker(b.pool.id))
+		}
 	}
 	problems = append(problems, suite.server.keepLogs(), os.RemoveAll(suite.server.sockets))
 	for _, name := range []string{"server", "home", "cli", "skills", "empty.env"} {
 		problems = append(problems, os.RemoveAll(filepath.Join(suite.dir, name)))
 	}
 	return errors.Join(problems...)
-}
-
-// poolIDs reads the pools from the server's own database, where those of a
-// server that failed to start are too.
-func poolIDs() (ids []string, err error) {
-	if _, err := os.Stat(databaseFile()); errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	db, err := sql.Open("sqlite", databaseFile())
-	if err != nil {
-		return nil, err
-	}
-	defer func() { err = errors.Join(err, db.Close()) }()
-	rows, err := db.Query("select id from pools") //nolint:noctx // A local file.
-	if err != nil {
-		return nil, fmt.Errorf("read the pools from the database: %w", err)
-	}
-	defer rows.Close() //nolint:errcheck // rows.Err says what went wrong.
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return ids, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
 }
 
 // deleteThroughServer purges the boxes and then deletes the pools, as a person
