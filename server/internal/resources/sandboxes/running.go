@@ -41,6 +41,10 @@ func (s *Service) AcquireRunningSandboxHTTPClient(ctx context.Context, projectID
 // SandboxNotRunning is the conflict that answers a request refused because its
 // sandbox is not running. A sandbox whose start or repair is under way is named
 // as that, instead of telling the caller to start it (#1711).
+//
+// The CLI knows this answer from other conflicts by the words "is not
+// running", "is still starting" and "is still repairing" after "discobox"
+// (sandboxcreate.NotRunning). Keep them.
 func (s *Service) SandboxNotRunning(ctx context.Context, projectID, sandboxID string) error {
 	sb, err := s.store.GetSandbox(ctx, projectID, sandboxID)
 	if err != nil {

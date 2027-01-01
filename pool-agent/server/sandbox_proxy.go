@@ -109,7 +109,7 @@ func registerSandboxProxyRoutes(router chi.Router, service *sandboxService) {
 	// The meta file (ADR 0136). Writing it starts a stopped sandbox like any
 	// other use: the sandbox is where its name, description and tags live, so a
 	// change cannot be taken while it is down.
-	router.Method(http.MethodPatch, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/meta", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
+	router.Method(http.MethodPatch, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/meta", service.onUse(needsSandbox, service.reportMetaEdit(service.sandboxAgentProxyHandler())))
 
 	// direct-tcpip tunnel (ADR 0024 §3). Reuses sandboxAgentProxyHandler and
 	// onUse unchanged: the handler already generically forwards any
@@ -208,6 +208,19 @@ func (s *sandboxService) recordSend(next http.Handler) http.Handler {
 		if err := s.runtime.RecordSend(r.Context(), chi.URLParam(r, "sandboxId"), at); err != nil {
 			slog.WarnContext(r.Context(), "record a discobox's last send", "sandboxId", chi.URLParam(r, "sandboxId"), "error", err)
 		}
+	})
+}
+
+// reportMetaEdit says that an edit of a sandbox's name, description or tags was
+// relayed (Config.MetaEdited). It says so after the sandbox answered, and also
+// when the answer was lost on its way, because the sandbox may have taken the
+// edit.
+func (s *sandboxService) reportMetaEdit(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.metaEdited != nil {
+			defer s.metaEdited(chi.URLParam(r, "sandboxId"))
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 

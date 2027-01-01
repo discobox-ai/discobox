@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/http/httptrace"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1135,4 +1136,59 @@ func proxyReadErrorLine(t *testing.T, logged *bytes.Buffer) string {
 	}
 	t.Fatalf("no read error logged; log = %q", logged.String())
 	return ""
+}
+
+// The status poller learns of every edit of a sandbox's name, description and
+// tags that is relayed, once the sandbox has answered, and of nothing else.
+func TestARelayedMetaEditIsReported(t *testing.T) {
+	answered := false
+	status := http.StatusOK
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		answered = true
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(upstream.Close)
+	baseURL, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var edited []string
+	publicKey, sign := testPoolTokenSigner(t)
+	router, err := NewRouter(Config{
+		Identity: Identity{ProjectID: "project-1", PoolID: "pool-1"},
+		Runtime:  newProxyTestRuntime(t, baseURL),
+		MetaEdited: func(sandboxID string) {
+			if !answered {
+				t.Error("the edit was reported before the sandbox answered")
+			}
+			edited = append(edited, sandboxID)
+		},
+		ControlPlanePublicKey: publicKey,
+	})
+	if err != nil {
+		t.Fatalf("new router: %v", err)
+	}
+	call := func(method, suffix, scope string) {
+		t.Helper()
+		answered = false
+		req := httptest.NewRequestWithContext(t.Context(), method, "/api/project/project-1/pool/pool-1/sandboxes/sandbox-1"+suffix, strings.NewReader(`{}`))
+		req.Header.Set("Authorization", "Bearer "+sign("project-1", "pool-1", "sandbox-1", scope))
+		req.Header.Set(sandboxAgentAuthorizationHeader, "Bearer sandbox-token")
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, req)
+		if resp.Code != status {
+			t.Fatalf("%s %s = %d, body = %s", method, suffix, resp.Code, resp.Body.String())
+		}
+	}
+	call(http.MethodGet, "/execs", ScopeExecRead)
+	if len(edited) != 0 {
+		t.Errorf("a listing was reported as an edit of %v", edited)
+	}
+	call(http.MethodPatch, "/meta", ScopeExecWrite)
+	status = http.StatusBadGateway
+	call(http.MethodPatch, "/meta", ScopeExecWrite)
+	if want := []string{"sandbox-1", "sandbox-1"}; !slices.Equal(edited, want) {
+		t.Errorf("edits reported = %v, want %v", edited, want)
+	}
 }

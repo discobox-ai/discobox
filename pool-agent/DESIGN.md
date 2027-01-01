@@ -1382,6 +1382,10 @@ Most polls send nothing. An unchanged report is sent when:
 - the server accepted a new runtime state for the sandbox
   (`statesAccepted`), the runtime reported a state change, or the agent was
   unreachable
+- a client edited the sandbox's name, description or tags through this pool
+  (`metaEdited`), because the server records the edit itself. Reports probed
+  within a second of the edit are sent and do not count as accepted, because a
+  status gives its time in whole seconds
 
 The record of the last report is taken before the poll and replaced when it is
 forgotten, so a report that was already on its way when a state changed does not

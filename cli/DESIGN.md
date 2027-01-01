@@ -2326,8 +2326,12 @@ instead (below).
   (`internal/cli/live_ports.go`) asks `GET .../agent/status?only=ports` and puts
   the answer in the row it was given as `agentStatus.ports`, where the code that
   reads ports already looks. It asks nothing when the row already has ports,
-  which an older server reports. A 404 or 409 means no ports: the server has no
-  such route, or the sandbox is not running. The console asks for the sandbox in
+  which an older server reports. A 404 means no ports, because the server has no
+  such route, and so does the 409 of a sandbox that is not running
+  (`sandboxcreate.NotRunning`). Any other 409, such as the one for a pool that
+  cannot be reached, is a failed listing, which
+  changes nothing that is forwarded. `discobox proxy` says a failure once while it
+  stays the same. The console asks for the sandbox in
   focus, on each beat, and waits at most 2 seconds.
 - The transport is the control plane's `/api/projects/{p}/sandboxes/{s}/tcp/attach`
   websocket, which is ADR 0024 §3's tunnel exposed at the HTTP edge. Each

@@ -1387,6 +1387,12 @@ is #2285 again.
   `acceptedReportOf` and `stateChangesSoFar` before `probeAt` is taken, or a
   state that is accepted in between has the poller record a report that the
   control plane dropped, and an unchanged status is not sent again for 10 minutes.
+- **Anything that changes what the control plane holds of a report, other than a
+  report, must make the poller forget the last one** (`statusreport.go`). The
+  poller compares a status with what it last sent, not with what the control
+  plane holds. An edit of a tag is recorded by the control plane directly, so a
+  sandbox that put the old tag back before the next poll was not reported, and
+  listings showed the edit for up to 10 minutes.
 - **A waiter must not spin.** Every way a wait can come back without holding —
   a failure, a 404, no version, the named version answered at once — is
   followed by a pause, or one sandbox with an older or broken agent costs a

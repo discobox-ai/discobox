@@ -67,6 +67,8 @@ func TestSandboxNotRunningSaysWhatToDo(t *testing.T) {
 		t.Fatal(err)
 	}
 	reportRuntimeState(t, service, model.SandboxRuntimeStateStopped)
+	// The CLI knows the answer by these words (sandboxcreate.NotRunning).
+	wantStatus(t, service.SandboxNotRunning(ctx, "project-1", "sb-1"), http.StatusConflict, "discobox sb-1 is not running")
 	wantStatus(t, service.SandboxNotRunning(ctx, "project-1", "sb-1"), http.StatusConflict, "Start it with `discobox start sb-1`")
 	wantStatus(t, service.SandboxNotRunning(ctx, "project-1", "sb-2"), http.StatusNotFound, "")
 }

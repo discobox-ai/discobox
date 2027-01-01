@@ -166,6 +166,9 @@ func (a *App) runProxy(ctx context.Context, client *apiclientgen.Client, project
 	// come from the listing, and a blip in the API is not the sandbox
 	// forgetting them.
 	var reported []portforward.Target
+	// failure is the last listing's failure, said once while it stays the same:
+	// a pool can be away for minutes, and it is asked every few seconds.
+	var failure string
 	for {
 		listed, err := a.fetchSandboxPortTargets(ctx, client, projectID, sandboxID)
 		if err != nil {
@@ -173,8 +176,12 @@ func (a *App) runProxy(ctx context.Context, client *apiclientgen.Client, project
 			// failed is not a reason to drop the ports already bound: the
 			// tunnels through them are still good, and named ports do not
 			// depend on the listing at all.
-			say(fmt.Sprintf("listing ports: %v", err))
+			if text := err.Error(); text != failure {
+				failure = text
+				say("listing ports: " + text)
+			}
 		} else {
+			failure = ""
 			reported = listed
 		}
 		if err == nil || len(requested) > 0 {
