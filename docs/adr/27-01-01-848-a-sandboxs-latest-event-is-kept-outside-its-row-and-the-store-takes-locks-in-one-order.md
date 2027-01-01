@@ -83,9 +83,18 @@ A table, `sandbox_latest_events`, has one row per sandbox: `sandbox_id`, the
 primary key, and `seq`, which is indexed for the prune. It has no foreign key,
 so writing it locks no parent.
 
-Only the event recorder writes the table. It does so after it has taken the
-lock on `sandbox_event_log`, and it deletes the row when it records the
+Only the event recorder adds or changes a row. It does so after it has taken
+the lock on `sandbox_event_log`, and it deletes the row when it records the
 sandbox's deletion. The `sandboxes` row is not written to record an event.
+
+An older server that deletes a sandbox leaves its row in this table behind. So
+a row counts only while its sandbox exists:
+
+- The replay of a project's current state reads the table together with
+  `sandboxes`, and leaves out a row with no sandbox. A deleted sandbox is then
+  never replayed as a live one.
+- The event prune makes the same check, so a leftover row does not keep an old
+  event. The prune also deletes the leftover rows.
 
 `seq` still comes from the counter in `sandbox_event_log`, and the counter is
 still the last lock that a transaction waits for. ADR 26-10-29-316 §3 needs
@@ -112,12 +121,12 @@ a group with several tables has the fixed table order shown.
 | 6 | `sandboxes` |
 | 7 | Other rows that belong to one sandbox, such as its model usage |
 | 8 | `secrets` |
-| 9 | `secret_bindings` |
+| 9 | `secret_bindings`, in ID order except when a tree is deleted, as described below |
 | 10 | Requests, host trusts, and refusals: secret requests, refresh requests, host trust requests, host trusts, API access requests, adoption requests, secret rejections |
 | 11 | `reconcile_dirty`, by resource type and then resource ID |
-| 12 | `sandbox_event_log`, then the event rows and `sandbox_latest_events` |
+| 12 | `sandbox_event_log`, and then the new event rows and `sandbox_latest_events` |
 
-Five rules go with the order:
+Five rules go with the order, and two exceptions follow them:
 
 - **An `UPDATE` or a `DELETE` is a lock.** It counts at the point where it
   runs, as `SELECT ... FOR UPDATE` does.
@@ -134,9 +143,32 @@ Five rules go with the order:
   26-12-31-025 §4, for a transaction that creates the report rows, still
   stands.
 
+**Deleting a tree of bindings.** A binding can be handed on, which makes a
+child binding of the same secret. A delete locks a parent before it reads the
+children, so that it does not miss a child that is being added. A child's ID
+can sort before its parent's, so ID order does not fit. Instead, every
+transaction that deletes a binding with its children first locks the secret
+`FOR NO KEY UPDATE` or stronger. Then it locks parents before children. This
+covers a revocation, the expiry of a binding, and the delete of a secret, a
+sandbox, or a harness config. All bindings in a tree have the same secret, and
+every other writer of a binding locks the secret at least `FOR SHARE`. So two
+transactions never lock bindings of one tree at the same time in different
+orders. A transaction that deletes trees of several secrets locks all the
+secrets first, in ID order. The rule in `REVIEW.md` to lock a delegation
+before listing its children stays.
+
+**Pruning events.** `PruneSandboxEvents` deletes old event rows, and only then
+locks `sandbox_event_log` to move the watermark. It keeps that sequence. If it
+took the counter first, every transaction that records an event would wait for
+the whole delete. The sequence is safe because no other transaction locks an
+event row that already exists. The recorder inserts events and reads them
+without a lock. One prune runs at a time, as one reconcile job. The same
+reasons cover the leftover `sandbox_latest_events` rows, because no recorder
+writes the row of a sandbox that is gone.
+
 ### 3. Event recording takes no new sandbox lock at the commit
 
-A transaction locks the sandboxes that it will note for an event at step 6,
+A transaction locks the sandboxes that it will note for an event in group 6,
 with the sandboxes it writes, in one ID-ordered statement. Noting a sandbox
 that the transaction has neither locked nor inserted is an error, on SQLite
 too. At the commit, the recorder reads rows that are already locked, and the
@@ -151,15 +183,39 @@ order. An answer to a request starts from the request's ID. A new secret value
 starts from the secret, and its sandboxes are found through refresh requests
 and refusals. These operations do the following:
 
-1. Read the lower rows without a lock to find the sandboxes.
-2. Lock the sandboxes, and then the lower rows, in order.
+1. Read the lower rows without a lock to find the sandboxes, and the harness
+   configs where the paragraphs below need them.
+2. Lock the harness configs, the sandboxes, and then the lower rows, in order.
 3. Read the lower rows again under the locks, and decide from that read.
-4. If the second read names a sandbox that is not locked, roll back and start
-   again. After a few attempts, answer 409 and ask the caller to retry.
+4. If the second read names a sandbox or a harness config that is not locked,
+   roll back and start again. After a few attempts, answer 503 and ask the
+   caller to retry. Nothing has been written.
 
-For this to end, the set must not grow once the secret is locked. Filing a
-refresh request, moving one to another sandbox, and recording a refusal
-therefore lock the secret `FOR SHARE` before they write.
+The answer is 503 and not 409 because clients already give a 409 a meaning.
+The console takes any 409 from the route that renews a secret's value as
+"somebody else renewed it first". It would drop the new value and report a
+success, and released CLIs would do the same. The console shows a 503 from
+that route as a failed renewal, and the request stays open.
+
+The set of sandboxes must also not grow after the second read. It has two
+sources, and each needs a lock:
+
+- **Requests and refusals of the secret.** Filing a refresh request, moving
+  one to another sandbox, and recording a refusal lock the secret `FOR SHARE`
+  before they write.
+- **Sandboxes that show a refusal because of their harness config.** When a
+  harness config owns a refused secret, every present sandbox on that config
+  shows the refusal. An operation that adds or clears such a refusal locks the
+  owning harness configs `FOR NO KEY UPDATE`, in group 4.
+  A sandbox joins the set when it is created, when it changes its harness
+  config, or when it is unarchived. Each of those locks the harness config
+  `FOR SHARE` first, so it waits. §4 already requires that lock for the first
+  two, and an unarchive now takes it too.
+
+An operation on a secret with no refusal locks no harness config. Neither does
+a repeated refusal that only raises a count. The sweep that clears old
+refusals handles one secret in each transaction, so that it does not hold the
+harness configs of many projects at once.
 
 Only the operation that opened the transaction starts it again.
 `Store.Transaction` never reruns its callback, because callbacks change
@@ -185,6 +241,8 @@ adds a child now takes a lock that says so:
   the insert. So does a change of a sandbox's pool or harness config, before
   it locks the sandbox. That change no longer needs `NOWAIT`, or the 409 that
   `NOWAIT` can return today.
+
+§6 keeps `FOR UPDATE` in two of these places during an upgrade.
 
 **A rename** of a pool or a harness config needs one more step. `name` is in a
 unique index, so an update that changes it takes a lock as strong as
@@ -220,13 +278,19 @@ each of these pairs, and each must pass without `40P01`:
 - a new value for a secret, and a delete of the secret, against an approval
   that uses it
 - both answers to a host trust request, against a delete
+- a delete of a secret, against a revocation of a binding whose child has the
+  lower ID
+- a new value for a refused secret, against a create and an unarchive of a
+  sandbox on the harness config that owns it, where the sandbox's latest event
+  must not show the refusal
 - a sandbox create, against a rename, where the new sandbox's latest event
   must have the new name
 - a pool create, against a transaction that holds `Store.LockProject`
 
 `server/internal/store/REVIEW.md` states the order of §2 and the rules of §2
-to §4 once. They replace its separate ordering rules. The reasons and past
-failures recorded there stay where they still explain a rule.
+to §4 once. They replace its separate ordering rules, except the rule on
+delegations that §2 keeps. The reasons and past failures recorded there stay
+where they still explain a rule.
 
 ### 6. Older servers keep working during an upgrade
 
@@ -249,6 +313,15 @@ Writing the column is the second write that §1 removes. So the deadlocks can
 still happen until the last older server stops, as they can today. Older
 servers also keep their old lock order until then.
 
+Older servers do not take the explicit locks of §4 either. Their
+`CreateSandbox` and `CreatePool` have only the foreign key check, which
+`FOR UPDATE` blocks and `FOR NO KEY UPDATE` does not. So while an older server
+is live, `Store.LockProject` and the first step of a rename still lock
+`FOR UPDATE`. An older server then cannot add a pool while the configuration
+file is applied, or a sandbox that a rename misses. An older server's
+unarchive takes no lock on the harness config, so its sandbox's event can show
+a refusal that was just cleared, until the next comparison described below.
+
 An older server can return after the new servers have stopped writing the
 column. When new servers see it, they bring the column up to date for all
 sandboxes and write it again. Before that, the older server can replay an old
@@ -257,6 +330,13 @@ an old one, or prune a sandbox's latest event once it is a day old. The
 comparison of sandboxes with their latest events, which every server start
 makes, repairs a wrong or missing latest event. ADR 26-12-31-025 §4 makes the
 same comparison every minute. A rollback has the same costs.
+
+Before new servers see the returning one, they also use the weaker parent
+locks. A sandbox that it creates during a rename can keep the old name in its
+latest event until the same comparison. A pool that it creates while the
+configuration file is applied can end up on a provider that the file has just
+changed. That needs a server to return, and a pool create to meet an apply,
+within the same moment, and it is accepted.
 
 ## Alternatives rejected
 
@@ -309,8 +389,15 @@ same comparison every minute. A rollback has the same costs.
   `FOR UPDATE`. It will now also wait for the plain updates of a pool.
 - A change to a sandbox's pool or harness config waits for a rename, where it
   could return 409 before.
-- An operation on a secret can return 409 if refresh requests for the secret
-  keep arriving from new sandboxes while it runs.
+- An operation on a secret can return 503 if the sandboxes or harness configs
+  that it affects keep changing while it takes its locks. Refresh requests
+  from new sandboxes, and new bindings of a refused secret to harness configs,
+  can cause it. The person has to retry, and a value made by a command has to
+  be made again.
+- A new value for a refused secret makes creates, unarchives, and harness
+  changes on the harness configs that own it wait until the value is saved.
+- Revoking one binding of a secret waits for other writes of that secret and
+  its bindings. Today only writes of the same tree wait.
 - A delete of a sandbox takes its steps in a new order. It locks the secrets
   before it deletes the bindings, where it deletes the bindings first today,
   and it marks reconcile jobs last.
@@ -328,7 +415,11 @@ same comparison every minute. A rollback has the same costs.
   order.
 - How often a server checks for older servers, and how it updates the column
   for one that returns.
-- The number of attempts before the 409.
+- The number of attempts before the 503.
+- How a transaction that works through several projects one by one, as the
+  apply of the configuration file's providers does, locks all of them first.
+- How `DeleteSecret` and `DeleteHarnessConfig` find their sandboxes before the
+  first lock when they run inside a larger transaction.
 
 ## Revisit when
 
