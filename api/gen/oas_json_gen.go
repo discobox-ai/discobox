@@ -11178,7 +11178,7 @@ func (s *HarnessConfig) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"volumes\"")
 			}
 		default:
-			return errors.Errorf("unexpected field %q", k)
+			return d.Skip()
 		}
 		return nil
 	}); err != nil {
@@ -18629,11 +18629,33 @@ func (s *ListSandboxesBody) encodeFields(e *jx.Encoder) {
 			e.ArrEnd()
 		}
 	}
+	{
+		if s.Pools != nil {
+			e.FieldStart("pools")
+			e.ArrStart()
+			for _, elem := range s.Pools {
+				elem.Encode(e)
+			}
+			e.ArrEnd()
+		}
+	}
+	{
+		if s.HarnessConfigs != nil {
+			e.FieldStart("harnessConfigs")
+			e.ArrStart()
+			for _, elem := range s.HarnessConfigs {
+				elem.Encode(e)
+			}
+			e.ArrEnd()
+		}
+	}
 }
 
-var jsonFieldsNameOfListSandboxesBody = [2]string{
+var jsonFieldsNameOfListSandboxesBody = [4]string{
 	0: "$schema",
 	1: "sandboxes",
+	2: "pools",
+	3: "harnessConfigs",
 }
 
 // Decode decodes ListSandboxesBody from json.
@@ -18680,8 +18702,42 @@ func (s *ListSandboxesBody) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"sandboxes\"")
 			}
+		case "pools":
+			if err := func() error {
+				s.Pools = make([]Pool, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem Pool
+					if err := elem.Decode(d); err != nil {
+						return err
+					}
+					s.Pools = append(s.Pools, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"pools\"")
+			}
+		case "harnessConfigs":
+			if err := func() error {
+				s.HarnessConfigs = make([]HarnessConfig, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem HarnessConfig
+					if err := elem.Decode(d); err != nil {
+						return err
+					}
+					s.HarnessConfigs = append(s.HarnessConfigs, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"harnessConfigs\"")
+			}
 		default:
-			return errors.Errorf("unexpected field %q", k)
+			return d.Skip()
 		}
 		return nil
 	}); err != nil {
@@ -25377,6 +25433,39 @@ func (s *OptSandboxAgentSummaryGit) UnmarshalJSON(data []byte) error {
 	return s.Decode(d)
 }
 
+// Encode encodes SandboxAgentSummaryPrimary as json.
+func (o OptSandboxAgentSummaryPrimary) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	o.Value.Encode(e)
+}
+
+// Decode decodes SandboxAgentSummaryPrimary from json.
+func (o *OptSandboxAgentSummaryPrimary) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptSandboxAgentSummaryPrimary to nil")
+	}
+	o.Set = true
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptSandboxAgentSummaryPrimary) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptSandboxAgentSummaryPrimary) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
 // Encode encodes SandboxAgentSummaryProgram as json.
 func (o OptSandboxAgentSummaryProgram) Encode(e *jx.Encoder) {
 	if !o.Set {
@@ -25406,6 +25495,40 @@ func (s OptSandboxAgentSummaryProgram) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *OptSandboxAgentSummaryProgram) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes SandboxAgentSummaryProvision as json.
+func (o OptSandboxAgentSummaryProvision) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	o.Value.Encode(e)
+}
+
+// Decode decodes SandboxAgentSummaryProvision from json.
+func (o *OptSandboxAgentSummaryProvision) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptSandboxAgentSummaryProvision to nil")
+	}
+	o.Set = true
+	o.Value = make(SandboxAgentSummaryProvision)
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptSandboxAgentSummaryProvision) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptSandboxAgentSummaryProvision) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }
@@ -44077,7 +44200,7 @@ func (s *Sandbox) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"updatedAt\"")
 			}
 		default:
-			return errors.Errorf("unexpected field %q", k)
+			return d.Skip()
 		}
 		return nil
 	}); err != nil {
@@ -49118,6 +49241,18 @@ func (s *SandboxAgentSummary) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.Primary.Set {
+			e.FieldStart("primary")
+			s.Primary.Encode(e)
+		}
+	}
+	{
+		if s.Provision.Set {
+			e.FieldStart("provision")
+			s.Provision.Encode(e)
+		}
+	}
+	{
 		if s.HarnessConfigCandidate.Set {
 			e.FieldStart("harnessConfigCandidate")
 			s.HarnessConfigCandidate.Encode(e)
@@ -49125,11 +49260,13 @@ func (s *SandboxAgentSummary) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSandboxAgentSummary = [4]string{
+var jsonFieldsNameOfSandboxAgentSummary = [6]string{
 	0: "program",
 	1: "git",
 	2: "provisionFailed",
-	3: "harnessConfigCandidate",
+	3: "primary",
+	4: "provision",
+	5: "harnessConfigCandidate",
 }
 
 // Decode decodes SandboxAgentSummary from json.
@@ -49170,6 +49307,26 @@ func (s *SandboxAgentSummary) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"provisionFailed\"")
 			}
+		case "primary":
+			if err := func() error {
+				s.Primary.Reset()
+				if err := s.Primary.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"primary\"")
+			}
+		case "provision":
+			if err := func() error {
+				s.Provision.Reset()
+				if err := s.Provision.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"provision\"")
+			}
 		case "harnessConfigCandidate":
 			if err := func() error {
 				s.HarnessConfigCandidate.Reset()
@@ -49181,7 +49338,7 @@ func (s *SandboxAgentSummary) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"harnessConfigCandidate\"")
 			}
 		default:
-			return errors.Errorf("unexpected field %q", k)
+			return d.Skip()
 		}
 		return nil
 	}); err != nil {
@@ -49499,6 +49656,103 @@ func (s *SandboxAgentSummaryGit) UnmarshalJSON(data []byte) error {
 }
 
 // Encode implements json.Marshaler.
+func (s *SandboxAgentSummaryPrimary) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields encodes fields.
+func (s *SandboxAgentSummaryPrimary) encodeFields(e *jx.Encoder) {
+	{
+		if s.TerminalId.Set {
+			e.FieldStart("terminalId")
+			s.TerminalId.Encode(e)
+		}
+	}
+	{
+		if s.ExecStatus.Set {
+			e.FieldStart("execStatus")
+			s.ExecStatus.Encode(e)
+		}
+	}
+	{
+		if s.StartedAt.Set {
+			e.FieldStart("startedAt")
+			s.StartedAt.Encode(e, json.EncodeDateTime)
+		}
+	}
+}
+
+var jsonFieldsNameOfSandboxAgentSummaryPrimary = [3]string{
+	0: "terminalId",
+	1: "execStatus",
+	2: "startedAt",
+}
+
+// Decode decodes SandboxAgentSummaryPrimary from json.
+func (s *SandboxAgentSummaryPrimary) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode SandboxAgentSummaryPrimary to nil")
+	}
+
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		switch string(k) {
+		case "terminalId":
+			if err := func() error {
+				s.TerminalId.Reset()
+				if err := s.TerminalId.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"terminalId\"")
+			}
+		case "execStatus":
+			if err := func() error {
+				s.ExecStatus.Reset()
+				if err := s.ExecStatus.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"execStatus\"")
+			}
+		case "startedAt":
+			if err := func() error {
+				s.StartedAt.Reset()
+				if err := s.StartedAt.Decode(d, json.DecodeDateTime); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"startedAt\"")
+			}
+		default:
+			return d.Skip()
+		}
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode SandboxAgentSummaryPrimary")
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *SandboxAgentSummaryPrimary) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *SandboxAgentSummaryPrimary) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
 func (s *SandboxAgentSummaryProgram) Encode(e *jx.Encoder) {
 	e.ObjStart()
 	s.encodeFields(e)
@@ -49607,6 +49861,64 @@ func (s *SandboxAgentSummaryProgram) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *SandboxAgentSummaryProgram) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s SandboxAgentSummaryProvision) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields implements json.Marshaler.
+func (s SandboxAgentSummaryProvision) encodeFields(e *jx.Encoder) {
+	for k, elem := range s {
+		e.FieldStart(k)
+
+		if len(elem) != 0 {
+			e.Raw(elem)
+		}
+	}
+}
+
+// Decode decodes SandboxAgentSummaryProvision from json.
+func (s *SandboxAgentSummaryProvision) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode SandboxAgentSummaryProvision to nil")
+	}
+	m := s.init()
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		var elem jx.Raw
+		if err := func() error {
+			v, err := d.RawAppend(nil)
+			elem = jx.Raw(v)
+			if err != nil {
+				return err
+			}
+			return nil
+		}(); err != nil {
+			return errors.Wrapf(err, "decode field %q", k)
+		}
+		m[string(k)] = elem
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode SandboxAgentSummaryProvision")
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s SandboxAgentSummaryProvision) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *SandboxAgentSummaryProvision) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }
@@ -58724,12 +59036,14 @@ func (s *SandboxModelUsage) Encode(e *jx.Encoder) {
 // encodeFields encodes fields.
 func (s *SandboxModelUsage) encodeFields(e *jx.Encoder) {
 	{
-		e.FieldStart("models")
-		e.ArrStart()
-		for _, elem := range s.Models {
-			elem.Encode(e)
+		if s.Models != nil {
+			e.FieldStart("models")
+			e.ArrStart()
+			for _, elem := range s.Models {
+				elem.Encode(e)
+			}
+			e.ArrEnd()
 		}
-		e.ArrEnd()
 	}
 	{
 		e.FieldStart("total")
@@ -58783,7 +59097,6 @@ func (s *SandboxModelUsage) Decode(d *jx.Decoder) error {
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
 		case "models":
-			requiredBitSet[0] |= 1 << 0
 			if err := func() error {
 				s.Models = make([]ModelTokenCounts, 0)
 				if err := d.Arr(func(d *jx.Decoder) error {
@@ -58872,7 +59185,7 @@ func (s *SandboxModelUsage) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [1]uint8{
-		0b00010011,
+		0b00010010,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -61769,7 +62082,7 @@ func (s *SandboxRuntime) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"oomKill\"")
 			}
 		default:
-			return errors.Errorf("unexpected field %q", k)
+			return d.Skip()
 		}
 		return nil
 	}); err != nil {
@@ -65146,12 +65459,14 @@ func (s *SandboxTaskUsage) encodeFields(e *jx.Encoder) {
 		json.EncodeDateTime(e, s.Start)
 	}
 	{
-		e.FieldStart("models")
-		e.ArrStart()
-		for _, elem := range s.Models {
-			elem.Encode(e)
+		if s.Models != nil {
+			e.FieldStart("models")
+			e.ArrStart()
+			for _, elem := range s.Models {
+				elem.Encode(e)
+			}
+			e.ArrEnd()
 		}
-		e.ArrEnd()
 	}
 	{
 		e.FieldStart("total")
@@ -65208,7 +65523,6 @@ func (s *SandboxTaskUsage) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"start\"")
 			}
 		case "models":
-			requiredBitSet[0] |= 1 << 2
 			if err := func() error {
 				s.Models = make([]ModelTokenCounts, 0)
 				if err := d.Arr(func(d *jx.Decoder) error {
@@ -65256,7 +65570,7 @@ func (s *SandboxTaskUsage) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [1]uint8{
-		0b00001111,
+		0b00001011,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.

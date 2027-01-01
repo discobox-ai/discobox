@@ -9636,6 +9636,12 @@ type ListSandboxesBody struct {
 	Schema OptURI `json:"$schema"`
 	// Sandboxes.
 	Sandboxes []Sandbox `json:"sandboxes"`
+	// Each pool a listed sandbox is on, once, in the form a sandbox embeds it. Present only with
+	// compact=true. A sandbox's poolId is the id of its pool here.
+	Pools []Pool `json:"pools"`
+	// Each harness config a listed sandbox uses, once, in the form a sandbox embeds it. Present only
+	// with compact=true. A sandbox's config.harnessConfigId is the id of its harness config here.
+	HarnessConfigs []HarnessConfig `json:"harnessConfigs"`
 }
 
 // GetSchema returns the value of Schema.
@@ -9648,6 +9654,16 @@ func (s *ListSandboxesBody) GetSandboxes() []Sandbox {
 	return s.Sandboxes
 }
 
+// GetPools returns the value of Pools.
+func (s *ListSandboxesBody) GetPools() []Pool {
+	return s.Pools
+}
+
+// GetHarnessConfigs returns the value of HarnessConfigs.
+func (s *ListSandboxesBody) GetHarnessConfigs() []HarnessConfig {
+	return s.HarnessConfigs
+}
+
 // SetSchema sets the value of Schema.
 func (s *ListSandboxesBody) SetSchema(val OptURI) {
 	s.Schema = val
@@ -9656,6 +9672,16 @@ func (s *ListSandboxesBody) SetSchema(val OptURI) {
 // SetSandboxes sets the value of Sandboxes.
 func (s *ListSandboxesBody) SetSandboxes(val []Sandbox) {
 	s.Sandboxes = val
+}
+
+// SetPools sets the value of Pools.
+func (s *ListSandboxesBody) SetPools(val []Pool) {
+	s.Pools = val
+}
+
+// SetHarnessConfigs sets the value of HarnessConfigs.
+func (s *ListSandboxesBody) SetHarnessConfigs(val []HarnessConfig) {
+	s.HarnessConfigs = val
 }
 
 func (*ListSandboxesBody) listSandboxesRes() {}
@@ -17081,6 +17107,52 @@ func (o OptSandboxAgentSummaryGit) Or(d SandboxAgentSummaryGit) SandboxAgentSumm
 	return d
 }
 
+// NewOptSandboxAgentSummaryPrimary returns new OptSandboxAgentSummaryPrimary with value set to v.
+func NewOptSandboxAgentSummaryPrimary(v SandboxAgentSummaryPrimary) OptSandboxAgentSummaryPrimary {
+	return OptSandboxAgentSummaryPrimary{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxAgentSummaryPrimary is optional SandboxAgentSummaryPrimary.
+type OptSandboxAgentSummaryPrimary struct {
+	Value SandboxAgentSummaryPrimary
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxAgentSummaryPrimary was set.
+func (o OptSandboxAgentSummaryPrimary) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxAgentSummaryPrimary) Reset() {
+	var v SandboxAgentSummaryPrimary
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxAgentSummaryPrimary) SetTo(v SandboxAgentSummaryPrimary) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxAgentSummaryPrimary) Get() (v SandboxAgentSummaryPrimary, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxAgentSummaryPrimary) Or(d SandboxAgentSummaryPrimary) SandboxAgentSummaryPrimary {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptSandboxAgentSummaryProgram returns new OptSandboxAgentSummaryProgram with value set to v.
 func NewOptSandboxAgentSummaryProgram(v SandboxAgentSummaryProgram) OptSandboxAgentSummaryProgram {
 	return OptSandboxAgentSummaryProgram{
@@ -17121,6 +17193,52 @@ func (o OptSandboxAgentSummaryProgram) Get() (v SandboxAgentSummaryProgram, ok b
 
 // Or returns value if set, or given parameter if does not.
 func (o OptSandboxAgentSummaryProgram) Or(d SandboxAgentSummaryProgram) SandboxAgentSummaryProgram {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxAgentSummaryProvision returns new OptSandboxAgentSummaryProvision with value set to v.
+func NewOptSandboxAgentSummaryProvision(v SandboxAgentSummaryProvision) OptSandboxAgentSummaryProvision {
+	return OptSandboxAgentSummaryProvision{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxAgentSummaryProvision is optional SandboxAgentSummaryProvision.
+type OptSandboxAgentSummaryProvision struct {
+	Value SandboxAgentSummaryProvision
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxAgentSummaryProvision was set.
+func (o OptSandboxAgentSummaryProvision) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxAgentSummaryProvision) Reset() {
+	var v SandboxAgentSummaryProvision
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxAgentSummaryProvision) SetTo(v SandboxAgentSummaryProvision) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxAgentSummaryProvision) Get() (v SandboxAgentSummaryProvision, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxAgentSummaryProvision) Or(d SandboxAgentSummaryProvision) SandboxAgentSummaryProvision {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -31908,15 +32026,22 @@ func (s *SandboxAgentStatusToken) SetToken(val string) {
 }
 
 // What a sandbox listing row shows of the sandbox's latest agent report, served by
-// a summary listing in place of agentStatus. Its fields are fixed: a field the agent
-// adds to its report does not appear here. An observation the report does not carry,
-// or carries unreadably, is absent.
+// a summary listing and by a compact one in place of agentStatus. Its fields are
+// fixed: a field the agent adds to its report does not appear here. An observation
+// the report does not carry, or carries unreadably, is absent.
 // Ref: #/components/schemas/SandboxAgentSummary
 type SandboxAgentSummary struct {
 	Program OptSandboxAgentSummaryProgram `json:"program"`
 	Git     OptSandboxAgentSummaryGit     `json:"git"`
 	// Whether a running sandbox's provisioning has failed with no retry to come.
 	ProvisionFailed OptBool `json:"provisionFailed"`
+	// The sandbox's primary terminal. Present only in a compact listing with view=full.
+	Primary OptSandboxAgentSummaryPrimary `json:"primary"`
+	// What is left of a running sandbox's provisioning, in the form of the report's
+	// provision: the features that are not ready, each with its state, error and
+	// progress. Absent once every feature is ready. Present only in a compact listing
+	// with view=full.
+	Provision OptSandboxAgentSummaryProvision `json:"provision"`
 	// Never sent. A server that still saved harness changes from discoboxes sent the change candidate
 	// the sandbox's agent last recorded here.
 	//
@@ -31939,6 +32064,16 @@ func (s *SandboxAgentSummary) GetProvisionFailed() OptBool {
 	return s.ProvisionFailed
 }
 
+// GetPrimary returns the value of Primary.
+func (s *SandboxAgentSummary) GetPrimary() OptSandboxAgentSummaryPrimary {
+	return s.Primary
+}
+
+// GetProvision returns the value of Provision.
+func (s *SandboxAgentSummary) GetProvision() OptSandboxAgentSummaryProvision {
+	return s.Provision
+}
+
 // GetHarnessConfigCandidate returns the value of HarnessConfigCandidate.
 func (s *SandboxAgentSummary) GetHarnessConfigCandidate() OptString {
 	return s.HarnessConfigCandidate
@@ -31957,6 +32092,16 @@ func (s *SandboxAgentSummary) SetGit(val OptSandboxAgentSummaryGit) {
 // SetProvisionFailed sets the value of ProvisionFailed.
 func (s *SandboxAgentSummary) SetProvisionFailed(val OptBool) {
 	s.ProvisionFailed = val
+}
+
+// SetPrimary sets the value of Primary.
+func (s *SandboxAgentSummary) SetPrimary(val OptSandboxAgentSummaryPrimary) {
+	s.Primary = val
+}
+
+// SetProvision sets the value of Provision.
+func (s *SandboxAgentSummary) SetProvision(val OptSandboxAgentSummaryProvision) {
+	s.Provision = val
 }
 
 // SetHarnessConfigCandidate sets the value of HarnessConfigCandidate.
@@ -32065,6 +32210,48 @@ func (s *SandboxAgentSummaryGit) SetDiff(val OptSandboxAgentSummaryDiff) {
 	s.Diff = val
 }
 
+// The most recently started primary terminal of a sandbox, running or ended.
+// Ref: #/components/schemas/SandboxAgentSummaryPrimary
+type SandboxAgentSummaryPrimary struct {
+	// The terminal's ID, which an out-of-memory kill names.
+	TerminalId OptString `json:"terminalId"`
+	// The status of the terminal's process, as the sandbox's agent reported it, for example running,
+	// exited, failed or lost.
+	ExecStatus OptString `json:"execStatus"`
+	// When the terminal's process started.
+	StartedAt OptDateTime `json:"startedAt"`
+}
+
+// GetTerminalId returns the value of TerminalId.
+func (s *SandboxAgentSummaryPrimary) GetTerminalId() OptString {
+	return s.TerminalId
+}
+
+// GetExecStatus returns the value of ExecStatus.
+func (s *SandboxAgentSummaryPrimary) GetExecStatus() OptString {
+	return s.ExecStatus
+}
+
+// GetStartedAt returns the value of StartedAt.
+func (s *SandboxAgentSummaryPrimary) GetStartedAt() OptDateTime {
+	return s.StartedAt
+}
+
+// SetTerminalId sets the value of TerminalId.
+func (s *SandboxAgentSummaryPrimary) SetTerminalId(val OptString) {
+	s.TerminalId = val
+}
+
+// SetExecStatus sets the value of ExecStatus.
+func (s *SandboxAgentSummaryPrimary) SetExecStatus(val OptString) {
+	s.ExecStatus = val
+}
+
+// SetStartedAt sets the value of StartedAt.
+func (s *SandboxAgentSummaryPrimary) SetStartedAt(val OptDateTime) {
+	s.StartedAt = val
+}
+
 // What the program in a running sandbox's primary terminal last reported of itself.
 // Ref: #/components/schemas/SandboxAgentSummaryProgram
 type SandboxAgentSummaryProgram struct {
@@ -32092,6 +32279,21 @@ func (s *SandboxAgentSummaryProgram) SetState(val string) {
 // SetKind sets the value of Kind.
 func (s *SandboxAgentSummaryProgram) SetKind(val OptString) {
 	s.Kind = val
+}
+
+// What is left of a running sandbox's provisioning, in the form of the report's
+// provision: the features that are not ready, each with its state, error and
+// progress. Absent once every feature is ready. Present only in a compact listing
+// with view=full.
+type SandboxAgentSummaryProvision map[string]jx.Raw
+
+func (s *SandboxAgentSummaryProvision) init() SandboxAgentSummaryProvision {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
 }
 
 // Ref: #/components/schemas/SandboxAgentUninitializedSubmodule
@@ -36305,7 +36507,7 @@ func (s *SandboxMetaTags) init() SandboxMetaTags {
 // server adds, so an older client still reads the discobox carrying them.
 // Ref: #/components/schemas/SandboxModelUsage
 type SandboxModelUsage struct {
-	// The running total per model.
+	// The running total per model. Absent from a compact listing.
 	Models []ModelTokenCounts `json:"models"`
 	// The running total over every model.
 	Total TokenTotals `json:"total"`
@@ -39491,7 +39693,8 @@ type SandboxTaskUsage struct {
 	// The latest send.
 	Since time.Time `json:"since"`
 	// Where the range summed begins. Later than since when the responses before it are no longer kept.
-	Start           time.Time          `json:"start"`
+	Start time.Time `json:"start"`
+	// The tokens of each model. Absent from a compact listing.
 	Models          []ModelTokenCounts `json:"models"`
 	Total           TokenTotals        `json:"total"`
 	AdditionalProps SandboxTaskUsageAdditional
@@ -40119,7 +40322,7 @@ func (s *SandboxUpdateConfig) SetName(val OptString) {
 // this sandbox. Derived at read time by comparing the sandbox's pins to its harness
 // config's current ones and to the platform bundle its server's release last
 // resolved to; it is never stored. Absent when the sandbox's harness config pins
-// nothing to move to.
+// nothing to move to. A compact listing sends available alone.
 // Ref: #/components/schemas/SandboxUpgrade
 type SandboxUpgrade struct {
 	// Whether the harness config now resolves to a different bundle or manifest, or the release to a

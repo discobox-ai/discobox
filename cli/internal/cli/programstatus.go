@@ -1,11 +1,11 @@
 package cli
 
 import (
-	"encoding/json"
 	"time"
 
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
+	"github.com/discobox-ai/discobox/pkg/agentsummary"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
 )
 
@@ -101,64 +101,35 @@ func sandboxPrimaryEnded(sb apimodel.Sandbox) (string, bool) {
 	if state, ok := sb.Runtime.RuntimeState.Get(); !ok || state != apiclientgen.SandboxRuntimeRuntimeStateRunning {
 		return "", false
 	}
-	primary, ok := sandboxPrimarySession(sb)
-	if !ok || !primary.Ended() {
+	primary, ok := sandboxPrimaryTerminal(sb)
+	if !ok || !terminalEnded(primary) {
 		return "", false
 	}
 	// The agent records no end time; a kill in the terminal at or after its
 	// run started, now ended, is the kill it ended at.
-	if kill, ok := sb.Runtime.OomKill.Get(); ok && primary.TerminalID != "" &&
-		kill.TerminalId.Or("") == primary.TerminalID && !kill.At.Before(primary.StartedAt) {
+	if kill, ok := sb.Runtime.OomKill.Get(); ok && primary.TerminalId.Or("") != "" &&
+		kill.TerminalId.Or("") == primary.TerminalId.Value && !kill.At.Before(primary.StartedAt.Or(time.Time{})) {
 		return "oom-killed", true
 	}
-	return terminalSafe(primary.ExecStatus), true
+	return terminalSafe(primary.ExecStatus.Or("")), true
 }
 
-// primarySession is the primary terminal's record among the sessions a box's
-// agent posts: the most recently started primary session, live or ended,
-// whatever its program reported. ExecStatus is its exec's status as posted.
-type primarySession struct {
-	TerminalID string    `json:"terminalId"`
-	ExecStatus string    `json:"execStatus"`
-	StartedAt  time.Time `json:"startedAt"`
-	Primary    bool      `json:"primary"`
-}
-
-// Ended reports whether the session's process has ended: it exited, failed to
-// start or run, or its unit was lost.
-func (s primarySession) Ended() bool {
-	switch s.ExecStatus {
+// terminalEnded reports whether a terminal's process has ended: it exited,
+// failed to start or run, or its unit was lost.
+func terminalEnded(terminal apimodel.SandboxAgentSummaryPrimary) bool {
+	switch terminal.ExecStatus.Or("") {
 	case "exited", "failed", "lost":
 		return true
 	}
 	return false
 }
 
-// sandboxPrimarySession is the primary terminal's record from the box's last
-// posted status, read through a local struct for the reason
-// sandboxProgramStatus's is: the payload is whatever the box's agent sent.
-func sandboxPrimarySession(sb apimodel.Sandbox) (primarySession, bool) {
-	agentStatus, ok := sb.Runtime.AgentStatus.Get()
-	if !ok {
-		return primarySession{}, false
+// sandboxPrimaryTerminal is the box's primary terminal, from its agent report,
+// or from the summary a compact listing has in place of the report. A summary
+// listing's row has neither.
+func sandboxPrimaryTerminal(sb apimodel.Sandbox) (apimodel.SandboxAgentSummaryPrimary, bool) {
+	if report, ok := sb.Runtime.AgentStatus.Get(); ok {
+		return agentsummary.PrimaryTerminal(report["sessions"])
 	}
-	raw, ok := agentStatus["sessions"]
-	if !ok {
-		return primarySession{}, false
-	}
-	var posted []primarySession
-	if json.Unmarshal(raw, &posted) != nil {
-		return primarySession{}, false
-	}
-	var (
-		found primarySession
-		have  bool
-	)
-	for _, session := range posted {
-		if !session.Primary || (have && !session.StartedAt.After(found.StartedAt)) {
-			continue
-		}
-		found, have = session, true
-	}
-	return found, have
+	return sb.Runtime.AgentSummary.Value.Primary.Get()
 }

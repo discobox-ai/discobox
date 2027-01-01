@@ -275,15 +275,10 @@ func (a *App) buildManagedSSHConfig(ctx context.Context, req managedSSHConfigReq
 	if err != nil {
 		return nil, err
 	}
-	sandboxesRes, err := req.client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: req.projectID, View: apiclientgen.NewOptListSandboxesView(apiclientgen.ListSandboxesViewSummary)})
+	sandboxes, err := listSandboxSummaries(ctx, req.client, req.projectID)
 	if err != nil {
 		return nil, err
 	}
-	sandboxesBody, err := expectResponse[apimodel.ListSandboxesBody](sandboxesRes)
-	if err != nil {
-		return nil, err
-	}
-	sandboxes := sandboxesBody.GetSandboxes()
 
 	buildTarget := func(target sshTarget) (managedSSHConfig, error) {
 		proxyCommand, err := target.proxyCommandLine(a.serverURL)

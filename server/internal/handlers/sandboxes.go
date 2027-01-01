@@ -38,12 +38,45 @@ func (h *Handler) ListSandboxes(ctx context.Context, params serverapi.ListSandbo
 	if err != nil {
 		return nil, err
 	}
-	if params.View.Or(serverapi.ListSandboxesViewFull) == serverapi.ListSandboxesViewSummary {
-		for i := range converted {
+	summary := params.View.Or(serverapi.ListSandboxesViewFull) == serverapi.ListSandboxesViewSummary
+	compact := params.Compact.Or(false)
+	for i := range converted {
+		if summary {
 			summarizeAgentStatus(&converted[i])
 		}
+		if compact {
+			agentsummary.Compact(&converted[i])
+		}
 	}
-	return &apimodel.ListSandboxesBody{Sandboxes: converted}, nil
+	body := &apimodel.ListSandboxesBody{Sandboxes: converted}
+	if compact {
+		compactListing(body)
+	}
+	return body, nil
+}
+
+// compactListing moves the pool and harness config each row embeds into the
+// listing's own arrays, each once, in the order the rows first name them (ADR
+// 27-01-01-612 §1). It moves them as the rows hold them, after what the caller
+// may not see was taken out, so a compact listing shows nobody more than an
+// embedding one. Both arrays are there even when empty: absent is the answer
+// of a server that does not know compact.
+func compactListing(body *apimodel.ListSandboxesBody) {
+	body.Pools, body.HarnessConfigs = []apimodel.Pool{}, []apimodel.HarnessConfig{}
+	pools, configs := map[string]bool{}, map[string]bool{}
+	for i := range body.Sandboxes {
+		row := &body.Sandboxes[i]
+		if pool, ok := row.Pool.Get(); ok && !pools[pool.ID] {
+			pools[pool.ID] = true
+			body.Pools = append(body.Pools, pool)
+		}
+		if config, ok := row.HarnessConfig.Get(); ok && !configs[config.ID] {
+			configs[config.ID] = true
+			body.HarnessConfigs = append(body.HarnessConfigs, config)
+		}
+		row.Pool.Reset()
+		row.HarnessConfig.Reset()
+	}
 }
 
 // sandboxToAPI is one sandbox as the routes that change it answer it. A lookup

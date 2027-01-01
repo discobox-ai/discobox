@@ -25,11 +25,15 @@ type sandboxFilter struct {
 	source string
 	// tags are selectors a discobox's recorded tags must all match (ADR 0136).
 	tags []string
-	// view is how much of each discobox's agent report the server serves:
-	// unset is the server's default, the full report, which `discobox ls`
-	// prints. A caller that reads only row fields — a picker, a name lookup —
-	// asks for the summary (ADR 26-12-07-683 §2).
+	// view is how much each row says of its discobox's agent report. Unset is
+	// the server's default, which `discobox ls` prints: the summary, with the
+	// primary terminal and the unfinished provisioning. A caller that reads
+	// neither, such as a picker or a name lookup, asks for the summary view
+	// (ADR 26-12-07-683 §2). Only full gets the report itself.
 	view apiclientgen.ListSandboxesView
+	// full asks for what a listing had before compact ones: each discobox's
+	// whole pool, harness config, and agent report. It is `ls --full`.
+	full bool
 }
 
 // newListCommand lists every discobox in the project, on every server, from
@@ -115,18 +119,28 @@ registered, with a SERVER column once there is more than one. A registered
 server that sends nothing for 10 seconds is left out, with a note on stderr.
 One that is still sending its list is waited for, for up to 3 minutes in all.
 The primary has no time limit, and the command fails if it cannot be
-listed. With --on, the command fails if the server it names cannot be listed.`,
+listed. With --on, the command fails if the server it names cannot be listed.
+
+-o json names each discobox's pool by its ID and name, and its harness config
+by its ID, slug and name. It has a summary of what the discobox's agent last
+reported, runtime.agentSummary. runtime.upgrade says only whether an upgrade is
+available, and usage has no counts by model. --full prints all of these whole,
+with the report in runtime.agentStatus.`,
 		Example: `  discobox ls
   discobox ls --source ~/src/api
   discobox ls --source https://github.com/acme/api.git
   discobox ls --on beta --tag wip --tag ticket=ENG-12
   discobox ls --archived
-  discobox ls -o json`,
+  discobox ls -o json
+  discobox ls -o json --full`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// Checked here, so a selector the server would refuse is said once
 			// rather than once per server.
 			if _, err := sandboxmeta.ParseSelectors(filter.tags); err != nil {
+				return err
+			}
+			if err := a.checkFullFlag(filter.full); err != nil {
 				return err
 			}
 			// An empty source would read as no filter at all, and list
@@ -173,7 +187,7 @@ listed. With --on, the command fails if the server it names cannot be listed.`,
 					serverOf[row.sandbox.ID] = row.server.name
 				}
 			}
-			if err := a.writeSandboxes(cmd, sandboxes, serverOf); err != nil {
+			if err := a.writeSandboxes(cmd, sandboxes, serverOf, filter.full); err != nil {
 				return err
 			}
 			// After the table, so it is the last thing read.
@@ -188,6 +202,7 @@ listed. With --on, the command fails if the server it names cannot be listed.`,
 	cmd.Flags().StringVar(&filter.server, "on", "", "Only list the discoboxes on this server, by its name in the SERVER column")
 	cmd.Flags().StringArrayVar(&filter.tags, "tag", nil, "Only list discoboxes with this tag: KEY, or KEY=VALUE for that value; repeat to require several")
 	cmd.Flags().BoolVar(&archived, "archived", false, "Also list the archived discoboxes, which are kept until they are purged")
+	cmd.Flags().BoolVar(&filter.full, "full", false, fullFlagUsage)
 	a.addQuietFlag(cmd)
 	return cmd
 }
@@ -206,15 +221,13 @@ func (a *App) listProjectSandboxes(ctx context.Context, client *apiclientgen.Cli
 	if filter.view != "" {
 		params.View = apiclientgen.NewOptListSandboxesView(filter.view)
 	}
-	bodyRes, err := client.ListSandboxes(ctx, params)
+	if filter.full {
+		params.Compact = apiclientgen.NewOptBool(false)
+	}
+	sandboxes, err := listSandboxes(ctx, client, params)
 	if err != nil {
 		return nil, err
 	}
-	body, err := expectResponse[apimodel.ListSandboxesBody](bodyRes)
-	if err != nil {
-		return nil, err
-	}
-	sandboxes := body.GetSandboxes()
 	if filter.source != "" {
 		// Matched here rather than by the server: the filter is the column's
 		// own text, and the column is drawn here (sandboxSource).

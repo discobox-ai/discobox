@@ -128,15 +128,11 @@ func (a *App) completeSandboxScopedResource(cmd *cobra.Command, args []string, t
 }
 
 func (a *App) listSandboxCompletions(ctx context.Context, client *apiclientgen.Client, projectID string) ([]string, error) {
-	res, err := client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: projectID, View: apiclientgen.NewOptListSandboxesView(apiclientgen.ListSandboxesViewSummary)})
+	sandboxes, err := listSandboxSummaries(ctx, client, projectID)
 	if err != nil {
 		return nil, err
 	}
-	body, err := expectResponse[apimodel.ListSandboxesBody](res)
-	if err != nil {
-		return nil, err
-	}
-	sandboxes := sortedByRecency(body.GetSandboxes(), func(sandbox apimodel.Sandbox) time.Time { return recencyTime(sandbox.UpdatedAt, sandbox.CreatedAt) })
+	sandboxes = sortedByRecency(sandboxes, func(sandbox apimodel.Sandbox) time.Time { return recencyTime(sandbox.UpdatedAt, sandbox.CreatedAt) })
 	completions := make([]string, 0, len(sandboxes))
 	for _, sandbox := range sandboxes {
 		completions = append(completions, completionItem(sandbox.ID, completionDescription(sandbox.Config.Name, sandboxDisplayState(sandbox))))

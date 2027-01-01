@@ -92,15 +92,11 @@ Without POOL the project's default pool is used.`,
 			// Every discobox in the project, filtered to this pool: the pool's
 			// own report names them, but their consumption is recorded on their
 			// own rows.
-			listRes, err := client.ListSandboxes(cmd.Context(), apiclientgen.ListSandboxesParams{ProjectId: projectID, View: apiclientgen.NewOptListSandboxesView(apiclientgen.ListSandboxesViewSummary)})
+			sandboxes, err := listSandboxSummaries(cmd.Context(), client, projectID)
 			if err != nil {
 				return err
 			}
-			list, err := expectResponse[apimodel.ListSandboxesBody](listRes)
-			if err != nil {
-				return err
-			}
-			return a.writePoolResources(cmd, pool, sandboxesInPool(list.GetSandboxes(), poolID), showProcesses)
+			return a.writePoolResources(cmd, pool, sandboxesInPool(sandboxes, poolID), showProcesses)
 		},
 	}
 	cmd.Flags().BoolVar(&showProcesses, "processes", false, "Show each discobox's busiest processes")

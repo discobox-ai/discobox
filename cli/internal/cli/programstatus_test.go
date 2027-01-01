@@ -160,19 +160,19 @@ func TestTUISandboxWarnsOfTheLastOutOfMemoryKill(t *testing.T) {
 
 // The primary terminal's record is the newest primary session, ended or not,
 // whatever its program reported.
-func TestSandboxPrimarySession(t *testing.T) {
+func TestSandboxPrimaryTerminal(t *testing.T) {
 	sb := programStatusSandbox(apiclientgen.SandboxRuntimeRuntimeStateRunning, `[
 		{"primary":false,"terminalId":"other","execStatus":"running","startedAt":"2026-12-02T03:00:00Z"},
 		{"primary":true,"terminalId":"old","execStatus":"running","startedAt":"2026-12-02T01:00:00Z","programStatus":{"state":"idle"}},
 		{"primary":true,"terminalId":"new","execStatus":"lost","startedAt":"2026-12-02T02:00:00Z"}]`)
-	got, ok := sandboxPrimarySession(sb)
-	if !ok || got.TerminalID != "new" || got.ExecStatus != "lost" || !got.Ended() {
+	got, ok := sandboxPrimaryTerminal(sb)
+	if !ok || got.TerminalId.Or("") != "new" || got.ExecStatus.Or("") != "lost" || !terminalEnded(got) {
 		t.Fatalf("got %+v, %v; want the newest primary, ended", got, ok)
 	}
-	if _, ok := sandboxPrimarySession(programStatusSandbox(apiclientgen.SandboxRuntimeRuntimeStateRunning, `[{"primary":false,"terminalId":"x"}]`)); ok {
+	if _, ok := sandboxPrimaryTerminal(programStatusSandbox(apiclientgen.SandboxRuntimeRuntimeStateRunning, `[{"primary":false,"terminalId":"x"}]`)); ok {
 		t.Fatal("found a primary among no primary sessions")
 	}
-	if (primarySession{ExecStatus: "running"}).Ended() {
+	if terminalEnded(apimodel.SandboxAgentSummaryPrimary{ExecStatus: apiclientgen.NewOptString("running")}) {
 		t.Fatal("a running session reads as ended")
 	}
 }

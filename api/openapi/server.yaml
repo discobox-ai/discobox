@@ -519,7 +519,9 @@ components:
                 - hosts
             type: object
         HarnessConfig:
-            additionalProperties: false
+            # A CLI skips a field it does not know here, as in Pool, so a field can
+            # be added to a compact listing (ADR 27-01-01-612 §4). CLIs released
+            # before compact are strict: send a new field only in a compact listing.
             properties:
                 extends:
                     type: string
@@ -2352,7 +2354,7 @@ components:
             description: "A discobox's model tokens, as its pool's proxy read them from each model response that crossed the wire: tokens, not money, and only on the routes its harness declares. Open to fields a later server adds, so an older client still reads the discobox carrying them."
             properties:
                 models:
-                    description: The running total per model.
+                    description: The running total per model. Absent from a compact listing.
                     items:
                         $ref: '#/components/schemas/ModelTokenCounts'
                     type: array
@@ -2372,7 +2374,6 @@ components:
                     format: date-time
                     type: string
             required:
-                - models
                 - total
                 - reportedAt
             type: object
@@ -2389,6 +2390,7 @@ components:
                     format: date-time
                     type: string
                 models:
+                    description: The tokens of each model. Absent from a compact listing.
                     items:
                         $ref: '#/components/schemas/ModelTokenCounts'
                     type: array
@@ -2397,7 +2399,6 @@ components:
             required:
                 - since
                 - start
-                - models
                 - total
             type: object
         TokenTotals:
@@ -4129,7 +4130,9 @@ components:
                 - providers
             type: object
         ListSandboxesBody:
-            additionalProperties: false
+            # A CLI skips a field it does not know here, as in Pool, so a field can
+            # be added to a compact listing (ADR 27-01-01-612 §4). CLIs released
+            # before compact are strict: send a new field only in a compact listing.
             properties:
                 $schema:
                     description: A URL to the JSON Schema for this object.
@@ -4142,6 +4145,16 @@ components:
                     items:
                         $ref: '#/components/schemas/Sandbox'
                     nullable: true
+                    type: array
+                pools:
+                    description: Each pool a listed sandbox is on, once, in the form a sandbox embeds it. Present only with compact=true. A sandbox's poolId is the id of its pool here.
+                    items:
+                        $ref: '#/components/schemas/Pool'
+                    type: array
+                harnessConfigs:
+                    description: Each harness config a listed sandbox uses, once, in the form a sandbox embeds it. Present only with compact=true. A sandbox's config.harnessConfigId is the id of its harness config here.
+                    items:
+                        $ref: '#/components/schemas/HarnessConfig'
                     type: array
             required:
                 - sandboxes
@@ -6443,7 +6456,7 @@ components:
                 this sandbox. Derived at read time by comparing the sandbox's pins to its harness
                 config's current ones and to the platform bundle its server's release last
                 resolved to; it is never stored. Absent when the sandbox's harness config pins
-                nothing to move to.
+                nothing to move to. A compact listing sends available alone.
             properties:
                 available:
                     description: Whether the harness config now resolves to a different bundle or manifest, or the release to a different platform or agent bundle, than this sandbox is pinned to
@@ -6506,12 +6519,14 @@ components:
                     type: string
                     description: "Set only on a source with bindings that did not deliver, when the remote or the pool's proxy said more than status does. not_found: the remote answered 404, so the repository does not exist or the binding's credential cannot see it. forbidden: the remote answered 403 without asking for a credential. blocked: the pool's proxy refused the fetch, under the box's egress rules or the binding's routes. A pool may add values, so a client reads one it does not know as no answer."
         SandboxAgentSummary:
-            additionalProperties: false
+            # A CLI skips a field it does not know here, as in Pool, so a field can
+            # be added to a compact listing (ADR 27-01-01-612 §4). CLIs released
+            # before compact are strict: send a new field only in a compact listing.
             description: |-
                 What a sandbox listing row shows of the sandbox's latest agent report, served by
-                a summary listing in place of agentStatus. Its fields are fixed: a field the agent
-                adds to its report does not appear here. An observation the report does not carry,
-                or carries unreadably, is absent.
+                a summary listing and by a compact one in place of agentStatus. Its fields are
+                fixed: a field the agent adds to its report does not appear here. An observation
+                the report does not carry, or carries unreadably, is absent.
             properties:
                 program:
                     $ref: '#/components/schemas/SandboxAgentSummaryProgram'
@@ -6520,9 +6535,34 @@ components:
                 provisionFailed:
                     description: Whether a running sandbox's provisioning has failed with no retry to come
                     type: boolean
+                primary:
+                    $ref: '#/components/schemas/SandboxAgentSummaryPrimary'
+                    description: The sandbox's primary terminal. Present only in a compact listing with view=full.
+                provision:
+                    description: |-
+                        What is left of a running sandbox's provisioning, in the form of the report's
+                        provision: the features that are not ready, each with its state, error and
+                        progress. Absent once every feature is ready. Present only in a compact listing
+                        with view=full.
+                    additionalProperties: true
+                    type: object
                 harnessConfigCandidate:
                     deprecated: true
                     description: Never sent. A server that still saved harness changes from discoboxes sent the change candidate the sandbox's agent last recorded here.
+                    type: string
+            type: object
+        SandboxAgentSummaryPrimary:
+            description: The most recently started primary terminal of a sandbox, running or ended.
+            properties:
+                terminalId:
+                    description: The terminal's ID, which an out-of-memory kill names
+                    type: string
+                execStatus:
+                    description: The status of the terminal's process, as the sandbox's agent reported it, for example running, exited, failed or lost
+                    type: string
+                startedAt:
+                    description: When the terminal's process started
+                    format: date-time
                     type: string
             type: object
         SandboxAgentSummaryProgram:
@@ -6578,7 +6618,9 @@ components:
                 - deleted
             type: object
         SandboxRuntime:
-            additionalProperties: false
+            # A CLI skips a field it does not know here, as in Pool, so a field can
+            # be added to a compact listing (ADR 27-01-01-612 §4). CLIs released
+            # before compact are strict: send a new field only in a compact listing.
             properties:
                 sourceDeliveries:
                     type: object
@@ -6816,7 +6858,9 @@ components:
                 - archiveRetentionSeconds
             type: object
         Sandbox:
-            additionalProperties: false
+            # A CLI skips a field it does not know here, as in Pool, so a field can
+            # be added to a compact listing (ADR 27-01-01-612 §4). CLIs released
+            # before compact are strict: send a new field only in a compact listing.
             properties:
                 usage:
                     $ref: '#/components/schemas/SandboxModelUsage'
@@ -13260,6 +13304,19 @@ paths:
                         - full
                         - summary
                     type: string
+                - description: |-
+                    Send a smaller response. Each pool and harness config is sent once, in the
+                    response's pools and harnessConfigs, and no sandbox embeds either.
+                    runtime.agentSummary takes the place of runtime.agentStatus in the full view too,
+                    with the primary terminal and the unfinished provisioning added there.
+                    runtime.upgrade has available alone, and usage has no counts by model. Filters and order
+                    do not change.
+                  in: query
+                  name: compact
+                  required: false
+                  schema:
+                    default: false
+                    type: boolean
             responses:
                 200:
                     content:

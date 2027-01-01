@@ -99,6 +99,56 @@ func TestLs(t *testing.T) {
 		}
 	})
 
+	t.Run("Listing as JSON names the pool and the harness config, and prints them and the agent report whole with --full", func(t *testing.T) {
+		t.Parallel()
+		id := newBox(t)
+		type jsonRow struct {
+			Pool          map[string]any `json:"pool"`
+			HarnessConfig map[string]any `json:"harnessConfig"`
+			Runtime       struct {
+				AgentStatus  map[string]any `json:"agentStatus"`
+				AgentSummary map[string]any `json:"agentSummary"`
+			} `json:"runtime"`
+		}
+		read := func(args ...string) jsonRow {
+			t.Helper()
+			out := list(t, append([]string{"-o", "json"}, args...)...)
+			var got struct {
+				Sandboxes []jsonRow `json:"sandboxes"`
+			}
+			if err := json.Unmarshal([]byte(out), &got); err != nil || len(got.Sandboxes) != 1 {
+				t.Fatalf("stdout = %q, %v, want one box", out, err)
+			}
+			return got.Sandboxes[0]
+		}
+		// A box can be ready before its primary terminal has started.
+		wait(t, id, "running", func() (string, error) {
+			primary, _ := read().Runtime.AgentSummary["primary"].(map[string]any)
+			status, _ := primary["execStatus"].(string)
+			return status, nil
+		})
+		row := read()
+		if len(row.Pool) != 2 || row.Pool["id"] == nil || row.Pool["name"] == nil {
+			t.Fatalf("pool = %v, want its id and name alone", row.Pool)
+		}
+		if len(row.HarnessConfig) != 3 || row.HarnessConfig["id"] == nil || row.HarnessConfig["slug"] != "shell" || row.HarnessConfig["name"] == nil {
+			t.Fatalf("harnessConfig = %v, want the id, slug and name of shell alone", row.HarnessConfig)
+		}
+		if row.Runtime.AgentStatus != nil {
+			t.Fatalf("runtime = %+v, want the summary of the agent's report in place of the report", row.Runtime)
+		}
+		full := read("--full")
+		if full.Pool["id"] != row.Pool["id"] || full.Pool["state"] == nil {
+			t.Fatalf("pool with --full = %v, want the whole of %v", full.Pool, row.Pool)
+		}
+		if full.HarnessConfig["id"] != row.HarnessConfig["id"] || full.HarnessConfig["revision"] == nil {
+			t.Fatalf("harnessConfig with --full = %v, want the whole of %v", full.HarnessConfig, row.HarnessConfig)
+		}
+		if full.Runtime.AgentSummary != nil || full.Runtime.AgentStatus["sessions"] == nil {
+			t.Fatalf("runtime with --full = %+v, want the agent's report in place of its summary", full.Runtime)
+		}
+	})
+
 	t.Run("Listing leaves an archived box out unless --archived is given", func(t *testing.T) {
 		t.Parallel()
 		kept := newNamedBox(t, "kept")
@@ -153,7 +203,7 @@ func TestLs(t *testing.T) {
 		}
 	})
 
-	t.Run("Listing with an empty --source, an invalid tag or an argument is refused", func(t *testing.T) {
+	t.Run("Listing with an empty --source, an invalid tag, --full without JSON or an argument is refused", func(t *testing.T) {
 		t.Parallel()
 		for _, tc := range []struct {
 			args []string
@@ -161,6 +211,7 @@ func TestLs(t *testing.T) {
 		}{
 			{[]string{"--source", ""}, "--source needs a value from the SOURCE column, or - for the discoboxes with no source\n"},
 			{[]string{"--tag", "=value"}, `tag selector "=value": a tag key cannot be empty` + "\n"},
+			{[]string{"--full"}, "--full changes only the JSON output; add -o json, without -q\n"},
 			{[]string{"extra"}, `unknown command "extra" for "discobox ls"` + "\n"},
 		} {
 			res := try(t, append([]string{"ls"}, tc.args...)...)

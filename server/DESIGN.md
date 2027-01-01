@@ -96,6 +96,21 @@ value, so no code may change a row's pool or harness config in place.
 (`pkg/agentsummary.Derive`), a fixed field set. The server still derives display names and
 states from the stored report; the view changes only what is served.
 
+`compact=true` makes the response smaller in either view ([ADR 27-01-01-612](../docs/adr/27-01-01-612-a-cli-asks-for-a-compact-sandbox-listing-and-an-older-cli-keeps-the-full-one.md)).
+Each pool and each harness config is sent once, in the top-level arrays `pools`
+and `harnessConfigs`, and the rows have neither object. A reader finds them by
+the row's `poolId` and `config.harnessConfigId`. The handler moves the converted
+objects out of the rows (`compactListing`), so the arrays hold what the caller's
+rows would have embedded, after redaction.
+
+`agentsummary.Compact` reduces the rest of each row. `runtime.upgrade` keeps only
+`available`, and `usage` loses its counts by model. In the full view, `runtime.agentSummary`
+replaces the agent report, as it does in the summary view. It then has two more
+fields, because `discobox ls` prints them: `primary`, the primary terminal, and
+`provision`, the features of a running sandbox that are not ready.
+
+CLIs from before `compact`, and `discobox ls --full`, read the form without it.
+
 Explicit start, repair and purge can publish request progress before their
 final JSON response: `requestprogress.Middleware` attaches a phase reporter to
 the generated routes, emitting HTTP 102 with `X-Discobox-Progress`, and repeats

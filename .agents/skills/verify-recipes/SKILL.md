@@ -1274,7 +1274,7 @@ d exec <box> -- cat /run/discobox/provision.json
   waits, then runs the real one.
 - Edit a script in the box to re-run its step (its digest changes); the rest
   report `how: snapshot`.
-- The status report is `d ls -o json | jq '.sandboxes[] | .runtime.agentStatus.provision'`;
+- The status report is `d ls -o json --full | jq '.sandboxes[] | .runtime.agentStatus.provision'`;
   the console shows it in place of the name under the cursor (cursor on the
   row).
 - A failing blocking step (core's) fails `d attach --raw <box>` with the

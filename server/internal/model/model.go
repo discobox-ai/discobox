@@ -497,8 +497,8 @@ type HarnessConfig struct {
 	// Credentials are the credential documents the bundle declares (ADR
 	// 26-12-18-506 §2): which files a box resolves {"$secret": NAME} leaves
 	// in. Snapshotted like the rest of the manifest and sent to the pool, but
-	// not served: no client needs it, and the strict response schema would
-	// refuse it. Nil (a NULL column) is a config no server of this release
+	// not served: no client needs it, and a CLI from before compact
+	// listings rejects a harness config with a field it does not know. Nil (a NULL column) is a config no server of this release
 	// has snapshotted or moved yet, whose declaration is still its
 	// save-back's (CredentialDeclaration); a snapshot of a bundle that
 	// declares nothing stores an empty one.

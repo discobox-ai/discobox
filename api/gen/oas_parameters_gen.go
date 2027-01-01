@@ -15777,6 +15777,13 @@ type ListSandboxesParams struct {
 	// runtime.agentStatusObservedAt left out and runtime.agentSummary in their place;
 	// the single-sandbox GET serves the full report.
 	View OptListSandboxesView `json:",omitempty,omitzero"`
+	// Send a smaller response. Each pool and harness config is sent once, in the
+	// response's pools and harnessConfigs, and no sandbox embeds either.
+	// runtime.agentSummary takes the place of runtime.agentStatus in the full view too,
+	// with the primary terminal and the unfinished provisioning added there.
+	// runtime.upgrade has available alone, and usage has no counts by model. Filters and order
+	// do not change.
+	Compact OptBool `json:",omitempty,omitzero"`
 }
 
 func unpackListSandboxesParams(packed middleware.Parameters) (params ListSandboxesParams) {
@@ -15830,6 +15837,15 @@ func unpackListSandboxesParams(packed middleware.Parameters) (params ListSandbox
 		}
 		if v, ok := packed[key]; ok {
 			params.View = v.(OptListSandboxesView)
+		}
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "compact",
+			In:   "query",
+		}
+		if v, ok := packed[key]; ok {
+			params.Compact = v.(OptBool)
 		}
 	}
 	return params
@@ -16112,6 +16128,52 @@ func decodeListSandboxesParams(args [1]string, argsEscaped bool, r *http.Request
 	}(); err != nil {
 		return params, &ogenerrors.DecodeParamError{
 			Name: "view",
+			In:   "query",
+			Err:  err,
+		}
+	}
+	// Set default value for query: compact.
+	{
+		val := bool(false)
+		params.Compact.SetTo(val)
+	}
+	// Decode query: compact.
+	if err := func() error {
+		cfg := uri.QueryParameterDecodingConfig{
+			Name:    "compact",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.HasParam(cfg); err == nil {
+			if err := q.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotCompactVal bool
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToBool(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotCompactVal = c
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.Compact.SetTo(paramsDotCompactVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "compact",
 			In:   "query",
 			Err:  err,
 		}

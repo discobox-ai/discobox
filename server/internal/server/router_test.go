@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -1178,5 +1179,116 @@ func TestNewRouterListSandboxesServesTheSummaryView(t *testing.T) {
 
 	if code, body := listed("?view=everything"); code != http.StatusBadRequest {
 		t.Fatalf("GET /sandboxes?view=everything = %d %s, want 400", code, body)
+	}
+}
+
+// A compact listing sends each pool and harness config once, beside rows that
+// name them by ID, and the summary of the agent report in place of the report,
+// in either view. Without compact the rows embed both and neither array is
+// there (ADR 27-01-01-612 §1).
+func TestNewRouterListSandboxesServesTheCompactForm(t *testing.T) {
+	stubs := newRouterTestServices()
+	router, _ := NewRouter(services.Services{
+		Projects:       stubs,
+		HarnessConfigs: stubs,
+		Sandboxes:      stubs,
+		Providers:      stubs,
+		Pools:          stubs,
+		Jobs:           stubs,
+	})
+	path := "/projects/" + testDefaultProjectID + "/sandboxes"
+	get := func(path string) map[string]json.RawMessage {
+		t.Helper()
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, jsonRequest(http.MethodGet, path, ""))
+		if resp.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d %s", path, resp.Code, resp.Body.String())
+		}
+		var body map[string]json.RawMessage
+		if err := json.Unmarshal(resp.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	if body := get(path + "?compact=true"); string(body["pools"]) != "[]" || string(body["harnessConfigs"]) != "[]" {
+		t.Fatalf("an empty compact listing = %s, want both arrays, empty", body)
+	}
+
+	const poolID = "pool_1"
+	configID := "hc_1"
+	pool := model.Pool{ID: poolID, ProjectID: testDefaultProjectID, Name: "metal"}
+	config := model.HarnessConfig{ID: configID, ProjectID: testDefaultProjectID, Slug: "codex", Name: "Codex"}
+	for range 2 {
+		created := httptest.NewRecorder()
+		router.ServeHTTP(created, jsonRequest(http.MethodPost, path, `{
+			"config": {"name": "sandbox", "user": {"name": "u", "uid": 1000, "gid": 1000, "homeDirectory": "/home/u"}}
+		}`))
+		var box serverapi.Sandbox
+		if err := json.Unmarshal(created.Body.Bytes(), &box); err != nil {
+			t.Fatalf("POST /sandboxes = %d %s: %v", created.Code, created.Body.String(), err)
+		}
+		stubs.mu.Lock()
+		sb := stubs.sandboxes[box.ID]
+		// One time for both, so that the order rests on the ID on every platform.
+		sb.CreatedAt = time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+		sb.PoolID, sb.Pool = poolID, &pool
+		sb.HarnessConfigID, sb.HarnessConfig = &configID, &config
+		stubs.sandboxes[sb.ID] = sb
+		if stubs.reports == nil {
+			stubs.reports = map[string]model.SandboxReports{}
+		}
+		stubs.reports[sb.ID] = model.SandboxReports{Agent: model.SandboxAgentReport{
+			SandboxID: sb.ID, Status: model.RawJSON(`{"sessions":[{"primary":true,"terminalId":"t1","execStatus":"exited"}]}`),
+		}}
+		stubs.mu.Unlock()
+	}
+
+	for _, view := range []string{"full", "summary"} {
+		plain, compact := get(path+"?view="+view), get(path+"?compact=true&view="+view)
+		if plain["pools"] != nil || plain["harnessConfigs"] != nil {
+			t.Fatalf("%s listing without compact has the arrays", view)
+		}
+		// Decoded, because the report's keys come in no fixed order.
+		var embedded, rows []map[string]any
+		var pools, configs []map[string]any
+		for raw, into := range map[string]any{
+			string(plain["sandboxes"]): &embedded, string(compact["sandboxes"]): &rows,
+			string(compact["pools"]): &pools, string(compact["harnessConfigs"]): &configs,
+		} {
+			if err := json.Unmarshal([]byte(raw), into); err != nil {
+				t.Fatalf("decode %s: %v", raw, err)
+			}
+		}
+		if len(embedded) != 2 || len(rows) != 2 || len(pools) != 1 || len(configs) != 1 {
+			t.Fatalf("%s listing = %d embedded and %d compact rows, %d pools and %d configs, want 2, 2, 1 and 1", view, len(embedded), len(rows), len(pools), len(configs))
+		}
+		for i := range rows {
+			if !reflect.DeepEqual(embedded[i]["pool"], any(pools[0])) || !reflect.DeepEqual(embedded[i]["harnessConfig"], any(configs[0])) {
+				t.Fatalf("%s arrays hold %v and %v, want what a row embeds: %v and %v", view, pools[0], configs[0], embedded[i]["pool"], embedded[i]["harnessConfig"])
+			}
+			if rows[i]["poolId"] != poolID || rows[i]["config"].(map[string]any)["harnessConfigId"] != configID {
+				t.Fatalf("%s compact row = %v, want the IDs its pool and harness config are found by", view, rows[i])
+			}
+			plainRuntime, runtime := embedded[i]["runtime"].(map[string]any), rows[i]["runtime"].(map[string]any)
+			report, _ := plainRuntime["agentStatus"].(map[string]any)
+			if (view == "full") != (report["sessions"] != nil) {
+				t.Fatalf("%s row's report = %v, want it in the full view only", view, report)
+			}
+			summary, _ := runtime["agentSummary"].(map[string]any)
+			primary, _ := summary["primary"].(map[string]any)
+			if runtime["agentStatus"] != nil || summary == nil || (view == "full") != (primary["execStatus"] == "exited") {
+				t.Fatalf("%s compact row's runtime = %v, want the summary in place of the report, with the primary terminal in the full view only", view, runtime)
+			}
+			for _, row := range []map[string]any{embedded[i], rows[i]} {
+				delete(row, "pool")
+				delete(row, "harnessConfig")
+				for _, key := range []string{"agentStatus", "agentSummary"} {
+					delete(row["runtime"].(map[string]any), key)
+				}
+			}
+			if !reflect.DeepEqual(rows[i], embedded[i]) {
+				t.Fatalf("%s compact row = %v, want the rest as the embedding one has it: %v", view, rows[i], embedded[i])
+			}
+		}
 	}
 }

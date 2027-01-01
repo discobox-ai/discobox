@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -1055,14 +1056,10 @@ func (s *routerTestServices) sortedSandboxes() []model.Sandbox {
 		sandbox.CreatedBy = &s.user
 		sandboxes = append(sandboxes, sandbox)
 	}
+	// Ties go to the ID, as in the store: two sandboxes made in one tick of a
+	// coarse clock, as Windows has, would otherwise be in map order.
 	slices.SortFunc(sandboxes, func(a, b model.Sandbox) int {
-		if a.CreatedAt.Before(b.CreatedAt) {
-			return -1
-		}
-		if a.CreatedAt.After(b.CreatedAt) {
-			return 1
-		}
-		return 0
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID))
 	})
 	return sandboxes
 }

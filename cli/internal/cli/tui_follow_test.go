@@ -327,10 +327,10 @@ func TestConsoleListsEveryBeatWithoutAStream(t *testing.T) {
 		list(t, ds, "sbx_a")
 	}
 	lists, reads := server.counts()
-	// The server ignores the summary view, as one older than it does, so
-	// the focus's row already carries its detail and is not read again.
-	if lists != 3 || len(reads) != 0 {
-		t.Fatalf("lists=%d reads=%v, want a whole listing every beat", lists, reads)
+	// The server ignores the summary view, as one older than it does. Its rows
+	// are summarized here, so the focus is read for its detail all the same.
+	if lists != 3 || len(reads) != 1 || reads["sbx_a"] != 3 {
+		t.Fatalf("lists=%d reads=%v, want a whole listing and one read of the focus every beat", lists, reads)
 	}
 	// Longer than the first retry would wait, had the refusal been taken
 	// for a dropped stream.
