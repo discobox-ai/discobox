@@ -1745,6 +1745,8 @@ type agentDriver struct {
 	startHeld, startReached chan struct{}
 	// pauseHeld does the same for every pause.
 	pauseHeld, pauseReached chan struct{}
+	// createHeld does the same for every create, before the machine exists.
+	createHeld, createReached chan struct{}
 	// hungReads is how many state reads are waiting now, and hungReadsPeak
 	// the most that waited at once.
 	hungReads, hungReadsPeak atomic.Int32
@@ -1787,6 +1789,10 @@ type agentDriver struct {
 func (d *agentDriver) Create(ctx context.Context, spec machine.InstanceSpec) (machine.Instance, error) {
 	if d.copyRefused.Load() && spec.From != nil {
 		return machine.Instance{}, fmt.Errorf("a VM made from %s has its size: %w", spec.From.Name, machine.ErrUnsupported)
+	}
+	if d.createHeld != nil {
+		d.createReached <- struct{}{}
+		<-d.createHeld
 	}
 	start := spec.Start
 	spec.Start = nil

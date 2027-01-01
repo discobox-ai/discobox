@@ -861,9 +861,9 @@ The Docker runtime makes three deliveries, all load-bearing:
   channel drifts permanently the first time a post fails. A sandbox the control
   plane believes is here and that the sync omits has no container. A sync may
   also name sandboxes it states nothing about (`unread`): ones it holds and
-  could not read, and ones that published a state while it was reading. The
-  control plane leaves their rows as they are. Only the machine runtime sends
-  any.
+  could not read, ones that published a state while it was reading, and ones
+  whose create is still running. The control plane leaves their rows as they
+  are. Only the machine runtime sends any.
 - **The end of every create**, which is the case the event stream cannot cover:
   a create that was not asked to start anything produces no container
   transition, so an unarchive or a rebuild after the container was lost would
@@ -879,6 +879,12 @@ poll has already read it. The poll records which boxes publish while it reads.
 After it reads, it takes the batch's number and that list of boxes in one step,
 under one mutex. A complete sync names each listed box in `unread`, and a delta
 says nothing about it.
+
+A create publishes no state until it starts the machine or finishes. The same
+step also lists the creates the agent has accepted and not finished. A complete
+sync names such a box in `unread` when the poll read no state for it
+([ADR 26-12-23-199](../docs/adr/26-12-23-199-a-complete-sync-names-unread-a-sandbox-that-published-during-its-read.md)).
+A delta treats it as any other box.
 
 For a listed box, the next delta compares what it reads with the latest state
 the box published during the read:

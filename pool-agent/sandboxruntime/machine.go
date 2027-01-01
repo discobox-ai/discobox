@@ -2987,6 +2987,9 @@ func stillStarting(baseline, read string) bool {
 // delta says nothing of it (ADR 26-12-05-569 §3): the rest of the pool is
 // still reported. A poll that cannot list the pool at all publishes nothing.
 //
+// A complete sync also names unread a sandbox whose create is still running
+// and that the poll read no state for (ADR 26-12-23-199 §1).
+//
 // A sandbox that published a state while a poll was reading is treated as
 // unread, since what the poll read of it may be older (stateOrder). The next
 // delta compares what it reads with what the sandbox published, and the next
@@ -3014,7 +3017,7 @@ func (r *MachineSandboxRuntime) WatchSandboxStates(ctx context.Context, logger *
 		} else {
 			now := time.Now()
 			complete := now.Sub(synced) >= sandboxStateSyncInterval
-			sequence, newer := r.stateOrder.endRead()
+			sequence, newer, creating := r.stateOrder.endRead(r.runningCreates)
 			batch := SandboxStateBatch{Sequence: sequence, Complete: complete, ReportedAt: now.UTC()}
 			seen := make(map[string]string, len(sandboxes)+len(unread))
 			// An unread sandbox keeps the state last published for it, so a
@@ -3078,6 +3081,15 @@ func (r *MachineSandboxRuntime) WatchSandboxStates(ctx context.Context, logger *
 					}
 				}
 				if complete {
+					batch.Unread = append(batch.Unread, sandboxID)
+				}
+			}
+			// A box whose create is still running may have no machine yet, and
+			// publishes no state until it starts one. A sync that read none
+			// for it names it, so that it is not reported gone (ADR
+			// 26-12-23-199 §1). A delta treats it as any other box.
+			for _, sandboxID := range creating {
+				if _, isRead := read[sandboxID]; complete && !isRead && !slices.Contains(batch.Unread, sandboxID) {
 					batch.Unread = append(batch.Unread, sandboxID)
 				}
 			}

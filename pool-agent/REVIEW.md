@@ -483,6 +483,12 @@ durable state asks the same question.
   recorded can be left out of a complete sync, which records the box as
   stopped (#2816). A Docker pool's event deltas use `next`, because its syncs
   never call `beginRead`.
+- **A complete sync on a machine pool names a running create in `unread` when
+  the poll read no state for it.** Why: a create publishes no state until it
+  starts the machine or finishes, so the sync would otherwise leave the box out
+  and record it as stopped. `endRead` lists the running creates in the same
+  step that numbers the batch, so no create publishes and ends unseen between
+  the two (ADR 26-12-23-199 §2).
 - **A machine pool's poll calls `beginRead` before it reads and `endRead`
   after.** Why: a number taken later, such as when the batch is sent, can be
   higher than the number of a state published in between, and the older poll

@@ -1280,6 +1280,15 @@ func TestAPollComparesWithWhatASandboxPublishedDuringTheRead(t *testing.T) {
 			want: []string{StateRunning, StateStarting, StateRunning, StateStarting},
 		},
 		{
+			name: "a stop that published nothing after stopping",
+			during: func(_ *testing.T, f *machineFixture) {
+				f.runtime.publishSandboxState(context.Background(), "sbx_w", StateStopping, nil)
+			},
+			// The delta compares with the running it read, so it says
+			// nothing; the next complete sync reports it.
+			want: []string{StateRunning, StateStopping},
+		},
+		{
 			name:   "a poll that fails to send",
 			second: true,
 			// The other box's stop gives the poll something to send, and
@@ -1372,6 +1381,76 @@ func TestAPollComparesWithWhatASandboxPublishedDuringTheRead(t *testing.T) {
 			defer mu.Unlock()
 			if !slices.Equal(states, tc.want) {
 				t.Fatalf("reported %v, want %v", states, tc.want)
+			}
+		})
+	}
+}
+
+// A create publishes no state until it starts the machine or finishes. A
+// complete sync that reads none for a box whose create is running names it
+// unread rather than leaving it out (ADR 26-12-23-199 §1), whether the create
+// began before the poll or while the driver was listing.
+func TestACompleteSyncNamesABoxStillBeingCreatedUnread(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		duringList bool
+	}{
+		{"begun before the poll", false},
+		{"begun while the driver lists", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMachineFixture(t, nil)
+			ctx := context.Background()
+			r := f.runtime
+			f.driver.createHeld, f.driver.createReached = make(chan struct{}), make(chan struct{}, 1)
+			release := sync.OnceFunc(func() { close(f.driver.createHeld) })
+			created := make(chan struct{})
+			create := func() {
+				go func() {
+					defer close(created)
+					if _, err := r.CreateSandbox(ctx, machineCreate("sbx_n")); err != nil {
+						t.Errorf("create: %v", err)
+					}
+				}()
+				<-f.driver.createReached
+			}
+			if tc.duringList {
+				f.driver.beforeList.Store(&create)
+			} else {
+				create()
+			}
+
+			watchCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			syncs := make(chan SandboxStateBatch, 1)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				r.WatchSandboxStates(watchCtx, slog.Default(), func(_ context.Context, batch SandboxStateBatch) error {
+					if batch.Complete {
+						select {
+						case syncs <- batch:
+						default:
+						}
+					}
+					return nil
+				})
+			}()
+			var batch SandboxStateBatch
+			select {
+			case batch = <-syncs:
+			case <-time.After(time.Minute):
+				release()
+				t.Fatal("no complete sync")
+			}
+			cancel()
+			<-done
+			release()
+			<-created
+			r.AwaitBackground(ctx)
+
+			if len(batch.States) != 0 || !slices.Equal(batch.Unread, []string{"sbx_n"}) {
+				t.Fatalf("complete sync states %v and unread %v, want the box unread alone", batch.States, batch.Unread)
 			}
 		})
 	}

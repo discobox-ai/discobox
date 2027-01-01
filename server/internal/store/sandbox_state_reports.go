@@ -52,10 +52,10 @@ type SandboxObservation struct {
 // mention.
 //
 // Unread names the sandboxes a complete sync gives no state for without
-// reporting them gone: the agent could not read the state, or the sandbox
-// reported one while the agent was reading the pool. They are not omitted, and
-// have no state to record, so their rows are left as they are (ADR 26-12-05-569
-// §2).
+// reporting them gone: the agent could not read the state, the sandbox reported
+// one while the agent was reading the pool, or its create is still running (ADR
+// 26-12-23-199). They are not omitted, and have no state to record, so their
+// rows are left as they are (ADR 26-12-05-569 §2).
 //
 // PowerOperations are the power operation records the agent holds (ADR
 // 26-12-12-853 §5), at most one per sandbox. On a complete sync they are every

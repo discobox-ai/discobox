@@ -82,8 +82,9 @@ type SandboxStateBatch struct {
 	States     []SandboxStateObservation
 	// Unread names, on a complete sync, the sandboxes this batch states nothing
 	// about and does not report gone: ones whose state could not be read (ADR
-	// 26-12-05-569 §1), and ones that published a state while the pool was
-	// being read (stateOrder), which may have been removed since.
+	// 26-12-05-569 §1), ones that published a state while the pool was being
+	// read (stateOrder), which may have been removed since, and ones whose
+	// create is still running and read no state (ADR 26-12-23-199 §1).
 	Unread []string
 }
 
@@ -92,14 +93,17 @@ type SandboxStateBatch struct {
 //
 // A complete sync built from a listing takes time, and a state published
 // meanwhile is newer than what the listing read. endRead takes the sync's
-// place and names those sandboxes in one step: a state published before it is
-// named, and one published after it has a later place than the sync, whichever
-// reaches the control plane first. No lock is held while anything is listed or
-// sent. A runtime that never calls beginRead records no sandbox.
+// place, names those sandboxes, and names the creates still running in one
+// step (ADR 26-12-23-199 §2): a state published before it is named, and one
+// published after it has a later place than the sync, whichever reaches the
+// control plane first. A create that succeeds publishes before it stops
+// running, so none publishes and ends unseen between the two. The lock is not
+// held while anything is listed or sent. A runtime that never calls beginRead
+// records no sandbox.
 type stateOrder struct {
 	mu   sync.Mutex
 	last int64
-	// published is nil before a first read and after an endRead. It holds
+	// published is nil until a first beginRead and after an endRead. It holds
 	// the latest state each sandbox published since beginRead.
 	published map[string]string
 }
@@ -132,14 +136,15 @@ func (o *stateOrder) beginRead() {
 }
 
 // endRead takes the place of the batch built from the read, and returns what
-// each sandbox published since beginRead.
-func (o *stateOrder) endRead() (int64, map[string]string) {
+// each sandbox published since beginRead and the sandboxes creating names.
+// creating is called under the lock, so it must not publish.
+func (o *stateOrder) endRead(creating func() []string) (int64, map[string]string, []string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.last++
 	published := o.published
 	o.published = nil
-	return o.last, published
+	return o.last, published, creating()
 }
 
 // publishSandboxState reports a single transition immediately.

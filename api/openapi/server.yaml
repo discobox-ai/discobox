@@ -8834,9 +8834,11 @@ components:
                 unread:
                     description: |-
                         On a complete sync, the sandboxes the agent has no state to give for in this batch:
-                        it could not read their state, or their state was reported while it was reading.
-                        The control plane leaves their recorded state as it is. A sandbox named for the
-                        second reason may have been removed since, which the next complete sync reports.
+                        it could not read their state, their state was reported while it was reading, or
+                        their create is still running. The control plane leaves their recorded state as
+                        it is. A sandbox named for the second reason may have been removed since, and one
+                        named for the third may end up with no machine. The next complete sync reports
+                        either one.
                         A sandbox in neither `states` nor `unread` is gone, and one in `unread` is not
                         reported gone. A sandbox in both is read from `states`. On a delta it changes
                         nothing.
