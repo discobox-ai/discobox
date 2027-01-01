@@ -38,6 +38,10 @@
 - **Superseded in part by**: [26-12-08-382](26-12-08-382-a-container-box-is-imported-onto-a-machine-pool-and-a-same-server-move-is-a-new-box.md) — its Deferred export and import of a machine sandbox, for import alone: a container's tree is imported onto a Linux machine pool; export stays deferred on its condition
 - **Superseded in part by**: [26-11-15-831](26-11-15-831-the-server-reads-a-drivers-machine-limit-and-the-pools-agent-reports-it.md) — §4's "boxd's org quota is not reported by disco-vm" and the Context line that boxd does not report the org's machine quota: the server reads a driver's machine limit at `Check` and the pool's agent reports it; a create past it still fails at the provider
 - **Narrowed by**: [26-12-09-772](26-12-09-772-a-machine-create-cut-short-is-made-again-not-taken-over.md) — §1's "a lost create is found by name": a machine found by name is taken over only when no create of it is marked begun
+- **Superseded in part** by
+  [26-12-23-703](26-12-23-703-a-pool-at-its-machine-limit-takes-no-new-sandboxes-and-says-why.md):
+  §4's "a create past it fails at the provider and is reported as that
+  failure".
 - **Date**: 2026-10-09
 - **Amended**: 2026-10-12, §§1 and 5, the Consequences, one rejected
   alternative and the Status line (which no longer narrows 0144 §3), before

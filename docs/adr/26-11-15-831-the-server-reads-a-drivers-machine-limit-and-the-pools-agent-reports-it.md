@@ -1,6 +1,11 @@
 # 26-11-15-831 — The server reads a driver's machine limit, and the pool's agent reports it
 
 - **Status**: Accepted (supersedes [26-10-09-106](26-10-09-106-disco-vm-is-a-pool-runtime-and-the-server-runs-its-machines.md) §4's "boxd's org quota is not reported by disco-vm", and the Context line that boxd "does not report the org's machine quota"; its "a create past it fails at the provider and is reported as that failure" stands)
+- **Superseded in part** by
+  [26-12-23-703](26-12-23-703-a-pool-at-its-machine-limit-takes-no-new-sandboxes-and-says-why.md):
+  its deferred item (a create refused with `ErrCapacity` as a capacity wait),
+  and §4's "A create past it is refused by the provider and reported as that
+  failure".
 - **Date**: 2026-11-15
 
 Accepted by the owner by merging #1202, 2026-11-15.
