@@ -1134,6 +1134,15 @@ is #2285 again.
   50 under a create, with nothing logged of what it waited on (#2319). A guest call ends with its context
   (`machine.Run` kills the process), so its own deadline is enough; a
   driver's stop is not, and goes through `driveDown` (below).
+- **A test shortens `placeStepTimeout` through `shortenStepAfter`, never for
+  the whole test.** Give it the guest call of the step right before the step
+  that must hang, and call the function it returns before the next start that
+  must succeed. Pass `shortenPlaceBounds` a step bound of a minute. A bound of
+  milliseconds set for the whole test also applies to the real copies in the
+  create and in the later starts. A loaded host runs past it, and the test
+  fails at a step it did not mean to cut. Also assert the name of the step that
+  was cut, or the test passes when an earlier step is cut instead. Two tests
+  made this mistake (#3130).
 - **No step of an accepted power operation runs on its request's context.**
   A start, restart, ensure-running or create runs on the context `runOp`
   makes (`context.WithoutCancel`), and a step that only its request bounded

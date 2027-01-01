@@ -3,6 +3,7 @@ package sandboxruntime
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -52,16 +53,22 @@ func TestAPlacementIntoAGuestThatNeverAnswersFailsTheStart(t *testing.T) {
 // makes, is cut short at the step's bound, shorter than the apply's, and
 // fails the start.
 func TestACopyIntoAGuestThatNeverAnswersFailsTheStart(t *testing.T) {
-	shortenPlaceBounds(t, 200*time.Millisecond, time.Minute)
+	shortenPlaceBounds(t, time.Minute, time.Minute)
 	f := newMachineFixture(t, nil)
 	r := f.runtime
 	placedNotRecorded(t, f, "sbx_46")
 	f.driver.copyHangs.Store(true)
+	// With no placement recorded, the start stops the agent placed before
+	// right before it copies the bootstrap.
+	restoreBound := shortenStepAfter(f, 200*time.Millisecond, func(argv []string) bool {
+		return slices.Equal(argv, stopAgentCommand)
+	})
 	err := startWithin(t, r, "sbx_46", 10*time.Second)
 	if err == nil || !strings.Contains(err.Error(), "copy the bootstrap did not finish within 200ms") {
 		t.Fatalf("start whose copy never answered = %v, want it cut short at the step's bound", err)
 	}
 	f.driver.copyHangs.Store(false)
+	restoreBound()
 	if err := startWithin(t, r, "sbx_46", 10*time.Second); err != nil {
 		t.Fatalf("the next start: %v", err)
 	}
@@ -94,6 +101,27 @@ func shortenPlaceBounds(t *testing.T, step, apply time.Duration) {
 		placeStepTimeout, placeApplyTimeout, placeApplySilence = previousStep, previousApply, previousSilence
 		placeStepLogEvery, placeStepCheckEvery, placeApplyCeiling = previousLog, previousCheck, previousCeiling
 	})
+}
+
+// shortenStepAfter sets placeStepTimeout to bound when the guest call that
+// last matches is made. A step reads its bound before it calls the guest, so
+// the matched call's own step keeps the long bound and the steps after it get
+// the short one. Match the call of the step right before the one the test
+// makes hang: no step that does real work then runs under the short bound,
+// which a loaded host can exceed. The returned function puts the bound back,
+// for the placements the test expects to succeed afterwards.
+func shortenStepAfter(f *machineFixture, bound time.Duration, last func(argv []string) bool) (restore func()) {
+	previous := placeStepTimeout
+	called := func(argv []string) {
+		if last(argv) {
+			placeStepTimeout = bound
+		}
+	}
+	f.driver.onGuestCall.Store(&called)
+	return func() {
+		f.driver.onGuestCall.Store(nil)
+		placeStepTimeout = previous
+	}
 }
 
 func shortenApplySilence(t *testing.T, d time.Duration) {

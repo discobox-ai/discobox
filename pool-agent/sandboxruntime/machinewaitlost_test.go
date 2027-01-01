@@ -558,7 +558,7 @@ func TestThePoolsOwnStopsKeepTheAgentUnseenMark(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			shortenPlaceBounds(t, 200*time.Millisecond, time.Minute)
+			shortenPlaceBounds(t, time.Minute, time.Minute)
 			f := newMachineFixture(t, nil)
 			r := f.runtime
 			if _, err := r.CreateSandbox(t.Context(), machineCreate("sbx_1")); err != nil {
@@ -570,10 +570,18 @@ func TestThePoolsOwnStopsKeepTheAgentUnseenMark(t *testing.T) {
 			r.dropKept("sbx_1")
 
 			f.driver.copyToRootHangs.Store(true)
+			// The placement is recorded, so the start copies the bootstrap
+			// right after it reaches the guest: the first attach after the
+			// boot. A restart's stop attaches before it.
+			f.driver.takeEvents("sbx-1")
+			restoreBound := shortenStepAfter(f, 200*time.Millisecond, func(argv []string) bool {
+				return argv == nil && slices.Contains(f.driver.takeEvents("sbx-1"), "boot")
+			})
 			err := start(t, f)
 			f.driver.copyToRootHangs.Store(false)
-			if !errors.Is(PowerOutcome(err), ErrStalled) {
-				t.Fatalf("a start whose placement never answered = %v, want it stalled", err)
+			restoreBound()
+			if !errors.Is(PowerOutcome(err), ErrStalled) || !strings.Contains(err.Error(), "copy the bootstrap did not finish within 200ms") {
+				t.Fatalf("a start whose placement never answered = %v, want it stalled at the bootstrap's copy", err)
 			}
 			if sb, err := r.GetSandbox(t.Context(), "sbx_1"); err != nil || sb.Status != StatusStopped {
 				t.Fatalf("after the failed start = %+v, %v; want the machine stopped", sb, err)

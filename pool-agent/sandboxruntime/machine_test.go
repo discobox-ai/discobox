@@ -1684,6 +1684,9 @@ type agentDriver struct {
 	// (an imported tree, the bootstrap, the agent layer), so the engine's
 	// own writes at a boot still land.
 	copyToRootHangs atomic.Bool
+	// onGuestCall, when set, is called as every attach to a guest (with no
+	// argv) and every command in one begins, before it is made.
+	onGuestCall atomic.Pointer[func(argv []string)]
 	// applyFirst, when set, is a shell script every apply in place runs
 	// before it applies, its output on stderr: a heartbeat, or a heartbeat
 	// and then a guest that stops answering.
@@ -1962,6 +1965,9 @@ func (d *agentDriver) Attach(ctx context.Context, inst machine.Instance) (machin
 	if d.pending.Load() {
 		return nil, fmt.Errorf("attach %s: pending: %w", inst.Name, machine.ErrNotRunning)
 	}
+	if called := d.onGuestCall.Load(); called != nil {
+		(*called)(nil)
+	}
 	m, err := d.Driver.Attach(ctx, inst)
 	if err != nil {
 		return nil, err
@@ -1995,6 +2001,9 @@ func (m *agentMachine) Err() error {
 }
 
 func (m *agentMachine) Exec(ctx context.Context, req machine.ExecRequest) (machine.Process, error) {
+	if called := m.driver.onGuestCall.Load(); called != nil {
+		(*called)(req.Argv)
+	}
 	if m.driver.initGone.Load() {
 		return nil, fmt.Errorf("systemd is not running in the guest: %w", machine.ErrGuestNotRunning)
 	}
