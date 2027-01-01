@@ -223,14 +223,16 @@ func (u *upstream) connect(start bool) error {
 	// canceled should close stop the upstream while the dial runs, before
 	// the box's rex has a client to keep; past the dial, a connection this
 	// is still making is this to close (close waits for it), with its frame
-	// once rex has its hello.
+	// once rex has its hello. So the watcher of the dial returns before the
+	// hello, and cancels nothing after it.
 	life, err := u.c.actAs(u.ctx)
 	if err != nil {
 		return accessError{err}
 	}
 	ctx, cancel := context.WithCancel(life)
-	dialed := make(chan struct{})
+	dialed, watched := make(chan struct{}), make(chan struct{})
 	go func() {
+		defer close(watched)
 		select {
 		case <-u.stop:
 			cancel()
@@ -239,11 +241,22 @@ func (u *upstream) connect(start bool) error {
 	}()
 	conn, release, err := u.c.e.boxes.Dial(ctx, u.c.caller.projectID, u.box.ID, rexrelay.ControlPath, []string{rexrelay.ControlProtocol}, start)
 	close(dialed)
+	// The watcher may first run after both channels closed, and pick either:
+	// wait for it, so ctx.Err below says whether it canceled.
+	<-watched
 	if err != nil {
 		cancel()
 		return err
 	}
 	done := func() { release(); cancel() }
+	if ctx.Err() != nil {
+		// The dial returned its connection although it was canceled. The
+		// connection ends with ctx, without a close frame, so it is dropped
+		// before the hello and the box's rex makes no client of it.
+		_ = conn.CloseNow()
+		done()
+		return errStopped
+	}
 	welcome, err := hello(ctx, conn, token)
 	if err != nil {
 		_ = conn.CloseNow()

@@ -82,6 +82,8 @@ type fakeRex struct {
 	// closes are the close statuses its control connections ended with,
 	// websocket.CloseStatus's -1 for one that dropped.
 	closes []websocket.StatusCode
+	// ended counts the control connections it is done with, hello or not.
+	ended int
 }
 
 func newFakeRex(t *testing.T) *fakeRex {
@@ -106,6 +108,11 @@ func (f *fakeRex) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.conns = append(f.conns, conn)
 	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		f.ended++
+		f.mu.Unlock()
+	}()
 	if _, _, err := conn.Read(ctx); err != nil {
 		return
 	}
@@ -253,6 +260,24 @@ func (f *fakeRex) everyClientLeft(status websocket.StatusCode, what string) {
 		}
 		if time.Now().After(deadline) {
 			f.t.Fatalf("%s: the box's rex saw %d of %d clients end (%d connections): %v", what, len(closes), hellos, accepted, closes)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// waitFor waits until done, called with f.mu held, is true.
+func (f *fakeRex) waitFor(what string, done func() bool) {
+	f.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		f.mu.Lock()
+		ok := done()
+		f.mu.Unlock()
+		if ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatalf("timed out waiting for %s", what)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -852,6 +877,58 @@ func TestAClientEndingWhileABoxConnectsLeavesIt(t *testing.T) {
 				rex.everyClientLeft(websocket.StatusNormalClosure, fmt.Sprintf("round %d: a client that ended while its boxes connected", round))
 			}
 		})
+	}
+}
+
+// lateBoxes is rexBoxes whose Dial has its connection just as the dial is
+// canceled: the box answered the upgrade, and the client ended before Dial
+// returned it.
+type lateBoxes struct{ *rexBoxes }
+
+func (b lateBoxes) Dial(ctx context.Context, projectID, sandboxID, path string, protocols []string, start bool) (*websocket.Conn, func(), error) {
+	conn, release, err := b.rexBoxes.Dial(context.WithoutCancel(ctx), projectID, sandboxID, path, protocols, start)
+	if err != nil {
+		return nil, nil, err
+	}
+	<-ctx.Done()
+	// As rexBoxes's and SandboxBoxes's: the connection ends with ctx.
+	stop := context.AfterFunc(ctx, func() { _ = conn.CloseNow() })
+	return conn, func() { stop(); release() }, nil
+}
+
+// A client that ends as a box's dial returns leaves no client in that box's
+// rex: the dial is canceled, so no hello goes over its connection.
+func TestAClientEndingAsABoxDialReturnsLeavesIt(t *testing.T) {
+	const reached, rounds = 8, 10
+	for round := range rounds {
+		rex := newFakeRex(t)
+		boxes := &rexBoxes{rex: rex}
+		for i := range reached {
+			boxes.add(Box{ID: fmt.Sprintf("sbx_%d", i), Label: fmt.Sprintf("box-%d", i)})
+		}
+		_, endpoint := serveEndpoint(t, lateBoxes{boxes}, newMembers("proj_a", "usr_a"))
+		c, _ := dialControl(t, endpoint, "usr_a", "", "")
+		sessions := make([]string, reached)
+		for i := range reached {
+			sessions[i] = sessionOf(t, c, fmt.Sprintf("box-%d", i))
+		}
+		for i, session := range sessions {
+			request := fmt.Sprintf(`{"type":"request","id":"d%d","method":"session.describe_block","payload":{"session_id":%q,"block_id":"block:x"}}`, i, session)
+			if err := c.conn.Write(t.Context(), websocket.MessageText, []byte(request)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rex.waitFor(fmt.Sprintf("round %d: %d dials", round, reached), func() bool { return len(rex.conns) == reached })
+		if err := c.conn.Close(websocket.StatusNormalClosure, ""); err != nil {
+			t.Fatal(err)
+		}
+		rex.waitFor(fmt.Sprintf("round %d: the end of %d connections", round, reached), func() bool { return rex.ended == reached })
+		rex.mu.Lock()
+		hellos := rex.hellos
+		rex.mu.Unlock()
+		if hellos != 0 {
+			t.Fatalf("round %d: the box's rex heard %d hellos on canceled dials, want none: each is a client it keeps", round, hellos)
+		}
 	}
 }
 
