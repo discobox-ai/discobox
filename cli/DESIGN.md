@@ -2420,8 +2420,8 @@ instead (below).
 ## Resource Views
 
 `discobox admin pool resources [POOL]` and `discobox admin box resources
-DISCOBOX` read the accounting the pool agent reports (ADR 0071). Both are
-plain reads of `pool.resources` and `discobox.runtime.resources` — the CLI
+DISCOBOX` read the accounting the pool agent reports (ADR 0071). The totals are
+plain reads of `pool.resources` and `discobox.runtime.resources`. The CLI
 computes no rates of its own, because the figures are only comparable when one
 agent differenced them over one tick.
 
@@ -2445,6 +2445,30 @@ Three display rules follow from the contract rather than from taste:
 Processes are ranked by rate, which is the pool agent's ranking, not a
 re-sort here. `--processes` folds the per-discobox process tables into the pool
 view for the case where the ranking alone does not name the culprit.
+
+Processes and snapshots are not in the report. The CLI asks the pool for them
+([ADR 27-01-01-163](../docs/adr/27-01-01-163-a-pools-snapshots-and-a-boxs-processes-and-status-are-read-live-not-reported.md)):
+
+- **It asks only a pool whose `liveReads` is true** (`readPoolSnapshots`,
+  `readSandboxProcesses`, `readPoolProcesses`). For any other pool it reads the
+  stored report. A missing field and a failed call both have other causes, so
+  neither one sends the CLI to the other source.
+- **A failed call costs its own part of the output.** The CLI says why, on the
+  `SNAPSHOTS` line or on stderr, and prints the rest. It never shows a stored copy
+  in place of an answer that it did not get.
+- **With `-o json` the answer goes where the report held it**:
+  `resources.snapshots` and `resources.processes`.
+- **`admin pool ls` asks no pool.** It prints what the server stores, and its JSON
+  has no `resources.snapshots` for a pool whose agent answers live reads. If it
+  asked each pool, one pool that is away would delay the whole listing by 10
+  seconds. A script reads the snapshots with `admin pool get <pool> -o json`,
+  which has them at the same path.
+- **Several pools are asked at the same time** (`readEachPoolSnapshots`), for
+  `admin box ls --snapshot-builds` and the console's card. Each pool that did not
+  answer is named.
+- **A process table names the age of its sample.** A discobox with no
+  `observedAt` is "not measured yet". In JSON it has no `processes`, because an
+  empty list would say that it has none.
 
 Generated API types are held **by pointer** when they go into a `map[string]any`
 for `--output json`. Their optional fields encode through their own

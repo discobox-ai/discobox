@@ -120,7 +120,7 @@ func (a *App) newPoolGetCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		return a.writePool(cmd, pool)
+		return a.writePool(cmd, pool, readPoolSnapshots(cmd.Context(), client, projectID, *pool))
 	}}
 }
 
@@ -177,7 +177,7 @@ time and cannot be moved.`, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Comm
 		if err != nil {
 			return err
 		}
-		return a.writePool(cmd, pool)
+		return a.writePool(cmd, pool, readPoolSnapshots(cmd.Context(), client, projectID, *pool))
 	}}
 	cmd.Flags().StringVar(&opts.provider, "provider", "", "Backing provider instance, by name or ID (required)")
 	_ = cmd.MarkFlagRequired("provider")
@@ -260,7 +260,7 @@ included. A build's own base-image pulls are not filtered by any level.
 		if err != nil {
 			return err
 		}
-		return a.writePool(cmd, pool)
+		return a.writePool(cmd, pool, readPoolSnapshots(cmd.Context(), client, projectID, *pool))
 	}}
 	cmd.Flags().StringVar(&opts.name, "name", "", "Pool display name")
 	addPoolAttributeFlags(cmd, &opts)

@@ -406,6 +406,16 @@ type Handler interface {
 	//
 	// GET /api/pool-agent/{poolId}/runtime-intent
 	GetPoolSandboxRuntimeIntent(ctx context.Context, params GetPoolSandboxRuntimeIntentParams) (GetPoolSandboxRuntimeIntentRes, error)
+	// GetPoolSnapshots implements get-pool-snapshots operation.
+	//
+	// Lists what the pool holds, builds and failed to build of its snapshots, as its agent lists them at
+	// the time of the request. The server keeps no copy, so the request fails when the pool cannot be
+	// reached.
+	// Call it only for a pool that has liveReads. The text of an error is withheld from a caller who can
+	// only view the project, because it can end with the build's own output.
+	//
+	// GET /api/projects/{projectId}/pools/{poolId}/snapshots
+	GetPoolSnapshots(ctx context.Context, params GetPoolSnapshotsParams) (GetPoolSnapshotsRes, error)
 	// GetProject implements get-project operation.
 	//
 	// Get a project.
@@ -434,7 +444,8 @@ type Handler interface {
 	//
 	// Reads what the sandbox's agent says of the sandbox now: the state of its sources, its terminal
 	// sessions, the ports it serves, its processes, its idle-stop policy and its provisioning. runtime.
-	// agentStatus on the sandbox has only the part of it that listings show.
+	// agentStatus on the sandbox has only the part of it that listings show. The answer to another
+	// sandbox or to a workload has no resources, because a process's command line can hold a secret.
 	// It never starts the sandbox: it conflicts (409) when the sandbox is not running.
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/status
@@ -650,6 +661,15 @@ type Handler interface {
 	//
 	// GET /api/pool-agent/{poolId}/sandbox-host-trusts
 	ListPoolHostTrusts(ctx context.Context, params ListPoolHostTrustsParams) (ListPoolHostTrustsRes, error)
+	// ListPoolProcesses implements list-pool-processes operation.
+	//
+	// Lists the busiest processes of every running sandbox on the pool, as the pool's agent last ranked
+	// them. All of them were ranked at the same time, so their rates compare with each other. It reaches
+	// no sandbox and starts none.
+	// Call it only for a pool that has liveReads.
+	//
+	// GET /api/projects/{projectId}/pools/{poolId}/processes
+	ListPoolProcesses(ctx context.Context, params ListPoolProcessesParams) (ListPoolProcessesRes, error)
 	// ListPools implements list-pools operation.
 	//
 	// List pools.
@@ -729,6 +749,14 @@ type Handler interface {
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/host-trusts
 	ListSandboxHostTrusts(ctx context.Context, params ListSandboxHostTrustsParams) (ListSandboxHostTrustsRes, error)
+	// ListSandboxProcesses implements list-sandbox-processes operation.
+	//
+	// Lists the busiest processes of a running sandbox, as its pool's agent last ranked them. It does
+	// not reach the sandbox and never starts it: it conflicts (409) when the sandbox is not running.
+	// Call it only for a sandbox whose pool has liveReads.
+	//
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/processes
+	ListSandboxProcesses(ctx context.Context, params ListSandboxProcessesParams) (ListSandboxProcessesRes, error)
 	// ListSandboxProviderCatalog implements list-sandbox-provider-catalog operation.
 	//
 	// List sandbox provider catalog.

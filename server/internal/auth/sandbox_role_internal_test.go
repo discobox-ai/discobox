@@ -433,6 +433,12 @@ func TestSandboxRoleReadsItsProjectsPools(t *testing.T) {
 		{"make a pool the default", roleLead, http.MethodPost, "/api/projects/default/pools/pool-1/default", http.StatusForbidden},
 		{"clear a pool's cache", roleLead, http.MethodPost, "/api/projects/default/pools/pool-1/clear-cache", http.StatusForbidden},
 		{"read a pool's logs", roleLead, http.MethodGet, "/api/projects/default/pools/pool-1/logs", http.StatusForbidden},
+		// A command line can hold a secret, and a snapshot's list is part of
+		// the report a discobox's pool read leaves out (ADR 27-01-01-163 §4).
+		{"list a pool's snapshots", roleLead, http.MethodGet, "/api/projects/default/pools/pool-1/snapshots", http.StatusForbidden},
+		{"list a pool's processes", roleLead, http.MethodGet, "/api/projects/default/pools/pool-1/processes", http.StatusForbidden},
+		{"list its worker's processes", roleLead, http.MethodGet, "/api/projects/default/sandboxes/sbx-worker/processes", http.StatusForbidden},
+		{"list its own processes", roleWorker, http.MethodGet, "/api/projects/default/sandboxes/sbx-worker/processes", http.StatusForbidden},
 		{"profile a pool's process", roleLead, http.MethodGet, "/api/projects/default/pools/pool-1/pprof/proxy/profile", http.StatusForbidden},
 		{"read the project", roleLead, http.MethodGet, "/api/projects/default", http.StatusForbidden},
 		{"read pools without the API", Principal{Type: PrincipalTypeSandbox, SandboxID: "sbx-persons", ProjectID: "proj-1", UserID: "user-1"}, http.MethodGet, "/api/projects/default/pools", http.StatusForbidden},

@@ -289,6 +289,10 @@ type SandboxService interface {
 	// sandbox is not running: a 409 that says whether the sandbox is on its way
 	// up, and otherwise how to start it.
 	SandboxNotRunning(ctx context.Context, projectID, sandboxID string) error
+	// SandboxProcesses lists a running sandbox's busiest processes, as its
+	// pool's agent last ranked them. It starts no sandbox: one that is not
+	// running is SandboxNotRunning's conflict (ADR 27-01-01-163 §2).
+	SandboxProcesses(ctx context.Context, projectID, sandboxID string) (*apimodel.SandboxProcesses, error)
 	AssignSandboxHarnessSecrets(ctx context.Context, projectID, sandboxID, harnessConfigID string) (map[string]string, error)
 	// ExportSandbox streams the discobox as a `.dbox` archive: its spec, then
 	// its durable tree (ADR 0123 §1). It refuses a running discobox, because a
@@ -557,6 +561,13 @@ type PoolService interface {
 	// pool's snapshot build keyed key, through its pool agent, as a
 	// connection of execstream frames (ADR 26-11-23-004 §§4-5).
 	DialSnapshotBuildExec(ctx context.Context, projectID, poolID, key string, opts sandbox.ConsoleOptions) (net.Conn, error)
+	// PoolSnapshots lists the pool's snapshots as its agent does now, with the
+	// text of a failure withheld from a caller who may only view the project
+	// (ADR 27-01-01-163 §§3-4).
+	PoolSnapshots(ctx context.Context, projectID, poolID string) (*apimodel.PoolSnapshots, error)
+	// PoolProcesses lists the busiest processes of the pool's running
+	// sandboxes, as its agent last ranked them (ADR 27-01-01-163 §2).
+	PoolProcesses(ctx context.Context, projectID, poolID string) (*apimodel.ListPoolProcessesBody, error)
 	// BuildPoolGuestImage rebuilds the guest image the pool's backend boots, on
 	// that pool's own host, and publishes the artifacts where the backend looks
 	// for a local build (ADR 0062 §7).

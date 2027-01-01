@@ -116,7 +116,7 @@ func TestSnapshotBuildExecRunsOverTheBuildsRoute(t *testing.T) {
 // what they are provisioning, the build's words escaped.
 func TestWriteSnapshotBuildsShowsEachBuildsBoxAndProgress(t *testing.T) {
 	pool := poolWithSnapshots(reportedSnapshots)
-	_, snapshots := poolSnapshotsSummary(*pool)
+	snapshots := readPoolSnapshots(t.Context(), nil, "", *pool).snapshots
 	if snapshots == nil {
 		t.Fatal("no snapshots")
 	}

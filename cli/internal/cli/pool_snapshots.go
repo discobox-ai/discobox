@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -12,8 +14,8 @@ import (
 	apimodel "github.com/discobox-ai/discobox/api/model"
 )
 
-// A pool's snapshots, as its own resource report lists them (ADR
-// 26-11-17-316 §7): what it holds, builds and failed to build. The pool alone
+// A pool's snapshots, as the pool lists them when it is asked (ADR
+// 27-01-01-163 §3): what it holds, builds and failed to build. The pool alone
 // decides what to do with any of them; this only shows them. A build's error
 // can end with the build guest's own output, so every line is escaped as it
 // is written (REVIEW.md).
@@ -22,22 +24,86 @@ import (
 // tell a pool's snapshots apart and to find a box's in its pool's list.
 const snapshotKeyWidth = 12
 
-// poolSnapshotsSummary is the pool view's one-line account of its snapshots:
-// how many it holds, builds and failed to build, or that its agent did not
-// report them.
-func poolSnapshotsSummary(pool apimodel.Pool) (string, *apimodel.PoolSnapshots) {
-	report, ok := poolResourceReport(&pool)
-	if !ok {
-		return "not reported", nil
+// poolSnapshotsRead is what reading a pool's snapshots gave: the snapshots, or
+// why the pool did not give them. Neither is a pool whose agent is from before
+// the read and did not report them.
+type poolSnapshotsRead struct {
+	snapshots *apimodel.PoolSnapshots
+	err       error
+}
+
+// readPoolSnapshots asks the pool for its snapshots when its agent says that
+// it answers, and takes them from the pool's stored report when it does not.
+// Nothing else is taken for that answer: a failed call can also be a refusal,
+// and a missing field one this caller may not read (ADR 27-01-01-163 §5).
+func readPoolSnapshots(ctx context.Context, client *apiclientgen.Client, projectID string, pool apimodel.Pool) poolSnapshotsRead {
+	if !pool.LiveReads.Or(false) {
+		report, _ := poolResourceReport(&pool)
+		if snapshots, ok := report.Snapshots.Get(); ok {
+			return poolSnapshotsRead{snapshots: &snapshots}
+		}
+		return poolSnapshotsRead{}
 	}
-	snapshots, ok := report.Snapshots.Get()
-	if !ok {
-		return "not reported", nil
+	res, err := client.GetPoolSnapshots(ctx, apiclientgen.GetPoolSnapshotsParams{ProjectId: projectID, PoolId: pool.ID})
+	if err != nil {
+		return poolSnapshotsRead{err: err}
 	}
-	if len(snapshots.Held)+len(snapshots.Building)+len(snapshots.Failed) == 0 {
-		return "none", &snapshots
+	snapshots, err := expectResponse[apimodel.PoolSnapshots](res)
+	return poolSnapshotsRead{snapshots: snapshots, err: err}
+}
+
+// readEachPoolSnapshots reads every pool's snapshots at the same time, in the
+// order of pools, so a pool that does not answer delays the others by no more
+// than its own read.
+func readEachPoolSnapshots(ctx context.Context, client *apiclientgen.Client, projectID string, pools []apimodel.Pool) []poolSnapshotsRead {
+	reads := make([]poolSnapshotsRead, len(pools))
+	var wg sync.WaitGroup
+	for i, pool := range pools {
+		wg.Go(func() { reads[i] = readPoolSnapshots(ctx, client, projectID, pool) })
 	}
-	return fmt.Sprintf("%d held, %d building, %d failed", len(snapshots.Held), len(snapshots.Building), len(snapshots.Failed)), &snapshots
+	wg.Wait()
+	return reads
+}
+
+// summary is the pool view's one-line account of its snapshots: how many it
+// holds, builds and failed to build, why they could not be read, or that its
+// agent did not report them.
+func (r poolSnapshotsRead) summary() string {
+	switch {
+	case r.err != nil:
+		return "could not be read: " + terminalSafe(r.err.Error())
+	case r.snapshots == nil:
+		return "not reported"
+	case len(r.snapshots.Held)+len(r.snapshots.Building)+len(r.snapshots.Failed) == 0:
+		return "none"
+	}
+	return fmt.Sprintf("%d held, %d building, %d failed", len(r.snapshots.Held), len(r.snapshots.Building), len(r.snapshots.Failed))
+}
+
+// poolWithSnapshotsRead is the pool as `-o json` prints it: the snapshots it
+// was asked for at resources.snapshots, where its report held them. A pool
+// that answers and could not be read has none there, rather than an old
+// report's.
+func poolWithSnapshotsRead(pool apimodel.Pool, read poolSnapshotsRead) (*apimodel.Pool, error) {
+	if !pool.LiveReads.Or(false) {
+		return &pool, nil
+	}
+	resources := maps.Clone(pool.Resources.Or(nil))
+	delete(resources, "snapshots")
+	if read.snapshots != nil {
+		raw, err := read.snapshots.MarshalJSON()
+		if err != nil {
+			return nil, err
+		}
+		if resources == nil {
+			resources = apiclientgen.PoolResources{}
+		}
+		resources["snapshots"] = raw
+	}
+	if resources != nil {
+		pool.Resources = apiclientgen.NewOptNilPoolResources(resources)
+	}
+	return &pool, nil
 }
 
 // snapshotRow is one snapshot, build or failed plan as a person reads it:
@@ -182,8 +248,9 @@ func pluralCount(n int64, one, many string) string {
 
 // startedFromPlan is the line naming the plan of the snapshot a box started
 // from, when its pool lists that snapshot as held: "started from snapshot
-// <key>: <plan>". Not ok when the box did not start from one, its pool cannot
-// be read, or the pool does not list it (gone since, or not reported).
+// <key>: <plan>", or why the pool could not list its snapshots. Not ok when the
+// box did not start from one, its pool cannot be read, or the pool does not
+// list it (gone since, or not reported).
 func (a *App) startedFromPlan(ctx context.Context, client *apiclientgen.Client, projectID string, sandbox apimodel.Sandbox) (string, bool) {
 	from, ok := sandbox.Runtime.StartedFrom.Get()
 	key := from.Snapshot.Or("")
@@ -194,7 +261,11 @@ func (a *App) startedFromPlan(ctx context.Context, client *apiclientgen.Client, 
 	if err != nil || pool == nil {
 		return "", false
 	}
-	held, ok := heldSnapshot(*pool, key)
+	read := readPoolSnapshots(ctx, client, projectID, *pool)
+	if read.err != nil {
+		return "started from snapshot " + key + ": its pool's snapshots could not be read: " + read.err.Error(), true
+	}
+	held, ok := read.held(key)
 	if !ok {
 		return "", false
 	}
@@ -216,14 +287,13 @@ func readSandboxPool(ctx context.Context, client *apiclientgen.Client, projectID
 	return expectResponse[apimodel.Pool](res)
 }
 
-// heldSnapshot is the snapshot a pool lists as held under key: where a box's
+// held is the snapshot the pool lists as held under key: where a box's
 // startedFrom leads to the plan it stands for.
-func heldSnapshot(pool apimodel.Pool, key string) (apimodel.PoolSnapshot, bool) {
-	_, snapshots := poolSnapshotsSummary(pool)
-	if snapshots == nil {
+func (r poolSnapshotsRead) held(key string) (apimodel.PoolSnapshot, bool) {
+	if r.snapshots == nil {
 		return apimodel.PoolSnapshot{}, false
 	}
-	for _, held := range snapshots.Held {
+	for _, held := range r.snapshots.Held {
 		if held.Key == key {
 			return held, true
 		}

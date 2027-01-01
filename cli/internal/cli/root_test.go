@@ -109,7 +109,7 @@ func TestWritePoolTableIncludesRuntimeState(t *testing.T) {
 		State:              "failed",
 		ErrorMessage:       apiclientgen.NewOptString("docker create failed"),
 		Name:               "Default",
-	})
+	}, poolSnapshotsRead{})
 	if err != nil {
 		t.Fatalf("writePool: %v", err)
 	}

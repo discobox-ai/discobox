@@ -110,12 +110,28 @@ type Invoker interface {
 	//
 	// GET /api/project/{projectId}/pool/{poolId}/audit/http
 	PoolListHTTPAudit(ctx context.Context, params PoolListHTTPAuditParams) (*PoolHTTPAuditResponse, error)
+	// PoolListProcesses invokes pool-list-processes operation.
+	//
+	// The processes of every running sandbox as the agent last ranked them. It
+	// reaches no sandbox. A request token that names a
+	// sandbox is refused.
+	//
+	// GET /api/project/{projectId}/pool/{poolId}/processes
+	PoolListProcesses(ctx context.Context, params PoolListProcessesParams) (*PoolProcesses, error)
 	// PoolListSandboxes invokes pool-list-sandboxes operation.
 	//
 	// List pool sandboxes.
 	//
 	// GET /api/project/{projectId}/pool/{poolId}/sandboxes
 	PoolListSandboxes(ctx context.Context, params PoolListSandboxesParams) (*PoolSandboxListResponse, error)
+	// PoolListSnapshots invokes pool-list-snapshots operation.
+	//
+	// The snapshots the pool holds, builds and failed to build, listed at this
+	// moment. A listing that fails is an error, never an
+	// empty list. A request token that names a sandbox is refused.
+	//
+	// GET /api/project/{projectId}/pool/{poolId}/snapshots
+	PoolListSnapshots(ctx context.Context, params PoolListSnapshotsParams) (*PoolSnapshots, error)
 	// PoolListSocksAudit invokes pool-list-socks-audit operation.
 	//
 	// The SOCKS connects the pool proxy audited, and what happened on the SSH
@@ -2143,6 +2159,153 @@ func (c *Client) sendPoolListHTTPAudit(ctx context.Context, params PoolListHTTPA
 	return result, nil
 }
 
+// PoolListProcesses invokes pool-list-processes operation.
+//
+// The processes of every running sandbox as the agent last ranked them. It
+// reaches no sandbox. A request token that names a
+// sandbox is refused.
+//
+// GET /api/project/{projectId}/pool/{poolId}/processes
+func (c *Client) PoolListProcesses(ctx context.Context, params PoolListProcessesParams) (*PoolProcesses, error) {
+	res, err := c.sendPoolListProcesses(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendPoolListProcesses(ctx context.Context, params PoolListProcessesParams) (res *PoolProcesses, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("pool-list-processes"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/api/project/{projectId}/pool/{poolId}/processes"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, PoolListProcessesOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [5]string
+	pathParts[0] = "/api/project/"
+	{
+		// Encode "projectId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "projectId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ProjectId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/pool/"
+	{
+		// Encode "poolId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "poolId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.PoolId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[3] = encoded
+	}
+	pathParts[4] = "/processes"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	{
+		type bitset = [1]uint8
+		var satisfied bitset
+		{
+			stage = "Security:PoolBearerAuth"
+			switch err := c.securityPoolBearerAuth(ctx, PoolListProcessesOperation, r); {
+			case err == nil: // if NO error
+				satisfied[0] |= 1 << 0
+			case errors.Is(err, ogenerrors.ErrSkipClientSecurity):
+				// Skip this security.
+			default:
+				return res, errors.Wrap(err, "security \"PoolBearerAuth\"")
+			}
+		}
+
+		if ok := func() bool {
+		nextRequirement:
+			for _, requirement := range []bitset{
+				{0b00000001},
+			} {
+				for i, mask := range requirement {
+					if satisfied[i]&mask != mask {
+						continue nextRequirement
+					}
+				}
+				return true
+			}
+			return false
+		}(); !ok {
+			return res, ogenerrors.ErrSecurityRequirementIsNotSatisfied
+		}
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodePoolListProcessesResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
 // PoolListSandboxes invokes pool-list-sandboxes operation.
 //
 // List pool sandboxes.
@@ -2281,6 +2444,153 @@ func (c *Client) sendPoolListSandboxes(ctx context.Context, params PoolListSandb
 
 	stage = "DecodeResponse"
 	result, err := decodePoolListSandboxesResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// PoolListSnapshots invokes pool-list-snapshots operation.
+//
+// The snapshots the pool holds, builds and failed to build, listed at this
+// moment. A listing that fails is an error, never an
+// empty list. A request token that names a sandbox is refused.
+//
+// GET /api/project/{projectId}/pool/{poolId}/snapshots
+func (c *Client) PoolListSnapshots(ctx context.Context, params PoolListSnapshotsParams) (*PoolSnapshots, error) {
+	res, err := c.sendPoolListSnapshots(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendPoolListSnapshots(ctx context.Context, params PoolListSnapshotsParams) (res *PoolSnapshots, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("pool-list-snapshots"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/api/project/{projectId}/pool/{poolId}/snapshots"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, PoolListSnapshotsOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [5]string
+	pathParts[0] = "/api/project/"
+	{
+		// Encode "projectId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "projectId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ProjectId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/pool/"
+	{
+		// Encode "poolId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "poolId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.PoolId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[3] = encoded
+	}
+	pathParts[4] = "/snapshots"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	{
+		type bitset = [1]uint8
+		var satisfied bitset
+		{
+			stage = "Security:PoolBearerAuth"
+			switch err := c.securityPoolBearerAuth(ctx, PoolListSnapshotsOperation, r); {
+			case err == nil: // if NO error
+				satisfied[0] |= 1 << 0
+			case errors.Is(err, ogenerrors.ErrSkipClientSecurity):
+				// Skip this security.
+			default:
+				return res, errors.Wrap(err, "security \"PoolBearerAuth\"")
+			}
+		}
+
+		if ok := func() bool {
+		nextRequirement:
+			for _, requirement := range []bitset{
+				{0b00000001},
+			} {
+				for i, mask := range requirement {
+					if satisfied[i]&mask != mask {
+						continue nextRequirement
+					}
+				}
+				return true
+			}
+			return false
+		}(); !ok {
+			return res, ogenerrors.ErrSecurityRequirementIsNotSatisfied
+		}
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodePoolListSnapshotsResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}

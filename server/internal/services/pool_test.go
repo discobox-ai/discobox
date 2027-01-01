@@ -68,7 +68,7 @@ func secretPool() *model.Pool {
 		Platform:             platform.Platform{OS: "linux", Arch: "arm64"},
 		ImageKind:            platform.VM("libkrun"),
 		PublicKey:            "leak-public-key", KeyType: "ed25519",
-		Ready: true, Schedulable: true, AvailableCPUVCPUs: 2,
+		Ready: true, Schedulable: true, LiveReads: true, AvailableCPUVCPUs: 2,
 		Conditions:        model.RawJSON(`{"leak":"condition"}`),
 		ProvisionProgress: model.RawJSON(`{"phase":"leak-phase"}`), ProvisionProgressAt: &now,
 		Resources: model.RawJSON(`{"leak":"resources"}`), ResourcesReportedAt: &now,
@@ -102,7 +102,7 @@ func TestPoolAPISendsADiscoboxOnlyWhatPlacementNeeds(t *testing.T) {
 	if err := json.Unmarshal(encoded, &fields); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"availableCpuVcpus", "availableMemoryBytes", "availableStorageBytes", "cpuVcpus", "createdAt", "degraded", "desiredState", "generation", "health", "id", "imageKind", "memoryBytes", "name", "observedGeneration", "platform", "projectId", "providerInstanceId", "ready", "sandboxOs", "schedulable", "state", "stateChangedAt", "storageBytes", "updatedAt"}
+	want := []string{"availableCpuVcpus", "availableMemoryBytes", "availableStorageBytes", "cpuVcpus", "createdAt", "degraded", "desiredState", "generation", "health", "id", "imageKind", "liveReads", "memoryBytes", "name", "observedGeneration", "platform", "projectId", "providerInstanceId", "ready", "sandboxOs", "schedulable", "state", "stateChangedAt", "storageBytes", "updatedAt"}
 	got := make([]string, 0, len(fields))
 	for key := range fields {
 		got = append(got, key)

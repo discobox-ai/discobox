@@ -678,3 +678,13 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   debug traces. Pass the credential through child-only Git config for the
   Discobox transport, with redirects disabled, and clear both token settings
   for child tools aimed at another server.
+
+## JSON output
+
+- **Before a field leaves a command's `-o json`, search the whole repository for
+  its readers, not only Go.** `test/e2e/ci.py` and `scripts/live-run.sh` parse
+  this output, and a pull request's checks run neither of them: the E2E CLI
+  workflow runs on a pull request only when a file in `test/e2e/cli` changes.
+  Taking `resources.snapshots` out of `admin pool ls` passed every check, and
+  would have failed that workflow on `main` before its first test. Run
+  `go tool task ci:e2e:cli` when such a reader changes.

@@ -71,6 +71,13 @@
   URLs, and new command output out of that text anyway, or redact it for
   whoever may not read the value (`redactSandbox` for a discobox's,
   `HarnessConfigFor` for a harness's).
+- A pool's failure text is also copied to fields that are not named as errors.
+  `runtime.startedFrom.reason` of a discobox can hold the output of a failed
+  snapshot build, as the `error` fields of the pool's snapshots can. Below
+  `project_member` both are withheld (`redactSandbox`, `RedactPoolSnapshots`).
+  The reason is also withheld from a discobox and a workload, which read no
+  snapshots. For a new field, follow its text back to what writes it, and do not
+  judge by its name.
 - A person's `Principal.Expires` is their token's expiry, and `HoldPersonRequests`
   ends what they hold open then. Authentication builds no principal without it:
   without it an attach, events stream, tunnel, or port connection outlives the

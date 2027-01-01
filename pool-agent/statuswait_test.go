@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	poolapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 )
 
@@ -256,5 +257,120 @@ func TestWakesForOneSandboxAreSpaced(t *testing.T) {
 	defer mu.Unlock()
 	if wakes := len(poller.wake); wakes != 1 || calls != 1 {
 		t.Fatalf("%d wakes from %d answers inside one spacing, want one of each", wakes, calls)
+	}
+}
+
+// A sandbox's sample and ranking go when it stops, whether the stop is seen as
+// it happens or found by a tick, so its next run is not shown with the last
+// one's processes (ADR 27-01-01-163 §2). A ranking made from a sample read
+// before the stop comes too late to be kept.
+func TestAStoppedSandboxsProcessesAreForgotten(t *testing.T) {
+	ranked := func(sandboxID string) poolapimodel.SandboxProcesses {
+		return poolapimodel.SandboxProcesses{SandboxId: sandboxID, Processes: []poolapimodel.ProcessUsage{{Pid: 7, Command: "go"}}}
+	}
+	for name, stop := range map[string]func(*sandboxAgentStatusPoller){
+		"seen as it stops": func(p *sandboxAgentStatusPoller) {
+			p.sandboxStateChanged(t.Context(), "sandbox-1", sandboxruntime.StateStopping)
+		},
+		"found by a tick": func(p *sandboxAgentStatusPoller) {
+			p.waitOn(t.Context(), []string{"sandbox-2"}, p.stateChangesSoFar())
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			poller := statusWaitTestPoller(t, nil)
+			poller.samples = map[string]sandboxResourceSample{"sandbox-1": {run: 1}, "sandbox-2": {run: 2}}
+			poller.KeepProcesses(1, ranked("sandbox-1"))
+			poller.KeepProcesses(2, ranked("sandbox-2"))
+			if _, ok := poller.rankedProcesses("sandbox-1"); !ok {
+				t.Fatal("a running sandbox's ranking was not kept")
+			}
+			stop(poller)
+			poller.KeepProcesses(1, ranked("sandbox-1"))
+			if got, ok := poller.rankedProcesses("sandbox-1"); ok {
+				t.Errorf("the stopped sandbox still has processes: %+v", got)
+			}
+			if _, ok := poller.ResourceSamples()["sandbox-1"]; ok {
+				t.Error("the stopped sandbox still has a sample")
+			}
+			if _, ok := poller.rankedProcesses("sandbox-2"); !ok {
+				t.Error("the running sandbox lost its processes")
+			}
+		})
+	}
+}
+
+// A sandbox that stops and starts between two resource reports is measured from
+// its new run alone. Its counters can already be past the last run's, and after
+// a guest's reboot its processes can have the same IDs and start times, so only
+// the run tells the two samples apart.
+func TestASandboxStartedAgainIsNotMeasuredAgainstItsLastRun(t *testing.T) {
+	poller := statusWaitTestPoller(t, nil)
+	poller.samples = map[string]sandboxResourceSample{}
+	reporter := &poolResourceReporter{samples: poller, previous: map[string]sandboxResourceSample{}}
+	base := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	keep := func(seconds, cpuUsec int64) {
+		poller.mu.Lock()
+		defer poller.mu.Unlock()
+		usage := sample(base.Add(time.Duration(seconds)*time.Second), cpuUsec, proc(1, 5, cpuUsec, "init", 1<<20)).Usage
+		poller.keepSampleLocked("sandbox-1", usage)
+	}
+	report := func() (SandboxResourceUsage, poolapimodel.SandboxProcesses) {
+		usage := reporter.sandboxUsage([]string{"sandbox-1"}, nil)[0]
+		ranked, _ := poller.rankedProcesses("sandbox-1")
+		return usage, ranked
+	}
+	keep(0, 1_000_000)
+	report()
+	poller.sandboxStateChanged(t.Context(), "sandbox-1", sandboxruntime.StateStopping)
+	keep(30, 31_000_000)
+	usage, ranked := report()
+	if usage.CPU.VCPUs != nil || usage.CPU.WindowSeconds != 0 {
+		t.Errorf("cpu = %+v, want no rate across the restart", usage.CPU)
+	}
+	if len(ranked.Processes) != 1 || ranked.WindowSeconds.Set || ranked.Processes[0].Vcpus.Set {
+		t.Errorf("processes = %+v, want the new run's with no rate", ranked)
+	}
+	keep(60, 61_000_000)
+	if usage, ranked := report(); usage.CPU.VCPUs == nil || *usage.CPU.VCPUs != 1 || ranked.Processes[0].Vcpus.Or(0) != 1 {
+		t.Errorf("cpu = %+v, processes = %+v, want 1 vCPU from the new run's two samples", usage.CPU, ranked)
+	}
+
+	// A ranking made from the last run's sample comes too late, though the
+	// new run has a sample of its own.
+	late := reporter.previous["sandbox-1"].run
+	poller.sandboxStateChanged(t.Context(), "sandbox-1", sandboxruntime.StateStopping)
+	keep(90, 1)
+	poller.KeepProcesses(late, ranked)
+	if got, ok := poller.rankedProcesses("sandbox-1"); ok {
+		t.Errorf("the last run's ranking was kept: %+v", got)
+	}
+}
+
+// A poll that was under way when its sandbox stopped does not put back the
+// sample of the run that ended, and the same poll of a sandbox that kept
+// running keeps its sample.
+func TestAPollThatOutlastsItsSandboxKeepsNoSample(t *testing.T) {
+	for name, stops := range map[string]bool{"stopped meanwhile": true, "still running": false} {
+		t.Run(name, func(t *testing.T) {
+			usage := sample(time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC), 1, proc(7, 1, 1, "go", 1)).Usage
+			resources, err := usage.MarshalJSON()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var poller *sandboxAgentStatusPoller
+			agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if stops {
+					poller.sandboxStateChanged(t.Context(), "sandbox-1", sandboxruntime.StateStopping)
+				}
+				_, _ = fmt.Fprintf(w, `{"resources":%s}`, resources)
+			}))
+			defer agent.Close()
+			poller = statusWaitTestPoller(t, map[string]*httptest.Server{"sandbox-1": agent})
+			poller.samples = map[string]sandboxResourceSample{}
+			poller.pollAndReport(t.Context(), []string{"sandbox-1"})
+			if _, kept := poller.ResourceSamples()["sandbox-1"]; kept == stops {
+				t.Errorf("sample kept = %v, want %v", kept, !stops)
+			}
+		})
 	}
 }

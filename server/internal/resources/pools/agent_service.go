@@ -129,6 +129,7 @@ func (s *Service) UpdatePoolStatus(ctx context.Context, poolID string, input ser
 			SignIns:             input.SignIns.Or(false),
 			UsageRoutes:         input.UsageRoutes.Or(false),
 			DestinationRules:    input.DestinationRules.Or(false),
+			LiveReads:           input.LiveReads.Or(false),
 		}, input.Ready, input.Schedulable, healthConditions(input.HealthConditions), input.Degraded, input.AvailableCpuVcpus, input.AvailableMemoryBytes, input.AvailableStorageBytes, services.RawMessage(input.Conditions))
 		if err != nil {
 			return err

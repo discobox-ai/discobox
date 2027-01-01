@@ -249,6 +249,10 @@ type GetPoolSandboxRuntimeIntentRes interface {
 	getPoolSandboxRuntimeIntentRes()
 }
 
+type GetPoolSnapshotsRes interface {
+	getPoolSnapshotsRes()
+}
+
 type GetProjectGatewayRes interface {
 	getProjectGatewayRes()
 }
@@ -401,6 +405,10 @@ type ListPoolHostTrustsRes interface {
 	listPoolHostTrustsRes()
 }
 
+type ListPoolProcessesRes interface {
+	listPoolProcessesRes()
+}
+
 type ListPoolsRes interface {
 	listPoolsRes()
 }
@@ -451,6 +459,10 @@ type ListSandboxFilesRes interface {
 
 type ListSandboxHostTrustsRes interface {
 	listSandboxHostTrustsRes()
+}
+
+type ListSandboxProcessesRes interface {
+	listSandboxProcessesRes()
 }
 
 type ListSandboxProviderCatalogRes interface {

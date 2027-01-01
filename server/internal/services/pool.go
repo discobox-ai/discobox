@@ -40,6 +40,7 @@ func PoolToAPI(ctx context.Context, pool *model.Pool) (apimodel.Pool, error) {
 	if principal, ok := auth.PrincipalFromContext(ctx); ok && (principal.Type == auth.PrincipalTypeSandbox || principal.Type == auth.PrincipalTypeWorkload) {
 		return sandboxPoolView(view), nil
 	}
+	redactPool(ctx, &view)
 	return view, nil
 }
 
@@ -68,6 +69,7 @@ func sandboxPoolView(pool apimodel.Pool) apimodel.Pool {
 		Ready:                 pool.Ready,
 		Schedulable:           pool.Schedulable,
 		Degraded:              pool.Degraded,
+		LiveReads:             pool.LiveReads,
 		AvailableCpuVcpus:     pool.AvailableCpuVcpus,
 		AvailableMemoryBytes:  pool.AvailableMemoryBytes,
 		AvailableStorageBytes: pool.AvailableStorageBytes,

@@ -3957,6 +3957,190 @@ func (o OptPoolSandboxInstanceSourceDeliveries) Or(d PoolSandboxInstanceSourceDe
 	return d
 }
 
+// NewOptPoolSnapshotPlan returns new OptPoolSnapshotPlan with value set to v.
+func NewOptPoolSnapshotPlan(v PoolSnapshotPlan) OptPoolSnapshotPlan {
+	return OptPoolSnapshotPlan{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptPoolSnapshotPlan is optional PoolSnapshotPlan.
+type OptPoolSnapshotPlan struct {
+	Value PoolSnapshotPlan
+	Set   bool
+}
+
+// IsSet returns true if OptPoolSnapshotPlan was set.
+func (o OptPoolSnapshotPlan) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptPoolSnapshotPlan) Reset() {
+	var v PoolSnapshotPlan
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptPoolSnapshotPlan) SetTo(v PoolSnapshotPlan) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptPoolSnapshotPlan) Get() (v PoolSnapshotPlan, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptPoolSnapshotPlan) Or(d PoolSnapshotPlan) PoolSnapshotPlan {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptPoolSnapshotProgress returns new OptPoolSnapshotProgress with value set to v.
+func NewOptPoolSnapshotProgress(v PoolSnapshotProgress) OptPoolSnapshotProgress {
+	return OptPoolSnapshotProgress{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptPoolSnapshotProgress is optional PoolSnapshotProgress.
+type OptPoolSnapshotProgress struct {
+	Value PoolSnapshotProgress
+	Set   bool
+}
+
+// IsSet returns true if OptPoolSnapshotProgress was set.
+func (o OptPoolSnapshotProgress) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptPoolSnapshotProgress) Reset() {
+	var v PoolSnapshotProgress
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptPoolSnapshotProgress) SetTo(v PoolSnapshotProgress) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptPoolSnapshotProgress) Get() (v PoolSnapshotProgress, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptPoolSnapshotProgress) Or(d PoolSnapshotProgress) PoolSnapshotProgress {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptPoolSnapshotProgressFeatures returns new OptPoolSnapshotProgressFeatures with value set to v.
+func NewOptPoolSnapshotProgressFeatures(v PoolSnapshotProgressFeatures) OptPoolSnapshotProgressFeatures {
+	return OptPoolSnapshotProgressFeatures{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptPoolSnapshotProgressFeatures is optional PoolSnapshotProgressFeatures.
+type OptPoolSnapshotProgressFeatures struct {
+	Value PoolSnapshotProgressFeatures
+	Set   bool
+}
+
+// IsSet returns true if OptPoolSnapshotProgressFeatures was set.
+func (o OptPoolSnapshotProgressFeatures) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptPoolSnapshotProgressFeatures) Reset() {
+	var v PoolSnapshotProgressFeatures
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptPoolSnapshotProgressFeatures) SetTo(v PoolSnapshotProgressFeatures) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptPoolSnapshotProgressFeatures) Get() (v PoolSnapshotProgressFeatures, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptPoolSnapshotProgressFeatures) Or(d PoolSnapshotProgressFeatures) PoolSnapshotProgressFeatures {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptPoolSnapshotSize returns new OptPoolSnapshotSize with value set to v.
+func NewOptPoolSnapshotSize(v PoolSnapshotSize) OptPoolSnapshotSize {
+	return OptPoolSnapshotSize{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptPoolSnapshotSize is optional PoolSnapshotSize.
+type OptPoolSnapshotSize struct {
+	Value PoolSnapshotSize
+	Set   bool
+}
+
+// IsSet returns true if OptPoolSnapshotSize was set.
+func (o OptPoolSnapshotSize) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptPoolSnapshotSize) Reset() {
+	var v PoolSnapshotSize
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptPoolSnapshotSize) SetTo(v PoolSnapshotSize) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptPoolSnapshotSize) Get() (v PoolSnapshotSize, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptPoolSnapshotSize) Or(d PoolSnapshotSize) PoolSnapshotSize {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptResolvedHarnessConfig returns new OptResolvedHarnessConfig with value set to v.
 func NewOptResolvedHarnessConfig(v ResolvedHarnessConfig) OptResolvedHarnessConfig {
 	return OptResolvedHarnessConfig{
@@ -6574,6 +6758,45 @@ func (s *PoolListSocksAuditOrder) UnmarshalText(data []byte) error {
 	}
 }
 
+// Ref: #/components/schemas/PoolProcesses
+type PoolProcesses struct {
+	// One entry for each running sandbox on the pool, in order of ID. A sandbox that is not running has
+	// none.
+	Sandboxes       []SandboxProcesses `json:"sandboxes"`
+	AdditionalProps PoolProcessesAdditional
+}
+
+// GetSandboxes returns the value of Sandboxes.
+func (s *PoolProcesses) GetSandboxes() []SandboxProcesses {
+	return s.Sandboxes
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *PoolProcesses) GetAdditionalProps() PoolProcessesAdditional {
+	return s.AdditionalProps
+}
+
+// SetSandboxes sets the value of Sandboxes.
+func (s *PoolProcesses) SetSandboxes(val []SandboxProcesses) {
+	s.Sandboxes = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *PoolProcesses) SetAdditionalProps(val PoolProcessesAdditional) {
+	s.AdditionalProps = val
+}
+
+type PoolProcessesAdditional map[string]jx.Raw
+
+func (s *PoolProcessesAdditional) init() PoolProcessesAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
+}
+
 // One thing a sandbox's SOCKS connection did through the pool: the connect, or on SSH the pool
 // terminated, the host-key check, a key offered, a command run or a refusal.
 // Ref: #/components/schemas/PoolSOCKSAuditEvent
@@ -8023,6 +8246,700 @@ func (s *PoolSandboxUpdateRequestSshIdentities) init() PoolSandboxUpdateRequestS
 	return m
 }
 
+// Ref: #/components/schemas/PoolSnapshot
+type PoolSnapshot struct {
+	// The snapshot's identity, a digest of everything it depends on. A sandbox's runtime.startedFrom
+	// names a snapshot by this key.
+	Key string `json:"key"`
+	// What it provisions. Absent for a snapshot built before pools recorded it.
+	Plan    OptPoolSnapshotPlan `json:"plan"`
+	BuiltAt time.Time           `json:"builtAt"`
+	// How large it is, where the pool can measure it. A Docker snapshot shares its base image's layers,
+	// so the snapshots' sizes do not add up to the pool's image figure.
+	SizeBytes OptInt64 `json:"sizeBytes"`
+	// When a new box was last made from it, where the pool keeps that.
+	LastUsedAt OptDateTime `json:"lastUsedAt"`
+	// How many of the pool's boxes run a container or machine made from it now.
+	Boxes           int64 `json:"boxes"`
+	AdditionalProps PoolSnapshotAdditional
+}
+
+// GetKey returns the value of Key.
+func (s *PoolSnapshot) GetKey() string {
+	return s.Key
+}
+
+// GetPlan returns the value of Plan.
+func (s *PoolSnapshot) GetPlan() OptPoolSnapshotPlan {
+	return s.Plan
+}
+
+// GetBuiltAt returns the value of BuiltAt.
+func (s *PoolSnapshot) GetBuiltAt() time.Time {
+	return s.BuiltAt
+}
+
+// GetSizeBytes returns the value of SizeBytes.
+func (s *PoolSnapshot) GetSizeBytes() OptInt64 {
+	return s.SizeBytes
+}
+
+// GetLastUsedAt returns the value of LastUsedAt.
+func (s *PoolSnapshot) GetLastUsedAt() OptDateTime {
+	return s.LastUsedAt
+}
+
+// GetBoxes returns the value of Boxes.
+func (s *PoolSnapshot) GetBoxes() int64 {
+	return s.Boxes
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *PoolSnapshot) GetAdditionalProps() PoolSnapshotAdditional {
+	return s.AdditionalProps
+}
+
+// SetKey sets the value of Key.
+func (s *PoolSnapshot) SetKey(val string) {
+	s.Key = val
+}
+
+// SetPlan sets the value of Plan.
+func (s *PoolSnapshot) SetPlan(val OptPoolSnapshotPlan) {
+	s.Plan = val
+}
+
+// SetBuiltAt sets the value of BuiltAt.
+func (s *PoolSnapshot) SetBuiltAt(val time.Time) {
+	s.BuiltAt = val
+}
+
+// SetSizeBytes sets the value of SizeBytes.
+func (s *PoolSnapshot) SetSizeBytes(val OptInt64) {
+	s.SizeBytes = val
+}
+
+// SetLastUsedAt sets the value of LastUsedAt.
+func (s *PoolSnapshot) SetLastUsedAt(val OptDateTime) {
+	s.LastUsedAt = val
+}
+
+// SetBoxes sets the value of Boxes.
+func (s *PoolSnapshot) SetBoxes(val int64) {
+	s.Boxes = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *PoolSnapshot) SetAdditionalProps(val PoolSnapshotAdditional) {
+	s.AdditionalProps = val
+}
+
+type PoolSnapshotAdditional map[string]jx.Raw
+
+func (s *PoolSnapshotAdditional) init() PoolSnapshotAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
+}
+
+// Ref: #/components/schemas/PoolSnapshotBuild
+type PoolSnapshotBuild struct {
+	Key  string           `json:"key"`
+	Plan PoolSnapshotPlan `json:"plan"`
+	// When a new box of the plan, finding no snapshot, asked for it.
+	RequestedAt time.Time `json:"requestedAt"`
+	// When the build began. Absent while it waits for another build to end.
+	StartedAt OptDateTime `json:"startedAt"`
+	// What the build runs in, as the pool's runtime names it - a container's name on a Docker pool, a
+	// machine's on a machine pool. Absent until its box is up.
+	Box OptString `json:"box"`
+	// The build's latest provisioning status, as it reported it. Absent until it has, and from a pool
+	// whose builds report none.
+	Progress        OptPoolSnapshotProgress `json:"progress"`
+	AdditionalProps PoolSnapshotBuildAdditional
+}
+
+// GetKey returns the value of Key.
+func (s *PoolSnapshotBuild) GetKey() string {
+	return s.Key
+}
+
+// GetPlan returns the value of Plan.
+func (s *PoolSnapshotBuild) GetPlan() PoolSnapshotPlan {
+	return s.Plan
+}
+
+// GetRequestedAt returns the value of RequestedAt.
+func (s *PoolSnapshotBuild) GetRequestedAt() time.Time {
+	return s.RequestedAt
+}
+
+// GetStartedAt returns the value of StartedAt.
+func (s *PoolSnapshotBuild) GetStartedAt() OptDateTime {
+	return s.StartedAt
+}
+
+// GetBox returns the value of Box.
+func (s *PoolSnapshotBuild) GetBox() OptString {
+	return s.Box
+}
+
+// GetProgress returns the value of Progress.
+func (s *PoolSnapshotBuild) GetProgress() OptPoolSnapshotProgress {
+	return s.Progress
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *PoolSnapshotBuild) GetAdditionalProps() PoolSnapshotBuildAdditional {
+	return s.AdditionalProps
+}
+
+// SetKey sets the value of Key.
+func (s *PoolSnapshotBuild) SetKey(val string) {
+	s.Key = val
+}
+
+// SetPlan sets the value of Plan.
+func (s *PoolSnapshotBuild) SetPlan(val PoolSnapshotPlan) {
+	s.Plan = val
+}
+
+// SetRequestedAt sets the value of RequestedAt.
+func (s *PoolSnapshotBuild) SetRequestedAt(val time.Time) {
+	s.RequestedAt = val
+}
+
+// SetStartedAt sets the value of StartedAt.
+func (s *PoolSnapshotBuild) SetStartedAt(val OptDateTime) {
+	s.StartedAt = val
+}
+
+// SetBox sets the value of Box.
+func (s *PoolSnapshotBuild) SetBox(val OptString) {
+	s.Box = val
+}
+
+// SetProgress sets the value of Progress.
+func (s *PoolSnapshotBuild) SetProgress(val OptPoolSnapshotProgress) {
+	s.Progress = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *PoolSnapshotBuild) SetAdditionalProps(val PoolSnapshotBuildAdditional) {
+	s.AdditionalProps = val
+}
+
+type PoolSnapshotBuildAdditional map[string]jx.Raw
+
+func (s *PoolSnapshotBuildAdditional) init() PoolSnapshotBuildAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
+}
+
+// Ref: #/components/schemas/PoolSnapshotBundle
+type PoolSnapshotBundle struct {
+	Name            string `json:"name"`
+	Digest          string `json:"digest"`
+	AdditionalProps PoolSnapshotBundleAdditional
+}
+
+// GetName returns the value of Name.
+func (s *PoolSnapshotBundle) GetName() string {
+	return s.Name
+}
+
+// GetDigest returns the value of Digest.
+func (s *PoolSnapshotBundle) GetDigest() string {
+	return s.Digest
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *PoolSnapshotBundle) GetAdditionalProps() PoolSnapshotBundleAdditional {
+	return s.AdditionalProps
+}
+
+// SetName sets the value of Name.
+func (s *PoolSnapshotBundle) SetName(val string) {
+	s.Name = val
+}
+
+// SetDigest sets the value of Digest.
+func (s *PoolSnapshotBundle) SetDigest(val string) {
+	s.Digest = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *PoolSnapshotBundle) SetAdditionalProps(val PoolSnapshotBundleAdditional) {
+	s.AdditionalProps = val
+}
+
+type PoolSnapshotBundleAdditional map[string]jx.Raw
+
+func (s *PoolSnapshotBundleAdditional) init() PoolSnapshotBundleAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
+}
+
+// Ref: #/components/schemas/PoolSnapshotFailure
+type PoolSnapshotFailure struct {
+	Key string `json:"key"`
+	// What the build was of. Absent for a failure recorded before pools recorded it.
+	Plan     OptPoolSnapshotPlan `json:"plan"`
+	FailedAt time.Time           `json:"failedAt"`
+	// When a new box of the plan may ask for the snapshot again.
+	RetryAfter time.Time `json:"retryAfter"`
+	// Why it failed, as the pool composed it, bounded in length. It can end with the build's own output.
+	// Absent for a failure recorded before pools kept the reason.
+	Error OptString `json:"error"`
+	// The last provisioning status the build reported before it failed - which feature failed, and at
+	// which step. Absent when it reported none.
+	Progress        OptPoolSnapshotProgress `json:"progress"`
+	AdditionalProps PoolSnapshotFailureAdditional
+}
+
+// GetKey returns the value of Key.
+func (s *PoolSnapshotFailure) GetKey() string {
+	return s.Key
+}
+
+// GetPlan returns the value of Plan.
+func (s *PoolSnapshotFailure) GetPlan() OptPoolSnapshotPlan {
+	return s.Plan
+}
+
+// GetFailedAt returns the value of FailedAt.
+func (s *PoolSnapshotFailure) GetFailedAt() time.Time {
+	return s.FailedAt
+}
+
+// GetRetryAfter returns the value of RetryAfter.
+func (s *PoolSnapshotFailure) GetRetryAfter() time.Time {
+	return s.RetryAfter
+}
+
+// GetError returns the value of Error.
+func (s *PoolSnapshotFailure) GetError() OptString {
+	return s.Error
+}
+
+// GetProgress returns the value of Progress.
+func (s *PoolSnapshotFailure) GetProgress() OptPoolSnapshotProgress {
+	return s.Progress
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *PoolSnapshotFailure) GetAdditionalProps() PoolSnapshotFailureAdditional {
+	return s.AdditionalProps
+}
+
+// SetKey sets the value of Key.
+func (s *PoolSnapshotFailure) SetKey(val string) {
+	s.Key = val
+}
+
+// SetPlan sets the value of Plan.
+func (s *PoolSnapshotFailure) SetPlan(val OptPoolSnapshotPlan) {
+	s.Plan = val
+}
+
+// SetFailedAt sets the value of FailedAt.
+func (s *PoolSnapshotFailure) SetFailedAt(val time.Time) {
+	s.FailedAt = val
+}
+
+// SetRetryAfter sets the value of RetryAfter.
+func (s *PoolSnapshotFailure) SetRetryAfter(val time.Time) {
+	s.RetryAfter = val
+}
+
+// SetError sets the value of Error.
+func (s *PoolSnapshotFailure) SetError(val OptString) {
+	s.Error = val
+}
+
+// SetProgress sets the value of Progress.
+func (s *PoolSnapshotFailure) SetProgress(val OptPoolSnapshotProgress) {
+	s.Progress = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *PoolSnapshotFailure) SetAdditionalProps(val PoolSnapshotFailureAdditional) {
+	s.AdditionalProps = val
+}
+
+type PoolSnapshotFailureAdditional map[string]jx.Raw
+
+func (s *PoolSnapshotFailureAdditional) init() PoolSnapshotFailureAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
+}
+
+// Ref: #/components/schemas/PoolSnapshotFeatureProgress
+type PoolSnapshotFeatureProgress struct {
+	// Pending, provisioning, ready, failed, or off for a feature left off.
+	State string `json:"state"`
+	// The step running now.
+	Step OptString `json:"step"`
+	// Why the feature failed.
+	Error           OptString `json:"error"`
+	AdditionalProps PoolSnapshotFeatureProgressAdditional
+}
+
+// GetState returns the value of State.
+func (s *PoolSnapshotFeatureProgress) GetState() string {
+	return s.State
+}
+
+// GetStep returns the value of Step.
+func (s *PoolSnapshotFeatureProgress) GetStep() OptString {
+	return s.Step
+}
+
+// GetError returns the value of Error.
+func (s *PoolSnapshotFeatureProgress) GetError() OptString {
+	return s.Error
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *PoolSnapshotFeatureProgress) GetAdditionalProps() PoolSnapshotFeatureProgressAdditional {
+	return s.AdditionalProps
+}
+
+// SetState sets the value of State.
+func (s *PoolSnapshotFeatureProgress) SetState(val string) {
+	s.State = val
+}
+
+// SetStep sets the value of Step.
+func (s *PoolSnapshotFeatureProgress) SetStep(val OptString) {
+	s.Step = val
+}
+
+// SetError sets the value of Error.
+func (s *PoolSnapshotFeatureProgress) SetError(val OptString) {
+	s.Error = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *PoolSnapshotFeatureProgress) SetAdditionalProps(val PoolSnapshotFeatureProgressAdditional) {
+	s.AdditionalProps = val
+}
+
+type PoolSnapshotFeatureProgressAdditional map[string]jx.Raw
+
+func (s *PoolSnapshotFeatureProgressAdditional) init() PoolSnapshotFeatureProgressAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
+}
+
+// What a snapshot provisions, for a person to tell one snapshot's key from
+// another's. The key also covers the project, the pool and the egress policy
+// the build ran under, which this leaves out, so two plans that differ only in
+// egress read the same here under different keys.
+// Ref: #/components/schemas/PoolSnapshotPlan
+type PoolSnapshotPlan struct {
+	// What a build starts from - the sandbox base image's ID on a Docker pool, the driver and its
+	// configured base on a machine pool.
+	Base string `json:"base"`
+	// The digest of the sandbox agent bundle the snapshot holds.
+	Agent OptString `json:"agent"`
+	// The bundles provisioned into it, in order - the platform's, then the harness's.
+	Bundles []PoolSnapshotBundle `json:"bundles"`
+	// The features left off.
+	Off []string `json:"off"`
+	// The size a machine snapshot was built at, which the discoboxes made from it share. Absent is the
+	// provider's default size, and always absent on a Docker pool, whose snapshots serve discoboxes of
+	// every size.
+	Size            OptPoolSnapshotSize `json:"size"`
+	AdditionalProps PoolSnapshotPlanAdditional
+}
+
+// GetBase returns the value of Base.
+func (s *PoolSnapshotPlan) GetBase() string {
+	return s.Base
+}
+
+// GetAgent returns the value of Agent.
+func (s *PoolSnapshotPlan) GetAgent() OptString {
+	return s.Agent
+}
+
+// GetBundles returns the value of Bundles.
+func (s *PoolSnapshotPlan) GetBundles() []PoolSnapshotBundle {
+	return s.Bundles
+}
+
+// GetOff returns the value of Off.
+func (s *PoolSnapshotPlan) GetOff() []string {
+	return s.Off
+}
+
+// GetSize returns the value of Size.
+func (s *PoolSnapshotPlan) GetSize() OptPoolSnapshotSize {
+	return s.Size
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *PoolSnapshotPlan) GetAdditionalProps() PoolSnapshotPlanAdditional {
+	return s.AdditionalProps
+}
+
+// SetBase sets the value of Base.
+func (s *PoolSnapshotPlan) SetBase(val string) {
+	s.Base = val
+}
+
+// SetAgent sets the value of Agent.
+func (s *PoolSnapshotPlan) SetAgent(val OptString) {
+	s.Agent = val
+}
+
+// SetBundles sets the value of Bundles.
+func (s *PoolSnapshotPlan) SetBundles(val []PoolSnapshotBundle) {
+	s.Bundles = val
+}
+
+// SetOff sets the value of Off.
+func (s *PoolSnapshotPlan) SetOff(val []string) {
+	s.Off = val
+}
+
+// SetSize sets the value of Size.
+func (s *PoolSnapshotPlan) SetSize(val OptPoolSnapshotSize) {
+	s.Size = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *PoolSnapshotPlan) SetAdditionalProps(val PoolSnapshotPlanAdditional) {
+	s.AdditionalProps = val
+}
+
+type PoolSnapshotPlanAdditional map[string]jx.Raw
+
+func (s *PoolSnapshotPlanAdditional) init() PoolSnapshotPlanAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
+}
+
+// A snapshot build's provisioning status, as the build reported it: the
+// build's own word, which the pool and the control plane only show and
+// decide nothing from. Every string in it was written by the build's box.
+// Ref: #/components/schemas/PoolSnapshotProgress
+type PoolSnapshotProgress struct {
+	// Pending, provisioning, ready or failed.
+	State string `json:"state"`
+	// Why provisioning failed or could not start.
+	Error OptString `json:"error"`
+	// Each feature the build provisions, by name.
+	Features        OptPoolSnapshotProgressFeatures `json:"features"`
+	AdditionalProps PoolSnapshotProgressAdditional
+}
+
+// GetState returns the value of State.
+func (s *PoolSnapshotProgress) GetState() string {
+	return s.State
+}
+
+// GetError returns the value of Error.
+func (s *PoolSnapshotProgress) GetError() OptString {
+	return s.Error
+}
+
+// GetFeatures returns the value of Features.
+func (s *PoolSnapshotProgress) GetFeatures() OptPoolSnapshotProgressFeatures {
+	return s.Features
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *PoolSnapshotProgress) GetAdditionalProps() PoolSnapshotProgressAdditional {
+	return s.AdditionalProps
+}
+
+// SetState sets the value of State.
+func (s *PoolSnapshotProgress) SetState(val string) {
+	s.State = val
+}
+
+// SetError sets the value of Error.
+func (s *PoolSnapshotProgress) SetError(val OptString) {
+	s.Error = val
+}
+
+// SetFeatures sets the value of Features.
+func (s *PoolSnapshotProgress) SetFeatures(val OptPoolSnapshotProgressFeatures) {
+	s.Features = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *PoolSnapshotProgress) SetAdditionalProps(val PoolSnapshotProgressAdditional) {
+	s.AdditionalProps = val
+}
+
+type PoolSnapshotProgressAdditional map[string]jx.Raw
+
+func (s *PoolSnapshotProgressAdditional) init() PoolSnapshotProgressAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
+}
+
+// Each feature the build provisions, by name.
+type PoolSnapshotProgressFeatures map[string]PoolSnapshotFeatureProgress
+
+func (s *PoolSnapshotProgressFeatures) init() PoolSnapshotProgressFeatures {
+	m := *s
+	if m == nil {
+		m = map[string]PoolSnapshotFeatureProgress{}
+		*s = m
+	}
+	return m
+}
+
+// Ref: #/components/schemas/PoolSnapshotSize
+type PoolSnapshotSize struct {
+	// Whole vCPUs; absent is the provider's default.
+	Cpus OptInt64 `json:"cpus"`
+	// Memory in bytes; absent is the provider's default.
+	MemoryBytes     OptInt64 `json:"memoryBytes"`
+	AdditionalProps PoolSnapshotSizeAdditional
+}
+
+// GetCpus returns the value of Cpus.
+func (s *PoolSnapshotSize) GetCpus() OptInt64 {
+	return s.Cpus
+}
+
+// GetMemoryBytes returns the value of MemoryBytes.
+func (s *PoolSnapshotSize) GetMemoryBytes() OptInt64 {
+	return s.MemoryBytes
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *PoolSnapshotSize) GetAdditionalProps() PoolSnapshotSizeAdditional {
+	return s.AdditionalProps
+}
+
+// SetCpus sets the value of Cpus.
+func (s *PoolSnapshotSize) SetCpus(val OptInt64) {
+	s.Cpus = val
+}
+
+// SetMemoryBytes sets the value of MemoryBytes.
+func (s *PoolSnapshotSize) SetMemoryBytes(val OptInt64) {
+	s.MemoryBytes = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *PoolSnapshotSize) SetAdditionalProps(val PoolSnapshotSizeAdditional) {
+	s.AdditionalProps = val
+}
+
+type PoolSnapshotSizeAdditional map[string]jx.Raw
+
+func (s *PoolSnapshotSizeAdditional) init() PoolSnapshotSizeAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
+}
+
+// A pool's snapshots: boxes provisioned for no sandbox, kept so that a new
+// sandbox wanting the same plan starts from one instead of provisioning from
+// scratch. The pool alone decides whether to build, use, keep or drop one; the
+// control plane only shows what the pool says here, and nothing schedules
+// on it.
+// Ref: #/components/schemas/PoolSnapshots
+type PoolSnapshots struct {
+	// The snapshots the pool would start a box from.
+	Held []PoolSnapshot `json:"held"`
+	// The builds asked for and not ended. One with no startedAt is queued behind another build, since
+	// the pool builds one at a time.
+	Building []PoolSnapshotBuild `json:"building"`
+	// The plans whose last build failed recently. A new box of such a plan provisions from scratch, and
+	// no build of it is asked for until retryAfter.
+	Failed          []PoolSnapshotFailure `json:"failed"`
+	AdditionalProps PoolSnapshotsAdditional
+}
+
+// GetHeld returns the value of Held.
+func (s *PoolSnapshots) GetHeld() []PoolSnapshot {
+	return s.Held
+}
+
+// GetBuilding returns the value of Building.
+func (s *PoolSnapshots) GetBuilding() []PoolSnapshotBuild {
+	return s.Building
+}
+
+// GetFailed returns the value of Failed.
+func (s *PoolSnapshots) GetFailed() []PoolSnapshotFailure {
+	return s.Failed
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *PoolSnapshots) GetAdditionalProps() PoolSnapshotsAdditional {
+	return s.AdditionalProps
+}
+
+// SetHeld sets the value of Held.
+func (s *PoolSnapshots) SetHeld(val []PoolSnapshot) {
+	s.Held = val
+}
+
+// SetBuilding sets the value of Building.
+func (s *PoolSnapshots) SetBuilding(val []PoolSnapshotBuild) {
+	s.Building = val
+}
+
+// SetFailed sets the value of Failed.
+func (s *PoolSnapshots) SetFailed(val []PoolSnapshotFailure) {
+	s.Failed = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *PoolSnapshots) SetAdditionalProps(val PoolSnapshotsAdditional) {
+	s.AdditionalProps = val
+}
+
+type PoolSnapshotsAdditional map[string]jx.Raw
+
+func (s *PoolSnapshotsAdditional) init() PoolSnapshotsAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
+}
+
 // Ref: #/components/schemas/PoolSourcePullRequest
 type PoolSourcePullRequest struct {
 	Key         string           `json:"key"`
@@ -8200,6 +9117,116 @@ func (s *PoolSyncRequest) SetKnownPoolIds(val []string) {
 // SetKnownPoolsAgeMs sets the value of KnownPoolsAgeMs.
 func (s *PoolSyncRequest) SetKnownPoolsAgeMs(val OptInt64) {
 	s.KnownPoolsAgeMs = val
+}
+
+// One process inside a sandbox, ranked by what it is using now rather than by
+// what it has used since it started. Ranking by the cumulative counter would put
+// a language server that has been up for a day above a test run that started two
+// minutes ago, which is not what anyone means by "what is using all the CPU".
+// Ref: #/components/schemas/ProcessUsage
+type ProcessUsage struct {
+	Pid     int64     `json:"pid"`
+	Command string    `json:"command"`
+	Cmdline OptString `json:"cmdline"`
+	// Cumulative CPU microseconds this process has used since it started.
+	CpuUsec int64 `json:"cpuUsec"`
+	// This process's own rate. Absent when it was not present in the previous sample, which includes
+	// every process in the first report and any process that has just started.
+	Vcpus           OptFloat64 `json:"vcpus"`
+	VirtualBytes    int64      `json:"virtualBytes"`
+	ResidentBytes   int64      `json:"residentBytes"`
+	AdditionalProps ProcessUsageAdditional
+}
+
+// GetPid returns the value of Pid.
+func (s *ProcessUsage) GetPid() int64 {
+	return s.Pid
+}
+
+// GetCommand returns the value of Command.
+func (s *ProcessUsage) GetCommand() string {
+	return s.Command
+}
+
+// GetCmdline returns the value of Cmdline.
+func (s *ProcessUsage) GetCmdline() OptString {
+	return s.Cmdline
+}
+
+// GetCpuUsec returns the value of CpuUsec.
+func (s *ProcessUsage) GetCpuUsec() int64 {
+	return s.CpuUsec
+}
+
+// GetVcpus returns the value of Vcpus.
+func (s *ProcessUsage) GetVcpus() OptFloat64 {
+	return s.Vcpus
+}
+
+// GetVirtualBytes returns the value of VirtualBytes.
+func (s *ProcessUsage) GetVirtualBytes() int64 {
+	return s.VirtualBytes
+}
+
+// GetResidentBytes returns the value of ResidentBytes.
+func (s *ProcessUsage) GetResidentBytes() int64 {
+	return s.ResidentBytes
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *ProcessUsage) GetAdditionalProps() ProcessUsageAdditional {
+	return s.AdditionalProps
+}
+
+// SetPid sets the value of Pid.
+func (s *ProcessUsage) SetPid(val int64) {
+	s.Pid = val
+}
+
+// SetCommand sets the value of Command.
+func (s *ProcessUsage) SetCommand(val string) {
+	s.Command = val
+}
+
+// SetCmdline sets the value of Cmdline.
+func (s *ProcessUsage) SetCmdline(val OptString) {
+	s.Cmdline = val
+}
+
+// SetCpuUsec sets the value of CpuUsec.
+func (s *ProcessUsage) SetCpuUsec(val int64) {
+	s.CpuUsec = val
+}
+
+// SetVcpus sets the value of Vcpus.
+func (s *ProcessUsage) SetVcpus(val OptFloat64) {
+	s.Vcpus = val
+}
+
+// SetVirtualBytes sets the value of VirtualBytes.
+func (s *ProcessUsage) SetVirtualBytes(val int64) {
+	s.VirtualBytes = val
+}
+
+// SetResidentBytes sets the value of ResidentBytes.
+func (s *ProcessUsage) SetResidentBytes(val int64) {
+	s.ResidentBytes = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *ProcessUsage) SetAdditionalProps(val ProcessUsageAdditional) {
+	s.AdditionalProps = val
+}
+
+type ProcessUsageAdditional map[string]jx.Raw
+
+func (s *ProcessUsageAdditional) init() ProcessUsageAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
 }
 
 // How a raw binding's value is delivered in its sandbox (ADR 26-10-27-840).
@@ -8828,6 +9855,85 @@ func (s *SandboxGitIdentity) SetUserEmail(val OptString) {
 // SetUserName sets the value of UserName.
 func (s *SandboxGitIdentity) SetUserName(val OptString) {
 	s.UserName = val
+}
+
+// The busiest processes of one running sandbox, as its pool's agent last ranked
+// them. The agent ranks them every 30 seconds from the samples it already takes,
+// so reading them costs the sandbox nothing.
+// Ref: #/components/schemas/SandboxProcesses
+type SandboxProcesses struct {
+	SandboxId string `json:"sandboxId"`
+	// When the sandbox took the sample that the processes come from. Absent when the pool's agent has
+	// not measured the sandbox yet, as just after either one starts. The processes are then not known,
+	// which is different from there being none.
+	ObservedAt OptDateTime `json:"observedAt"`
+	// The time between the two samples that the processes' rates come from. Absent when there was only
+	// one sample, so that no process has a rate.
+	WindowSeconds OptFloat64 `json:"windowSeconds"`
+	// The busiest by rate, then the largest by resident size, each process once.
+	Processes       []ProcessUsage `json:"processes"`
+	AdditionalProps SandboxProcessesAdditional
+}
+
+// GetSandboxId returns the value of SandboxId.
+func (s *SandboxProcesses) GetSandboxId() string {
+	return s.SandboxId
+}
+
+// GetObservedAt returns the value of ObservedAt.
+func (s *SandboxProcesses) GetObservedAt() OptDateTime {
+	return s.ObservedAt
+}
+
+// GetWindowSeconds returns the value of WindowSeconds.
+func (s *SandboxProcesses) GetWindowSeconds() OptFloat64 {
+	return s.WindowSeconds
+}
+
+// GetProcesses returns the value of Processes.
+func (s *SandboxProcesses) GetProcesses() []ProcessUsage {
+	return s.Processes
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *SandboxProcesses) GetAdditionalProps() SandboxProcessesAdditional {
+	return s.AdditionalProps
+}
+
+// SetSandboxId sets the value of SandboxId.
+func (s *SandboxProcesses) SetSandboxId(val string) {
+	s.SandboxId = val
+}
+
+// SetObservedAt sets the value of ObservedAt.
+func (s *SandboxProcesses) SetObservedAt(val OptDateTime) {
+	s.ObservedAt = val
+}
+
+// SetWindowSeconds sets the value of WindowSeconds.
+func (s *SandboxProcesses) SetWindowSeconds(val OptFloat64) {
+	s.WindowSeconds = val
+}
+
+// SetProcesses sets the value of Processes.
+func (s *SandboxProcesses) SetProcesses(val []ProcessUsage) {
+	s.Processes = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *SandboxProcesses) SetAdditionalProps(val SandboxProcessesAdditional) {
+	s.AdditionalProps = val
+}
+
+type SandboxProcessesAdditional map[string]jx.Raw
+
+func (s *SandboxProcessesAdditional) init() SandboxProcessesAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
 }
 
 // A sandbox's CPU and memory. A zero field is unset.

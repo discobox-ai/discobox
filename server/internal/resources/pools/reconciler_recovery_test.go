@@ -17,6 +17,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/auditid"
 	"github.com/discobox-ai/discobox/pkg/platform"
+	poolapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
@@ -441,6 +442,14 @@ func (stubPoolProvider) OpenSnapshotBuildLogs(context.Context, *model.Pool, stri
 
 func (stubPoolProvider) DialSnapshotBuildExec(context.Context, *model.Pool, string, sandbox.ConsoleOptions) (net.Conn, error) {
 	return nil, sandbox.ErrNotFound
+}
+
+func (stubPoolProvider) PoolSnapshots(context.Context, *model.Pool) (*poolapimodel.PoolSnapshots, error) {
+	return nil, sandbox.ErrPoolAgentUnsupported
+}
+
+func (stubPoolProvider) PoolProcesses(context.Context, *model.Pool) (*poolapimodel.PoolProcesses, error) {
+	return nil, sandbox.ErrPoolAgentUnsupported
 }
 
 func (stubPoolProvider) OpenConsole(context.Context, *model.SandboxProviderInstance, *model.Pool, sandbox.ConsoleOptions) (sandbox.Stream, error) {

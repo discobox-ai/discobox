@@ -416,6 +416,7 @@ func (s *Store) UpdatePoolStatus(ctx context.Context, poolID string, hosts platf
 		stored.WakeStarts = takes.WakeStarts
 		stored.UsageRoutes = takes.UsageRoutes
 		stored.DestinationRules = takes.DestinationRules
+		stored.LiveReads = takes.LiveReads
 		stored.Ready = ready
 		// A pool whose agent does not declare the OS the pool names takes no
 		// sandbox until it does (ADR 26-11-11-963 §1).
@@ -500,6 +501,9 @@ type AgentDeclarations struct {
 	// §6). A change of it has the pool's proxy policy sent again, as
 	// UsageRoutes does.
 	DestinationRules bool
+	// LiveReads: it answers reads of its snapshots and processes (ADR
+	// 27-01-01-163 §5). Clients read it, so a change of it resends nothing.
+	LiveReads bool
 }
 
 // sentinelShapeChanged reports whether the agent now takes its sandboxes'

@@ -21,6 +21,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 
+	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/pkg/auditid"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
@@ -1055,6 +1056,81 @@ func snapshotBuildError(err error) error {
 		return apperrors.NewStatusError(http.StatusNotFound, strings.TrimPrefix(err.Error(), sandbox.ErrNotFound.Error()+": "))
 	}
 	return err
+}
+
+// poolReadTimeout bounds a read that a pool agent answers from its own
+// records. A client asks several pools at once and shows those that answer, so
+// one that does not must not hold the rest for long.
+const poolReadTimeout = 10 * time.Second
+
+// PoolSnapshots lists the pool's snapshots as its agent does now. The server
+// keeps no copy (ADR 27-01-01-163 §3).
+func (s *Service) PoolSnapshots(ctx context.Context, projectID, poolID string) (*apimodel.PoolSnapshots, error) {
+	ctx, cancel := context.WithTimeout(ctx, poolReadTimeout)
+	defer cancel()
+	pool, runtime, err := s.snapshotBuildRuntime(ctx, projectID, poolID)
+	if err != nil {
+		return nil, err
+	}
+	snapshots, err := runtime.PoolSnapshots(ctx, pool)
+	if err != nil {
+		return nil, poolReadError(pool, "snapshots", err)
+	}
+	var out apimodel.PoolSnapshots
+	if err := convertPoolAnswer(snapshots, &out); err != nil {
+		return nil, fmt.Errorf("the snapshots of pool %s: %w", pool.ID, err)
+	}
+	services.RedactPoolSnapshots(ctx, &out)
+	return &out, nil
+}
+
+// PoolProcesses lists the busiest processes of the pool's running sandboxes, as
+// its agent last ranked them (ADR 27-01-01-163 §2).
+func (s *Service) PoolProcesses(ctx context.Context, projectID, poolID string) (*apimodel.ListPoolProcessesBody, error) {
+	ctx, cancel := context.WithTimeout(ctx, poolReadTimeout)
+	defer cancel()
+	pool, runtime, err := s.snapshotBuildRuntime(ctx, projectID, poolID)
+	if err != nil {
+		return nil, err
+	}
+	processes, err := runtime.PoolProcesses(ctx, pool)
+	if err != nil {
+		return nil, poolReadError(pool, "processes", err)
+	}
+	var out apimodel.ListPoolProcessesBody
+	if err := convertPoolAnswer(processes, &out); err != nil {
+		return nil, fmt.Errorf("the processes of pool %s: %w", pool.ID, err)
+	}
+	return &out, nil
+}
+
+// convertPoolAnswer makes the public API's type of a pool agent's answer. The
+// two contracts give these answers one JSON shape, whose unknown fields, from a
+// newer agent, are handed on.
+func convertPoolAnswer(answer json.Marshaler, into json.Unmarshaler) error {
+	body, err := answer.MarshalJSON()
+	if err != nil {
+		return err
+	}
+	return into.UnmarshalJSON(body)
+}
+
+// poolReadError is how a failed read of what a pool agent answers itself is
+// told: an agent from before the routes as a conflict about the pool, the
+// agent's own refusal in its words, and any other failure as a pool that could
+// not be reached.
+func poolReadError(pool *model.Pool, what string, err error) error {
+	var status apperrors.StatusError
+	switch {
+	case errors.Is(err, sandbox.ErrPoolAgentUnsupported):
+		return apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf("the agent of pool %s is too old to be asked for its %s; upgrade the pool", pool.ID, what))
+	case errors.As(err, &status), errors.Is(err, context.Canceled):
+		return err
+	case errors.Is(err, context.DeadlineExceeded):
+		return apperrors.NewStatusError(http.StatusServiceUnavailable, fmt.Sprintf("pool %s did not answer within %s when it was asked for its %s", pool.ID, poolReadTimeout, what))
+	default:
+		return apperrors.NewStatusError(http.StatusServiceUnavailable, fmt.Sprintf("pool %s could not be asked for its %s: %v", pool.ID, what, err))
+	}
 }
 
 // BuildPoolGuestImage rebuilds the guest image the pool's backend boots.

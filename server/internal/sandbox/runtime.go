@@ -16,6 +16,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
+	poolapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 	"github.com/discobox-ai/discobox/proxy/egress"
 	"github.com/discobox-ai/discobox/proxy/gateway"
 	"github.com/discobox-ai/discobox/server/internal/model"
@@ -776,6 +777,12 @@ type PoolRuntime interface {
 	// connection carries execstream frames, as a console's does. A build an
 	// admin ran a command in is never committed (ADR 26-11-23-004 §5).
 	DialSnapshotBuildExec(ctx context.Context, pool *model.Pool, key string, opts ConsoleOptions) (net.Conn, error)
+	// PoolSnapshots lists what the pool holds, builds and failed to build of
+	// its snapshots, and PoolProcesses its running sandboxes' busiest
+	// processes, each as the pool agent answers now (ADR 27-01-01-163). An
+	// agent too old for the route is ErrPoolAgentUnsupported.
+	PoolSnapshots(ctx context.Context, pool *model.Pool) (*poolapimodel.PoolSnapshots, error)
+	PoolProcesses(ctx context.Context, pool *model.Pool) (*poolapimodel.PoolProcesses, error)
 	// BuildGuestImage rebuilds the guest image this backend boots, on the pool
 	// host that is already running it, and writes the artifacts where the
 	// backend looks for a local build (ADR 0062 §7).

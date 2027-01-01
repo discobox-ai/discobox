@@ -1567,7 +1567,7 @@ components:
                     description: What Discobox as a whole is using here, services and sandboxes together, against what is dedicated to it.
                 snapshots:
                     $ref: '#/components/schemas/PoolSnapshots'
-                    description: The snapshots the pool holds, builds and failed to build, listed on every report. Absent from an agent that predates it, or when the pool could not list them for this report, which a reader shows as not reported; a pool that holds and builds nothing reports three empty lists.
+                    description: The snapshots the pool holds, builds and failed to build, from a pool whose agent does not answer live reads (the pool's liveReads). Absent from every other pool, whose snapshots are read at pools/{poolId}/snapshots, and when the pool could not list them for this report. A reader shows an absent list as not reported. A pool that holds and builds nothing reports three empty lists.
             required:
                 - reportedAt
                 - cpu
@@ -1870,7 +1870,7 @@ components:
                 A pool's snapshots: boxes provisioned for no sandbox, kept so that a new
                 sandbox wanting the same plan starts from one instead of provisioning from
                 scratch. The pool alone decides whether to build, use, keep or drop one; the
-                control plane only shows what the pool reports here, and nothing schedules
+                control plane only shows what the pool says here, and nothing schedules
                 on it.
             properties:
                 held:
@@ -2192,6 +2192,43 @@ components:
                 - virtualBytes
                 - residentBytes
             type: object
+        SandboxProcesses:
+            additionalProperties: true
+            description: |
+                The busiest processes of one running sandbox, as its pool's agent last ranked
+                them. The agent ranks them every 30 seconds from the samples it already takes,
+                so reading them costs the sandbox nothing.
+            properties:
+                sandboxId:
+                    type: string
+                observedAt:
+                    description: When the sandbox took the sample that the processes come from. Absent when the pool's agent has not measured the sandbox yet, as just after either one starts. The processes are then not known, which is different from there being none.
+                    format: date-time
+                    type: string
+                windowSeconds:
+                    description: The time between the two samples that the processes' rates come from. Absent when there was only one sample, so that no process has a rate.
+                    format: double
+                    type: number
+                processes:
+                    description: The busiest by rate, then the largest by resident size, each process once.
+                    items:
+                        $ref: '#/components/schemas/ProcessConsumption'
+                    type: array
+            required:
+                - sandboxId
+                - processes
+            type: object
+        ListPoolProcessesBody:
+            additionalProperties: true
+            properties:
+                sandboxes:
+                    description: One entry for each running sandbox on the pool, in order of ID. A sandbox that is not running has none.
+                    items:
+                        $ref: '#/components/schemas/SandboxProcesses'
+                    type: array
+            required:
+                - sandboxes
+            type: object
         ModelTokenCounts:
             additionalProperties: false
             description: The tokens of one model's responses, summed as the pool proxy read them from what crossed the wire.
@@ -2457,7 +2494,7 @@ components:
                     format: int64
                     type: integer
                 processes:
-                    description: The busiest by rate and the largest by resident size, deduplicated.
+                    description: The busiest by rate and the largest by resident size, deduplicated, from a pool whose agent does not answer live reads (the pool's liveReads). Absent from every other pool, whose processes are read at sandboxes/{sandboxId}/processes and pools/{poolId}/processes. Also absent for a caller who may not read the sandbox's processes.
                     items:
                         $ref: '#/components/schemas/ProcessConsumption'
                     type: array
@@ -4394,6 +4431,9 @@ components:
                         which the next report heals.
                     nullable: true
                     type: object
+                liveReads:
+                    description: The pool's agent answers reads of the pool's snapshots (pools/{poolId}/snapshots) and of the processes of its sandboxes (sandboxes/{sandboxId}/processes and pools/{poolId}/processes). It therefore leaves both out of its resource reports. Without this field, call none of the three routes, and read both from the reports.
+                    type: boolean
                 resourcesReportedAt:
                     description: When resources was reported
                     format: date-time
@@ -8727,6 +8767,9 @@ components:
                     type: boolean
                 usageRoutes:
                     description: "The agent takes a sandbox's usage routes, and its proxy reads the tokens of each model response on them. Declared on every report; an agent from before it sends none, and is sent no usage routes."
+                    type: boolean
+                liveReads:
+                    description: "The agent answers reads of its snapshots and of its sandboxes' processes, and leaves both out of its resource reports. Declared on every report; an agent from before it sends none, and clients read both from its reports."
                     type: boolean
                 destinationRules:
                     description: "The agent takes a limit on the addresses its proxy connects to. Declared on every report; a pool whose agent does not declare it takes no sandbox that must be held to one."
@@ -13165,6 +13208,84 @@ paths:
             summary: Stop every sandbox on a pool and empty its caches
             tags:
                 - Pools
+    /api/projects/{projectId}/pools/{poolId}/snapshots:
+        get:
+            description: |-
+                Lists what the pool holds, builds and failed to build of its snapshots, as its agent lists them at the time of the request. The server keeps no copy, so the request fails when the pool cannot be reached.
+
+                Call it only for a pool that has liveReads. The text of an error is withheld from a caller who can only view the project, because it can end with the build's own output.
+            operationId: get-pool-snapshots
+            parameters:
+                - description: Project ID
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    default: default
+                    description: Project ID
+                    type: string
+                - description: Pool ID
+                  in: path
+                  name: poolId
+                  required: true
+                  schema:
+                    description: Pool ID
+                    type: string
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PoolSnapshots'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: List a pool's snapshots
+            tags:
+                - Pools
+    /api/projects/{projectId}/pools/{poolId}/processes:
+        get:
+            description: |-
+                Lists the busiest processes of every running sandbox on the pool, as the pool's agent last ranked them. All of them were ranked at the same time, so their rates compare with each other. It reaches no sandbox and starts none.
+
+                Call it only for a pool that has liveReads.
+            operationId: list-pool-processes
+            parameters:
+                - description: Project ID
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    default: default
+                    description: Project ID
+                    type: string
+                - description: Pool ID
+                  in: path
+                  name: poolId
+                  required: true
+                  schema:
+                    description: Pool ID
+                    type: string
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListPoolProcessesBody'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: List the busiest processes of a pool's sandboxes
+            tags:
+                - Pools
     /api/projects/{projectId}/pools/{poolId}/reconcile:
         post:
             operationId: reconcile-pool
@@ -13586,6 +13707,45 @@ paths:
                                 $ref: '#/components/schemas/ErrorModel'
                     description: Error
             summary: 'Clear a sandbox''s protection'
+            tags:
+                - Sandboxes
+    /api/projects/{projectId}/sandboxes/{sandboxId}/processes:
+        get:
+            description: |-
+                Lists the busiest processes of a running sandbox, as its pool's agent last ranked them. It does not reach the sandbox and never starts it: it conflicts (409) when the sandbox is not running.
+
+                Call it only for a sandbox whose pool has liveReads.
+            operationId: list-sandbox-processes
+            parameters:
+                - description: Project ID
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    default: default
+                    description: Project ID
+                    type: string
+                - description: Sandbox ID
+                  in: path
+                  name: sandboxId
+                  required: true
+                  schema:
+                    description: Sandbox ID
+                    type: string
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SandboxProcesses'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: List a sandbox's busiest processes
             tags:
                 - Sandboxes
     /api/projects/{projectId}/sandboxes/{sandboxId}/meta:
@@ -14372,7 +14532,7 @@ paths:
     /api/projects/{projectId}/sandboxes/{sandboxId}/agent/status:
         get:
             description: |-
-                Reads what the sandbox's agent says of the sandbox now: the state of its sources, its terminal sessions, the ports it serves, its processes, its idle-stop policy and its provisioning. runtime.agentStatus on the sandbox has only the part of it that listings show.
+                Reads what the sandbox's agent says of the sandbox now: the state of its sources, its terminal sessions, the ports it serves, its processes, its idle-stop policy and its provisioning. runtime.agentStatus on the sandbox has only the part of it that listings show. The answer to another sandbox or to a workload has no resources, because a process's command line can hold a secret.
 
                 It never starts the sandbox: it conflicts (409) when the sandbox is not running.
             operationId: get-sandbox-agent-status

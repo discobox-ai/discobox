@@ -3,7 +3,9 @@
 Status: Accepted (§5's list of what a per-sandbox report carries superseded in
 part by [26-11-14-896](26-11-14-896-pool-storage-accounts-for-the-whole-disk-and-a-purge-takes-a-boxs-recordings.md):
 a sandbox's figure also carries its container's writable layer and its proxy
-recordings, and images are a pool-level figure)
+recordings, and images are a pool-level figure. §3's busiest processes are
+amended by [27-01-01-163](27-01-01-163-a-pools-snapshots-and-a-boxs-processes-and-status-are-read-live-not-reported.md):
+the pool agent still ranks them, and answers for them instead of reporting them)
 
 ## Context
 

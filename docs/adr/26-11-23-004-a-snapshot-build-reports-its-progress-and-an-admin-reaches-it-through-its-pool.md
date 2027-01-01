@@ -2,7 +2,9 @@
 
 - **Status**: Accepted (extends [26-11-17-316](26-11-17-316-a-pool-reports-its-snapshots-and-each-box-what-it-started-from.md)
   §2's `building` and `failed` entries, and narrows its §6 "never what a box
-  says of itself" for a build's progress alone)
+  says of itself" for a build's progress alone). Amended by
+  [27-01-01-163](27-01-01-163-a-pools-snapshots-and-a-boxs-processes-and-status-are-read-live-not-reported.md)
+  in §§2 and 7: a pool is asked for its builds and does not report them
 - **Date**: 2026-11-23
 - Accepted by the owner by merging #1611, 2026-11-24
 - **Issue**: [#1597](https://github.com/discobox-ai/discobox/issues/1597)

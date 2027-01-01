@@ -158,15 +158,19 @@ def build_snapshot():
 
 
 def snapshots(*states):
-    """The pools' snapshots in any of these states, as the pools last reported."""
+    """The pools' snapshots in any of these states, as each pool answers now.
+
+    `admin pool get` asks the pool. `admin pool ls` prints only what the server
+    stores, which has no snapshots."""
     found = []
     for pool in stack.obj("admin", "pool", "ls")["pools"]:
-        # Neither is there until the pool's first report of it.
-        reported = (pool.get("resources") or {}).get("snapshots") or {}
-        if failed := reported.get("failed"):
+        answered = stack.obj("admin", "pool", "get", pool["id"])
+        # Not there when the pool did not answer, which the next try can.
+        listed = (answered.get("resources") or {}).get("snapshots") or {}
+        if failed := listed.get("failed"):
             raise RuntimeError(f"the pool failed to build its snapshot: {json.dumps(failed)[-4000:]}")
         for state in states:
-            found += reported.get(state) or []
+            found += listed.get(state) or []
     return found
 
 

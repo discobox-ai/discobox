@@ -11,6 +11,8 @@ import (
 	sandboxapi "github.com/discobox-ai/discobox/api/sandboxgen"
 	"github.com/discobox-ai/discobox/pkg/layout"
 	"github.com/discobox-ai/discobox/pkg/modelusage"
+	workerapi "github.com/discobox-ai/discobox/pool-agent/api/gen"
+	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 	"github.com/discobox-ai/discobox/proxy"
 )
@@ -28,14 +30,14 @@ const (
 	// modelUsageReadTimeout bounds all of one report's model usage reads from
 	// the pool proxy, together, inside resourceReportTimeout. The report did
 	// not wait on the proxy before it carried model tokens, and a stalled read
-	// must not cost it the pool's CPU, memory, disk and snapshot accounting:
+	// must not cost it the pool's CPU, memory and disk accounting:
 	// the reads stop when this passes, and the report goes without the model
 	// tokens it has not read.
 	modelUsageReadTimeout = 10 * time.Second
-	// reportedProcesses is how many processes one sandbox names in a report,
-	// per ranking. The sandbox itself offers a wider candidate list; this is
+	// rankedProcesses is how many processes are kept of one sandbox, per
+	// ranking. The sandbox itself offers a wider candidate list; this is
 	// what survives being ranked by rate.
-	reportedProcesses = 5
+	rankedProcesses = 5
 )
 
 // PoolResourceClient pushes this pool's resource accounting to the control
@@ -88,11 +90,6 @@ type PoolReport struct {
 	// reader joining them can catch one refreshed and another not; computed
 	// here they are always the same instant.
 	Total PoolTotalUsage `json:"total"`
-	// Snapshots is what the pool holds, builds and failed to build of its
-	// snapshots, listed on every report (ADR 26-11-17-316 §1). Nil when the
-	// listing failed this report, which a reader shows as not reported,
-	// never as none.
-	Snapshots *sandboxruntime.SnapshotReport `json:"snapshots,omitempty"`
 }
 
 // PoolTotalUsage is what Discobox as a whole costs on this host, and what it
@@ -159,12 +156,11 @@ type SandboxResourceUsage struct {
 	// authoritative, "machine" means the sandbox is a whole machine and the
 	// totals are its kernel's, "proc" means it could read neither and a
 	// per-process rollup stood in, which sees no page cache.
-	Source       string                 `json:"source,omitempty"`
-	CPU          *SandboxCPUUsage       `json:"cpu,omitempty"`
-	Memory       *SandboxMemoryUsage    `json:"memory,omitempty"`
-	ProcessCount *int64                 `json:"processCount,omitempty"`
-	Processes    []ProcessResourceUsage `json:"processes,omitempty"`
-	Storage      *SandboxStorage        `json:"storage,omitempty"`
+	Source       string              `json:"source,omitempty"`
+	CPU          *SandboxCPUUsage    `json:"cpu,omitempty"`
+	Memory       *SandboxMemoryUsage `json:"memory,omitempty"`
+	ProcessCount *int64              `json:"processCount,omitempty"`
+	Storage      *SandboxStorage     `json:"storage,omitempty"`
 	// Models is the sandbox's model tokens as the pool proxy counted them,
 	// with those since its latest send (ADR 26-12-01-953 §§5–6). It is copied
 	// from the proxy, not differenced: a token count needs no shared window.
@@ -233,18 +229,6 @@ type SandboxMemoryUsage struct {
 	ResidentBytes int64 `json:"residentBytes"`
 }
 
-// ProcessResourceUsage is one process inside a sandbox, ranked by what it is
-// using now rather than by what it has used since it started.
-type ProcessResourceUsage struct {
-	PID           int64    `json:"pid"`
-	Command       string   `json:"command"`
-	Cmdline       string   `json:"cmdline,omitempty"`
-	CPUUsec       int64    `json:"cpuUsec"`
-	VCPUs         *float64 `json:"vcpus,omitempty"`
-	VirtualBytes  int64    `json:"virtualBytes"`
-	ResidentBytes int64    `json:"residentBytes"`
-}
-
 // startPoolResourceReporter runs the standing loop that reports what this pool
 // and its sandboxes are using.
 //
@@ -307,12 +291,20 @@ func startPoolResourceReporter(
 // two numbers would be waste, not independence.
 type sandboxResourceSource interface {
 	ResourceSamples() map[string]sandboxResourceSample
+	// KeepProcesses keeps a sandbox's processes as this loop ranked them, to
+	// answer reads of them from (ADR 27-01-01-163 §2). They are not reported.
+	// run is the sample's that they were ranked from.
+	KeepProcesses(run uint64, processes workerapimodel.SandboxProcesses)
 }
 
 // sandboxResourceSample is one sandbox's counters as of its last status poll,
 // decoded out of the payload the poller relays untouched.
 type sandboxResourceSample struct {
 	Usage sandboxapi.SandboxAgentResourceUsage
+	// run names the run of the sandbox it was taken of. A rate is between two
+	// samples of one run: a new run's counters start again from zero, and its
+	// processes can have the IDs and start times of the last one's.
+	run uint64
 }
 
 // sandboxUsageSource reads a sandbox's model tokens from the pool proxy, and
@@ -373,11 +365,6 @@ func (r *poolResourceReporter) report(ctx context.Context) {
 	request.Sandboxes = r.sandboxUsage(sandboxIDs, walkedSandboxStorage(storage.Walk))
 	r.attachModelUsage(ctx, request.Sandboxes)
 	request.Report.Total = totalUsage(request.Report, request.Sandboxes)
-	if snapshots, err := r.runtime.Snapshots(ctx); err != nil {
-		r.logger.Warn("list the pool's snapshots for the resource report", "error", err)
-	} else {
-		request.Report.Snapshots = snapshots
-	}
 
 	if err := r.client.ReportPoolResources(ctx, request); err != nil {
 		r.logger.Warn("push pool resource report", "poolId", r.bootstrap.PoolID, "error", err)
@@ -572,7 +559,11 @@ func (r *poolResourceReporter) sandboxUsage(sandboxIDs []string, storage []Sandb
 	for _, sandboxID := range sandboxIDs {
 		entry := SandboxResourceUsage{SandboxID: sandboxID, Storage: byID[sandboxID]}
 		if sample, ok := current[sandboxID]; ok {
-			r.applySample(&entry, sample, r.previous[sandboxID])
+			previous := r.previous[sandboxID]
+			if previous.run != sample.run {
+				previous = sandboxResourceSample{}
+			}
+			r.applySample(&entry, sample, previous)
 		}
 		out = append(out, entry)
 	}
@@ -614,7 +605,21 @@ func (r *poolResourceReporter) applySample(entry *SandboxResourceUsage, sample, 
 		VirtualBytes:  usage.Memory.VirtualBytes,
 		ResidentBytes: usage.Memory.ResidentBytes,
 	}
-	entry.Processes = rankProcesses(usage.Processes, usage.ObservedAt, previous.Usage)
+	// A sandbox whose agent has stopped answering offers the last report's
+	// sample again, which has no rate against itself. What was ranked from it
+	// then stands, with its age.
+	if usage.ObservedAt.Equal(previous.Usage.ObservedAt) {
+		return
+	}
+	ranked := workerapimodel.SandboxProcesses{
+		SandboxId:  entry.SandboxID,
+		ObservedAt: workerapi.NewOptDateTime(observedAt),
+		Processes:  rankProcesses(usage.Processes, usage.ObservedAt, previous.Usage),
+	}
+	if entry.CPU.WindowSeconds > 0 {
+		ranked.WindowSeconds = workerapi.NewOptFloat64(entry.CPU.WindowSeconds)
+	}
+	r.samples.KeepProcesses(sample.run, ranked)
 }
 
 // rankProcesses turns the sandbox's candidate list into the answer to "what is
@@ -625,29 +630,31 @@ func (r *poolResourceReporter) applySample(entry *SandboxResourceUsage, sample, 
 // language server that has been up for a day outranks a test run that started
 // two minutes ago on cumulative CPU, and is not what anyone means by "what is
 // using all the CPU".
-func rankProcesses(candidates []sandboxapi.SandboxAgentProcessUsage, observedAt time.Time, previous sandboxapi.SandboxAgentResourceUsage) []ProcessResourceUsage {
+func rankProcesses(candidates []sandboxapi.SandboxAgentProcessUsage, observedAt time.Time, previous sandboxapi.SandboxAgentResourceUsage) []workerapimodel.ProcessUsage {
 	if len(candidates) == 0 {
-		return nil
+		return []workerapimodel.ProcessUsage{}
 	}
 	before := make(map[processKey]sandboxapi.SandboxAgentProcessUsage, len(previous.Processes))
 	for _, proc := range previous.Processes {
 		before[processKey{pid: proc.Pid, startTicks: proc.StartTicks}] = proc
 	}
 
-	all := make([]ProcessResourceUsage, 0, len(candidates))
+	all := make([]workerapimodel.ProcessUsage, 0, len(candidates))
 	for _, proc := range candidates {
-		entry := ProcessResourceUsage{
-			PID:           proc.Pid,
+		entry := workerapimodel.ProcessUsage{
+			Pid:           proc.Pid,
 			Command:       proc.Command,
-			Cmdline:       proc.Cmdline.Or(""),
-			CPUUsec:       proc.CpuUsec,
+			CpuUsec:       proc.CpuUsec,
 			VirtualBytes:  proc.VirtualBytes,
 			ResidentBytes: proc.ResidentBytes,
 		}
 		if prior, ok := before[processKey{pid: proc.Pid, startTicks: proc.StartTicks}]; ok {
 			if rate, ok := vcpuRate(prior.CpuUsec, proc.CpuUsec, previous.ObservedAt, observedAt); ok {
-				entry.VCPUs = &rate
+				entry.Vcpus = workerapi.NewOptFloat64(rate)
 			}
+		}
+		if cmdline := proc.Cmdline.Or(""); cmdline != "" {
+			entry.Cmdline = workerapi.NewOptString(cmdline)
 		}
 		all = append(all, entry)
 	}
@@ -657,35 +664,28 @@ func rankProcesses(candidates []sandboxapi.SandboxAgentProcessUsage, observedAt 
 // topProcesses is the union of the busiest by rate and the largest by resident
 // size, deduplicated by PID and capped. A process with no rate yet sorts last
 // among the busy, since "not measured" is not evidence of being busy.
-func topProcesses(all []ProcessResourceUsage) []ProcessResourceUsage {
-	byCPU := make([]ProcessResourceUsage, len(all))
+func topProcesses(all []workerapimodel.ProcessUsage) []workerapimodel.ProcessUsage {
+	byCPU := make([]workerapimodel.ProcessUsage, len(all))
 	copy(byCPU, all)
 	sort.SliceStable(byCPU, func(i, j int) bool {
-		return rateOrZero(byCPU[i].VCPUs) > rateOrZero(byCPU[j].VCPUs)
+		return byCPU[i].Vcpus.Or(0) > byCPU[j].Vcpus.Or(0)
 	})
-	byRSS := make([]ProcessResourceUsage, len(all))
+	byRSS := make([]workerapimodel.ProcessUsage, len(all))
 	copy(byRSS, all)
 	sort.SliceStable(byRSS, func(i, j int) bool {
 		return byRSS[i].ResidentBytes > byRSS[j].ResidentBytes
 	})
 
-	seen := make(map[int64]bool, reportedProcesses*2)
-	out := make([]ProcessResourceUsage, 0, reportedProcesses*2)
-	for _, ranked := range [][]ProcessResourceUsage{byCPU, byRSS} {
-		for i := 0; i < reportedProcesses && i < len(ranked); i++ {
-			if seen[ranked[i].PID] {
+	seen := make(map[int64]bool, rankedProcesses*2)
+	out := make([]workerapimodel.ProcessUsage, 0, rankedProcesses*2)
+	for _, ranked := range [][]workerapimodel.ProcessUsage{byCPU, byRSS} {
+		for i := 0; i < rankedProcesses && i < len(ranked); i++ {
+			if seen[ranked[i].Pid] {
 				continue
 			}
-			seen[ranked[i].PID] = true
+			seen[ranked[i].Pid] = true
 			out = append(out, ranked[i])
 		}
 	}
 	return out
-}
-
-func rateOrZero(rate *float64) float64 {
-	if rate == nil {
-		return 0
-	}
-	return *rate
 }

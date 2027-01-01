@@ -1148,6 +1148,11 @@ type Pool struct {
 	// every status report. A pool whose agent has not declared it takes no
 	// sandbox that must be held to one.
 	DestinationRules bool `gorm:"column:destination_rules;not null;default:false" json:"-"`
+	// LiveReads is whether the pool's agent answers reads of its snapshots and
+	// of its sandboxes' processes, and so reports neither (ADR 27-01-01-163
+	// §5), declared on every status report. Clients are sent it, and read the
+	// stored reports of a pool whose agent has not declared it.
+	LiveReads bool `gorm:"column:live_reads;not null;default:false" json:"liveReads,omitempty"`
 	// SentinelWebSocket is whether the pool's agent takes a sentinel route's
 	// WebSocket block and its proxy swaps a sentinel at the message places it
 	// names (ADR 26-11-06-442), declared on every status report. A pool whose

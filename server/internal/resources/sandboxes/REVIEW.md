@@ -214,6 +214,14 @@
   row's re-read below it, whose error was discarded (#2020). A read whose
   error is returned as it is already carries the context's answer and needs
   no check.
+- **`acquireSandboxHTTPClient` returns no row when the provider refuses, unless
+  it has already turned the refusal into a status error.** `awaitUsable` reads
+  the sandbox again from the primary only when an attempt returns an error and
+  no row. A row returned there was read before the provider was asked, and may
+  come from a replica. An action that arrives just after a repair or an upgrade
+  was recorded would then be refused at once instead of waiting for it. A caller
+  that needs the row for an error message reads the row itself, as
+  `SandboxProcesses` does.
 
 ## Marks a pool observation earns
 

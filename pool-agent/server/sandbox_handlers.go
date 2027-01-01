@@ -28,13 +28,15 @@ type sandboxService struct {
 	// metaEdited is Config.MetaEdited.
 	metaEdited func(sandboxID string)
 	audit      AuditReader
+	// processes is Config.Processes.
+	processes func(sandboxID string) (workerapimodel.SandboxProcesses, bool)
 }
 
 var _ workerapi.Handler = (*sandboxService)(nil)
 var _ workerapi.SecurityHandler = (*sandboxService)(nil)
 
-func newSandboxService(identity Identity, runtime sandboxruntime.Runtime, metaEdited func(sandboxID string), audit AuditReader) *sandboxService {
-	return &sandboxService{identity: identity, runtime: runtime, metaEdited: metaEdited, audit: audit}
+func newSandboxService(identity Identity, runtime sandboxruntime.Runtime, metaEdited func(sandboxID string), audit AuditReader, processes func(sandboxID string) (workerapimodel.SandboxProcesses, bool)) *sandboxService {
+	return &sandboxService{identity: identity, runtime: runtime, metaEdited: metaEdited, audit: audit, processes: processes}
 }
 
 func (s *sandboxService) HandlePoolBearerAuth(ctx context.Context, operation workerapi.OperationName, _ workerapi.PoolBearerAuth) (context.Context, error) {

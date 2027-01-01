@@ -114,6 +114,11 @@ var PersonRoutes = []PersonRoute{
 	{Method: "DELETE", Path: "pools/*/default", Need: admin},
 	{Method: "POST", Path: "pools/*/clear-cache", Need: admin},
 	{Method: "POST", Path: "pools/*/reconcile", Need: admin},
+	// What a pool answers when asked (ADR 27-01-01-163 §4). A process's
+	// command line can hold a secret, so a pool's are an admin's, and one
+	// discobox's its creator's too.
+	{Method: "GET", Path: "pools/*/snapshots", Need: view},
+	{Method: "GET", Path: "pools/*/processes", Need: admin},
 	// A pool's machine: its console, host logs, profiling, image rebuild and
 	// snapshot builds (§5).
 	{Method: "GET", Path: "pools/*/console", Need: operator},
@@ -137,6 +142,7 @@ var PersonRoutes = []PersonRoute{
 	{Method: "PATCH", Path: "sandboxes/*", Need: member, own: ownSandbox},
 	{Method: "DELETE", Path: "sandboxes/*", Need: member, own: ownSandbox},
 	{Method: "PATCH", Path: "sandboxes/*/meta", Need: member, own: ownSandbox},
+	{Method: "GET", Path: "sandboxes/*/processes", Need: member, own: ownSandbox},
 	{Method: "POST", Path: "sandboxes/*/unarchive", Need: member, own: ownSandbox},
 	{Method: "POST", Path: "sandboxes/*/purge", Need: member, own: ownSandbox},
 	// Protection follows archive: a member's on their own discobox, an

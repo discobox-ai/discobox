@@ -56,6 +56,11 @@ const (
 	// keeps the build from being committed (ADR 26-11-23-004 §§4-5).
 	ScopeSnapshotBuildRead = "snapshot-build:read"
 	ScopeSnapshotBuildExec = "snapshot-build:exec"
+	// ScopeSnapshotRead authorizes listing the pool's snapshots, and
+	// ScopeProcessRead reading its sandboxes' ranked processes, whose command
+	// lines can hold a secret (ADR 27-01-01-163 §§2-4).
+	ScopeSnapshotRead = "snapshot:read"
+	ScopeProcessRead  = "process:read"
 	// ScopePoolControlPlaneChannel authorizes opening the control-plane
 	// channel the server holds to a pool that does not dial it (ADR
 	// 26-10-30-875 §1).
@@ -431,6 +436,10 @@ func requiredPoolOperationScope(operation workerapi.OperationName) string {
 		return ScopePoolCacheClear
 	case workerapi.PoolListHTTPAuditOperation, workerapi.PoolGetHTTPAuditOperation, workerapi.PoolListDNSAuditOperation, workerapi.PoolListSocksAuditOperation:
 		return ScopeAuditRead
+	case workerapi.PoolListSnapshotsOperation:
+		return ScopeSnapshotRead
+	case workerapi.PoolListProcessesOperation:
+		return ScopeProcessRead
 	default:
 		return ""
 	}

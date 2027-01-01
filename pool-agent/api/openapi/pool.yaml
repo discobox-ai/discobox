@@ -1,5 +1,277 @@
 components:
     schemas:
+        PoolSnapshots:
+            additionalProperties: true
+            description: |
+                A pool's snapshots: boxes provisioned for no sandbox, kept so that a new
+                sandbox wanting the same plan starts from one instead of provisioning from
+                scratch. The pool alone decides whether to build, use, keep or drop one; the
+                control plane only shows what the pool says here, and nothing schedules
+                on it.
+            properties:
+                held:
+                    description: The snapshots the pool would start a box from.
+                    items:
+                        $ref: '#/components/schemas/PoolSnapshot'
+                    type: array
+                building:
+                    description: The builds asked for and not ended. One with no startedAt is queued behind another build, since the pool builds one at a time.
+                    items:
+                        $ref: '#/components/schemas/PoolSnapshotBuild'
+                    type: array
+                failed:
+                    description: The plans whose last build failed recently. A new box of such a plan provisions from scratch, and no build of it is asked for until retryAfter.
+                    items:
+                        $ref: '#/components/schemas/PoolSnapshotFailure'
+                    type: array
+            required:
+                - held
+                - building
+                - failed
+            type: object
+        PoolSnapshotPlan:
+            additionalProperties: true
+            description: |
+                What a snapshot provisions, for a person to tell one snapshot's key from
+                another's. The key also covers the project, the pool and the egress policy
+                the build ran under, which this leaves out, so two plans that differ only in
+                egress read the same here under different keys.
+            properties:
+                base:
+                    description: What a build starts from - the sandbox base image's ID on a Docker pool, the driver and its configured base on a machine pool.
+                    type: string
+                agent:
+                    description: The digest of the sandbox agent bundle the snapshot holds.
+                    type: string
+                bundles:
+                    description: The bundles provisioned into it, in order - the platform's, then the harness's.
+                    items:
+                        $ref: '#/components/schemas/PoolSnapshotBundle'
+                    type: array
+                off:
+                    description: The features left off.
+                    items:
+                        type: string
+                    type: array
+                size:
+                    $ref: '#/components/schemas/PoolSnapshotSize'
+                    description: The size a machine snapshot was built at, which the discoboxes made from it share. Absent is the provider's default size, and always absent on a Docker pool, whose snapshots serve discoboxes of every size.
+            required:
+                - base
+            type: object
+        PoolSnapshotSize:
+            additionalProperties: true
+            properties:
+                cpus:
+                    description: Whole vCPUs; absent is the provider's default.
+                    format: int64
+                    type: integer
+                memoryBytes:
+                    description: Memory in bytes; absent is the provider's default.
+                    format: int64
+                    type: integer
+            type: object
+        PoolSnapshotBundle:
+            additionalProperties: true
+            properties:
+                name:
+                    type: string
+                digest:
+                    type: string
+            required:
+                - name
+                - digest
+            type: object
+        PoolSnapshot:
+            additionalProperties: true
+            properties:
+                key:
+                    description: The snapshot's identity, a digest of everything it depends on. A sandbox's runtime.startedFrom names a snapshot by this key.
+                    type: string
+                plan:
+                    $ref: '#/components/schemas/PoolSnapshotPlan'
+                    description: What it provisions. Absent for a snapshot built before pools recorded it.
+                builtAt:
+                    format: date-time
+                    type: string
+                sizeBytes:
+                    description: How large it is, where the pool can measure it. A Docker snapshot shares its base image's layers, so the snapshots' sizes do not add up to the pool's image figure.
+                    format: int64
+                    type: integer
+                lastUsedAt:
+                    description: When a new box was last made from it, where the pool keeps that.
+                    format: date-time
+                    type: string
+                boxes:
+                    description: How many of the pool's boxes run a container or machine made from it now.
+                    format: int64
+                    type: integer
+            required:
+                - key
+                - builtAt
+                - boxes
+            type: object
+        PoolSnapshotBuild:
+            additionalProperties: true
+            properties:
+                key:
+                    type: string
+                plan:
+                    $ref: '#/components/schemas/PoolSnapshotPlan'
+                requestedAt:
+                    description: When a new box of the plan, finding no snapshot, asked for it.
+                    format: date-time
+                    type: string
+                startedAt:
+                    description: When the build began. Absent while it waits for another build to end.
+                    format: date-time
+                    type: string
+                box:
+                    description: What the build runs in, as the pool's runtime names it - a container's name on a Docker pool, a machine's on a machine pool. Absent until its box is up.
+                    type: string
+                progress:
+                    $ref: '#/components/schemas/PoolSnapshotProgress'
+                    description: The build's latest provisioning status, as it reported it. Absent until it has, and from a pool whose builds report none.
+            required:
+                - key
+                - plan
+                - requestedAt
+            type: object
+        PoolSnapshotProgress:
+            additionalProperties: true
+            description: |
+                A snapshot build's provisioning status, as the build reported it: the
+                build's own word, which the pool and the control plane only show and
+                decide nothing from. Every string in it was written by the build's box.
+            properties:
+                state:
+                    description: pending, provisioning, ready or failed.
+                    type: string
+                error:
+                    description: Why provisioning failed or could not start.
+                    type: string
+                features:
+                    additionalProperties:
+                        $ref: '#/components/schemas/PoolSnapshotFeatureProgress'
+                    description: Each feature the build provisions, by name.
+                    type: object
+            required:
+                - state
+            type: object
+        PoolSnapshotFeatureProgress:
+            additionalProperties: true
+            properties:
+                state:
+                    description: pending, provisioning, ready, failed, or off for a feature left off.
+                    type: string
+                step:
+                    description: The step running now.
+                    type: string
+                error:
+                    description: Why the feature failed.
+                    type: string
+            required:
+                - state
+            type: object
+        PoolSnapshotFailure:
+            additionalProperties: true
+            properties:
+                key:
+                    type: string
+                plan:
+                    $ref: '#/components/schemas/PoolSnapshotPlan'
+                    description: What the build was of. Absent for a failure recorded before pools recorded it.
+                failedAt:
+                    format: date-time
+                    type: string
+                retryAfter:
+                    description: When a new box of the plan may ask for the snapshot again.
+                    format: date-time
+                    type: string
+                error:
+                    description: Why it failed, as the pool composed it, bounded in length. It can end with the build's own output. Absent for a failure recorded before pools kept the reason.
+                    type: string
+                progress:
+                    $ref: '#/components/schemas/PoolSnapshotProgress'
+                    description: The last provisioning status the build reported before it failed - which feature failed, and at which step. Absent when it reported none.
+            required:
+                - key
+                - failedAt
+                - retryAfter
+            type: object
+        ProcessUsage:
+            additionalProperties: true
+            description: |
+                One process inside a sandbox, ranked by what it is using now rather than by
+                what it has used since it started. Ranking by the cumulative counter would put
+                a language server that has been up for a day above a test run that started two
+                minutes ago, which is not what anyone means by "what is using all the CPU".
+            properties:
+                pid:
+                    format: int64
+                    type: integer
+                command:
+                    type: string
+                cmdline:
+                    type: string
+                cpuUsec:
+                    description: Cumulative CPU microseconds this process has used since it started.
+                    format: int64
+                    type: integer
+                vcpus:
+                    description: This process's own rate. Absent when it was not present in the previous sample, which includes every process in the first report and any process that has just started.
+                    format: double
+                    type: number
+                virtualBytes:
+                    format: int64
+                    type: integer
+                residentBytes:
+                    format: int64
+                    type: integer
+            required:
+                - pid
+                - command
+                - cpuUsec
+                - virtualBytes
+                - residentBytes
+            type: object
+        SandboxProcesses:
+            additionalProperties: true
+            description: |
+                The busiest processes of one running sandbox, as its pool's agent last ranked
+                them. The agent ranks them every 30 seconds from the samples it already takes,
+                so reading them costs the sandbox nothing.
+            properties:
+                sandboxId:
+                    type: string
+                observedAt:
+                    description: When the sandbox took the sample that the processes come from. Absent when the pool's agent has not measured the sandbox yet, as just after either one starts. The processes are then not known, which is different from there being none.
+                    format: date-time
+                    type: string
+                windowSeconds:
+                    description: The time between the two samples that the processes' rates come from. Absent when there was only one sample, so that no process has a rate.
+                    format: double
+                    type: number
+                processes:
+                    description: The busiest by rate, then the largest by resident size, each process once.
+                    items:
+                        $ref: '#/components/schemas/ProcessUsage'
+                    type: array
+            required:
+                - sandboxId
+                - processes
+            type: object
+        PoolProcesses:
+            additionalProperties: true
+            properties:
+                sandboxes:
+                    description: One entry for each running sandbox on the pool, in order of ID. A sandbox that is not running has none.
+                    items:
+                        $ref: '#/components/schemas/SandboxProcesses'
+                    type: array
+            required:
+                - sandboxes
+            type: object
         HarnessCredentialSetting:
             additionalProperties: false
             description: The schema of one credential document the harness declares.
@@ -2731,6 +3003,86 @@ paths:
             security:
             -   poolBearerAuth: []
             summary: Stop every sandbox on the pool and empty its caches
+            tags:
+            - Pool Sandboxes
+    "/api/project/{projectId}/pool/{poolId}/snapshots":
+        get:
+            description: |-
+                The snapshots the pool holds, builds and failed to build, listed at this
+                moment. A listing that fails is an error, never an
+                empty list. A request token that names a sandbox is refused.
+            operationId: pool-list-snapshots
+            parameters:
+            -   description: Project ID
+                in: path
+                name: projectId
+                required: true
+                schema:
+                    description: Project ID
+                    type: string
+            -   description: Pool ID
+                in: path
+                name: poolId
+                required: true
+                schema:
+                    description: Pool ID
+                    type: string
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/PoolSnapshots"
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: "#/components/schemas/ErrorModel"
+                    description: Error
+            security:
+            -   poolBearerAuth: []
+            summary: List the pool's snapshots
+            tags:
+            - Pool Sandboxes
+    "/api/project/{projectId}/pool/{poolId}/processes":
+        get:
+            description: |-
+                The processes of every running sandbox as the agent last ranked them. It
+                reaches no sandbox. A request token that names a
+                sandbox is refused.
+            operationId: pool-list-processes
+            parameters:
+            -   description: Project ID
+                in: path
+                name: projectId
+                required: true
+                schema:
+                    description: Project ID
+                    type: string
+            -   description: Pool ID
+                in: path
+                name: poolId
+                required: true
+                schema:
+                    description: Pool ID
+                    type: string
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/PoolProcesses"
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: "#/components/schemas/ErrorModel"
+                    description: Error
+            security:
+            -   poolBearerAuth: []
+            summary: List the busiest processes of the pool's running sandboxes
             tags:
             - Pool Sandboxes
     "/api/project/{projectId}/pool/{poolId}/audit/socks":

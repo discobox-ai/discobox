@@ -425,6 +425,16 @@ type Invoker interface {
 	//
 	// GET /api/pool-agent/{poolId}/runtime-intent
 	GetPoolSandboxRuntimeIntent(ctx context.Context, params GetPoolSandboxRuntimeIntentParams) (GetPoolSandboxRuntimeIntentRes, error)
+	// GetPoolSnapshots invokes get-pool-snapshots operation.
+	//
+	// Lists what the pool holds, builds and failed to build of its snapshots, as its agent lists them at
+	// the time of the request. The server keeps no copy, so the request fails when the pool cannot be
+	// reached.
+	// Call it only for a pool that has liveReads. The text of an error is withheld from a caller who can
+	// only view the project, because it can end with the build's own output.
+	//
+	// GET /api/projects/{projectId}/pools/{poolId}/snapshots
+	GetPoolSnapshots(ctx context.Context, params GetPoolSnapshotsParams) (GetPoolSnapshotsRes, error)
 	// GetProject invokes get-project operation.
 	//
 	// Get a project.
@@ -453,7 +463,8 @@ type Invoker interface {
 	//
 	// Reads what the sandbox's agent says of the sandbox now: the state of its sources, its terminal
 	// sessions, the ports it serves, its processes, its idle-stop policy and its provisioning. runtime.
-	// agentStatus on the sandbox has only the part of it that listings show.
+	// agentStatus on the sandbox has only the part of it that listings show. The answer to another
+	// sandbox or to a workload has no resources, because a process's command line can hold a secret.
 	// It never starts the sandbox: it conflicts (409) when the sandbox is not running.
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/status
@@ -669,6 +680,15 @@ type Invoker interface {
 	//
 	// GET /api/pool-agent/{poolId}/sandbox-host-trusts
 	ListPoolHostTrusts(ctx context.Context, params ListPoolHostTrustsParams) (ListPoolHostTrustsRes, error)
+	// ListPoolProcesses invokes list-pool-processes operation.
+	//
+	// Lists the busiest processes of every running sandbox on the pool, as the pool's agent last ranked
+	// them. All of them were ranked at the same time, so their rates compare with each other. It reaches
+	// no sandbox and starts none.
+	// Call it only for a pool that has liveReads.
+	//
+	// GET /api/projects/{projectId}/pools/{poolId}/processes
+	ListPoolProcesses(ctx context.Context, params ListPoolProcessesParams) (ListPoolProcessesRes, error)
 	// ListPools invokes list-pools operation.
 	//
 	// List pools.
@@ -748,6 +768,14 @@ type Invoker interface {
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/host-trusts
 	ListSandboxHostTrusts(ctx context.Context, params ListSandboxHostTrustsParams) (ListSandboxHostTrustsRes, error)
+	// ListSandboxProcesses invokes list-sandbox-processes operation.
+	//
+	// Lists the busiest processes of a running sandbox, as its pool's agent last ranked them. It does
+	// not reach the sandbox and never starts it: it conflicts (409) when the sandbox is not running.
+	// Call it only for a sandbox whose pool has liveReads.
+	//
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/processes
+	ListSandboxProcesses(ctx context.Context, params ListSandboxProcessesParams) (ListSandboxProcessesRes, error)
 	// ListSandboxProviderCatalog invokes list-sandbox-provider-catalog operation.
 	//
 	// List sandbox provider catalog.
@@ -8268,6 +8296,122 @@ func (c *Client) sendGetPoolSandboxRuntimeIntent(ctx context.Context, params Get
 	return result, nil
 }
 
+// GetPoolSnapshots invokes get-pool-snapshots operation.
+//
+// Lists what the pool holds, builds and failed to build of its snapshots, as its agent lists them at
+// the time of the request. The server keeps no copy, so the request fails when the pool cannot be
+// reached.
+// Call it only for a pool that has liveReads. The text of an error is withheld from a caller who can
+// only view the project, because it can end with the build's own output.
+//
+// GET /api/projects/{projectId}/pools/{poolId}/snapshots
+func (c *Client) GetPoolSnapshots(ctx context.Context, params GetPoolSnapshotsParams) (GetPoolSnapshotsRes, error) {
+	res, err := c.sendGetPoolSnapshots(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendGetPoolSnapshots(ctx context.Context, params GetPoolSnapshotsParams) (res GetPoolSnapshotsRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("get-pool-snapshots"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/pools/{poolId}/snapshots"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, GetPoolSnapshotsOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [5]string
+	pathParts[0] = "/api/projects/"
+	{
+		// Encode "projectId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "projectId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ProjectId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/pools/"
+	{
+		// Encode "poolId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "poolId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.PoolId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[3] = encoded
+	}
+	pathParts[4] = "/snapshots"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeGetPoolSnapshotsResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
 // GetProject invokes get-project operation.
 //
 // Get a project.
@@ -8660,7 +8804,8 @@ func (c *Client) sendGetSandbox(ctx context.Context, params GetSandboxParams) (r
 //
 // Reads what the sandbox's agent says of the sandbox now: the state of its sources, its terminal
 // sessions, the ports it serves, its processes, its idle-stop policy and its provisioning. runtime.
-// agentStatus on the sandbox has only the part of it that listings show.
+// agentStatus on the sandbox has only the part of it that listings show. The answer to another
+// sandbox or to a workload has no resources, because a process's command line can hold a secret.
 // It never starts the sandbox: it conflicts (409) when the sandbox is not running.
 //
 // GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/status
@@ -13038,6 +13183,121 @@ func (c *Client) sendListPoolHostTrusts(ctx context.Context, params ListPoolHost
 	return result, nil
 }
 
+// ListPoolProcesses invokes list-pool-processes operation.
+//
+// Lists the busiest processes of every running sandbox on the pool, as the pool's agent last ranked
+// them. All of them were ranked at the same time, so their rates compare with each other. It reaches
+// no sandbox and starts none.
+// Call it only for a pool that has liveReads.
+//
+// GET /api/projects/{projectId}/pools/{poolId}/processes
+func (c *Client) ListPoolProcesses(ctx context.Context, params ListPoolProcessesParams) (ListPoolProcessesRes, error) {
+	res, err := c.sendListPoolProcesses(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendListPoolProcesses(ctx context.Context, params ListPoolProcessesParams) (res ListPoolProcessesRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("list-pool-processes"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/pools/{poolId}/processes"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, ListPoolProcessesOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [5]string
+	pathParts[0] = "/api/projects/"
+	{
+		// Encode "projectId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "projectId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ProjectId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/pools/"
+	{
+		// Encode "poolId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "poolId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.PoolId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[3] = encoded
+	}
+	pathParts[4] = "/processes"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeListPoolProcessesResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
 // ListPools invokes list-pools operation.
 //
 // List pools.
@@ -14526,6 +14786,120 @@ func (c *Client) sendListSandboxHostTrusts(ctx context.Context, params ListSandb
 
 	stage = "DecodeResponse"
 	result, err := decodeListSandboxHostTrustsResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// ListSandboxProcesses invokes list-sandbox-processes operation.
+//
+// Lists the busiest processes of a running sandbox, as its pool's agent last ranked them. It does
+// not reach the sandbox and never starts it: it conflicts (409) when the sandbox is not running.
+// Call it only for a sandbox whose pool has liveReads.
+//
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/processes
+func (c *Client) ListSandboxProcesses(ctx context.Context, params ListSandboxProcessesParams) (ListSandboxProcessesRes, error) {
+	res, err := c.sendListSandboxProcesses(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendListSandboxProcesses(ctx context.Context, params ListSandboxProcessesParams) (res ListSandboxProcessesRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("list-sandbox-processes"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/processes"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, ListSandboxProcessesOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [5]string
+	pathParts[0] = "/api/projects/"
+	{
+		// Encode "projectId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "projectId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ProjectId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/sandboxes/"
+	{
+		// Encode "sandboxId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "sandboxId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.SandboxId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[3] = encoded
+	}
+	pathParts[4] = "/processes"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeListSandboxProcessesResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}

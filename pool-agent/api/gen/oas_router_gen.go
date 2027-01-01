@@ -20,7 +20,7 @@ var (
 	rn16AllowedHeaders = map[string]string{
 		"GET": "Authorization",
 	}
-	rn20AllowedHeaders = map[string]string{
+	rn23AllowedHeaders = map[string]string{
 		"GET": "Authorization",
 	}
 	rn9AllowedHeaders = map[string]string{
@@ -29,8 +29,11 @@ var (
 	rn12AllowedHeaders = map[string]string{
 		"GET": "Authorization",
 	}
-	rn34AllowedHeaders = map[string]string{
+	rn38AllowedHeaders = map[string]string{
 		"POST": "Authorization,Content-Type",
+	}
+	rn20AllowedHeaders = map[string]string{
+		"GET": "Authorization",
 	}
 	rn10AllowedHeaders = map[string]string{
 		"GET":  "Authorization",
@@ -47,29 +50,32 @@ var (
 	rn14AllowedHeaders = map[string]string{
 		"POST": "Authorization,Content-Type",
 	}
-	rn21AllowedHeaders = map[string]string{
-		"POST": "Authorization,Content-Type",
-	}
-	rn27AllowedHeaders = map[string]string{
-		"POST": "Authorization,Content-Type",
-	}
 	rn24AllowedHeaders = map[string]string{
-		"POST": "Authorization,Content-Type",
-	}
-	rn26AllowedHeaders = map[string]string{
 		"POST": "Authorization,Content-Type",
 	}
 	rn30AllowedHeaders = map[string]string{
 		"POST": "Authorization,Content-Type",
 	}
+	rn27AllowedHeaders = map[string]string{
+		"POST": "Authorization,Content-Type",
+	}
 	rn29AllowedHeaders = map[string]string{
+		"POST": "Authorization,Content-Type",
+	}
+	rn33AllowedHeaders = map[string]string{
 		"POST": "Authorization,Content-Type",
 	}
 	rn32AllowedHeaders = map[string]string{
 		"POST": "Authorization,Content-Type",
 	}
-	rn33AllowedHeaders = map[string]string{
+	rn35AllowedHeaders = map[string]string{
 		"POST": "Authorization,Content-Type",
+	}
+	rn36AllowedHeaders = map[string]string{
+		"POST": "Authorization,Content-Type",
+	}
+	rn22AllowedHeaders = map[string]string{
+		"GET": "Authorization",
 	}
 )
 
@@ -292,7 +298,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 								default:
 									s.notAllowed(w, r, notAllowedParams{
 										allowedMethods: "GET",
-										allowedHeaders: rn20AllowedHeaders,
+										allowedHeaders: rn23AllowedHeaders,
 										acceptPost:     "",
 										acceptPatch:    "",
 									})
@@ -373,109 +379,114 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 						}
 
-					case 'p': // Prefix: "pool-sync"
+					case 'p': // Prefix: "p"
 
-						if l := len("pool-sync"); len(elem) >= l && elem[0:l] == "pool-sync" {
+						if l := len("p"); len(elem) >= l && elem[0:l] == "p" {
 							elem = elem[l:]
 						} else {
 							break
 						}
 
 						if len(elem) == 0 {
-							// Leaf node.
-							switch r.Method {
-							case "POST":
-								s.handlePoolSyncRequest([2]string{
-									args[0],
-									args[1],
-								}, elemIsEscaped, w, r)
-							default:
-								s.notAllowed(w, r, notAllowedParams{
-									allowedMethods: "POST",
-									allowedHeaders: rn34AllowedHeaders,
-									acceptPost:     "application/json",
-									acceptPatch:    "",
-								})
-							}
-
-							return
-						}
-
-					case 's': // Prefix: "sandboxes"
-
-						if l := len("sandboxes"); len(elem) >= l && elem[0:l] == "sandboxes" {
-							elem = elem[l:]
-						} else {
 							break
-						}
-
-						if len(elem) == 0 {
-							switch r.Method {
-							case "GET":
-								s.handlePoolListSandboxesRequest([2]string{
-									args[0],
-									args[1],
-								}, elemIsEscaped, w, r)
-							case "POST":
-								s.handlePoolCreateSandboxRequest([2]string{
-									args[0],
-									args[1],
-								}, elemIsEscaped, w, r)
-							default:
-								s.notAllowed(w, r, notAllowedParams{
-									allowedMethods: "GET,POST",
-									allowedHeaders: rn10AllowedHeaders,
-									acceptPost:     "application/json",
-									acceptPatch:    "",
-								})
-							}
-
-							return
 						}
 						switch elem[0] {
-						case '/': // Prefix: "/"
+						case 'o': // Prefix: "ool-sync"
 
-							if l := len("/"); len(elem) >= l && elem[0:l] == "/" {
+							if l := len("ool-sync"); len(elem) >= l && elem[0:l] == "ool-sync" {
 								elem = elem[l:]
 							} else {
 								break
 							}
 
-							// Param: "sandboxId"
-							// Match until "/"
-							idx := strings.IndexByte(elem, '/')
-							if idx < 0 {
-								idx = len(elem)
-							}
-							args[2] = elem[:idx]
-							elem = elem[idx:]
-
 							if len(elem) == 0 {
+								// Leaf node.
 								switch r.Method {
-								case "DELETE":
-									s.handlePoolDeleteSandboxRequest([3]string{
+								case "POST":
+									s.handlePoolSyncRequest([2]string{
 										args[0],
 										args[1],
-										args[2],
-									}, elemIsEscaped, w, r)
-								case "GET":
-									s.handlePoolGetSandboxRequest([3]string{
-										args[0],
-										args[1],
-										args[2],
-									}, elemIsEscaped, w, r)
-								case "PATCH":
-									s.handlePoolUpdateSandboxRequest([3]string{
-										args[0],
-										args[1],
-										args[2],
 									}, elemIsEscaped, w, r)
 								default:
 									s.notAllowed(w, r, notAllowedParams{
-										allowedMethods: "DELETE,GET,PATCH",
-										allowedHeaders: rn6AllowedHeaders,
+										allowedMethods: "POST",
+										allowedHeaders: rn38AllowedHeaders,
+										acceptPost:     "application/json",
+										acceptPatch:    "",
+									})
+								}
+
+								return
+							}
+
+						case 'r': // Prefix: "rocesses"
+
+							if l := len("rocesses"); len(elem) >= l && elem[0:l] == "rocesses" {
+								elem = elem[l:]
+							} else {
+								break
+							}
+
+							if len(elem) == 0 {
+								// Leaf node.
+								switch r.Method {
+								case "GET":
+									s.handlePoolListProcessesRequest([2]string{
+										args[0],
+										args[1],
+									}, elemIsEscaped, w, r)
+								default:
+									s.notAllowed(w, r, notAllowedParams{
+										allowedMethods: "GET",
+										allowedHeaders: rn20AllowedHeaders,
 										acceptPost:     "",
-										acceptPatch:    "application/json",
+										acceptPatch:    "",
+									})
+								}
+
+								return
+							}
+
+						}
+
+					case 's': // Prefix: "s"
+
+						if l := len("s"); len(elem) >= l && elem[0:l] == "s" {
+							elem = elem[l:]
+						} else {
+							break
+						}
+
+						if len(elem) == 0 {
+							break
+						}
+						switch elem[0] {
+						case 'a': // Prefix: "andboxes"
+
+							if l := len("andboxes"); len(elem) >= l && elem[0:l] == "andboxes" {
+								elem = elem[l:]
+							} else {
+								break
+							}
+
+							if len(elem) == 0 {
+								switch r.Method {
+								case "GET":
+									s.handlePoolListSandboxesRequest([2]string{
+										args[0],
+										args[1],
+									}, elemIsEscaped, w, r)
+								case "POST":
+									s.handlePoolCreateSandboxRequest([2]string{
+										args[0],
+										args[1],
+									}, elemIsEscaped, w, r)
+								default:
+									s.notAllowed(w, r, notAllowedParams{
+										allowedMethods: "GET,POST",
+										allowedHeaders: rn10AllowedHeaders,
+										acceptPost:     "application/json",
+										acceptPatch:    "",
 									})
 								}
 
@@ -490,129 +501,50 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 									break
 								}
 
+								// Param: "sandboxId"
+								// Match until "/"
+								idx := strings.IndexByte(elem, '/')
+								if idx < 0 {
+									idx = len(elem)
+								}
+								args[2] = elem[:idx]
+								elem = elem[idx:]
+
 								if len(elem) == 0 {
-									break
+									switch r.Method {
+									case "DELETE":
+										s.handlePoolDeleteSandboxRequest([3]string{
+											args[0],
+											args[1],
+											args[2],
+										}, elemIsEscaped, w, r)
+									case "GET":
+										s.handlePoolGetSandboxRequest([3]string{
+											args[0],
+											args[1],
+											args[2],
+										}, elemIsEscaped, w, r)
+									case "PATCH":
+										s.handlePoolUpdateSandboxRequest([3]string{
+											args[0],
+											args[1],
+											args[2],
+										}, elemIsEscaped, w, r)
+									default:
+										s.notAllowed(w, r, notAllowedParams{
+											allowedMethods: "DELETE,GET,PATCH",
+											allowedHeaders: rn6AllowedHeaders,
+											acceptPost:     "",
+											acceptPatch:    "application/json",
+										})
+									}
+
+									return
 								}
 								switch elem[0] {
-								case 'a': // Prefix: "archive"
+								case '/': // Prefix: "/"
 
-									if l := len("archive"); len(elem) >= l && elem[0:l] == "archive" {
-										elem = elem[l:]
-									} else {
-										break
-									}
-
-									if len(elem) == 0 {
-										// Leaf node.
-										switch r.Method {
-										case "POST":
-											s.handlePoolArchiveSandboxRequest([3]string{
-												args[0],
-												args[1],
-												args[2],
-											}, elemIsEscaped, w, r)
-										default:
-											s.notAllowed(w, r, notAllowedParams{
-												allowedMethods: "POST",
-												allowedHeaders: rn7AllowedHeaders,
-												acceptPost:     "",
-												acceptPatch:    "",
-											})
-										}
-
-										return
-									}
-
-								case 'e': // Prefix: "ensure-running"
-
-									if l := len("ensure-running"); len(elem) >= l && elem[0:l] == "ensure-running" {
-										elem = elem[l:]
-									} else {
-										break
-									}
-
-									if len(elem) == 0 {
-										// Leaf node.
-										switch r.Method {
-										case "POST":
-											s.handlePoolEnsureSandboxRunningRequest([3]string{
-												args[0],
-												args[1],
-												args[2],
-											}, elemIsEscaped, w, r)
-										default:
-											s.notAllowed(w, r, notAllowedParams{
-												allowedMethods: "POST",
-												allowedHeaders: rn14AllowedHeaders,
-												acceptPost:     "application/json",
-												acceptPatch:    "",
-											})
-										}
-
-										return
-									}
-
-								case 'p': // Prefix: "power-down"
-
-									if l := len("power-down"); len(elem) >= l && elem[0:l] == "power-down" {
-										elem = elem[l:]
-									} else {
-										break
-									}
-
-									if len(elem) == 0 {
-										// Leaf node.
-										switch r.Method {
-										case "POST":
-											s.handlePoolPowerDownSandboxRequest([3]string{
-												args[0],
-												args[1],
-												args[2],
-											}, elemIsEscaped, w, r)
-										default:
-											s.notAllowed(w, r, notAllowedParams{
-												allowedMethods: "POST",
-												allowedHeaders: rn21AllowedHeaders,
-												acceptPost:     "application/json",
-												acceptPatch:    "",
-											})
-										}
-
-										return
-									}
-
-								case 'r': // Prefix: "restart"
-
-									if l := len("restart"); len(elem) >= l && elem[0:l] == "restart" {
-										elem = elem[l:]
-									} else {
-										break
-									}
-
-									if len(elem) == 0 {
-										// Leaf node.
-										switch r.Method {
-										case "POST":
-											s.handlePoolRestartSandboxRequest([3]string{
-												args[0],
-												args[1],
-												args[2],
-											}, elemIsEscaped, w, r)
-										default:
-											s.notAllowed(w, r, notAllowedParams{
-												allowedMethods: "POST",
-												allowedHeaders: rn27AllowedHeaders,
-												acceptPost:     "application/json",
-												acceptPatch:    "",
-											})
-										}
-
-										return
-									}
-
-								case 's': // Prefix: "s"
-
-									if l := len("s"); len(elem) >= l && elem[0:l] == "s" {
+									if l := len("/"); len(elem) >= l && elem[0:l] == "/" {
 										elem = elem[l:]
 									} else {
 										break
@@ -622,208 +554,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 										break
 									}
 									switch elem[0] {
-									case 'o': // Prefix: "ources/"
+									case 'a': // Prefix: "archive"
 
-										if l := len("ources/"); len(elem) >= l && elem[0:l] == "ources/" {
-											elem = elem[l:]
-										} else {
-											break
-										}
-
-										// Param: "slug"
-										// Match until "/"
-										idx := strings.IndexByte(elem, '/')
-										if idx < 0 {
-											idx = len(elem)
-										}
-										args[3] = elem[:idx]
-										elem = elem[idx:]
-
-										if len(elem) == 0 {
-											break
-										}
-										switch elem[0] {
-										case '/': // Prefix: "/"
-
-											if l := len("/"); len(elem) >= l && elem[0:l] == "/" {
-												elem = elem[l:]
-											} else {
-												break
-											}
-
-											if len(elem) == 0 {
-												break
-											}
-											switch elem[0] {
-											case 'p': // Prefix: "pull"
-
-												if l := len("pull"); len(elem) >= l && elem[0:l] == "pull" {
-													elem = elem[l:]
-												} else {
-													break
-												}
-
-												if len(elem) == 0 {
-													// Leaf node.
-													switch r.Method {
-													case "POST":
-														s.handlePoolPullSandboxSourceRequest([4]string{
-															args[0],
-															args[1],
-															args[2],
-															args[3],
-														}, elemIsEscaped, w, r)
-													default:
-														s.notAllowed(w, r, notAllowedParams{
-															allowedMethods: "POST",
-															allowedHeaders: rn24AllowedHeaders,
-															acceptPost:     "application/json",
-															acceptPatch:    "",
-														})
-													}
-
-													return
-												}
-
-											case 'r': // Prefix: "refresh"
-
-												if l := len("refresh"); len(elem) >= l && elem[0:l] == "refresh" {
-													elem = elem[l:]
-												} else {
-													break
-												}
-
-												if len(elem) == 0 {
-													// Leaf node.
-													switch r.Method {
-													case "POST":
-														s.handlePoolRefreshSandboxSourceRequest([4]string{
-															args[0],
-															args[1],
-															args[2],
-															args[3],
-														}, elemIsEscaped, w, r)
-													default:
-														s.notAllowed(w, r, notAllowedParams{
-															allowedMethods: "POST",
-															allowedHeaders: rn26AllowedHeaders,
-															acceptPost:     "application/json",
-															acceptPatch:    "",
-														})
-													}
-
-													return
-												}
-
-											}
-
-										}
-
-									case 't': // Prefix: "t"
-
-										if l := len("t"); len(elem) >= l && elem[0:l] == "t" {
-											elem = elem[l:]
-										} else {
-											break
-										}
-
-										if len(elem) == 0 {
-											break
-										}
-										switch elem[0] {
-										case 'a': // Prefix: "art"
-
-											if l := len("art"); len(elem) >= l && elem[0:l] == "art" {
-												elem = elem[l:]
-											} else {
-												break
-											}
-
-											if len(elem) == 0 {
-												switch r.Method {
-												case "POST":
-													s.handlePoolStartSandboxRequest([3]string{
-														args[0],
-														args[1],
-														args[2],
-													}, elemIsEscaped, w, r)
-												default:
-													s.notAllowed(w, r, notAllowedParams{
-														allowedMethods: "POST",
-														allowedHeaders: rn30AllowedHeaders,
-														acceptPost:     "application/json",
-														acceptPatch:    "",
-													})
-												}
-
-												return
-											}
-											switch elem[0] {
-											case '-': // Prefix: "-admitted"
-
-												if l := len("-admitted"); len(elem) >= l && elem[0:l] == "-admitted" {
-													elem = elem[l:]
-												} else {
-													break
-												}
-
-												if len(elem) == 0 {
-													// Leaf node.
-													switch r.Method {
-													case "POST":
-														s.handlePoolStartAdmittedSandboxRequest([3]string{
-															args[0],
-															args[1],
-															args[2],
-														}, elemIsEscaped, w, r)
-													default:
-														s.notAllowed(w, r, notAllowedParams{
-															allowedMethods: "POST",
-															allowedHeaders: rn29AllowedHeaders,
-															acceptPost:     "application/json",
-															acceptPatch:    "",
-														})
-													}
-
-													return
-												}
-
-											}
-
-										case 'o': // Prefix: "op"
-
-											if l := len("op"); len(elem) >= l && elem[0:l] == "op" {
-												elem = elem[l:]
-											} else {
-												break
-											}
-
-											if len(elem) == 0 {
-												// Leaf node.
-												switch r.Method {
-												case "POST":
-													s.handlePoolStopSandboxRequest([3]string{
-														args[0],
-														args[1],
-														args[2],
-													}, elemIsEscaped, w, r)
-												default:
-													s.notAllowed(w, r, notAllowedParams{
-														allowedMethods: "POST",
-														allowedHeaders: rn32AllowedHeaders,
-														acceptPost:     "application/json",
-														acceptPatch:    "",
-													})
-												}
-
-												return
-											}
-
-										}
-
-									case 'u': // Prefix: "uspend"
-
-										if l := len("uspend"); len(elem) >= l && elem[0:l] == "uspend" {
+										if l := len("archive"); len(elem) >= l && elem[0:l] == "archive" {
 											elem = elem[l:]
 										} else {
 											break
@@ -833,7 +566,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 											// Leaf node.
 											switch r.Method {
 											case "POST":
-												s.handlePoolSuspendSandboxRequest([3]string{
+												s.handlePoolArchiveSandboxRequest([3]string{
 													args[0],
 													args[1],
 													args[2],
@@ -841,7 +574,36 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 											default:
 												s.notAllowed(w, r, notAllowedParams{
 													allowedMethods: "POST",
-													allowedHeaders: rn33AllowedHeaders,
+													allowedHeaders: rn7AllowedHeaders,
+													acceptPost:     "",
+													acceptPatch:    "",
+												})
+											}
+
+											return
+										}
+
+									case 'e': // Prefix: "ensure-running"
+
+										if l := len("ensure-running"); len(elem) >= l && elem[0:l] == "ensure-running" {
+											elem = elem[l:]
+										} else {
+											break
+										}
+
+										if len(elem) == 0 {
+											// Leaf node.
+											switch r.Method {
+											case "POST":
+												s.handlePoolEnsureSandboxRunningRequest([3]string{
+													args[0],
+													args[1],
+													args[2],
+												}, elemIsEscaped, w, r)
+											default:
+												s.notAllowed(w, r, notAllowedParams{
+													allowedMethods: "POST",
+													allowedHeaders: rn14AllowedHeaders,
 													acceptPost:     "application/json",
 													acceptPatch:    "",
 												})
@@ -850,10 +612,338 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 											return
 										}
 
+									case 'p': // Prefix: "power-down"
+
+										if l := len("power-down"); len(elem) >= l && elem[0:l] == "power-down" {
+											elem = elem[l:]
+										} else {
+											break
+										}
+
+										if len(elem) == 0 {
+											// Leaf node.
+											switch r.Method {
+											case "POST":
+												s.handlePoolPowerDownSandboxRequest([3]string{
+													args[0],
+													args[1],
+													args[2],
+												}, elemIsEscaped, w, r)
+											default:
+												s.notAllowed(w, r, notAllowedParams{
+													allowedMethods: "POST",
+													allowedHeaders: rn24AllowedHeaders,
+													acceptPost:     "application/json",
+													acceptPatch:    "",
+												})
+											}
+
+											return
+										}
+
+									case 'r': // Prefix: "restart"
+
+										if l := len("restart"); len(elem) >= l && elem[0:l] == "restart" {
+											elem = elem[l:]
+										} else {
+											break
+										}
+
+										if len(elem) == 0 {
+											// Leaf node.
+											switch r.Method {
+											case "POST":
+												s.handlePoolRestartSandboxRequest([3]string{
+													args[0],
+													args[1],
+													args[2],
+												}, elemIsEscaped, w, r)
+											default:
+												s.notAllowed(w, r, notAllowedParams{
+													allowedMethods: "POST",
+													allowedHeaders: rn30AllowedHeaders,
+													acceptPost:     "application/json",
+													acceptPatch:    "",
+												})
+											}
+
+											return
+										}
+
+									case 's': // Prefix: "s"
+
+										if l := len("s"); len(elem) >= l && elem[0:l] == "s" {
+											elem = elem[l:]
+										} else {
+											break
+										}
+
+										if len(elem) == 0 {
+											break
+										}
+										switch elem[0] {
+										case 'o': // Prefix: "ources/"
+
+											if l := len("ources/"); len(elem) >= l && elem[0:l] == "ources/" {
+												elem = elem[l:]
+											} else {
+												break
+											}
+
+											// Param: "slug"
+											// Match until "/"
+											idx := strings.IndexByte(elem, '/')
+											if idx < 0 {
+												idx = len(elem)
+											}
+											args[3] = elem[:idx]
+											elem = elem[idx:]
+
+											if len(elem) == 0 {
+												break
+											}
+											switch elem[0] {
+											case '/': // Prefix: "/"
+
+												if l := len("/"); len(elem) >= l && elem[0:l] == "/" {
+													elem = elem[l:]
+												} else {
+													break
+												}
+
+												if len(elem) == 0 {
+													break
+												}
+												switch elem[0] {
+												case 'p': // Prefix: "pull"
+
+													if l := len("pull"); len(elem) >= l && elem[0:l] == "pull" {
+														elem = elem[l:]
+													} else {
+														break
+													}
+
+													if len(elem) == 0 {
+														// Leaf node.
+														switch r.Method {
+														case "POST":
+															s.handlePoolPullSandboxSourceRequest([4]string{
+																args[0],
+																args[1],
+																args[2],
+																args[3],
+															}, elemIsEscaped, w, r)
+														default:
+															s.notAllowed(w, r, notAllowedParams{
+																allowedMethods: "POST",
+																allowedHeaders: rn27AllowedHeaders,
+																acceptPost:     "application/json",
+																acceptPatch:    "",
+															})
+														}
+
+														return
+													}
+
+												case 'r': // Prefix: "refresh"
+
+													if l := len("refresh"); len(elem) >= l && elem[0:l] == "refresh" {
+														elem = elem[l:]
+													} else {
+														break
+													}
+
+													if len(elem) == 0 {
+														// Leaf node.
+														switch r.Method {
+														case "POST":
+															s.handlePoolRefreshSandboxSourceRequest([4]string{
+																args[0],
+																args[1],
+																args[2],
+																args[3],
+															}, elemIsEscaped, w, r)
+														default:
+															s.notAllowed(w, r, notAllowedParams{
+																allowedMethods: "POST",
+																allowedHeaders: rn29AllowedHeaders,
+																acceptPost:     "application/json",
+																acceptPatch:    "",
+															})
+														}
+
+														return
+													}
+
+												}
+
+											}
+
+										case 't': // Prefix: "t"
+
+											if l := len("t"); len(elem) >= l && elem[0:l] == "t" {
+												elem = elem[l:]
+											} else {
+												break
+											}
+
+											if len(elem) == 0 {
+												break
+											}
+											switch elem[0] {
+											case 'a': // Prefix: "art"
+
+												if l := len("art"); len(elem) >= l && elem[0:l] == "art" {
+													elem = elem[l:]
+												} else {
+													break
+												}
+
+												if len(elem) == 0 {
+													switch r.Method {
+													case "POST":
+														s.handlePoolStartSandboxRequest([3]string{
+															args[0],
+															args[1],
+															args[2],
+														}, elemIsEscaped, w, r)
+													default:
+														s.notAllowed(w, r, notAllowedParams{
+															allowedMethods: "POST",
+															allowedHeaders: rn33AllowedHeaders,
+															acceptPost:     "application/json",
+															acceptPatch:    "",
+														})
+													}
+
+													return
+												}
+												switch elem[0] {
+												case '-': // Prefix: "-admitted"
+
+													if l := len("-admitted"); len(elem) >= l && elem[0:l] == "-admitted" {
+														elem = elem[l:]
+													} else {
+														break
+													}
+
+													if len(elem) == 0 {
+														// Leaf node.
+														switch r.Method {
+														case "POST":
+															s.handlePoolStartAdmittedSandboxRequest([3]string{
+																args[0],
+																args[1],
+																args[2],
+															}, elemIsEscaped, w, r)
+														default:
+															s.notAllowed(w, r, notAllowedParams{
+																allowedMethods: "POST",
+																allowedHeaders: rn32AllowedHeaders,
+																acceptPost:     "application/json",
+																acceptPatch:    "",
+															})
+														}
+
+														return
+													}
+
+												}
+
+											case 'o': // Prefix: "op"
+
+												if l := len("op"); len(elem) >= l && elem[0:l] == "op" {
+													elem = elem[l:]
+												} else {
+													break
+												}
+
+												if len(elem) == 0 {
+													// Leaf node.
+													switch r.Method {
+													case "POST":
+														s.handlePoolStopSandboxRequest([3]string{
+															args[0],
+															args[1],
+															args[2],
+														}, elemIsEscaped, w, r)
+													default:
+														s.notAllowed(w, r, notAllowedParams{
+															allowedMethods: "POST",
+															allowedHeaders: rn35AllowedHeaders,
+															acceptPost:     "application/json",
+															acceptPatch:    "",
+														})
+													}
+
+													return
+												}
+
+											}
+
+										case 'u': // Prefix: "uspend"
+
+											if l := len("uspend"); len(elem) >= l && elem[0:l] == "uspend" {
+												elem = elem[l:]
+											} else {
+												break
+											}
+
+											if len(elem) == 0 {
+												// Leaf node.
+												switch r.Method {
+												case "POST":
+													s.handlePoolSuspendSandboxRequest([3]string{
+														args[0],
+														args[1],
+														args[2],
+													}, elemIsEscaped, w, r)
+												default:
+													s.notAllowed(w, r, notAllowedParams{
+														allowedMethods: "POST",
+														allowedHeaders: rn36AllowedHeaders,
+														acceptPost:     "application/json",
+														acceptPatch:    "",
+													})
+												}
+
+												return
+											}
+
+										}
+
 									}
 
 								}
 
+							}
+
+						case 'n': // Prefix: "napshots"
+
+							if l := len("napshots"); len(elem) >= l && elem[0:l] == "napshots" {
+								elem = elem[l:]
+							} else {
+								break
+							}
+
+							if len(elem) == 0 {
+								// Leaf node.
+								switch r.Method {
+								case "GET":
+									s.handlePoolListSnapshotsRequest([2]string{
+										args[0],
+										args[1],
+									}, elemIsEscaped, w, r)
+								default:
+									s.notAllowed(w, r, notAllowedParams{
+										allowedMethods: "GET",
+										allowedHeaders: rn22AllowedHeaders,
+										acceptPost:     "",
+										acceptPatch:    "",
+									})
+								}
+
+								return
 							}
 
 						}
@@ -1192,109 +1282,109 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 
 						}
 
-					case 'p': // Prefix: "pool-sync"
+					case 'p': // Prefix: "p"
 
-						if l := len("pool-sync"); len(elem) >= l && elem[0:l] == "pool-sync" {
+						if l := len("p"); len(elem) >= l && elem[0:l] == "p" {
 							elem = elem[l:]
 						} else {
 							break
 						}
 
 						if len(elem) == 0 {
-							// Leaf node.
-							switch method {
-							case "POST":
-								r.name = PoolSyncOperation
-								r.summary = "Reconcile the set of pools this host should have, reaping any others"
-								r.operationID = "pool-sync"
-								r.operationGroup = ""
-								r.pathPattern = "/api/project/{projectId}/pool/{poolId}/pool-sync"
-								r.args = args
-								r.count = 2
-								return r, true
-							default:
-								return
-							}
-						}
-
-					case 's': // Prefix: "sandboxes"
-
-						if l := len("sandboxes"); len(elem) >= l && elem[0:l] == "sandboxes" {
-							elem = elem[l:]
-						} else {
 							break
-						}
-
-						if len(elem) == 0 {
-							switch method {
-							case "GET":
-								r.name = PoolListSandboxesOperation
-								r.summary = "List pool sandboxes"
-								r.operationID = "pool-list-sandboxes"
-								r.operationGroup = ""
-								r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes"
-								r.args = args
-								r.count = 2
-								return r, true
-							case "POST":
-								r.name = PoolCreateSandboxOperation
-								r.summary = "Create pool sandbox"
-								r.operationID = "pool-create-sandbox"
-								r.operationGroup = ""
-								r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes"
-								r.args = args
-								r.count = 2
-								return r, true
-							default:
-								return
-							}
 						}
 						switch elem[0] {
-						case '/': // Prefix: "/"
+						case 'o': // Prefix: "ool-sync"
 
-							if l := len("/"); len(elem) >= l && elem[0:l] == "/" {
+							if l := len("ool-sync"); len(elem) >= l && elem[0:l] == "ool-sync" {
 								elem = elem[l:]
 							} else {
 								break
 							}
 
-							// Param: "sandboxId"
-							// Match until "/"
-							idx := strings.IndexByte(elem, '/')
-							if idx < 0 {
-								idx = len(elem)
+							if len(elem) == 0 {
+								// Leaf node.
+								switch method {
+								case "POST":
+									r.name = PoolSyncOperation
+									r.summary = "Reconcile the set of pools this host should have, reaping any others"
+									r.operationID = "pool-sync"
+									r.operationGroup = ""
+									r.pathPattern = "/api/project/{projectId}/pool/{poolId}/pool-sync"
+									r.args = args
+									r.count = 2
+									return r, true
+								default:
+									return
+								}
 							}
-							args[2] = elem[:idx]
-							elem = elem[idx:]
+
+						case 'r': // Prefix: "rocesses"
+
+							if l := len("rocesses"); len(elem) >= l && elem[0:l] == "rocesses" {
+								elem = elem[l:]
+							} else {
+								break
+							}
+
+							if len(elem) == 0 {
+								// Leaf node.
+								switch method {
+								case "GET":
+									r.name = PoolListProcessesOperation
+									r.summary = "List the busiest processes of the pool's running sandboxes"
+									r.operationID = "pool-list-processes"
+									r.operationGroup = ""
+									r.pathPattern = "/api/project/{projectId}/pool/{poolId}/processes"
+									r.args = args
+									r.count = 2
+									return r, true
+								default:
+									return
+								}
+							}
+
+						}
+
+					case 's': // Prefix: "s"
+
+						if l := len("s"); len(elem) >= l && elem[0:l] == "s" {
+							elem = elem[l:]
+						} else {
+							break
+						}
+
+						if len(elem) == 0 {
+							break
+						}
+						switch elem[0] {
+						case 'a': // Prefix: "andboxes"
+
+							if l := len("andboxes"); len(elem) >= l && elem[0:l] == "andboxes" {
+								elem = elem[l:]
+							} else {
+								break
+							}
 
 							if len(elem) == 0 {
 								switch method {
-								case "DELETE":
-									r.name = PoolDeleteSandboxOperation
-									r.summary = "Delete pool sandbox"
-									r.operationID = "pool-delete-sandbox"
-									r.operationGroup = ""
-									r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}"
-									r.args = args
-									r.count = 3
-									return r, true
 								case "GET":
-									r.name = PoolGetSandboxOperation
-									r.summary = "Get pool sandbox"
-									r.operationID = "pool-get-sandbox"
+									r.name = PoolListSandboxesOperation
+									r.summary = "List pool sandboxes"
+									r.operationID = "pool-list-sandboxes"
 									r.operationGroup = ""
-									r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}"
+									r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes"
 									r.args = args
-									r.count = 3
+									r.count = 2
 									return r, true
-								case "PATCH":
-									r.name = PoolUpdateSandboxOperation
-									r.summary = "Update pool sandbox"
-									r.operationID = "pool-update-sandbox"
+								case "POST":
+									r.name = PoolCreateSandboxOperation
+									r.summary = "Create pool sandbox"
+									r.operationID = "pool-create-sandbox"
 									r.operationGroup = ""
-									r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}"
+									r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes"
 									r.args = args
-									r.count = 3
+									r.count = 2
 									return r, true
 								default:
 									return
@@ -1309,113 +1399,52 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 									break
 								}
 
+								// Param: "sandboxId"
+								// Match until "/"
+								idx := strings.IndexByte(elem, '/')
+								if idx < 0 {
+									idx = len(elem)
+								}
+								args[2] = elem[:idx]
+								elem = elem[idx:]
+
 								if len(elem) == 0 {
-									break
+									switch method {
+									case "DELETE":
+										r.name = PoolDeleteSandboxOperation
+										r.summary = "Delete pool sandbox"
+										r.operationID = "pool-delete-sandbox"
+										r.operationGroup = ""
+										r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}"
+										r.args = args
+										r.count = 3
+										return r, true
+									case "GET":
+										r.name = PoolGetSandboxOperation
+										r.summary = "Get pool sandbox"
+										r.operationID = "pool-get-sandbox"
+										r.operationGroup = ""
+										r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}"
+										r.args = args
+										r.count = 3
+										return r, true
+									case "PATCH":
+										r.name = PoolUpdateSandboxOperation
+										r.summary = "Update pool sandbox"
+										r.operationID = "pool-update-sandbox"
+										r.operationGroup = ""
+										r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}"
+										r.args = args
+										r.count = 3
+										return r, true
+									default:
+										return
+									}
 								}
 								switch elem[0] {
-								case 'a': // Prefix: "archive"
+								case '/': // Prefix: "/"
 
-									if l := len("archive"); len(elem) >= l && elem[0:l] == "archive" {
-										elem = elem[l:]
-									} else {
-										break
-									}
-
-									if len(elem) == 0 {
-										// Leaf node.
-										switch method {
-										case "POST":
-											r.name = PoolArchiveSandboxOperation
-											r.summary = "Archive pool sandbox"
-											r.operationID = "pool-archive-sandbox"
-											r.operationGroup = ""
-											r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/archive"
-											r.args = args
-											r.count = 3
-											return r, true
-										default:
-											return
-										}
-									}
-
-								case 'e': // Prefix: "ensure-running"
-
-									if l := len("ensure-running"); len(elem) >= l && elem[0:l] == "ensure-running" {
-										elem = elem[l:]
-									} else {
-										break
-									}
-
-									if len(elem) == 0 {
-										// Leaf node.
-										switch method {
-										case "POST":
-											r.name = PoolEnsureSandboxRunningOperation
-											r.summary = "Ensure pool sandbox is running"
-											r.operationID = "pool-ensure-sandbox-running"
-											r.operationGroup = ""
-											r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/ensure-running"
-											r.args = args
-											r.count = 3
-											return r, true
-										default:
-											return
-										}
-									}
-
-								case 'p': // Prefix: "power-down"
-
-									if l := len("power-down"); len(elem) >= l && elem[0:l] == "power-down" {
-										elem = elem[l:]
-									} else {
-										break
-									}
-
-									if len(elem) == 0 {
-										// Leaf node.
-										switch method {
-										case "POST":
-											r.name = PoolPowerDownSandboxOperation
-											r.summary = "Power a pool sandbox down on its own request"
-											r.operationID = "pool-power-down-sandbox"
-											r.operationGroup = ""
-											r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/power-down"
-											r.args = args
-											r.count = 3
-											return r, true
-										default:
-											return
-										}
-									}
-
-								case 'r': // Prefix: "restart"
-
-									if l := len("restart"); len(elem) >= l && elem[0:l] == "restart" {
-										elem = elem[l:]
-									} else {
-										break
-									}
-
-									if len(elem) == 0 {
-										// Leaf node.
-										switch method {
-										case "POST":
-											r.name = PoolRestartSandboxOperation
-											r.summary = "Restart pool sandbox"
-											r.operationID = "pool-restart-sandbox"
-											r.operationGroup = ""
-											r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/restart"
-											r.args = args
-											r.count = 3
-											return r, true
-										default:
-											return
-										}
-									}
-
-								case 's': // Prefix: "s"
-
-									if l := len("s"); len(elem) >= l && elem[0:l] == "s" {
+									if l := len("/"); len(elem) >= l && elem[0:l] == "/" {
 										elem = elem[l:]
 									} else {
 										break
@@ -1425,30 +1454,208 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 										break
 									}
 									switch elem[0] {
-									case 'o': // Prefix: "ources/"
+									case 'a': // Prefix: "archive"
 
-										if l := len("ources/"); len(elem) >= l && elem[0:l] == "ources/" {
+										if l := len("archive"); len(elem) >= l && elem[0:l] == "archive" {
 											elem = elem[l:]
 										} else {
 											break
 										}
 
-										// Param: "slug"
-										// Match until "/"
-										idx := strings.IndexByte(elem, '/')
-										if idx < 0 {
-											idx = len(elem)
+										if len(elem) == 0 {
+											// Leaf node.
+											switch method {
+											case "POST":
+												r.name = PoolArchiveSandboxOperation
+												r.summary = "Archive pool sandbox"
+												r.operationID = "pool-archive-sandbox"
+												r.operationGroup = ""
+												r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/archive"
+												r.args = args
+												r.count = 3
+												return r, true
+											default:
+												return
+											}
 										}
-										args[3] = elem[:idx]
-										elem = elem[idx:]
+
+									case 'e': // Prefix: "ensure-running"
+
+										if l := len("ensure-running"); len(elem) >= l && elem[0:l] == "ensure-running" {
+											elem = elem[l:]
+										} else {
+											break
+										}
+
+										if len(elem) == 0 {
+											// Leaf node.
+											switch method {
+											case "POST":
+												r.name = PoolEnsureSandboxRunningOperation
+												r.summary = "Ensure pool sandbox is running"
+												r.operationID = "pool-ensure-sandbox-running"
+												r.operationGroup = ""
+												r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/ensure-running"
+												r.args = args
+												r.count = 3
+												return r, true
+											default:
+												return
+											}
+										}
+
+									case 'p': // Prefix: "power-down"
+
+										if l := len("power-down"); len(elem) >= l && elem[0:l] == "power-down" {
+											elem = elem[l:]
+										} else {
+											break
+										}
+
+										if len(elem) == 0 {
+											// Leaf node.
+											switch method {
+											case "POST":
+												r.name = PoolPowerDownSandboxOperation
+												r.summary = "Power a pool sandbox down on its own request"
+												r.operationID = "pool-power-down-sandbox"
+												r.operationGroup = ""
+												r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/power-down"
+												r.args = args
+												r.count = 3
+												return r, true
+											default:
+												return
+											}
+										}
+
+									case 'r': // Prefix: "restart"
+
+										if l := len("restart"); len(elem) >= l && elem[0:l] == "restart" {
+											elem = elem[l:]
+										} else {
+											break
+										}
+
+										if len(elem) == 0 {
+											// Leaf node.
+											switch method {
+											case "POST":
+												r.name = PoolRestartSandboxOperation
+												r.summary = "Restart pool sandbox"
+												r.operationID = "pool-restart-sandbox"
+												r.operationGroup = ""
+												r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/restart"
+												r.args = args
+												r.count = 3
+												return r, true
+											default:
+												return
+											}
+										}
+
+									case 's': // Prefix: "s"
+
+										if l := len("s"); len(elem) >= l && elem[0:l] == "s" {
+											elem = elem[l:]
+										} else {
+											break
+										}
 
 										if len(elem) == 0 {
 											break
 										}
 										switch elem[0] {
-										case '/': // Prefix: "/"
+										case 'o': // Prefix: "ources/"
 
-											if l := len("/"); len(elem) >= l && elem[0:l] == "/" {
+											if l := len("ources/"); len(elem) >= l && elem[0:l] == "ources/" {
+												elem = elem[l:]
+											} else {
+												break
+											}
+
+											// Param: "slug"
+											// Match until "/"
+											idx := strings.IndexByte(elem, '/')
+											if idx < 0 {
+												idx = len(elem)
+											}
+											args[3] = elem[:idx]
+											elem = elem[idx:]
+
+											if len(elem) == 0 {
+												break
+											}
+											switch elem[0] {
+											case '/': // Prefix: "/"
+
+												if l := len("/"); len(elem) >= l && elem[0:l] == "/" {
+													elem = elem[l:]
+												} else {
+													break
+												}
+
+												if len(elem) == 0 {
+													break
+												}
+												switch elem[0] {
+												case 'p': // Prefix: "pull"
+
+													if l := len("pull"); len(elem) >= l && elem[0:l] == "pull" {
+														elem = elem[l:]
+													} else {
+														break
+													}
+
+													if len(elem) == 0 {
+														// Leaf node.
+														switch method {
+														case "POST":
+															r.name = PoolPullSandboxSourceOperation
+															r.summary = ""
+															r.operationID = "pool-pull-sandbox-source"
+															r.operationGroup = ""
+															r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/sources/{slug}/pull"
+															r.args = args
+															r.count = 4
+															return r, true
+														default:
+															return
+														}
+													}
+
+												case 'r': // Prefix: "refresh"
+
+													if l := len("refresh"); len(elem) >= l && elem[0:l] == "refresh" {
+														elem = elem[l:]
+													} else {
+														break
+													}
+
+													if len(elem) == 0 {
+														// Leaf node.
+														switch method {
+														case "POST":
+															r.name = PoolRefreshSandboxSourceOperation
+															r.summary = ""
+															r.operationID = "pool-refresh-sandbox-source"
+															r.operationGroup = ""
+															r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/sources/{slug}/refresh"
+															r.args = args
+															r.count = 4
+															return r, true
+														default:
+															return
+														}
+													}
+
+												}
+
+											}
+
+										case 't': // Prefix: "t"
+
+											if l := len("t"); len(elem) >= l && elem[0:l] == "t" {
 												elem = elem[l:]
 											} else {
 												break
@@ -1458,99 +1665,60 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												break
 											}
 											switch elem[0] {
-											case 'p': // Prefix: "pull"
+											case 'a': // Prefix: "art"
 
-												if l := len("pull"); len(elem) >= l && elem[0:l] == "pull" {
+												if l := len("art"); len(elem) >= l && elem[0:l] == "art" {
 													elem = elem[l:]
 												} else {
 													break
 												}
 
 												if len(elem) == 0 {
-													// Leaf node.
 													switch method {
 													case "POST":
-														r.name = PoolPullSandboxSourceOperation
-														r.summary = ""
-														r.operationID = "pool-pull-sandbox-source"
+														r.name = PoolStartSandboxOperation
+														r.summary = "Start pool sandbox"
+														r.operationID = "pool-start-sandbox"
 														r.operationGroup = ""
-														r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/sources/{slug}/pull"
+														r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/start"
 														r.args = args
-														r.count = 4
+														r.count = 3
 														return r, true
 													default:
 														return
 													}
 												}
+												switch elem[0] {
+												case '-': // Prefix: "-admitted"
 
-											case 'r': // Prefix: "refresh"
-
-												if l := len("refresh"); len(elem) >= l && elem[0:l] == "refresh" {
-													elem = elem[l:]
-												} else {
-													break
-												}
-
-												if len(elem) == 0 {
-													// Leaf node.
-													switch method {
-													case "POST":
-														r.name = PoolRefreshSandboxSourceOperation
-														r.summary = ""
-														r.operationID = "pool-refresh-sandbox-source"
-														r.operationGroup = ""
-														r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/sources/{slug}/refresh"
-														r.args = args
-														r.count = 4
-														return r, true
-													default:
-														return
+													if l := len("-admitted"); len(elem) >= l && elem[0:l] == "-admitted" {
+														elem = elem[l:]
+													} else {
+														break
 													}
+
+													if len(elem) == 0 {
+														// Leaf node.
+														switch method {
+														case "POST":
+															r.name = PoolStartAdmittedSandboxOperation
+															r.summary = "Execute an admitted explicit start after checking its epoch"
+															r.operationID = "pool-start-admitted-sandbox"
+															r.operationGroup = ""
+															r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/start-admitted"
+															r.args = args
+															r.count = 3
+															return r, true
+														default:
+															return
+														}
+													}
+
 												}
 
-											}
+											case 'o': // Prefix: "op"
 
-										}
-
-									case 't': // Prefix: "t"
-
-										if l := len("t"); len(elem) >= l && elem[0:l] == "t" {
-											elem = elem[l:]
-										} else {
-											break
-										}
-
-										if len(elem) == 0 {
-											break
-										}
-										switch elem[0] {
-										case 'a': // Prefix: "art"
-
-											if l := len("art"); len(elem) >= l && elem[0:l] == "art" {
-												elem = elem[l:]
-											} else {
-												break
-											}
-
-											if len(elem) == 0 {
-												switch method {
-												case "POST":
-													r.name = PoolStartSandboxOperation
-													r.summary = "Start pool sandbox"
-													r.operationID = "pool-start-sandbox"
-													r.operationGroup = ""
-													r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/start"
-													r.args = args
-													r.count = 3
-													return r, true
-												default:
-													return
-												}
-											}
-											switch elem[0] {
-											case '-': // Prefix: "-admitted"
-
-												if l := len("-admitted"); len(elem) >= l && elem[0:l] == "-admitted" {
+												if l := len("op"); len(elem) >= l && elem[0:l] == "op" {
 													elem = elem[l:]
 												} else {
 													break
@@ -1560,11 +1728,11 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 													// Leaf node.
 													switch method {
 													case "POST":
-														r.name = PoolStartAdmittedSandboxOperation
-														r.summary = "Execute an admitted explicit start after checking its epoch"
-														r.operationID = "pool-start-admitted-sandbox"
+														r.name = PoolStopSandboxOperation
+														r.summary = "Stop pool sandbox"
+														r.operationID = "pool-stop-sandbox"
 														r.operationGroup = ""
-														r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/start-admitted"
+														r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/stop"
 														r.args = args
 														r.count = 3
 														return r, true
@@ -1575,9 +1743,9 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 
 											}
 
-										case 'o': // Prefix: "op"
+										case 'u': // Prefix: "uspend"
 
-											if l := len("op"); len(elem) >= l && elem[0:l] == "op" {
+											if l := len("uspend"); len(elem) >= l && elem[0:l] == "uspend" {
 												elem = elem[l:]
 											} else {
 												break
@@ -1587,11 +1755,11 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 												// Leaf node.
 												switch method {
 												case "POST":
-													r.name = PoolStopSandboxOperation
-													r.summary = "Stop pool sandbox"
-													r.operationID = "pool-stop-sandbox"
+													r.name = PoolSuspendSandboxOperation
+													r.summary = "Suspend pool sandbox"
+													r.operationID = "pool-suspend-sandbox"
 													r.operationGroup = ""
-													r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/stop"
+													r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/suspend"
 													r.args = args
 													r.count = 3
 													return r, true
@@ -1602,35 +1770,35 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 
 										}
 
-									case 'u': // Prefix: "uspend"
-
-										if l := len("uspend"); len(elem) >= l && elem[0:l] == "uspend" {
-											elem = elem[l:]
-										} else {
-											break
-										}
-
-										if len(elem) == 0 {
-											// Leaf node.
-											switch method {
-											case "POST":
-												r.name = PoolSuspendSandboxOperation
-												r.summary = "Suspend pool sandbox"
-												r.operationID = "pool-suspend-sandbox"
-												r.operationGroup = ""
-												r.pathPattern = "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/suspend"
-												r.args = args
-												r.count = 3
-												return r, true
-											default:
-												return
-											}
-										}
-
 									}
 
 								}
 
+							}
+
+						case 'n': // Prefix: "napshots"
+
+							if l := len("napshots"); len(elem) >= l && elem[0:l] == "napshots" {
+								elem = elem[l:]
+							} else {
+								break
+							}
+
+							if len(elem) == 0 {
+								// Leaf node.
+								switch method {
+								case "GET":
+									r.name = PoolListSnapshotsOperation
+									r.summary = "List the pool's snapshots"
+									r.operationID = "pool-list-snapshots"
+									r.operationGroup = ""
+									r.pathPattern = "/api/project/{projectId}/pool/{poolId}/snapshots"
+									r.args = args
+									r.count = 2
+									return r, true
+								default:
+									return
+								}
 							}
 
 						}
