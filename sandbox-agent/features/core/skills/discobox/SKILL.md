@@ -453,7 +453,7 @@ echo 'check CI' > ~/.discobox/wake/.ci && touch -d '+45 min' ~/.discobox/wake/.c
 | `~/.cache`, `~/go/pkg/mod`, `~/.cargo/registry`, `~/.cargo/git`, `~/.rustup`, `~/.vscode-server`, `~/.local/share/pnpm` | pool cache, partitioned by the uid you run as: shared with pool boxes running the same uid, invisible to the rest |
 | `/nix` (the store) | pool cache, shared with every box in the pool whoever it runs as — the one path that declares that |
 | `/nix/var/nix/profiles`, `/nix/var/nix/gcroots`, `/nix/var/nix/daemon-socket` | carved back out of the shared store; this box's own — your profile and roots, and the socket of this box's own `nix-daemon` |
-| `/home/linuxbrew/.linuxbrew` (what `brew install` puts there) | this box's own; the image's own tree shows through underneath it |
+| `/home/linuxbrew/.linuxbrew` (what `brew install` puts there) | this box's own; left out of an export |
 
 Each path above but the container runtimes' is backed by `/.discobox/data` (this box's own) or `/.discobox/cache`
 (the cache rows), container or machine alike. In a machine pool (one VM per

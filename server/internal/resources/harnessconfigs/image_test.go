@@ -228,8 +228,8 @@ func TestIncludedImageJSONFilesAreValid(t *testing.T) {
 		if metadata.APIVersion != harness.ImageAPIVersion {
 			t.Errorf("%s apiVersion = %q, want %q", name, metadata.APIVersion, harness.ImageAPIVersion)
 		}
-		// The base image ships the socket-activated desktop, so every image
-		// built on it needs DISPLAY. It is declared once, in the base layer,
+		// The platform's desktop feature installs the socket-activated desktop,
+		// so every harness needs DISPLAY. It is declared once, in the base layer,
 		// and inherited — forgetting it is silent: every GUI tool in that
 		// sandbox fails with "cannot open display" and nothing says why.
 		if got := metadata.Env["DISPLAY"]; got != ":0" {
@@ -239,9 +239,9 @@ func TestIncludedImageJSONFilesAreValid(t *testing.T) {
 		if len(metadata.Volumes) == 0 {
 			t.Errorf("%s declares no volumes, so its sandbox would persist nothing", name)
 		}
-		// The desktop and nested Docker are the base image's filesystem, and a
-		// feature the manifest leaves out is one the sandbox does not have
-		// (ADR 0145 §3), so the base layer is what declares them.
+		// The platform's features provision the desktop and configure nested
+		// Docker, and a feature the manifest leaves out is one the sandbox does
+		// not have (ADR 0145 §3), so the base layer is what declares them.
 		if !metadata.Features.Desktop || !metadata.Features.Docker {
 			t.Errorf("%s features = %+v, want the base layer's desktop and docker", name, metadata.Features)
 		}

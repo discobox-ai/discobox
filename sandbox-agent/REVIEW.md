@@ -879,6 +879,9 @@ user waits on every single start.
   parent's. Write it the way `provision/records.go` writes a record (temp
   file synced, renamed, directory synced): boot refuses a record it cannot
   read rather than guess, so an empty one left by a crash fails every boot.
+  Text that says how a data volume is wired must name the box's first boot, not
+  the image the current container started from. A recreated container can start
+  from a different image, and it keeps the recorded layout.
 - **A machine's path is bound, never overlaid, and what it held is moved in
   first** (`moveIn`, ADR 26-11-02-023 §2). A machine's declared path (the home,
   `/var/lib/discobox`) can hold content by its first mount, and a bind over
