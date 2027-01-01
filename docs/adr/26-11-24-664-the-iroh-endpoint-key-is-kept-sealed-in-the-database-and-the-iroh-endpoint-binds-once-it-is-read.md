@@ -1,6 +1,6 @@
 # 26-11-24-664 — The iroh endpoint key is kept sealed in the database, and the iroh endpoint binds once it is read
 
-- **Status**: Accepted (§4 amended before release: a key file that cannot be removed after import is logged, and the server starts)
+- **Status**: Accepted (§4 amended before release: a key file that cannot be removed after import is logged, and the server starts; §3's step 5, Admission handed the store once `NewApp` returns, superseded by [26-12-23-131](26-12-23-131-the-iroh-admission-gate-is-built-with-its-store.md) — the gate is built with its store)
 - **Date**: 2026-11-24
 - Accepted by the owner by merging #1744, 2026-11-24
 - **Issue**: [#1551](https://github.com/discobox-ai/discobox/issues/1551)
