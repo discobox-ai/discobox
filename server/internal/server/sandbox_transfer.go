@@ -105,7 +105,8 @@ func sandboxImportHandler(service services.SandboxService) http.Handler {
 		// the other), and a client decoding the generated type refuses it
 		// outright (ADR 0118: whoever serves an API is strict).
 		basis, _ := service.UpgradeBasis(r.Context(), projectID)
-		body, err := services.SandboxToAPI(r.Context(), result.Sandbox, basis)
+		// No usage: no pool has reported on a sandbox just imported.
+		body, err := services.SandboxToAPI(r.Context(), result.Sandbox, nil, basis)
 		if err != nil {
 			writeSandboxAgentProxyError(w, http.StatusInternalServerError, err.Error())
 			return

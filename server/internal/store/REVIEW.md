@@ -127,3 +127,9 @@
   to what an apply resolves from goes there, or the move stops locking a
   project the apply then locks, and the deadlock is back with nothing but
   that PostgreSQL test to catch it.
+
+- A model usage report does not write the `sandboxes` row, and it locks that
+  row only for a sandbox's first usage. Never move the usage back into a column
+  of `sandboxes`. Why: it was one, and on a server with 364 sandboxes it caused
+  18 of the row's 30 updates each second, and each update held the lock that
+  the sandbox's other reports wait for (#3030).

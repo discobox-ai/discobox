@@ -82,6 +82,9 @@ func (f *fakeSandboxService) ReadSandboxInventory(context.Context, string, strin
 func (f *fakeSandboxService) UpgradeBasis(context.Context, string) (services.SandboxUpgradeBasis, error) {
 	return services.SandboxUpgradeBasis{}, nil
 }
+func (f *fakeSandboxService) SandboxModelUsage(context.Context, ...string) (map[string]model.RawJSON, error) {
+	panic("not implemented")
+}
 func (f *fakeSandboxService) PurgeSandbox(context.Context, string, string) error {
 	panic("not implemented")
 }

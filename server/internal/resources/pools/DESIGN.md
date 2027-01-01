@@ -171,8 +171,9 @@ flowchart LR
   ([ADR 26-12-01-953](../../../../docs/adr/26-12-01-953-a-model-responses-tokens-are-recorded-on-its-proxy-audit-row-and-a-boxs-totals-are-summed-from-them.md)
   §5): `store.RecordSandboxModelUsage` keeps the pool's latest running
   total per series and model (`SandboxModelUsage`) and writes the sandbox's
-  `model_usage`, every series summed with the reported task, which the API
-  serves as `Sandbox.usage`. A report is its series' whole total, so a model
+  `SandboxModelUsageTotal`: every series summed, with the reported task. The
+  API serves the total as `Sandbox.usage`. Neither write touches the
+  `sandboxes` row ([store](../../store/DESIGN.md)). A report is its series' whole total, so a model
   it no longer names leaves that series. A usage or plan write that fails
   is logged and skipped: it never discards the report's resources, the
   sandbox's or any later one's. A plan is taken, and a login named,

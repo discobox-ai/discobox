@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
+	"github.com/discobox-ai/discobox/server/internal/model"
 	services "github.com/discobox-ai/discobox/server/internal/services"
 )
 
@@ -24,7 +26,11 @@ func (h *Handler) ListSandboxes(ctx context.Context, params serverapi.ListSandbo
 	if err != nil {
 		return apiError(err), nil
 	}
-	converted, err := services.SandboxesToAPI(ctx, sandboxes, h.upgradeBasis(ctx, params.ProjectId))
+	ids := make([]string, len(sandboxes))
+	for i := range sandboxes {
+		ids[i] = sandboxes[i].ID
+	}
+	converted, err := services.SandboxesToAPI(ctx, sandboxes, h.modelUsage(ctx, params.ProjectId, ids...), h.upgradeBasis(ctx, params.ProjectId))
 	if err != nil {
 		return nil, err
 	}
@@ -34,6 +40,23 @@ func (h *Handler) ListSandboxes(ctx context.Context, params serverapi.ListSandbo
 		}
 	}
 	return &apimodel.ListSandboxesBody{Sandboxes: converted}, nil
+}
+
+// sandboxToAPI is one sandbox as its routes answer it.
+func (h *Handler) sandboxToAPI(ctx context.Context, projectID string, sandbox *model.Sandbox) (serverapi.Sandbox, error) {
+	return services.SandboxToAPI(ctx, sandbox, h.modelUsage(ctx, projectID, sandbox.ID)[sandbox.ID], h.upgradeBasis(ctx, projectID))
+}
+
+// modelUsage is the stored model usage of the sandboxes named, by sandbox ID.
+// A lookup that fails is logged and the sandboxes are served without usage:
+// most callers have already carried out what the request asked for, and must
+// not answer that it failed.
+func (h *Handler) modelUsage(ctx context.Context, projectID string, sandboxIDs ...string) map[string]model.RawJSON {
+	usage, err := h.services.Sandboxes.SandboxModelUsage(ctx, sandboxIDs...)
+	if err != nil && ctx.Err() == nil {
+		slog.WarnContext(ctx, "load the sandboxes' model usage", "projectId", projectID, "error", err)
+	}
+	return usage
 }
 
 // summarizeAgentStatus is a summary listing's row (ADR 26-12-07-683 §1): the
@@ -54,7 +77,7 @@ func (h *Handler) CreateSandbox(ctx context.Context, req *apimodel.CreateSandbox
 	if err != nil {
 		return apiError(err), nil
 	}
-	body, err := services.SandboxToAPI(ctx, sandbox, h.upgradeBasis(ctx, params.ProjectId))
+	body, err := h.sandboxToAPI(ctx, params.ProjectId, sandbox)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +89,7 @@ func (h *Handler) UpdateSandboxMeta(ctx context.Context, req *apimodel.UpdateSan
 	if err != nil {
 		return apiError(err), nil
 	}
-	body, err := services.SandboxToAPI(ctx, sandbox, h.upgradeBasis(ctx, params.ProjectId))
+	body, err := h.sandboxToAPI(ctx, params.ProjectId, sandbox)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +101,7 @@ func (h *Handler) GetSandbox(ctx context.Context, params serverapi.GetSandboxPar
 	if err != nil {
 		return apiError(err), nil
 	}
-	body, err := services.SandboxToAPI(ctx, sandbox, h.upgradeBasis(ctx, params.ProjectId))
+	body, err := h.sandboxToAPI(ctx, params.ProjectId, sandbox)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +113,7 @@ func (h *Handler) UpdateSandbox(ctx context.Context, req *apimodel.UpdateSandbox
 	if err != nil {
 		return apiError(err), nil
 	}
-	body, err := services.SandboxToAPI(ctx, sandbox, h.upgradeBasis(ctx, params.ProjectId))
+	body, err := h.sandboxToAPI(ctx, params.ProjectId, sandbox)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +167,7 @@ func (h *Handler) StartSandbox(ctx context.Context, req *apimodel.StartSandboxBo
 	if err != nil {
 		return apiError(err), nil
 	}
-	body, err := services.SandboxToAPI(ctx, sandbox, h.upgradeBasis(ctx, params.ProjectId))
+	body, err := h.sandboxToAPI(ctx, params.ProjectId, sandbox)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +179,7 @@ func (h *Handler) StopSandbox(ctx context.Context, req *apimodel.StopSandboxBody
 	if err != nil {
 		return apiError(err), nil
 	}
-	body, err := services.SandboxToAPI(ctx, sandbox, h.upgradeBasis(ctx, params.ProjectId))
+	body, err := h.sandboxToAPI(ctx, params.ProjectId, sandbox)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +191,7 @@ func (h *Handler) SuspendSandbox(ctx context.Context, req *apimodel.SuspendSandb
 	if err != nil {
 		return apiError(err), nil
 	}
-	body, err := services.SandboxToAPI(ctx, sandbox, h.upgradeBasis(ctx, params.ProjectId))
+	body, err := h.sandboxToAPI(ctx, params.ProjectId, sandbox)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +203,7 @@ func (h *Handler) RestartSandbox(ctx context.Context, req *apimodel.RestartSandb
 	if err != nil {
 		return apiError(err), nil
 	}
-	body, err := services.SandboxToAPI(ctx, sandbox, h.upgradeBasis(ctx, params.ProjectId))
+	body, err := h.sandboxToAPI(ctx, params.ProjectId, sandbox)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +215,7 @@ func (h *Handler) RepairSandbox(ctx context.Context, params serverapi.RepairSand
 	if err != nil {
 		return apiError(err), nil
 	}
-	body, err := services.SandboxToAPI(ctx, sandbox, h.upgradeBasis(ctx, params.ProjectId))
+	body, err := h.sandboxToAPI(ctx, params.ProjectId, sandbox)
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +227,7 @@ func (h *Handler) UpgradeSandbox(ctx context.Context, req *apimodel.UpgradeSandb
 	if err != nil {
 		return apiError(err), nil
 	}
-	body, err := services.SandboxToAPI(ctx, sandbox, h.upgradeBasis(ctx, params.ProjectId))
+	body, err := h.sandboxToAPI(ctx, params.ProjectId, sandbox)
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +239,7 @@ func (h *Handler) CompleteSandboxSourcePush(ctx context.Context, req *apimodel.C
 	if err != nil {
 		return apiError(err), nil
 	}
-	body, err := services.SandboxToAPI(ctx, sandbox, h.upgradeBasis(ctx, params.ProjectId))
+	body, err := h.sandboxToAPI(ctx, params.ProjectId, sandbox)
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +254,7 @@ func (h *Handler) PullSandboxSource(ctx context.Context, req *apimodel.PullSandb
 	if refresh != nil {
 		return sourceRefreshToAPI(*refresh), nil
 	}
-	body, err := services.SandboxToAPI(ctx, sandbox, h.upgradeBasis(ctx, params.ProjectId))
+	body, err := h.sandboxToAPI(ctx, params.ProjectId, sandbox)
 	if err != nil {
 		return nil, err
 	}
@@ -252,7 +275,7 @@ func (h *Handler) ReconcileSandbox(ctx context.Context, params serverapi.Reconci
 	if err != nil {
 		return apiError(err), nil
 	}
-	body, err := services.SandboxToAPI(ctx, sandbox, h.upgradeBasis(ctx, params.ProjectId))
+	body, err := h.sandboxToAPI(ctx, params.ProjectId, sandbox)
 	if err != nil {
 		return nil, err
 	}

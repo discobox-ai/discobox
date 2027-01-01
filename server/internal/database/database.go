@@ -323,6 +323,9 @@ func (db *DB) Migrate(ctx context.Context) error {
 	if err := dropLegacyProjectSlug(write); err != nil {
 		return err
 	}
+	if err := moveSandboxModelUsageToTotals(write); err != nil {
+		return err
+	}
 	if err := dropSandboxResourceRequestColumns(write); err != nil {
 		return err
 	}

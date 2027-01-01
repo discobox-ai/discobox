@@ -533,6 +533,17 @@ its next seeding, which compares them with its bundle's; a config
 registered by hand gains them at its next refresh or bundle change, and a
 child with its parent.
 
+`moveSandboxModelUsageToTotals` moves each sandbox's model usage from the
+retired `sandboxes.model_usage` column to `sandbox_model_usage_totals`, and
+sets the column to `NULL`. The column first shipped in v0.21.0-rc.2. It is kept
+because, while servers are upgraded one at a time, a server of a release that
+has it still names it when it creates a sandbox or records a usage. The step
+runs on every start and keeps whichever usage was reported later, so a start
+picks up what an older server recorded since the last one. It also deletes the
+totals of sandboxes that no longer exist, because an older server that deletes
+a sandbox does not delete its total. An older server shows no usage for a
+sandbox whose column was emptied, until that sandbox's pool reports to it.
+
 `SandboxSuspendReceipt` is an additive table migration. Existing sandboxes
 start with no receipts and retain their wake epochs; no backfill is needed.
 

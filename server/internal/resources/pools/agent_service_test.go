@@ -525,7 +525,7 @@ func TestReportedResourcesSurviveTheAPIProjection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get sandbox: %v", err)
 	}
-	apiSandbox, err := services.SandboxToAPI(context.Background(), sandboxModel, services.SandboxUpgradeBasis{})
+	apiSandbox, err := services.SandboxToAPI(context.Background(), sandboxModel, nil, services.SandboxUpgradeBasis{})
 	if err != nil {
 		t.Fatalf("project sandbox through the API schema: %v\nstored: %s", err, sandboxModel.Resources)
 	}

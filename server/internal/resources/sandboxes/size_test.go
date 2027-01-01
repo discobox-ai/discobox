@@ -110,7 +110,7 @@ func TestABoxSizeOverridesItsPoolsFieldByField(t *testing.T) {
 		if sb.CPUVCPUs != tc.wantCPU || sb.MemoryBytes != tc.wantMemory {
 			t.Errorf("%s: stored size = %g vCPUs, %d bytes; want %g, %d", tc.name, sb.CPUVCPUs, sb.MemoryBytes, tc.wantCPU, tc.wantMemory)
 		}
-		read, err := services.SandboxToAPI(ctx, sb, services.SandboxUpgradeBasis{})
+		read, err := services.SandboxToAPI(ctx, sb, nil, services.SandboxUpgradeBasis{})
 		if err != nil {
 			t.Fatal(err)
 		}
