@@ -4,6 +4,9 @@
   Amends [0034](0034-sandbox-state-and-runtime-state-are-separate-fields.md)
   §7, "a reported error is not recorded", for a power operation's step and
   message on the state report (§5).
+  §5 amended by [26-12-31-025](26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md):
+  what orders the power operation reports is kept in
+  `sandbox_state_watermarks`, not in the `sandboxes` row.
 - **Date**: 2026-12-12
   Accepted by merging #2447, 2026-12-16
 - **Issue**: [#2444](https://github.com/discobox-ai/discobox/issues/2444)

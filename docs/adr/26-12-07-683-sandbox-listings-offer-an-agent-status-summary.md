@@ -1,6 +1,8 @@
 # 26-12-07-683 — Sandbox listings offer an agent status summary
 
-- **Status**: Accepted
+- **Status**: Accepted (§1 amended by
+  [26-12-31-025](26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md):
+  the report that the full view serves no longer has its `resources` member)
 - **Date**: 2026-12-07
   Accepted by the owner by merging #2162, 2026-12-08.
 - **Issue**: [#2161](https://github.com/discobox-ai/discobox/issues/2161)

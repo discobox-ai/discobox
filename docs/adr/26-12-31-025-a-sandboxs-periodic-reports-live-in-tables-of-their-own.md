@@ -1,23 +1,24 @@
 # 26-12-31-025 — A sandbox's periodic reports live in tables of their own, and its row changes only when a fact does
 
-- **Status**: Proposed. It would supersede
+- **Status**: Accepted. It supersedes
   [26-12-02-624](26-12-02-624-a-sandboxs-skills-live-in-their-own-table-and-sqlite-reclaims-freed-pages.md)
-  §4, which keeps `agent_status` in the `sandboxes` row. It would amend
+  §4, which keeps `agent_status` in the `sandboxes` row. It amends
   [26-12-07-683](26-12-07-683-sandbox-listings-offer-an-agent-status-summary.md)
   §1, by removing one member from the report that the full view serves. It
-  would amend
+  amends
   [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
   §2, so that a report that changes no fact is not compared with the
-  sandbox's latest event. It would amend
+  sandbox's latest event. It amends
   [0030](0030-pool-agent-polls-and-pushes-sandbox-agent-status.md), which
   keeps the reported status on the `Sandbox` row, and
   [26-12-12-853](26-12-12-853-a-power-operation-fails-on-silence-not-elapsed-time-and-an-unknown-outcome-is-stalled-not-failed.md)
   §5, which keeps the order of power operation reports in three columns of
-  that row. It would narrow
+  that row. It narrows
   [26-12-08-417](26-12-08-417-several-servers-share-one-postgresql-database-and-lease-what-only-one-may-do.md)
   §7 for one release: rolling back past it one server at a time still works,
   but loses the data that §5 names.
 - **Date**: 2026-12-31
+  Accepted by merging #3032, 2027-01-01
 - **Issue**: [#3027](https://github.com/discobox-ai/discobox/issues/3027)
 - **Relates to**: [0017](0017-resource-state-is-desired-and-observed-with-no-operations.md)
   §10 on the order of state reports, and

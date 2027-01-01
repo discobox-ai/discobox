@@ -8,7 +8,9 @@
   in §3 that the conversion and the vacuum are the server's own code, that
   `PRAGMA incremental_vacuum` is read to its end in one statement, and that a
   new database needs a `VACUUM`, superseded by
-  [26-12-21-349](26-12-21-349-gormdb-reclaims-sqlite-free-pages-and-a-files-owner-says-when.md))
+  [26-12-21-349](26-12-21-349-gormdb-reclaims-sqlite-free-pages-and-a-files-owner-says-when.md);
+  §4, which keeps `agent_status` in the `sandboxes` row, superseded by
+  [26-12-31-025](26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md))
 - **Date**: 2026-12-02
 - **Issue**: [#1955](https://github.com/discobox-ai/discobox/issues/1955)
 - **Relates to**: [26-10-09-395](26-10-09-395-a-sandbox-may-be-created-with-skills.md)
