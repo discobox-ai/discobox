@@ -225,7 +225,8 @@ the snapshot under `held`.
 The upgrade test installs a published release, makes two Docker pools with one
 box in each, and upgrades to a newer release. It then checks that the pools and
 boxes still work. It needs Linux on amd64, a Docker daemon, `curl`, and internet
-access. Nothing is built from the checkout.
+access. To find the newest main build, it also needs `jq`. Nothing is built from
+the checkout.
 
 The test installs and upgrades the way a person does:
 
@@ -268,7 +269,11 @@ The `E2E upgrade` workflow runs the same target:
 - after the `Release` workflow succeeds, to upgrade to the new tag
 - every night, to upgrade to the newest main build
 - by hand, with the two versions as inputs
-- on a pull request that changes the test, to upgrade to the newest main build
+- on a pull request that changes the test or `scripts/e2e-main-build.sh`, to
+  upgrade to the newest main build
+
+`scripts/e2e-main-build.sh` finds the newest main build for this test and for the
+CLI tests.
 
 A failed run does not block or undo a release. A bug on main can fail the run of a
 pull request that changes only the test. That check is not required to merge.

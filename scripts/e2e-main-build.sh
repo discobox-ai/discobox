@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Find the newest published main build, for an end-to-end run that tests it. The
-# E2E CLI workflow's `choose` job and test/e2e/ci.py run this script.
+# E2E CLI workflow's `choose` job, test/e2e/ci.py, and the upgrade test in
+# test/e2e/upgrade run this script.
 #
 # Every main build is marked as the latest release of discobox-ai/discobox-main
 # when it is published. GitHub redirects /releases/latest to that release's page,

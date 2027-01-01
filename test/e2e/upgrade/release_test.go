@@ -9,7 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,11 +54,18 @@ const lastWithoutBoot = "v0.20.0"
 
 // findReleases turns what the caller asked for into two versions.
 func findReleases() error {
-	var err error
 	if suite.to.version == newestMainBuild {
-		if suite.to.version, err = findMainBuild(); err != nil {
+		const script = "../../../scripts/e2e-main-build.sh"
+		out, _, err := execute(5*time.Minute, nil, "", script)
+		if err != nil {
 			return err
 		}
+		line, _, _ := strings.Cut(out, "\n")
+		build, ok := strings.CutPrefix(line, "version=")
+		if !ok {
+			return fmt.Errorf("%s printed %q, want version=<version> on its first line", script, out)
+		}
+		suite.to.version = build
 	}
 	if suite.to.version == newestRelease || suite.from.version == "" {
 		var list []published
@@ -107,33 +114,6 @@ func pick(list []published, suits func(published) bool) string {
 		}
 	}
 	return newest
-}
-
-// findMainBuild asks GitHub where the latest main build's page is, whose
-// address ends in its version. Every main build is marked latest when it is
-// published.
-func findMainBuild() (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, "https://github.com/"+owner+"/discobox-main/releases/latest", nil)
-	if err != nil {
-		return "", err
-	}
-	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close() //nolint:errcheck // A HEAD has no body.
-	page, err := resp.Location()
-	if err != nil {
-		return "", fmt.Errorf("find the newest main build: %s: %w", resp.Status, err)
-	}
-	build := path.Base(page.Path)
-	if !version.MainBuild(build) {
-		return "", fmt.Errorf("the newest main build's page is %s, want one that ends in its version", page)
-	}
-	return build, nil
 }
 
 // get downloads a small file. GITHUB_TOKEN is optional: without it, GitHub
