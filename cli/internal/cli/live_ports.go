@@ -15,6 +15,7 @@ import (
 
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
+	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 )
 
 // livePortsTimeout bounds asking a discobox for its ports. They are read beside
@@ -81,10 +82,18 @@ func (a *App) livePorts(ctx context.Context, projectID, sandboxID string) (jx.Ra
 	}
 	defer resp.Body.Close()
 	switch {
-	case resp.StatusCode == http.StatusConflict || resp.StatusCode == http.StatusNotFound:
+	case resp.StatusCode == http.StatusNotFound:
 		return nil, errNoLivePorts
 	case resp.StatusCode != http.StatusOK:
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+		var refusal struct {
+			Error string `json:"error"`
+		}
+		// A pool that cannot be reached is a 409 too, and it does not say that
+		// the discobox has no ports.
+		if json.Unmarshal(data, &refusal) == nil && sandboxcreate.NotRunning(resp.StatusCode, refusal.Error) {
+			return nil, errNoLivePorts
+		}
 		return nil, fmt.Errorf("read the discobox's ports: %d %s", resp.StatusCode, terminalSafe(strings.TrimSpace(string(data))))
 	}
 	// Not the generated type, which refuses a member it does not declare: a

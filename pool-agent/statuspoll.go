@@ -112,6 +112,10 @@ type sandboxAgentStatusPoller struct {
 	// reports is what the control plane last accepted about each sandbox, so
 	// that a status which says the same is not sent again (statusreport.go).
 	reports map[string]*acceptedReport
+	// metaSettles is when a report of a sandbox can first be held as accepted
+	// after an edit (metaEdited). It is kept beside reports because a state
+	// change in that time forgets the report and must not forget the edit.
+	metaSettles map[string]time.Time
 	// states is the state the control plane last accepted for each sandbox.
 	states map[string]string
 	// converging holds the sandboxes a runtime-config delivery is under way

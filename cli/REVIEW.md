@@ -647,7 +647,7 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   reads the box when refused too (`refusedTerminalBox`), and says a
   `starting`/`repairing` box is still in that state rather than pass on a
   refusal that tells to start it (`captureRefused`, #1711). Advice in a
-  refusal follows the box's state on the server too (`underwayState`): fix
+  refusal follows the box's state on the server too (`SandboxNotRunning`): fix
   wrong advice where it is written, not in one client. A wait on a terminal whose program exited in this boot
   answers exit. The agent's 409 can mean a primary lost with an earlier
   boot or a primary that has yet to start. A restarted box lists its last

@@ -733,6 +733,8 @@ func Serve(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap
 	// listeners accepted is still served, on ctx.
 	serving := ctx
 	ctx = untilDrained(ctx, lifecycle.Drain)
+	// Nil where nothing reports to the control plane.
+	var poller *sandboxAgentStatusPoller
 	if reporter != nil {
 		if identity == nil {
 			return errors.New("the pool's identity is required for sandbox state reporting")
@@ -745,7 +747,6 @@ func Serve(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap
 		// reporter's concrete client (HTTPClient in production) also implements
 		// SandboxAgentStatusClient; test doubles that only implement
 		// SandboxStateClient simply skip starting the poller.
-		var poller *sandboxAgentStatusPoller
 		if statusClient, ok := reporter.(SandboxAgentStatusClient); ok {
 			poller = startSandboxAgentStatusPoller(ctx, logger, bootstrap, identity, runtime, statusClient)
 		}
@@ -901,6 +902,7 @@ func Serve(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap
 		},
 		Registration:          serverRegistration(identity),
 		Runtime:               runtime,
+		MetaEdited:            poller.metaEdited,
 		Audit:                 audit,
 		ControlPlanePublicKey: bootstrap.ControlPlaneKey,
 		SandboxTokenKey:       sandboxTokenKey,

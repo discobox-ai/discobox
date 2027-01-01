@@ -22,6 +22,12 @@ const (
 	// that is being moved to this pool, so this agent does not always learn
 	// that a report was not kept.
 	sandboxAgentReportRefresh = 10 * time.Minute
+	// sandboxMetaEditSettle is how long after an edit of a sandbox's name,
+	// description or tags its reports are still sent and not held as accepted.
+	// A status gives its time in whole seconds, so one from the same second as
+	// an edit reads as earlier than the edit, and the control plane passes over
+	// its name, description and tags.
+	sandboxMetaEditSettle = time.Second
 )
 
 // acceptedReport is the last report of a sandbox that the control plane
@@ -87,6 +93,9 @@ func (p *sandboxAgentStatusPoller) reportsAccepted(sent []sentReport) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, report := range sent {
+		if report.next.at.Before(p.metaSettles[report.entry.SandboxID]) {
+			continue
+		}
 		*report.accepted = report.next
 	}
 }
@@ -96,6 +105,28 @@ func (p *sandboxAgentStatusPoller) forgetReport(sandboxID string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	delete(p.reports, sandboxID)
+}
+
+// metaEdited takes that a client's edit of a sandbox's name, description or
+// tags went through this pool. The control plane records the edit itself, so
+// what it holds is no longer what the last report said. The next report is
+// sent even if it repeats that one, as it does when the sandbox puts back what
+// the edit changed.
+func (p *sandboxAgentStatusPoller) metaEdited(sandboxID string) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.reports, sandboxID)
+	now := time.Now()
+	// A report from that second may still be on its way, so the time is kept for
+	// longer than one takes to send.
+	maps.DeleteFunc(p.metaSettles, func(_ string, settles time.Time) bool { return now.Sub(settles) > time.Hour })
+	if p.metaSettles == nil {
+		p.metaSettles = map[string]time.Time{}
+	}
+	p.metaSettles[sandboxID] = now.Add(sandboxMetaEditSettle)
 }
 
 // forgetReportsExcept forgets the sandboxes that are not running, so what is

@@ -28,6 +28,10 @@ type Config struct {
 	Identity     Identity
 	Registration *Registration
 	Runtime      sandboxruntime.Runtime
+	// MetaEdited, when set, is called with the sandbox's ID once an edit of
+	// its name, description or tags has been relayed to it, whatever it
+	// answered.
+	MetaEdited func(sandboxID string)
 	// Audit reads the pool proxy's audit trail over its control API.
 	Audit                 AuditReader
 	ControlPlanePublicKey string
@@ -110,7 +114,7 @@ func NewRouter(cfg Config) (*chi.Mux, error) {
 			return nil, err
 		}
 	}
-	handler := newSandboxService(cfg.Identity, cfg.Runtime, cfg.Audit)
+	handler := newSandboxService(cfg.Identity, cfg.Runtime, cfg.MetaEdited, cfg.Audit)
 	generated, err := workerapi.NewServer(handler, handler)
 	if err != nil {
 		return nil, err
@@ -156,7 +160,7 @@ func NewOriginRouter(cfg Config) (*chi.Mux, error) {
 	if err != nil {
 		return nil, err
 	}
-	handler := newSandboxService(cfg.Identity, cfg.Runtime, cfg.Audit)
+	handler := newSandboxService(cfg.Identity, cfg.Runtime, cfg.MetaEdited, cfg.Audit)
 	router := chi.NewRouter()
 	router.Use(authenticator.SandboxOriginMiddleware(sandboxTokens))
 	registerSandboxOriginRoutes(router, handler)

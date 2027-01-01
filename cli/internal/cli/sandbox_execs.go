@@ -1156,7 +1156,7 @@ func (a *App) listSandboxExecs(ctx context.Context, projectID, sandboxID, caller
 // running.
 func notRunning(err error) bool {
 	var refused *sandboxcreate.RequestError
-	return errors.As(err, &refused) && refused.Status == http.StatusConflict
+	return errors.As(err, &refused) && sandboxcreate.NotRunning(refused.Status, refused.Message)
 }
 
 // storedAnswerNote is what a listing says under itself when the discobox was

@@ -114,3 +114,9 @@
   writes. With a limit of 1 second, a busy runner that pauses for a second
   fails it. Assert that the transfer took longer than the limit too.
   Otherwise the test also passes with a limit on the whole request.
+
+- **A 409 does not say that a discobox is not running.** The server also answers
+  409 when it cannot reach the pool and when the discobox needs a repair, and
+  the discobox may be running in both. Use `sandboxcreate.NotRunning`, which
+  matches the server's words. A check of the status alone said that a running
+  discobox had stopped, and that its forwarded ports no longer listened.

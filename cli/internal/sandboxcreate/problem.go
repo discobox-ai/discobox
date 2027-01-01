@@ -3,6 +3,7 @@ package sandboxcreate
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 )
@@ -43,6 +44,16 @@ type RequestError struct {
 
 func (e *RequestError) Error() string {
 	return fmt.Sprintf("request failed: %d %s", e.Status, displaySafe(e.Message))
+}
+
+// NotRunning reports whether a refusal is the server's answer to a read of a
+// discobox that is not running, or is still starting or being repaired
+// (SandboxNotRunning in server/internal/resources/sandboxes). The status does
+// not say so alone: a pool that cannot be reached and a discobox that needs a
+// repair are 409s too, and the discobox may be running in both.
+func NotRunning(status int, message string) bool {
+	return status == http.StatusConflict && strings.HasPrefix(message, "discobox ") &&
+		(strings.Contains(message, " is not running") || strings.Contains(message, " is still starting") || strings.Contains(message, " is still repairing"))
 }
 
 // ResponseError is the error a response other than the one a call expects
