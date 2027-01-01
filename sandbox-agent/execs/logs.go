@@ -26,6 +26,14 @@ const logBucketDuration = 15 * time.Second
 // stop) can lose, independent of the time-based trigger.
 const flushSizeThreshold = 256 * 1024
 
+// maxPendingBytes bounds the raw transcript bytes a logger holds and has not
+// yet flushed: those queued and those run has taken into its bucket. Record
+// blocks while a chunk would not fit, so an exec whose stdin or output outruns
+// the store runs at the store's speed instead of growing the shim's heap
+// without bound (ADR 26-12-09-997). Four buckets, so run can compress and
+// insert one while the next fills.
+const maxPendingBytes = 4 * flushSizeThreshold
+
 // logEncoderWindow is the zstd window a logger compresses with. A bucket is
 // compressed on its own (EncodeAll), so matches never reach past the one
 // being flushed. A full bucket is flushSizeThreshold of output as base64 in
@@ -72,15 +80,32 @@ type logFileEntry struct {
 // AsyncLogger batches an exec's transcript into a LogSink. Entries are
 // buffered in memory and flushed as one compressed row per bucket, not one
 // write per chunk, so a verbose or long-running exec does not turn into a
-// stream of tiny sqlite transactions (see docs/adr/0028).
+// stream of tiny sqlite transactions (see docs/adr/0028). What it holds is
+// bounded by maxPendingBytes: Record waits for room rather than queueing past
+// it (ADR 26-12-09-997).
 type AsyncLogger struct {
 	sink       LogSink
 	execID     string
 	encoder    *zstd.Encoder
 	onFlushErr func(error)
 	mu         sync.Mutex
-	cond       *sync.Cond
-	queue      []LogEntry
+	// cond wakes run for new entries or Close; room wakes a Record waiting
+	// for pending to fall, or for Close.
+	cond  *sync.Cond
+	room  *sync.Cond
+	queue []LogEntry
+	// pending counts the raw bytes recorded and not yet flushed, wherever
+	// they are: in queue, or taken by run and not yet through flushBucket.
+	pending int
+	// waiting counts the Records blocked for room or for their turn. run
+	// flushes its open bucket at once while any is, rather than on its timer,
+	// and does not finish after Close until each has queued what it holds.
+	waiting int
+	// nextTicket and serving admit Records in the order they were called, so
+	// a chunk waiting for room is not overtaken, and starved, by smaller ones
+	// that would fit.
+	nextTicket uint64
+	serving    uint64
 	closed     bool
 	wg         sync.WaitGroup
 }
@@ -116,26 +141,51 @@ func NewAsyncLogger(sink LogSink, execID string, onFlushErr func(error)) (*Async
 	}
 	l := &AsyncLogger{sink: sink, execID: execID, encoder: encoder, onFlushErr: onFlushErr}
 	l.cond = sync.NewCond(&l.mu)
+	l.room = sync.NewCond(&l.mu)
 	l.wg.Add(1)
 	go l.run()
 	return l, nil
 }
 
+// Record adds data to the transcript. It blocks while the logger already
+// holds maxPendingBytes it has not flushed and data would not fit, until a
+// flush makes room or the logger is closed; a chunk larger than the whole
+// budget is taken once nothing else is held. Records are admitted in the
+// order they were called. A Record waiting when Close is
+// called still records its data, which the command has already taken or
+// written; one called after Close records nothing.
 func (l *AsyncLogger) Record(stream LogStream, data []byte) {
 	if l == nil || len(data) == 0 {
 		return
 	}
-	entry := LogEntry{
+	data = append([]byte(nil), data...)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return
+	}
+	ticket := l.nextTicket
+	l.nextTicket++
+	for !l.closed && (ticket != l.serving || l.pending > 0 && l.pending+len(data) > maxPendingBytes) {
+		l.waiting++
+		// Tell run someone is waiting, so it flushes a part-filled bucket
+		// now instead of on its timer.
+		l.cond.Signal()
+		l.room.Wait()
+		l.waiting--
+	}
+	// The next ticket's turn; a closed logger admits every waiter at once.
+	l.serving++
+	l.room.Broadcast()
+	// Stamped once it fits, so a chunk that waited is dated when it entered
+	// the transcript, after every chunk already in it.
+	l.queue = append(l.queue, LogEntry{
 		Timestamp: time.Now().UTC(),
 		Stream:    stream,
-		Data:      append([]byte(nil), data...),
-	}
-	l.mu.Lock()
-	if !l.closed {
-		l.queue = append(l.queue, entry)
-		l.cond.Signal()
-	}
-	l.mu.Unlock()
+		Data:      data,
+	})
+	l.pending += len(data)
+	l.cond.Signal()
 }
 
 func (l *AsyncLogger) Close() {
@@ -146,6 +196,7 @@ func (l *AsyncLogger) Close() {
 	if !l.closed {
 		l.closed = true
 		l.cond.Signal()
+		l.room.Broadcast()
 	}
 	l.mu.Unlock()
 	l.wg.Wait()
@@ -162,11 +213,12 @@ func (l *AsyncLogger) run() {
 			return
 		}
 		l.flushBucket(bucketStart, bucket)
+		l.release(bucketRawSize)
 		bucket = nil
 		bucketRawSize = 0
 	}
 	for {
-		entries, done := l.nextBatch(bucketStart, len(bucket) > 0)
+		entries, pressed, done := l.nextBatch(bucketStart, len(bucket) > 0)
 		for _, entry := range entries {
 			if len(bucket) == 0 {
 				bucketStart = entry.Timestamp
@@ -177,7 +229,7 @@ func (l *AsyncLogger) run() {
 				flush()
 			}
 		}
-		if len(bucket) > 0 && time.Since(bucketStart) >= logBucketDuration {
+		if len(bucket) > 0 && (pressed || time.Since(bucketStart) >= logBucketDuration) {
 			flush()
 		}
 		if done {
@@ -187,18 +239,32 @@ func (l *AsyncLogger) run() {
 	}
 }
 
+// release gives back the room a flushed bucket's bytes held, whether its
+// flush succeeded or not, and wakes the Records waiting for it.
+func (l *AsyncLogger) release(n int) {
+	l.mu.Lock()
+	l.pending -= n
+	l.room.Broadcast()
+	l.mu.Unlock()
+}
+
 // nextBatch blocks for new entries, waking early once logBucketDuration has
 // elapsed since bucketStart if a bucket is already open, so a slow trickle of
 // output still flushes on the timer instead of waiting indefinitely for the
-// next chunk to arrive.
-func (l *AsyncLogger) nextBatch(bucketStart time.Time, haveBucket bool) ([]LogEntry, bool) {
+// next chunk to arrive. It reports pressed when a Record is waiting for room,
+// which only flushing the open bucket can give it, and done once the logger
+// is closed and no Record is still waiting to queue what it holds.
+func (l *AsyncLogger) nextBatch(bucketStart time.Time, haveBucket bool) (entries []LogEntry, pressed, done bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for len(l.queue) == 0 && !l.closed {
+	for len(l.queue) == 0 && (!l.closed || l.waiting > 0) {
+		if haveBucket && l.waiting > 0 {
+			return nil, true, false
+		}
 		if haveBucket {
 			remaining := logBucketDuration - time.Since(bucketStart)
 			if remaining <= 0 {
-				return nil, false
+				return nil, false, false
 			}
 			timer := time.AfterFunc(remaining, l.cond.Signal)
 			l.cond.Wait()
@@ -207,9 +273,9 @@ func (l *AsyncLogger) nextBatch(bucketStart time.Time, haveBucket bool) ([]LogEn
 		}
 		l.cond.Wait()
 	}
-	entries := l.queue
+	entries = l.queue
 	l.queue = nil
-	return entries, l.closed
+	return entries, l.waiting > 0, l.closed && l.waiting == 0
 }
 
 func (l *AsyncLogger) flushBucket(bucketStart time.Time, entries []LogEntry) {
