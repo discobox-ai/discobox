@@ -701,12 +701,22 @@ func (a *App) writeProject(cmd *cobra.Command, project *apimodel.Project) error 
 	return tw.Flush()
 }
 
-func (a *App) writePool(cmd *cobra.Command, pool *apimodel.Pool) error {
+// writePool shows one pool, and its snapshots as they were read. Snapshots that
+// could not be read cost their own line: the rest of the pool is the server's
+// record, and is shown whether or not the pool answers.
+func (a *App) writePool(cmd *cobra.Command, pool *apimodel.Pool, snapshots poolSnapshotsRead) error {
 	if pool == nil {
 		return nil
 	}
 	if a.output == "json" {
-		return writeTerminalSafeJSON(cmd.OutOrStdout(), pool)
+		if snapshots.err != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "The pool's snapshots could not be read: %s\n", terminalSafe(snapshots.err.Error()))
+		}
+		shown, err := poolWithSnapshotsRead(*pool, snapshots)
+		if err != nil {
+			return err
+		}
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), shown)
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "FIELD\tVALUE")
@@ -744,16 +754,16 @@ func (a *App) writePool(cmd *cobra.Command, pool *apimodel.Pool) error {
 	if message := poolStateMessage(*pool); message != "" {
 		fmt.Fprintf(tw, "MESSAGE\t%s\n", truncateTableValue(sandboxcreate.OneLine(message), 120))
 	}
-	summary, snapshots := poolSnapshotsSummary(*pool)
+	summary := snapshots.summary()
 	fmt.Fprintf(tw, "SNAPSHOTS\t%s\n", summary)
 	if err := tw.Flush(); err != nil {
 		return err
 	}
-	if snapshots == nil || summary == "none" {
+	if snapshots.snapshots == nil || summary == "none" {
 		return nil
 	}
 	fmt.Fprintln(cmd.OutOrStdout())
-	return writePoolSnapshots(cmd.OutOrStdout(), *snapshots, time.Now())
+	return writePoolSnapshots(cmd.OutOrStdout(), *snapshots.snapshots, time.Now())
 }
 
 func (a *App) writePools(cmd *cobra.Command, pools []apimodel.Pool, defaultPoolID ...string) error {

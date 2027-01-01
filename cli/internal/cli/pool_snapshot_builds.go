@@ -20,7 +20,7 @@ import (
 )
 
 // A pool's snapshot builds, reached through the pool (ADR 26-11-23-004 §§4,
-// 7): listed beside the boxes from each pool's report, their feature logs
+// 7): listed beside the boxes as each pool lists them, their feature logs
 // read, and a shell opened in their box. A build is the pool's: the server
 // keeps nothing of it, and what its progress says is the build's own word,
 // escaped as it is shown (REVIEW.md).
@@ -134,7 +134,7 @@ func snapshotBuildPath(projectID, poolID, key, route string) string {
 
 // snapshotBuildTarget resolves POOL and KEY: the pool as every pool command
 // does, and the key, whole or the start of one, against the builds and
-// failed builds the pool reports.
+// failed builds the pool lists.
 func (a *App) snapshotBuildTarget(ctx context.Context, poolArg, keyArg string) (projectID, poolID, key string, err error) {
 	projectID, err = a.projectIDValue()
 	if err != nil {
@@ -156,15 +156,18 @@ func (a *App) snapshotBuildTarget(ctx context.Context, poolArg, keyArg string) (
 	if err != nil {
 		return "", "", "", err
 	}
-	_, snapshots := poolSnapshotsSummary(*pool)
-	if snapshots == nil {
+	read := readPoolSnapshots(ctx, client, projectID, *pool)
+	if read.err != nil {
+		return "", "", "", fmt.Errorf("read the snapshot builds of pool %s: %w", poolID, read.err)
+	}
+	if read.snapshots == nil {
 		return "", "", "", fmt.Errorf("pool %s has not reported its snapshot builds", poolID)
 	}
 	keys := map[string]bool{}
-	for _, build := range snapshots.Building {
+	for _, build := range read.snapshots.Building {
 		keys[build.Key] = true
 	}
-	for _, failed := range snapshots.Failed {
+	for _, failed := range read.snapshots.Failed {
 		keys[failed.Key] = true
 	}
 	key, err = resolveSnapshotBuildKey(strings.TrimSpace(keyArg), slices.Sorted(maps.Keys(keys)))
@@ -229,34 +232,47 @@ func (a *App) streamSnapshotBuildLogs(ctx context.Context, projectID, poolID, ke
 }
 
 // poolSnapshotBuild is one build as `admin box ls --snapshot-builds` lists
-// it: the pool's report entry, with the pool it runs on.
+// it: the pool's entry for it, with the pool it runs on.
 type poolSnapshotBuild struct {
 	Pool  string                     `json:"pool"`
 	Build apimodel.PoolSnapshotBuild `json:"build"`
 }
 
-// listSnapshotBuilds is every build the project's pools report, by pool.
-func (a *App) listSnapshotBuilds(ctx context.Context, client *apiclientgen.Client, projectID string) ([]poolSnapshotBuild, error) {
+// unansweredPool is a pool whose snapshots could not be read, and why.
+type unansweredPool struct {
+	pool string
+	err  error
+}
+
+// listSnapshotBuilds is every build the project's pools list, oldest asked
+// first, and the pools that could not be asked.
+func (a *App) listSnapshotBuilds(ctx context.Context, client *apiclientgen.Client, projectID string) ([]poolSnapshotBuild, []unansweredPool, error) {
 	res, err := client.ListPools(ctx, apiclientgen.ListPoolsParams{ProjectId: projectID})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	body, err := expectResponse[apimodel.ListPoolsBody](res)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	pools := body.GetPools()
 	builds := []poolSnapshotBuild{}
-	for _, pool := range body.GetPools() {
-		_, snapshots := poolSnapshotsSummary(pool)
-		if snapshots == nil {
+	var unanswered []unansweredPool
+	for i, read := range readEachPoolSnapshots(ctx, client, projectID, pools) {
+		pool := pools[i]
+		if read.err != nil {
+			unanswered = append(unanswered, unansweredPool{pool: pool.ID, err: read.err})
 			continue
 		}
-		for _, build := range snapshots.Building {
+		if read.snapshots == nil {
+			continue
+		}
+		for _, build := range read.snapshots.Building {
 			builds = append(builds, poolSnapshotBuild{Pool: pool.ID, Build: build})
 		}
 	}
 	slices.SortFunc(builds, func(x, y poolSnapshotBuild) int { return x.Build.RequestedAt.Compare(y.Build.RequestedAt) })
-	return builds, nil
+	return builds, unanswered, nil
 }
 
 // writeSnapshotBuilds writes one row per build: its pool and short key, its

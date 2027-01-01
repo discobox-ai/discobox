@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -13,6 +16,7 @@ import (
 
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
+	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 )
 
 // newPoolResourcesCommand implements `discobox admin pool resources`: what a
@@ -53,6 +57,10 @@ store, the proxy's response cache and audit database, and the images every
 discobox runs from. "Not attributed" is what the filesystem holds beyond all of
 that; on a Docker host shared with other pools or other uses it is the
 filesystem's rather than the pool's, and the images are not subtracted from it.
+
+--processes asks the pool for the busiest processes of each running discobox,
+in the JSON output too. It needs the admin role, since a command line can hold
+a secret.
 
 Without POOL the project's default pool is used.`,
 		Example: `  discobox admin pool resources
@@ -100,7 +108,12 @@ Without POOL the project's default pool is used.`,
 			if err != nil {
 				return err
 			}
-			return a.writePoolResources(cmd, pool, sandboxesInPool(list.GetSandboxes(), poolID), showProcesses)
+			sandboxes := sandboxesInPool(list.GetSandboxes(), poolID)
+			processes := processesRead{live: pool.LiveReads.Or(false)}
+			if showProcesses {
+				processes = readPoolProcesses(cmd.Context(), client, projectID, pool, sandboxes)
+			}
+			return a.writePoolResources(cmd, pool, sandboxes, processes)
 		},
 	}
 	cmd.Flags().BoolVar(&showProcesses, "processes", false, "Show each discobox's busiest processes")
@@ -118,7 +131,8 @@ func (a *App) newSandboxResourcesCommand() *cobra.Command {
 
 Processes are ranked by rate rather than by total CPU used, so a test run that
 started a minute ago outranks a language server that has been idling since
-yesterday.
+yesterday. They are the pool's latest sample of a running discobox, which a
+member reads for their own discobox and an admin for any.
 
 CPU is in vCPU-equivalents: 1.00 is one core saturated. VIRTUAL is address
 space reserved rather than memory held, so a process that maps a large file
@@ -143,9 +157,85 @@ in the pool, so it is accounted once against the pool; see
 			if err != nil {
 				return err
 			}
-			return a.writeSandboxResources(cmd, sandbox)
+			return a.writeSandboxResources(cmd, sandbox, readSandboxProcesses(cmd.Context(), client, projectID, sandbox))
 		},
 	}
+}
+
+// processesRead is what reading the busiest processes of discoboxes gave, by
+// discobox, or why the pool did not give them. A discobox with no entry is one
+// with none to show: it is not running, or its pool's agent is from before the
+// read and reported none.
+type processesRead struct {
+	bySandbox map[string]apimodel.SandboxProcesses
+	// live is whether the pool's agent answers reads of them. What a
+	// discobox's stored report still holds from an older agent is then out of
+	// date, and is not shown.
+	live bool
+	err  error
+}
+
+// readSandboxProcesses asks for the discobox's processes when its pool's agent
+// says that it answers, and takes them from the discobox's stored report when
+// it does not (ADR 27-01-01-163 §5).
+func readSandboxProcesses(ctx context.Context, client *apiclientgen.Client, projectID string, sandbox *apimodel.Sandbox) processesRead {
+	if pool, ok := sandbox.Pool.Get(); !ok || !pool.LiveReads.Or(false) {
+		return reportedProcesses([]apimodel.Sandbox{*sandbox})
+	}
+	res, err := client.ListSandboxProcesses(ctx, apiclientgen.ListSandboxProcessesParams{ProjectId: projectID, SandboxId: sandbox.ID})
+	if err != nil {
+		return processesRead{live: true, err: err}
+	}
+	processes, err := expectResponse[apimodel.SandboxProcesses](res)
+	var problem *sandboxcreate.ProblemError
+	if errors.As(err, &problem) && sandboxcreate.NotRunning(problem.Status, problem.Detail) {
+		// The server's words are about a request that was refused, and this is
+		// a plain fact about the discobox.
+		err = errors.New("the discobox is not running")
+	}
+	if err != nil {
+		return processesRead{live: true, err: err}
+	}
+	return processesRead{live: true, bySandbox: map[string]apimodel.SandboxProcesses{sandbox.ID: *processes}}
+}
+
+// readPoolProcesses is the same for every running discobox of a pool, in one
+// request.
+func readPoolProcesses(ctx context.Context, client *apiclientgen.Client, projectID string, pool *apimodel.Pool, sandboxes []apimodel.Sandbox) processesRead {
+	if !pool.LiveReads.Or(false) {
+		return reportedProcesses(sandboxes)
+	}
+	res, err := client.ListPoolProcesses(ctx, apiclientgen.ListPoolProcessesParams{ProjectId: projectID, PoolId: pool.ID})
+	if err != nil {
+		return processesRead{live: true, err: err}
+	}
+	body, err := expectResponse[apimodel.ListPoolProcessesBody](res)
+	if err != nil {
+		return processesRead{live: true, err: err}
+	}
+	read := processesRead{live: true, bySandbox: make(map[string]apimodel.SandboxProcesses, len(body.Sandboxes))}
+	for _, entry := range body.Sandboxes {
+		read.bySandbox[entry.SandboxId] = entry
+	}
+	return read
+}
+
+// reportedProcesses is the processes that an older agent put on each
+// discobox's resource report.
+func reportedProcesses(sandboxes []apimodel.Sandbox) processesRead {
+	read := processesRead{bySandbox: map[string]apimodel.SandboxProcesses{}}
+	for _, sandbox := range sandboxes {
+		consumption, ok := sandboxResourceConsumption(sandbox)
+		if !ok || len(consumption.Processes) == 0 {
+			continue
+		}
+		entry := apimodel.SandboxProcesses{SandboxId: sandbox.ID, ObservedAt: consumption.ObservedAt, Processes: consumption.Processes}
+		if cpu, ok := consumption.CPU.Get(); ok {
+			entry.WindowSeconds = cpu.WindowSeconds
+		}
+		read.bySandbox[sandbox.ID] = entry
+	}
+	return read
 }
 
 // poolResourceReport decodes the pool's resource blob into the shape the
@@ -213,9 +303,10 @@ func sandboxesInPool(sandboxes []apimodel.Sandbox, poolID string) []apimodel.San
 	return out
 }
 
-func (a *App) writePoolResources(cmd *cobra.Command, pool *apimodel.Pool, sandboxes []apimodel.Sandbox, showProcesses bool) error {
+func (a *App) writePoolResources(cmd *cobra.Command, pool *apimodel.Pool, sandboxes []apimodel.Sandbox, processes processesRead) error {
+	warnProcessesUnread(cmd, processes)
 	if a.output == "json" {
-		return writeTerminalSafeJSON(cmd.OutOrStdout(), poolResourcesJSON(pool, sandboxes))
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), poolResourcesJSON(pool, sandboxes, processes))
 	}
 	out := cmd.OutOrStdout()
 	// The size of the pool's own machine is the provider's record, not the
@@ -303,16 +394,14 @@ func (a *App) writePoolResources(cmd *cobra.Command, pool *apimodel.Pool, sandbo
 		return err
 	}
 
-	if showProcesses {
-		for _, row := range rows {
-			consumption, ok := sandboxResourceConsumption(row.sandbox)
-			if !ok || len(consumption.Processes) == 0 {
-				continue
-			}
-			fmt.Fprintf(out, "\n%s  %s\n", row.sandbox.ID, truncateTableValue(terminalSafe(sandboxName(row.sandbox)), sandboxNameColumnWidth))
-			if err := writeProcessTable(out, consumption.Processes); err != nil {
-				return err
-			}
+	for _, row := range rows {
+		entry, ok := processes.bySandbox[row.sandbox.ID]
+		if !ok {
+			continue
+		}
+		fmt.Fprintf(out, "\n%s  %s\n", row.sandbox.ID, truncateTableValue(terminalSafe(sandboxName(row.sandbox)), sandboxNameColumnWidth))
+		if err := writeProcesses(out, entry); err != nil {
+			return err
 		}
 	}
 	// The services line is a real measurement, not a remainder, but the
@@ -325,9 +414,15 @@ func (a *App) writePoolResources(cmd *cobra.Command, pool *apimodel.Pool, sandbo
 	return nil
 }
 
-func (a *App) writeSandboxResources(cmd *cobra.Command, sandbox *apimodel.Sandbox) error {
+func (a *App) writeSandboxResources(cmd *cobra.Command, sandbox *apimodel.Sandbox, processes processesRead) error {
+	warnProcessesUnread(cmd, processes)
+	entry, hasProcesses := processes.bySandbox[sandbox.ID]
 	if a.output == "json" {
-		return writeTerminalSafeJSON(cmd.OutOrStdout(), sandboxResourcesJSON(sandbox))
+		shown := map[string]any{"sandboxId": sandbox.ID, "name": sandboxName(*sandbox)}
+		if consumption := consumptionWithProcesses(*sandbox, processes); consumption != nil {
+			shown["resources"] = consumption
+		}
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), shown)
 	}
 	out := cmd.OutOrStdout()
 	consumption, ok := sandboxResourceConsumption(*sandbox)
@@ -350,14 +445,43 @@ func (a *App) writeSandboxResources(cmd *cobra.Command, sandbox *apimodel.Sandbo
 		return err
 	}
 
-	if len(consumption.Processes) == 0 {
+	if !hasProcesses {
 		return nil
 	}
 	fmt.Fprintln(out)
-	return writeProcessTable(out, consumption.Processes)
+	return writeProcesses(out, entry)
 }
 
-func writeProcessTable(out interface{ Write([]byte) (int, error) }, processes []apimodel.ProcessConsumption) error {
+// warnProcessesUnread says on stderr why the processes are missing from what
+// is shown, when the pool was asked and did not give them.
+func warnProcessesUnread(cmd *cobra.Command, processes processesRead) {
+	if processes.err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Processes could not be read: %s\n", terminalSafe(processes.err.Error()))
+	}
+}
+
+// writeProcesses writes one discobox's busiest processes under the age of the
+// sample they come from, which grows while the discobox's agent does not
+// answer. A discobox that was not measured yet is said to be, never shown as
+// one with no processes.
+func writeProcesses(out io.Writer, entry apimodel.SandboxProcesses) error {
+	observedAt, ok := entry.ObservedAt.Get()
+	if !ok || observedAt.IsZero() {
+		_, err := fmt.Fprintln(out, "Processes not measured yet.")
+		return err
+	}
+	line := "Processes observed " + formatAge(observedAt)
+	if window := entry.WindowSeconds.Or(0); window > 0 {
+		line += fmt.Sprintf(", over %.0fs", window)
+	}
+	fmt.Fprintln(out, line)
+	if len(entry.Processes) == 0 {
+		return nil
+	}
+	return writeProcessTable(out, entry.Processes)
+}
+
+func writeProcessTable(out io.Writer, processes []apimodel.ProcessConsumption) error {
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "CPU\tRESIDENT\tVIRTUAL\tPID\tCOMMAND")
 	for _, proc := range processes {
@@ -370,7 +494,7 @@ func writeProcessTable(out interface{ Write([]byte) (int, error) }, processes []
 			formatBytes(proc.ResidentBytes),
 			formatBytes(proc.VirtualBytes),
 			proc.Pid,
-			truncateTableValue(processCommand(proc), 70),
+			truncateTableValue(terminalSafe(processCommand(proc)), 70),
 		)
 	}
 	return tw.Flush()
@@ -800,7 +924,7 @@ func formatAge(at time.Time) string {
 // the pool's report as reported, and each discobox's as reported, rather than
 // the flattened rows the table draws. A caller scripting against this wants the
 // contract, not the layout.
-func poolResourcesJSON(pool *apimodel.Pool, sandboxes []apimodel.Sandbox) map[string]any {
+func poolResourcesJSON(pool *apimodel.Pool, sandboxes []apimodel.Sandbox, processes processesRead) map[string]any {
 	out := map[string]any{"poolId": pool.ID, "name": pool.Name}
 	// Held by pointer: these are ogen types whose optional fields encode
 	// through their own MarshalJSON, and a value in an `any` is not
@@ -826,8 +950,8 @@ func poolResourcesJSON(pool *apimodel.Pool, sandboxes []apimodel.Sandbox) map[st
 	entries := make([]map[string]any, 0, len(sandboxes))
 	for _, row := range rankSandboxRows(sandboxes) {
 		entry := map[string]any{"sandboxId": row.sandbox.ID, "name": sandboxName(row.sandbox)}
-		if consumption, ok := sandboxResourceConsumption(row.sandbox); ok {
-			entry["resources"] = &consumption
+		if consumption := consumptionWithProcesses(row.sandbox, processes); consumption != nil {
+			entry["resources"] = consumption
 		}
 		entries = append(entries, entry)
 	}
@@ -835,10 +959,22 @@ func poolResourcesJSON(pool *apimodel.Pool, sandboxes []apimodel.Sandbox) map[st
 	return out
 }
 
-func sandboxResourcesJSON(sandbox *apimodel.Sandbox) map[string]any {
-	out := map[string]any{"sandboxId": sandbox.ID, "name": sandboxName(*sandbox)}
-	if consumption, ok := sandboxResourceConsumption(*sandbox); ok {
-		out["resources"] = &consumption
+// consumptionWithProcesses is what the discobox reported, with the processes
+// its pool gave at `processes`, where the report held them. Nil when there is
+// neither. One that was not measured yet has no `processes`, which an empty
+// list would say it has none of.
+func consumptionWithProcesses(sandbox apimodel.Sandbox, processes processesRead) *apimodel.SandboxResourceConsumption {
+	consumption, reported := sandboxResourceConsumption(sandbox)
+	if processes.live {
+		consumption.Processes = nil
 	}
-	return out
+	if entry := processes.bySandbox[sandbox.ID]; entry.ObservedAt.Set {
+		consumption.SandboxId = sandbox.ID
+		consumption.Processes = entry.Processes
+		reported = true
+	}
+	if !reported {
+		return nil
+	}
+	return &consumption
 }

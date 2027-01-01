@@ -292,7 +292,7 @@ func TestWritePoolEscapesServerText(t *testing.T) {
 	var out strings.Builder
 	cmd := &cobra.Command{}
 	cmd.SetOut(&out)
-	if err := (&App{output: "table"}).writePool(cmd, pool); err != nil {
+	if err := (&App{output: "table"}).writePool(cmd, pool, readPoolSnapshots(t.Context(), nil, "", *pool)); err != nil {
 		t.Fatal(err)
 	}
 	if strings.ContainsRune(out.String(), 0x1b) {

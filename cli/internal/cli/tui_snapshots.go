@@ -19,9 +19,9 @@ import (
 // writeStartedFrom is a box's start on the card, in the STARTED FROM
 // column's words, with "not reported" for the column's "-": an agent that did
 // not say is never guessed as the base. A snapshot is followed by the plan its
-// pool lists it under, or why that cannot be said — the pool (nil when the box
-// names none) could not be read, or no longer lists it.
-func writeStartedFrom(w io.Writer, sandbox apimodel.Sandbox, pool *apimodel.Pool, poolErr error) {
+// pool lists it under, or why that cannot be said: the pool (nil when the box
+// names none) or its snapshots could not be read, or it no longer lists it.
+func writeStartedFrom(w io.Writer, sandbox apimodel.Sandbox, pool *apimodel.Pool, poolErr error, read poolSnapshotsRead) {
 	started := formatSandboxStartedFrom(sandbox)
 	if started == "-" {
 		started = "not reported"
@@ -40,8 +40,10 @@ func writeStartedFrom(w io.Writer, sandbox apimodel.Sandbox, pool *apimodel.Pool
 		plan += poolErr.Error()
 	case pool == nil:
 		plan = "the box names no pool"
+	case read.err != nil:
+		plan = "its pool's snapshots could not be read: " + read.err.Error()
 	default:
-		held, listed := heldSnapshot(*pool, from.Snapshot.Or(""))
+		held, listed := read.held(from.Snapshot.Or(""))
 		if !listed {
 			plan = "not listed by its pool (removed since, or not reported)"
 			break
@@ -56,7 +58,7 @@ func writeStartedFrom(w io.Writer, sandbox apimodel.Sandbox, pool *apimodel.Pool
 // `admin pool get` prints, then each of its rows as a block — a heading line,
 // then its plan, then a failed build's error whole — since a card wraps at the
 // window's width and the command's table is wider than most windows.
-func writePoolSnapshotsCard(w io.Writer, pool apimodel.Pool, isDefault bool, now time.Time) error {
+func writePoolSnapshotsCard(w io.Writer, pool apimodel.Pool, read poolSnapshotsRead, isDefault bool, now time.Time) error {
 	name := terminalSafe(strings.TrimSpace(pool.Name))
 	if name == "" {
 		name = terminalSafe(pool.ID)
@@ -64,7 +66,6 @@ func writePoolSnapshotsCard(w io.Writer, pool apimodel.Pool, isDefault bool, now
 	if isDefault {
 		name += " (default)"
 	}
-	summary, snapshots := poolSnapshotsSummary(pool)
 	if _, err := fmt.Fprintf(w, "Pool %s\n", name); err != nil {
 		return err
 	}
@@ -81,13 +82,13 @@ func writePoolSnapshotsCard(w io.Writer, pool apimodel.Pool, isDefault bool, now
 			return err
 		}
 	}
-	if _, err := fmt.Fprintf(w, "Snapshots: %s\n", summary); err != nil {
+	if _, err := fmt.Fprintf(w, "Snapshots: %s\n", read.summary()); err != nil {
 		return err
 	}
-	if snapshots == nil {
+	if read.snapshots == nil {
 		return nil
 	}
-	for _, r := range poolSnapshotRows(*snapshots, now) {
+	for _, r := range poolSnapshotRows(*read.snapshots, now) {
 		// A failure's when already says it failed.
 		heading := r.key + "  " + r.state + ", " + r.when
 		if strings.HasPrefix(r.when, r.state+" ") {

@@ -27,7 +27,7 @@ func TestAPoolSaysItsApplyKeepsFailing(t *testing.T) {
 		cmd := &cobra.Command{}
 		var out bytes.Buffer
 		cmd.SetOut(&out)
-		if err := (&App{output: "table"}).writePool(cmd, pool); err != nil {
+		if err := (&App{output: "table"}).writePool(cmd, pool, readPoolSnapshots(t.Context(), nil, "", *pool)); err != nil {
 			t.Fatal(err)
 		}
 		return out.String()
@@ -43,7 +43,7 @@ func TestAPoolSaysItsApplyKeepsFailing(t *testing.T) {
 		t.Fatalf("pool ls message = %q, want the kept box's reason, escaped", message)
 	}
 	var card bytes.Buffer
-	if err := writePoolSnapshotsCard(&card, *pool, false, restartedAt.Add(2*time.Hour)); err != nil {
+	if err := writePoolSnapshotsCard(&card, *pool, readPoolSnapshots(t.Context(), nil, "", *pool), false, restartedAt.Add(2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(card.String(), "Apply failing: since "+when+" (2 hours ago), 3264 attempts") || strings.ContainsAny(card.String(), "\x1b\x07") {
@@ -59,7 +59,7 @@ func TestAPoolSaysItsApplyKeepsFailing(t *testing.T) {
 		t.Fatalf("a pool whose apply took:\n%s", out)
 	}
 	card.Reset()
-	if err := writePoolSnapshotsCard(&card, *pool, false, restartedAt); err != nil || strings.Contains(card.String(), "Apply failing") {
+	if err := writePoolSnapshotsCard(&card, *pool, readPoolSnapshots(t.Context(), nil, "", *pool), false, restartedAt); err != nil || strings.Contains(card.String(), "Apply failing") {
 		t.Fatalf("card of a pool whose apply took:\n%s (%v)", card.String(), err)
 	}
 }

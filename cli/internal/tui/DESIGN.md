@@ -1357,15 +1357,17 @@ the page's command is `poolpage`, titled "pools".
   its summary as the command prints it (`2 held, 1 building, 0 failed`), then a
   block per held snapshot, build (`building` once it has the lock, `queued`
   before that) and failed plan. Each block gives the short key, when, the
-  detail, the plan, and a failed build's error in full. A pool whose agent did
-  not report its snapshots says "not reported", which is not "none".
+  detail, the plan, and a failed build's error in full. The pools are asked at
+  the same time, and one that does not answer says why in place of its summary. A
+  pool whose older agent did not report its snapshots says "not reported", which
+  is not "none".
 - **started from** (targeted, any state) says whether the box started from a
   snapshot, and which one (short key, and its plan when its pool still lists
   it), or from the base. An agent that never said reads "not reported", never
   the base. The box's pool's snapshots follow, so the card shows the next box
   of a plan waiting on a build, or starting from it.
 - **One reader.** `DataSource.PoolSnapshots` and `StartedFrom` return the text,
-  written by the CLI with `poolSnapshotsSummary` and `poolSnapshotRows`, the
+  written by the CLI with `poolSnapshotsRead.summary` and `poolSnapshotRows`, the
   rows `admin pool get` prints its table from, and the started-from line in
   `discobox admin box get`'s STARTED FROM words. The card lays the rows out as
   blocks rather than the table because a card wraps at the window's width.

@@ -43,7 +43,8 @@ func TestWritePoolShowsItsSnapshots(t *testing.T) {
 	cmd := &cobra.Command{}
 	var out bytes.Buffer
 	cmd.SetOut(&out)
-	if err := app.writePool(cmd, poolWithSnapshots(reportedSnapshots)); err != nil {
+	pool := poolWithSnapshots(reportedSnapshots)
+	if err := app.writePool(cmd, pool, readPoolSnapshots(t.Context(), nil, "", *pool)); err != nil {
 		t.Fatal(err)
 	}
 	output := out.String()
@@ -83,7 +84,8 @@ func TestWritePoolTellsNoSnapshotsFromNotReported(t *testing.T) {
 		cmd := &cobra.Command{}
 		var out bytes.Buffer
 		cmd.SetOut(&out)
-		if err := app.writePool(cmd, poolWithSnapshots(tc.snapshots)); err != nil {
+		pool := poolWithSnapshots(tc.snapshots)
+		if err := app.writePool(cmd, pool, readPoolSnapshots(t.Context(), nil, "", *pool)); err != nil {
 			t.Fatal(err)
 		}
 		if !strings.Contains(out.String(), "SNAPSHOTS") || !strings.Contains(out.String(), tc.want) || strings.Contains(out.String(), "SNAPSHOT  ") {
@@ -156,7 +158,8 @@ func TestWritePoolJSONEscapesABuildsError(t *testing.T) {
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	hostile := strings.Replace(reportedSnapshots, `\u001b[31mfeature go failed`, `\u009b31m\u202efeature go failed`, 1)
-	if err := app.writePool(cmd, poolWithSnapshots(hostile)); err != nil {
+	pool := poolWithSnapshots(hostile)
+	if err := app.writePool(cmd, pool, readPoolSnapshots(t.Context(), nil, "", *pool)); err != nil {
 		t.Fatal(err)
 	}
 	if strings.ContainsAny(out.String(), "\u009b\u202e\x1b") || !strings.Contains(out.String(), "feature go failed") {

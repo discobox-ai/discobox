@@ -225,7 +225,8 @@ func (d *apiDataSource) UnsetDefaultPool(ctx context.Context, server, poolID str
 }
 
 // PoolSnapshots is every pool of the server's project, oldest first, each
-// with what it holds, builds and failed to build (ADR 26-11-17-316 §7).
+// with what it holds, builds and failed to build, or why it did not say (ADR
+// 27-01-01-163 §3).
 func (d *apiDataSource) PoolSnapshots(ctx context.Context, server string) (string, error) {
 	d, err := d.on(ctx, server)
 	if err != nil {
@@ -239,12 +240,13 @@ func (d *apiDataSource) PoolSnapshots(ctx context.Context, server string) (strin
 		return "This project has no pools.", nil
 	}
 	var out strings.Builder
+	reads := readEachPoolSnapshots(ctx, d.client, d.projectID, pools)
 	now := time.Now()
 	for i, pool := range pools {
 		if i > 0 {
 			out.WriteString("\n\n")
 		}
-		if err := writePoolSnapshotsCard(&out, pool, pool.ID == defaultID, now); err != nil {
+		if err := writePoolSnapshotsCard(&out, pool, reads[i], pool.ID == defaultID, now); err != nil {
 			return "", err
 		}
 	}
@@ -270,11 +272,15 @@ func (d *apiDataSource) StartedFrom(ctx context.Context, server, sandboxID strin
 		return "", err
 	}
 	pool, poolErr := readSandboxPool(ctx, d.client, d.projectID, *sandbox)
+	var read poolSnapshotsRead
+	if pool != nil {
+		read = readPoolSnapshots(ctx, d.client, d.projectID, *pool)
+	}
 	var out strings.Builder
-	writeStartedFrom(&out, *sandbox, pool, poolErr)
+	writeStartedFrom(&out, *sandbox, pool, poolErr, read)
 	if pool != nil {
 		out.WriteString("\n\n")
-		if err := writePoolSnapshotsCard(&out, *pool, false, time.Now()); err != nil {
+		if err := writePoolSnapshotsCard(&out, *pool, read, false, time.Now()); err != nil {
 			return "", err
 		}
 	}

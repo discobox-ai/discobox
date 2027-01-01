@@ -101,7 +101,7 @@ func TestAPoolSaysItsLastRestart(t *testing.T) {
 	cmd := &cobra.Command{}
 	var out bytes.Buffer
 	cmd.SetOut(&out)
-	if err := (&App{output: "table"}).writePool(cmd, pool); err != nil {
+	if err := (&App{output: "table"}).writePool(cmd, pool, readPoolSnapshots(t.Context(), nil, "", *pool)); err != nil {
 		t.Fatal(err)
 	}
 	when := restartedAt.Local().Format("Jan 2 15:04")
@@ -111,7 +111,7 @@ func TestAPoolSaysItsLastRestart(t *testing.T) {
 	}
 
 	var card bytes.Buffer
-	if err := writePoolSnapshotsCard(&card, *pool, false, restartedAt.Add(3*time.Minute)); err != nil {
+	if err := writePoolSnapshotsCard(&card, *pool, readPoolSnapshots(t.Context(), nil, "", *pool), false, restartedAt.Add(3*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(card.String(), "Last restart: "+when+" (3 minutes ago): pool agent has not reported") ||
@@ -120,7 +120,7 @@ func TestAPoolSaysItsLastRestart(t *testing.T) {
 	}
 	pool.LastRestart = apiclientgen.OptPoolRestart{}
 	card.Reset()
-	if err := writePoolSnapshotsCard(&card, *pool, false, restartedAt); err != nil {
+	if err := writePoolSnapshotsCard(&card, *pool, readPoolSnapshots(t.Context(), nil, "", *pool), false, restartedAt); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(card.String(), "Last restart") {

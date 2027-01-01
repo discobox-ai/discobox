@@ -78,7 +78,7 @@ func TestWritePoolListsEachConditionThatIsNotOK(t *testing.T) {
 	var out bytes.Buffer
 	cmd := &cobra.Command{}
 	cmd.SetOut(&out)
-	if err := (&App{}).writePool(cmd, pool); err != nil {
+	if err := (&App{}).writePool(cmd, pool, readPoolSnapshots(t.Context(), nil, "", *pool)); err != nil {
 		t.Fatal(err)
 	}
 	var rows []string

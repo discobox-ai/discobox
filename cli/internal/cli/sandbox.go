@@ -119,7 +119,8 @@ With --snapshot-builds, also list each pool's running snapshot builds: the
 boxes a pool provisions for no discobox, so that a new discobox of the same
 plan starts from one. Each shows its pool, its key, whether it is queued or
 building, the box it runs in and what it is provisioning. Read a build's logs
-with "discobox admin pool snapshot logs".`,
+with "discobox admin pool snapshot logs". A pool that does not answer is named
+on stderr, and the builds of the others are still listed.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			projectID, err := a.projectIDValue()
 			if err != nil {
@@ -140,10 +141,16 @@ with "discobox admin pool snapshot logs".`,
 			if !snapshotBuilds || a.quiet {
 				return a.writeSandboxes(cmd, body.GetSandboxes(), nil)
 			}
-			builds, err := a.listSnapshotBuilds(cmd.Context(), client, projectID)
+			builds, unanswered, err := a.listSnapshotBuilds(cmd.Context(), client, projectID)
 			if err != nil {
 				return err
 			}
+			// Named after whatever is listed, which they are missing from.
+			defer func() {
+				for _, missing := range unanswered {
+					fmt.Fprintf(cmd.ErrOrStderr(), "The snapshot builds of pool %s could not be read: %s\n", terminalSafe(missing.pool), terminalSafe(missing.err.Error()))
+				}
+			}()
 			if a.output == "json" {
 				sandboxes := sortedByRecency(body.GetSandboxes(), func(sandbox apimodel.Sandbox) time.Time { return sandbox.CreatedAt })
 				return writeTerminalSafeJSON(cmd.OutOrStdout(), map[string]any{"sandboxes": sandboxes, "snapshotBuilds": builds})
@@ -153,7 +160,11 @@ with "discobox admin pool snapshot logs".`,
 			}
 			fmt.Fprintln(cmd.OutOrStdout())
 			if len(builds) == 0 {
-				fmt.Fprintln(cmd.OutOrStdout(), "No snapshot builds under way.")
+				none := "No snapshot builds under way."
+				if len(unanswered) > 0 {
+					none = "No snapshot builds under way on the pools that answered."
+				}
+				fmt.Fprintln(cmd.OutOrStdout(), none)
 				return nil
 			}
 			return writeSnapshotBuilds(cmd.OutOrStdout(), builds, time.Now())
@@ -187,7 +198,7 @@ func (a *App) newSandboxGetCommand() *cobra.Command {
 				return err
 			}
 			// What the snapshot it started from provisions, as its pool
-			// reports it (ADR 26-11-17-316 §7). A pool this caller cannot
+			// lists it (ADR 26-11-17-316 §7). A pool this caller cannot
 			// read, or that does not list it, leaves the key alone above.
 			if plan, ok := a.startedFromPlan(cmd.Context(), client, projectID, *sandbox); ok {
 				fmt.Fprintln(cmd.OutOrStdout())

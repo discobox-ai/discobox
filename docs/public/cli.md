@@ -1126,7 +1126,8 @@ With --snapshot-builds, also list each pool's running snapshot builds: the
 boxes a pool provisions for no discobox, so that a new discobox of the same
 plan starts from one. Each shows its pool, its key, whether it is queued or
 building, the box it runs in and what it is provisioning. Read a build's logs
-with "discobox admin pool snapshot logs".
+with "discobox admin pool snapshot logs". A pool that does not answer is named
+on stderr, and the builds of the others are still listed.
 ~~~~
 
 ```text
@@ -1282,7 +1283,8 @@ Show what a discobox is consuming, down to the processes inside it.
 
 Processes are ranked by rate rather than by total CPU used, so a test run that
 started a minute ago outranks a language server that has been idling since
-yesterday.
+yesterday. They are the pool's latest sample of a running discobox, which a
+member reads for their own discobox and an admin for any.
 
 CPU is in vCPU-equivalents: 1.00 is one core saturated. VIRTUAL is address
 space reserved rather than memory held, so a process that maps a large file
@@ -3172,6 +3174,10 @@ store, the proxy's response cache and audit database, and the images every
 discobox runs from. "Not attributed" is what the filesystem holds beyond all of
 that; on a Docker host shared with other pools or other uses it is the
 filesystem's rather than the pool's, and the images are not subtracted from it.
+
+--processes asks the pool for the busiest processes of each running discobox,
+in the JSON output too. It needs the admin role, since a command line can hold
+a secret.
 
 Without POOL the project's default pool is used.
 ~~~~
