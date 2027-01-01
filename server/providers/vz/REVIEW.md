@@ -3,7 +3,7 @@
 - **The host must never need Docker.** Any new host-side step that shells out to
   `docker`, or that requires a daemon on the Mac, breaks the reason this backend
   exists. Building something from local sources means building it on a pool's
-  own daemon (`dockerworker.BuildArtifacts`), not on the host.
+  own daemon (`Engine.BuildGuestImage`), not on the host.
 - **Never open a TCP listener.** Both directions are VSOCK. An IP listener on
   macOS is a machine-wide surface and a firewall prompt.
 - **The framework owns a VSOCK connection's descriptor.** A binding may dup it

@@ -273,11 +273,11 @@ with `poolruntime.HostSteps`, and each step it ends is logged with the pool,
 its own `duration` and the pass's `elapsed` time. The Docker engine's steps are
 VM stopped to replace it (a repair), VM running, Docker ready, image ready,
 container kept / removed / started, a stopped container started in place and
-its agent up, box provisioned (or provisioned in place), agent restarted, and
-container healthy or still starting. discovm's are
-machine stopped to restart it (a repair), machine removed to make it again
-(a repair after one that didn't hold), machine made or started, machine
-reached, box current or provisioned, and agent restarted.
+its agent up, box provisioned, or provisioned in place and its builder
+restarted if the outbound routing moved, and container healthy or still
+starting. discovm's are machine stopped to restart it (a repair), machine
+removed to make it again (a repair after one that didn't hold), machine made or started, machine
+reached, and box current or provisioned.
 
 The drift scan walks the same steps every minute, so they log at info only
 once the pass says it brings the host up (`BringingUp`): the engine says so
@@ -313,7 +313,7 @@ nothing, so a brief registry outage is not worth taking a working pool offline
 over. Only the configured image's own repository is a candidate — no other
 image substitutes for the pool agent.
 
-The fallback is a waypoint, not a resting place. `Engine.resolvePoolAgentImage`
+The fallback is a waypoint, not a resting place. `Engine.resolvePoolImage`
 re-resolves on every reconcile and the drift check compares the running
 container against *that*, not against the configured image, so the pool
 upgrades itself as soon as the registry answers and is left alone until then.
@@ -518,9 +518,9 @@ differently. `EnsurePool` reclaims on the daemon behind the pool it just
 reconciled, throttled to once per interval per pool: a VM backend has no
 long-lived host Docker client for a standing loop to hold, and one superseded
 sandbox base image per upgrade is exactly what an upgrade's own reconcile then clears.
-The local Docker provider additionally runs a standing hourly loop over the host
-daemon, where development rebuilds deposit an image per build with no pool
-activity required to notice.
+The local Docker provider additionally runs a standing loop over the host
+daemon, at that same derived interval, where development rebuilds deposit an
+image per build with no pool activity required to notice.
 
 `Engine.imageKeepReferences` is what the container check cannot infer: the
 configured sandbox base image, which has no container while every pool is
@@ -601,10 +601,9 @@ the control plane proves no sandbox is assigned to the pool.
 container left behind, the
 sandbox network, and an older pool's legacy volume (`RemoveVolumes` drops
 anonymous volumes only). On a daemon not known to be the pool's own
-(`DedicatedDaemon` false: the local Docker driver's, shared with other pools,
-and `exec`'s, which the engine cannot vouch for) `RemovePool` first
-stops the pool container, so its agent starts nothing more, then removes the
-sandbox and snapshot build containers that agent made
+(`DedicatedDaemon` false: the local Docker driver's, shared with other pools)
+`RemovePool` first stops the pool container, so its agent starts nothing more,
+then removes the sandbox and snapshot build containers that agent made
 (`agentcontainers.RemovePool`,
 [ADR 26-11-19-441](../../docs/adr/26-11-19-441-explicit-pool-deletion-cleans-up-its-shared-daemon-containers.md)),
 then the pool's own state directories, `layout.PoolTrees` (data, cache,
@@ -628,8 +627,7 @@ its disks permanently — which is exactly what a VM guest that boots without
 bringing Docker up would cause. The skip leaks nothing, because `DeleteVM`
 destroys the guest and everything in it. A daemon not known to be dedicated
 is never skipped: the local driver's `DeleteVM` is a no-op, so a skip would
-leave the agent's containers running there with nothing to remove them, and
-for `exec` the engine cannot vouch that `DeleteVM` disposes of the daemon. A
+leave the agent's containers running there with nothing to remove them. A
 connection failure there, like any other, fails the delete, and the pool
 reconciler keeps the row and retries until the daemon is back (ADR
 26-11-19-441). A daemon that answers and still refuses the removal is
@@ -812,7 +810,7 @@ same driver check (`checkDriver`) and marks its unanswered service
 
 | Driver | Checks | Unreachable when |
 | --- | --- | --- |
-| `vm` (disco-vm) | the driver's `Check`: boxd's account and region, a held driver's hypervisor; then that a pool could authenticate | `unreachable`: a dial or gRPC unavailability; `ErrProviderNotReachable` |
+| disco-vm (`boxd`, `archil`, `hcs`) | the driver's `Check`: boxd's account and region, a held driver's hypervisor; then that a pool could authenticate | `unreachable`: a dial or gRPC unavailability; `ErrProviderNotReachable` |
 | `docker` | a ping of the daemon it is pointed at, the same one its build makes | the client cannot connect (not a socket it may not open); `ErrProviderNotReachable` |
 | `libkrun` | `CheckHost` with KVM: libkrun, passt, `/dev/kvm` | never: no service |
 | `vz` | `vzvm.Supported` | never: no service |
@@ -1043,7 +1041,7 @@ address its pools can reach and no TCP port (HTTP is opt-in, see
 | `vz` | VSOCK to the host CID, accepted by the driver's own listener |
 | `wslc` | `unix://` socket served by the in-guest relay, bound into the pool container from the guest (`Config.RelaySocketDir`) |
 | `docker` | `controlPlaneUrl` when one is configured; otherwise `unix://` the agent's own socket, over the [control-plane channel](#the-control-plane-channel) |
-| `vm` on a remote driver (boxd) | `controlPlaneUrl` when one is configured; otherwise `unix://` the agent's own socket, over the [control-plane channel](#the-control-plane-channel) |
+| disco-vm on a remote driver (`boxd`, `archil`) | `controlPlaneUrl` when one is configured; otherwise `unix://` the agent's own socket, over the [control-plane channel](#the-control-plane-channel) |
 
 A Docker pool container binds from the host only its state trees, the Docker
 socket it drives, the `/dev/null` mask over `docker.socket` and the operator's
@@ -1063,7 +1061,7 @@ server-to-agent call already does: a daemon on another machine, reached over
 
 Of several servers sharing one database, only the holder of a pool's
 `pool-channel/<pool>` lease dials its channel, for a Docker pool as for a
-remote `vm` one (ADR 26-12-08-417 §3).
+pool on a remote disco-vm driver (ADR 26-12-08-417 §3).
 
 ### The Control-Plane Channel
 
@@ -1274,9 +1272,13 @@ clamps the result to what it accepts — Virtualization.framework's reported
 range, libkrun's 255 vCPUs and 1024 MiB floor, a 1 vCPU / 1 GiB floor on
 wslc, which publishes no range — and clamps rather than refusing, because the
 value is rarely one anybody typed for that backend: a host bigger than it
-supports, or a pool size set without the backend's floor in mind. Explicitly
-configured provider values outside a backend's range are still refused at
-validation.
+supports, or a pool size set without the backend's floor in mind.
+
+Validation refuses fewer configured provider values than the backend clamps.
+It refuses a negative vCPU count or memory size on every backend, more than 255
+vCPUs on vz and libkrun, and memory under 512 MiB on vz or under 256 MiB on
+libkrun. Any other configured value outside the backend's range is clamped
+without an error, so libkrun and wslc raise a configured 512 MiB to 1024 MiB.
 
 The pool's size reaches the driver in `VMSpec`, where it sizes the VM layer;
 it is no box's default here, and a box with no size of its own has the whole
@@ -1348,9 +1350,9 @@ changes those under a running server.
 `Engine.BuildGuestImage` (`sandbox.PoolRuntime.BuildGuestImage`, reached by
 `discobox admin pool build-guest`) produces one: it takes the Dockerfile,
 platform, and destination from the driver's `GuestImageBuildSpec`, builds on the
-pool's own Docker daemon through the same BuildKit session that carries
-development image builds (`dockerworker.BuildArtifacts`), and streams the final
-`FROM scratch` stage back to the local build directory. That is what closes the
+pool's own Docker daemon through the daemon's embedded BuildKit, which it
+connects to as development image builds do (`connectBuildKit`), and streams the
+final `FROM scratch` stage back to the local build directory. That is what closes the
 bootstrap loop — the registry seeds the first VM on a machine, and from then on
 a pool VM is the builder for its own successor (ADR 0062 §6, §7).
 
@@ -1696,8 +1698,8 @@ into `sandbox.ErrPoolNotReachable`, as discovm does for a pool with no machine,
 and libkrun refuses a running VM that has not bound its agent's socket yet. A
 missing host is the pool reconciler's to bring back, never the sandbox having
 no runtime (#893). The refusal wraps `sandbox.ErrPoolNotReachable`, so the operations
-that do not wait here still let their caller wait: the attach wait
-([sandboxes](../internal/resources/sandboxes/DESIGN.md#attach-waits-acquire-does-not))
+that do not wait here still let their caller wait: the action wait
+([sandboxes](../internal/resources/sandboxes/DESIGN.md#an-action-waits))
 treats it as "not yet". Once their host is up, the VM drivers
 return a lease without touching the container, so on those backends a create landing on a container
 being replaced still fails on its first call to the agent.
