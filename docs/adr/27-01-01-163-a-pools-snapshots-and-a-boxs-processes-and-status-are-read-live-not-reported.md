@@ -1,14 +1,18 @@
 # 27-01-01-163 — A pool's snapshots, and a box's processes and status, are read live and not reported
 
-- **Status**: Proposed. It would amend
+- **Status**: Accepted. It amends
   [26-11-17-316](26-11-17-316-a-pool-reports-its-snapshots-and-each-box-what-it-started-from.md)
   §§1, 4 and 7 and
   [26-11-23-004](26-11-23-004-a-snapshot-build-reports-its-progress-and-an-admin-reaches-it-through-its-pool.md)
   §§2 and 7, which put a pool's snapshots and builds on its resource report.
-  It would amend
+  It amends
   [0071](0071-resource-accounting-is-a-pool-agent-differenced-report.md) §3,
   which puts each sandbox's busiest processes on the same report.
 - **Date**: 2027-01-01
+
+  Accepted by merging #3110, 2027-01-01. Amended the same day, before any of it
+  was built: §1 is not built ([Amendment](#amendment-1-is-not-built)).
+
 - **Issue**: [#3109](https://github.com/discobox-ai/discobox/issues/3109)
 - **Relates to**:
   [26-12-15-192](26-12-15-192-a-box-streams-its-execs-and-hooks-to-a-watcher.md),
@@ -243,6 +247,32 @@ Nothing could then show that field.
 
 If a call fails on a pool that has the signal, the client says why and shows the
 rest of its output.
+
+## Amendment: §1 is not built
+
+2027-01-01. The owner decided this on
+[#3109](https://github.com/discobox-ai/discobox/issues/3109#issuecomment-8277499586).
+
+§1 adds a `live-status` route, which the pool agent answers from its copy of a
+box's status. This ADR was merged after #3105, and #3105 had already added a live
+read of the same status. `GET .../sandboxes/{s}/agent/status` is forwarded to the
+box. `only=ports` asks for the ports alone, and that request runs no `git
+status`. Ports are what clients read repeatedly, so the cost that §1 avoids is
+already gone. Two routes for one document would also be two answers that can
+differ.
+
+- **`live-status` is not added**, and the pool agent keeps no copy of a box's
+  status to answer from. The `live-status` row of §4's table does not apply.
+  Access to `agent/status` stays as it is.
+- **§4's rule covers `agent/status`.** The server removes `resources` from the
+  answer for a box or a workload, because `resources` holds command lines. A
+  person who may read a box's status may also read its processes, and gets the
+  whole document.
+- **The server gains three routes, not four**, and the pool agent answers two
+  kinds of read, not three.
+- **The deferred wait on `live-status` is dropped** with the route.
+
+§§2, 3, 4 and 5 are built as written.
 
 ## Alternatives rejected
 

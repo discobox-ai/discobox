@@ -2,7 +2,9 @@
 
 - **Status**: Accepted (narrows [26-10-16-423](26-10-16-423-a-harness-is-a-provisioning-bundle-and-the-agent-provisions-any-box.md)
   §8's "the control plane never knows which a box started from": the control
-  plane is told, and still decides nothing from it)
+  plane is told, and still decides nothing from it). Amended by
+  [27-01-01-163](27-01-01-163-a-pools-snapshots-and-a-boxs-processes-and-status-are-read-live-not-reported.md)
+  in §§1, 4 and 7: a pool is asked for its snapshots and does not report them
 - **Date**: 2026-11-17
 
   Accepted by the owner by merging #1313, 2026-11-18.
