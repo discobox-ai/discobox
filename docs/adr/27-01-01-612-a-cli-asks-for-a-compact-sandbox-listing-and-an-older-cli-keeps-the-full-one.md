@@ -7,8 +7,9 @@
 - **Supersedes in part**:
   [26-12-07-683](26-12-07-683-sandbox-listings-offer-an-agent-status-summary.md)
   §2, where it keeps the full listing for JSON output and for the `discobox ls`
-  table. Its §1 stands: a request that names no view still gets the full
-  listing, and `view=summary` keeps its current fields.
+  table, and §1, where the full listing carries the whole agent report. The rest
+  of §1 stands: a request that names no view still gets the full listing, and
+  `view=summary` keeps its current fields.
 - **Relates to**:
   [0118](0118-whoever-serves-an-api-is-strict-and-whoever-reads-it-is-tolerant.md)
   on strict response decoding, and
@@ -64,6 +65,19 @@ A row with no `pool` or `harnessConfig` does decode, because both fields are
 optional on `Sandbox`. An older CLI would then print `-` in the HARNESS column
 and would stop printing memory warnings, with no error.
 
+`runtime.agentStatus` is different. Its schema accepts any key and requires
+none, so an older CLI still decodes the report when a key is missing.
+
+**No CLI code reads the agent report's process list.** The list is
+`runtime.agentStatus.resources.processes`. It holds the command lines of a box's
+busiest processes at one moment. `discobox admin pool resources --processes`
+prints a different list, from `runtime.resources`, and that list does not change.
+
+**A box can read less than a person can.** A box with access to the discobox API
+can list the project's boxes and pools. It can get a single box only when it
+leads that box. It cannot call the harness config routes at all (`sandboxRole`
+in `server/internal/auth/authorizers.go`).
+
 In the other direction, a server ignores a query parameter that it does not
 know. It rejects an unknown `view` value with HTTP 400.
 
@@ -72,8 +86,8 @@ know. It rejects an unknown `view` value with HTTP 400.
 ### 1. A new `compact` parameter selects the smaller listing
 
 The project sandbox list gains an optional boolean query parameter, `compact`.
-Without it, the server answers exactly as it does today, for both values of
-`view`. With `compact=true`, the server ignores `view` and sends the compact
+Without it, the server answers as it does today for both values of `view`, except
+for the process list that §2 removes. With `compact=true`, the server ignores `view` and sends the compact
 listing. Filters, row order, row membership, and authorization do not change.
 
 The compact listing differs from the full listing in three ways:
@@ -102,8 +116,17 @@ report gets no summary of it.
 
 ### 2. Older CLIs keep the responses they can decode
 
-An older CLI never sends `compact`, so its responses do not change. Its listings
-stay as large as they are today until the person upgrades the CLI.
+An older CLI never sends `compact`, so it still gets the pool and harness config
+in every row. One thing changes for it: no listing carries
+`runtime.agentStatus.resources.processes` any more, whether or not the request
+has `compact`. The rest of the agent report stays, including
+`resources.processCount` and the CPU and memory totals. The response for one box
+still has the process list.
+
+Removing the process list makes the listing smaller for every CLI that is already
+installed. Those CLIs still decode the response, and their tables and console do
+not change. Their JSON output loses the process list. The rest of the saving
+needs a CLI that sends `compact`.
 
 The new summary fields must not appear in `view=summary`. Released CLIs request
 that view, and they would reject the whole response.
@@ -136,12 +159,24 @@ The output has the same form whichever version of server answered. The top-level
 | --- | --- |
 | `.id`, `.config`, `.meta`, `.runtime.displayState`, `.runtime.resources`, or any other field of the box not named below | The same value as today |
 | `.pool.id`, `.pool.name`, `.harnessConfig.id`, `.harnessConfig.slug`, or `.harnessConfig.name` | The same value as today |
-| Any other field of `.pool` or `.harnessConfig` | Nothing. `discobox admin pool ls -o json` and `discobox admin harness ls -o json` have it. |
-| `.runtime.agentStatus` or `.runtime.agentStatusObservedAt` | Nothing. `discobox admin box get <box> -o json` has it for one box. |
+| Any other field of `.pool` or `.harnessConfig` | Nothing. `--full` has it. |
+| `.runtime.agentStatus` or `.runtime.agentStatusObservedAt`, except the process list | Nothing. `--full` has it. |
+| `.runtime.agentStatus.resources.processes` | Nothing, with or without `--full`. `discobox admin box get <box> -o json` has it for one box. |
 
-Both commands gain a `--full` flag, which prints today's JSON. With `--full`, the
-CLI requests `view=full` without `compact`. The release notes name the removed
-fields and the flag.
+Both commands gain a `--full` flag, which prints today's JSON without the process
+list. With `--full`, the CLI requests `view=full` without `compact`. When an older
+server still sends the process list, the CLI removes it. The release notes name
+the removed fields and the flag.
+
+A person's script can also read the removed fields from
+`discobox admin pool ls -o json` and `discobox admin harness ls -o json`.
+
+A script that runs inside a box must use `--full` for the removed harness config
+fields, because the server refuses `discobox admin harness ls` to a box. `--full`
+gives the script the same fields that the listing gives it today, with the same
+redaction. This decision gives a box no new access. Such a script can read the
+process list only for a box that its own box leads, because the server refuses
+`discobox admin box get` for any other box.
 
 `jq` prints `null` for a removed field instead of failing, so a script that reads
 one can go wrong without an error. The references keep the names that scripts
@@ -191,6 +226,11 @@ can change the decision in two ways:
   and `ls -o json` would still print 32 MB.
 - **Split the listing into pages.** Pages bound one response but not the total.
   `discobox ls` prints every box, so it would fetch every page.
+- **Keep the process list in the full listing.** An installed CLI would then get
+  no smaller response until it is upgraded, although no CLI code reads the list.
+- **Let a box read harness configs**, so that its scripts could use
+  `discobox admin harness ls`. That would give every box with API access a new
+  permission, only to replace fields that `--full` already has.
 - **Keep the full rows in `ls -o json` and add a flag for compact ones.** No
   script would break. Every script and agent that runs the plain command would
   still wait for 32 MB, which is the problem that #3026 reports.
@@ -206,6 +246,9 @@ can change the decision in two ways:
   it, as with any response today. ADR 0118 defers the general fix, and this
   decision does not change that.
 - The table and the console still show what they show today.
+- A script that reads the process list from a listing must read each box
+  separately. A script inside a box can no longer read the process list of a box
+  that its own box does not lead.
 
 ## Left to implementation
 
