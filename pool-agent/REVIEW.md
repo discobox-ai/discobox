@@ -1205,6 +1205,14 @@ is #2285 again.
   itself; the first heartbeat bound had no ceiling, so a box could hold its
   create's power lock, and with it its credentials and its machine, for as
   long as it liked (#2319's review).
+- **A test shortens `placeApplyTimeout`, `placeApplySilence`, or
+  `placeApplyCeiling` only for the step that it cuts.** Shorten the limit after
+  the creates that must succeed, and put it back before the next create or
+  start that must succeed. For an apply that hangs, `hangApplyWithin` does
+  both. Why: a limit of milliseconds set for the whole test also applies to
+  the real applies and copies. A loaded host takes longer than the limit, and
+  the test fails at a step it did not mean to cut. Six tests made this mistake
+  (#3133).
 
 - **A machine's stop or removal goes through `driveDown`**, never a bare
   `engine.Stop` or `engine.Remove` under the power lock. Why: a driver that

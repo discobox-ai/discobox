@@ -19,7 +19,7 @@ import (
 // proxy-policy update, exec and status read of the box waits behind that
 // lock (#2319). The log names the step while it runs and once it ends.
 func TestAPlacementIntoAGuestThatNeverAnswersFailsTheStart(t *testing.T) {
-	shortenPlaceBounds(t, time.Minute, 300*time.Millisecond)
+	shortenPlaceBounds(t, time.Minute, time.Minute)
 	logged := captureLog(t)
 	f := newMachineFixture(t, nil)
 	r := f.runtime
@@ -27,7 +27,7 @@ func TestAPlacementIntoAGuestThatNeverAnswersFailsTheStart(t *testing.T) {
 	// placement was recorded, as an Archil control-plane timeout cut it.
 	placedNotRecorded(t, f, "sbx_45")
 	// An agent from before the heartbeat says nothing as it applies.
-	f.driver.applyHangs.Store(true)
+	endHang := hangApplyWithin(f, &placeApplyTimeout, 300*time.Millisecond)
 
 	err := startWithin(t, r, "sbx_45", 10*time.Second)
 	if err == nil || !strings.Contains(err.Error(), "apply in place did not finish within 300ms") {
@@ -43,7 +43,7 @@ func TestAPlacementIntoAGuestThatNeverAnswersFailsTheStart(t *testing.T) {
 		}
 	}
 	// The failed start stopped the machine, so the next places it again.
-	f.driver.applyHangs.Store(false)
+	endHang()
 	if err := startWithin(t, r, "sbx_45", 10*time.Second); err != nil {
 		t.Fatalf("the next start: %v", err)
 	}
@@ -124,6 +124,22 @@ func shortenStepAfter(f *machineFixture, bound time.Duration, last func(argv []s
 	}
 }
 
+// hangApplyWithin makes every apply in place hang, and sets bound, which is
+// placeApplyTimeout or placeApplySilence, to limit. Call it after the
+// placements the test expects to succeed: their applies do real work, which
+// takes longer than a short limit on a loaded host. The returned function
+// ends the hang and puts bound back, for the start the test expects to
+// succeed afterwards.
+func hangApplyWithin(f *machineFixture, bound *time.Duration, limit time.Duration) (end func()) {
+	previous := *bound
+	*bound = limit
+	f.driver.applyHangs.Store(true)
+	return func() {
+		f.driver.applyHangs.Store(false)
+		*bound = previous
+	}
+}
+
 func shortenApplySilence(t *testing.T, d time.Duration) {
 	t.Helper()
 	// shortenPlaceBounds, called first, puts it back.
@@ -151,10 +167,10 @@ func placedNotRecorded(t *testing.T, f *machineFixture, sandboxID string) {
 // reaches placeApplySilence, and the log names what it last said.
 func TestAnApplyWhoseHeartbeatStopsFailsTheStart(t *testing.T) {
 	shortenPlaceBounds(t, time.Minute, time.Minute)
-	shortenApplySilence(t, 300*time.Millisecond)
 	logged := captureLog(t)
 	f := newMachineFixture(t, nil)
 	placedNotRecorded(t, f, "sbx_47")
+	shortenApplySilence(t, 300*time.Millisecond)
 	script := `echo "` + agentlayer.ApplyHeartbeat + ` every 30s"; echo "` + agentlayer.ApplyHeartbeat + `: systemctl start discobox-wire-in-place.service, applying for 30s"; exec sleep 60`
 	f.driver.applyFirst.Store(&script)
 
@@ -171,13 +187,15 @@ func TestAnApplyWhoseHeartbeatStopsFailsTheStart(t *testing.T) {
 // bound an apply without one gets: a move of a box's data onto its volume
 // runs until placeApplyCeiling, or the start's own budget where it has one.
 func TestAnApplyThatKeepsItsHeartbeatRunsPastTheFixedBound(t *testing.T) {
-	// The fixed bound leaves the guest two seconds to start the apply and
-	// relay its first heartbeat, however loaded the host; the apply then
-	// heartbeats for a second past it.
-	shortenPlaceBounds(t, time.Minute, 2*time.Second)
-	shortenApplySilence(t, time.Second)
+	shortenPlaceBounds(t, time.Minute, time.Minute)
 	f := newMachineFixture(t, nil)
 	placedNotRecorded(t, f, "sbx_48")
+	// The fixed bound leaves the guest two seconds to start the apply and
+	// relay its first heartbeat, however loaded the host; the apply then
+	// heartbeats for a second past it. It is set after the create, whose
+	// apply does not heartbeat.
+	placeApplyTimeout = 2 * time.Second
+	shortenApplySilence(t, time.Second)
 	script := `i=0; while [ "$i" -lt 30 ]; do echo "` + agentlayer.ApplyHeartbeat + `: moving, applying for ${i}s"; i=$((i + 1)); sleep 0.1; done`
 	f.driver.applyFirst.Store(&script)
 
@@ -192,11 +210,12 @@ func TestAnApplyThatKeepsItsHeartbeatRunsPastTheFixedBound(t *testing.T) {
 // likes.
 func TestAnApplyThatHeartbeatsForeverIsCutAtTheCeiling(t *testing.T) {
 	shortenPlaceBounds(t, time.Minute, time.Minute)
-	shortenApplySilence(t, time.Second)
-	placeApplyCeiling = 1500 * time.Millisecond
 	f := newMachineFixture(t, nil)
 	heartbeatingAgent(t, f)
 	placedNotRecorded(t, f, "sbx_50")
+	// Set after the create, whose apply is not the one to cut.
+	shortenApplySilence(t, time.Second)
+	placeApplyCeiling = 1500 * time.Millisecond
 	script := `while :; do echo "` + agentlayer.ApplyHeartbeat + `"; sleep 0.05; done`
 	f.driver.applyFirst.Store(&script)
 
@@ -212,7 +231,7 @@ func TestAnApplyThatHeartbeatsForeverIsCutAtTheCeiling(t *testing.T) {
 // answers fails that start too (#2319's second case, which held its lock
 // for 50 minutes under a create, which has no call budget).
 func TestAStartFromStoppedWhoseApplyNeverAnswersFails(t *testing.T) {
-	shortenPlaceBounds(t, time.Minute, 300*time.Millisecond)
+	shortenPlaceBounds(t, time.Minute, time.Minute)
 	f := newMachineFixture(t, nil)
 	r := f.runtime
 	ctx := context.Background()
@@ -226,13 +245,13 @@ func TestAStartFromStoppedWhoseApplyNeverAnswersFails(t *testing.T) {
 	if err := os.Remove(r.placedRecordPath("sbx_49")); err != nil {
 		t.Fatal(err)
 	}
-	f.driver.applyHangs.Store(true)
+	endHang := hangApplyWithin(f, &placeApplyTimeout, 300*time.Millisecond)
 
 	err := startWithin(t, r, "sbx_49", 10*time.Second)
 	if err == nil || !strings.Contains(err.Error(), "apply in place did not finish within 300ms") {
 		t.Fatalf("start from stopped whose apply never answered = %v, want it cut short at the apply's bound", err)
 	}
-	f.driver.applyHangs.Store(false)
+	endHang()
 	if err := startWithin(t, r, "sbx_49", 10*time.Second); err != nil {
 		t.Fatalf("the next start: %v", err)
 	}
@@ -272,6 +291,8 @@ func TestACopyOfAnImportedTreeTheGuestStopsTakingFailsTheCreate(t *testing.T) {
 		t.Fatalf("staged after a cut copy = %v, %v; want it kept", staged, err)
 	}
 	f.driver.copyToRootHangs.Store(false)
+	// The next create's copy is a real one.
+	shortenApplySilence(t, time.Minute)
 	if _, err := r.CreateSandbox(ctx, machineImportCreate(sandboxID)); err != nil {
 		t.Fatalf("the next create: %v", err)
 	}
@@ -284,17 +305,16 @@ func TestACopyOfAnImportedTreeTheGuestStopsTakingFailsTheCreate(t *testing.T) {
 // budget before (#2319's review).
 func TestAnApplyOfAHeartbeatingAgentThatSaysNothingIsCutForItsSilence(t *testing.T) {
 	shortenPlaceBounds(t, time.Minute, time.Minute)
-	shortenApplySilence(t, 300*time.Millisecond)
 	f := newMachineFixture(t, nil)
 	heartbeatingAgent(t, f)
 	placedNotRecorded(t, f, "sbx_51")
-	f.driver.applyHangs.Store(true)
+	endHang := hangApplyWithin(f, &placeApplySilence, 300*time.Millisecond)
 
 	err := startWithin(t, f.runtime, "sbx_51", 10*time.Second)
 	if err == nil || !strings.Contains(err.Error(), "apply in place wrote nothing for 300ms, not even its agent's heartbeat") {
 		t.Fatalf("start whose heartbeating agent's apply said nothing = %v, want it cut for its silence", err)
 	}
-	f.driver.applyHangs.Store(false)
+	endHang()
 	if err := startWithin(t, f.runtime, "sbx_51", 10*time.Second); err != nil {
 		t.Fatalf("the next start: %v", err)
 	}
