@@ -1,9 +1,12 @@
 package sandboxes_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -192,4 +195,29 @@ func TestReconcileRetriesAnArchiveWhoseStopStalled(t *testing.T) {
 		t.Fatalf("reconcile = %v, want the stall", err)
 	}
 	assertSandboxFailed(t, appStore, sb.ProjectID, sb.ID, errStalledAnswer.Error())
+}
+
+// A create that settles failed is not retried, so the engine, which logs the
+// runs it retries, never logs it: the reconciler does, with the sandbox's ID
+// and the pool's answer (#2676).
+func TestReconcileLogsACreateThatSettlesFailed(t *testing.T) {
+	ctx := context.Background()
+	appStore := newExecutorTestStore(t)
+	sb := createSandboxForReconcile(t, appStore, model.ResourceLifecycle{
+		DesiredState: model.DesiredStatePresent, State: model.SandboxStatePending, Generation: 1,
+	})
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	refused := errors.New("instance is already running " + strings.Repeat("x", 1<<20))
+	executor := sandboxes.NewSandboxReconciler(appStore, sandboxes.WithSandboxProvider(failingSandboxProvider{createErr: refused}))
+	result, err := executor.Reconcile(ctx, sandboxes.SandboxDirtyID(sb.ProjectID, sb.ID))
+	if err != nil || !errors.Is(result.Failure, refused) {
+		t.Fatalf("reconcile = %+v, %v; want the failure settled", result, err)
+	}
+	if line := logged.String(); !strings.Contains(line, "sandboxId="+sb.ID) || !strings.Contains(line, "instance is already running") || len(line) > 4096 {
+		t.Fatalf("logged %d bytes, %.200q; want the sandbox and why its create failed, cut short", len(line), line)
+	}
 }

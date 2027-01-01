@@ -6,6 +6,11 @@
 - A reconciler that records a failure on its resource and settles returns it
   in `Result.Failure`. Why: the engine sees a nil error and would not count
   the failure.
+- A reconciler that returns `Result.Failure` also logs the failure with the
+  resource's ID. Why: the engine logs only the runs it retries. A sandbox
+  whose create failed once left no line in the server log (#2676). Limit the
+  length of the error text if a sandbox can write any of it. Why: every
+  project shares the server log.
 - A mark made from observing a resource, not from new intent, is
   `MarkDirtyDrift`: a watcher, a status report, the engine's own periodic
   scan, any loop that re-finds a resource. Why: an intent mark cuts a failing
