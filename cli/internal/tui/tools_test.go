@@ -448,6 +448,80 @@ func TestKeysUnderAToolWindowAnswer(t *testing.T) {
 	})
 }
 
+// The services chord is one of those keys, for its menu as for its tabs.
+func TestTheServicesMenuKeyUnderAToolWindowAnswers(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ds := newFakeSource(testSandboxes()...)
+		ds.services = []Service{{ID: "otel", Name: "OTEL", Status: "stopped"}}
+		d, m := openTool(t, ds, "d")
+		tool := m.showingTool()
+
+		d.key("ctrl+a")
+		d.key(paneServicesKey)
+		d.key(paneServicesMenuKey)
+		d.wait("an answer to S0", func() bool { return m.dialog != nil || strings.Contains(m.status, "has the window") })
+		if m.dialog != nil {
+			t.Fatalf("S0 opened %q over the tool, want the status that the tool has the window", m.dialog.title)
+		}
+		if m.showingTool() != tool {
+			t.Fatal("S0 moved the window off the tool")
+		}
+	})
+}
+
+// The palette and the box menu open the services menu too, and answer the same
+// way while a tool has the window.
+func TestTheServicesCommandUnderAToolWindowAnswersFromEveryRoute(t *testing.T) {
+	t.Parallel()
+	for name, open := range map[string]func(*Model) tea.Cmd{
+		"palette": func(m *Model) tea.Cmd { return m.dispatchConsoleCommand("services", m.currentBox()) },
+		"box menu": func(m *Model) tea.Cmd {
+			_, cmd := m.Update(boxMenuChoiceMsg{key: paneServicesKey})
+			return cmd
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				ds := newFakeSource(testSandboxes()...)
+				ds.services = []Service{{ID: "otel", Name: "OTEL", Status: "stopped"}}
+				d, m := openTool(t, ds, "d")
+				tool := m.showingTool()
+
+				d.run(open(m))
+				d.wait("an answer", func() bool { return m.dialog != nil || strings.Contains(m.status, "has the window") })
+				if m.dialog != nil {
+					t.Fatalf("%q opened over the tool", m.dialog.title)
+				}
+				if m.showingTool() != tool {
+					t.Fatal("the window moved off the tool")
+				}
+			})
+		})
+	}
+}
+
+// The audit screen covers the tool, so the tool has nothing to keep clear: the
+// services menu opens over the audit.
+func TestTheServicesCommandOpensOverAnAuditThatCoversATool(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ds := newFakeSource(testSandboxes()...)
+		ds.services = []Service{{ID: "otel", Name: "OTEL", Status: "stopped"}}
+		d, m := openTool(t, ds, "d")
+		d.key("ctrl+a")
+		d.key(auditKey)
+		d.wait("the audit over the tool", func() bool { return m.audit != nil && m.showingTool() != nil })
+
+		d.run(m.dispatchConsoleCommand("services", m.currentBox()))
+		d.wait("an answer", func() bool { return m.dialog != nil || strings.Contains(m.status, "has the window") })
+		if m.dialog == nil {
+			t.Fatalf("status %q, want the services menu over the audit", m.status)
+		}
+	})
+}
+
 // The request band is drawn over a tool's window and names its key there, so
 // that key answers it rather than saying the tool has the window.
 func TestTheLeaderAnswersARequestOverATool(t *testing.T) {
