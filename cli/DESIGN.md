@@ -2459,8 +2459,10 @@ Processes and snapshots are not in the report. The CLI asks the pool for them
 - **With `-o json` the answer goes where the report held it**:
   `resources.snapshots` and `resources.processes`.
 - **`admin pool ls` asks no pool.** It prints what the server stores, and its JSON
-  has no `resources.snapshots` for a pool whose agent answers live reads. A
-  script reads them with `admin pool get <pool> -o json`.
+  has no `resources.snapshots` for a pool whose agent answers live reads. If it
+  asked each pool, one pool that is away would delay the whole listing by 10
+  seconds. A script reads the snapshots with `admin pool get <pool> -o json`,
+  which has them at the same path.
 - **Several pools are asked at the same time** (`readEachPoolSnapshots`), for
   `admin box ls --snapshot-builds` and the console's card. Each pool that did not
   answer is named.

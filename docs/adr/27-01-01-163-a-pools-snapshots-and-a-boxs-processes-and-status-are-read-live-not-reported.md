@@ -274,13 +274,6 @@ differ.
 
 §§2, 3, 4 and 5 are built as written.
 
-One effect of §3 is not in its text. `discobox admin pool ls -o json` prints the
-pools as the server stores them, so it has no `resources.snapshots` for a pool
-whose agent answers live reads. The command does not ask each pool, because one
-pool that is away would delay the whole listing by 10 seconds. A script reads the
-snapshots with `discobox admin pool get <pool> -o json`, which has them at the
-same path.
-
 ## Alternatives rejected
 
 **Forward `/status` to the box through the relay.** This is one of the two
