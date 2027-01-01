@@ -1,5 +1,6 @@
-// Package ciretry_test checks which failures .github/actions/task runs a
-// target again for, running the step's own script with go stubbed.
+// Package ciretry_test checks which failures CI retries. It runs the script of
+// .github/actions/task with go stubbed, and scripts/depot-build.sh with depot
+// stubbed.
 package ciretry_test
 
 import (
