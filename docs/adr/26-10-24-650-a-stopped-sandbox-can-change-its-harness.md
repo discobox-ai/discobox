@@ -8,7 +8,9 @@
   promise conversation continuity, and creation metadata is historical;
   narrows [26-10-11-657](26-10-11-657-a-stopped-discobox-is-read-from-what-it-last-posted.md)
   §4 for the new `currentHarnessId`: selection is composed from the sandbox's
-  current config even when the terminal observation is read from inventory)
+  current config even when the terminal observation is read from inventory;
+  the cached observations that this composes are removed by
+  [26-12-31-025](26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md) §§2, 6)
 - **Date**: 2026-10-24
 - **Relates to**: [0002](0002-harness-config-is-the-only-harness-concept.md),
   [0032](0032-every-sandbox-has-a-harness-config-and-shell-is-the-built-in.md),

@@ -1,7 +1,7 @@
 # 0030 — Pool-agent polls sandbox-agent status and pushes it to the control plane
 
-- **Status**: Accepted (§3's "exactly `status:read`" superseded by
-  [ADR 26-10-11-657](26-10-11-657-a-stopped-discobox-is-read-from-what-it-last-posted.md) §1; §1's standing poll as the only path narrowed by [26-11-03-815](26-11-03-815-a-pool-waits-on-a-sandboxs-ports-and-reports-a-change-at-once.md), where the pool also waits on a sandbox's ports; amended by [26-12-31-025](26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md): the reported status is kept in `sandbox_agent_reports`, not on the `Sandbox` row)
+- **Status**: Accepted (§3's "exactly `status:read`" was superseded by
+  [ADR 26-10-11-657](26-10-11-657-a-stopped-discobox-is-read-from-what-it-last-posted.md) §1 until 26-12-31-025 §6 removed the second scope; §1's standing poll as the only path narrowed by [26-11-03-815](26-11-03-815-a-pool-waits-on-a-sandboxs-ports-and-reports-a-change-at-once.md), where the pool also waits on a sandbox's ports; amended by [26-12-31-025](26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md): the pool sends a reduced status, and only when it changes, and it is kept in `sandbox_agent_reports`, not on the `Sandbox` row)
 - **Date**: 2026-07-24
 - **Relates to**: [ADR 0017](0017-resource-state-is-desired-and-observed-with-no-operations.md)
   §10, a separate pool-agent → control-plane reporting channel for observed
