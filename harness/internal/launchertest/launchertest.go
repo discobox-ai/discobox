@@ -22,6 +22,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/discobox-ai/discobox/harness/internal/scripttest"
 )
 
 // SourceDataPath is the mount the launchers look for before wiring up
@@ -76,6 +78,7 @@ func Run(t *testing.T, agent string, stubs, paths map[string]string, prompt stri
 	if err != nil {
 		t.Skipf("no POSIX shell to run the launcher with: %v", err)
 	}
+	scripttest.ReadSources(t)
 	script, err := os.ReadFile("launch.sh")
 	if err != nil {
 		t.Fatal(err)

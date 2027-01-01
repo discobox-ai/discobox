@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/discobox-ai/discobox/harness/internal/scripttest"
 )
 
 func TestInitializationWaitsForCredentialHandoffLock(t *testing.T) {
@@ -16,6 +18,7 @@ func TestInitializationWaitsForCredentialHandoffLock(t *testing.T) {
 			t.Skip(bin + " unavailable")
 		}
 	}
+	scripttest.ReadSources(t)
 	home := t.TempDir()
 	dir := filepath.Join(home, ".config", "discobox")
 	if err := os.MkdirAll(dir, 0700); err != nil {

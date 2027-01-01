@@ -15,6 +15,7 @@ import (
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/harness/internal/featuretest"
 	"github.com/discobox-ai/discobox/harness/internal/launchertest"
+	"github.com/discobox-ai/discobox/harness/internal/scripttest"
 )
 
 // The paths the image's pieces agree on, and only these tests hold them to it.
@@ -245,6 +246,7 @@ func TestPIProxyFollowsHTTPSProxy(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the harness image's scripts run on Linux")
 	}
+	scripttest.ReadSources(t)
 	for _, tc := range []struct {
 		name string
 		env  []string

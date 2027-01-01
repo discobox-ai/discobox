@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/discobox-ai/discobox/harness"
+	"github.com/discobox-ai/discobox/harness/internal/scripttest"
 )
 
 // publishedEvents reads the event names out of the extension's
@@ -137,6 +138,7 @@ func runExtension(t *testing.T, socket string) (registered []string, published [
 	if err != nil {
 		t.Skip("node is not on PATH; the extension's behavior is not exercised")
 	}
+	scripttest.ReadSources(t)
 	dir := t.TempDir()
 	writeExecutable(t, filepath.Join(dir, "discobox-hook-publish"), `#!/bin/sh
 node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>require("fs").appendFileSync(process.env.PUBLISHED,JSON.stringify({provider:process.argv[2],event:process.argv[4],payload:JSON.parse(s)})+"\n"))' -- "$@"

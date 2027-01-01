@@ -19,6 +19,7 @@ import (
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/harness/internal/featuretest"
 	"github.com/discobox-ai/discobox/harness/internal/launchertest"
+	"github.com/discobox-ai/discobox/harness/internal/scripttest"
 )
 
 // TestImageDeclaresNoCredentials pins the half of the contract the image owns.
@@ -876,6 +877,7 @@ func runWrapperIn(t *testing.T, script string, files map[string]string, stub str
 			t.Skipf("no %s to run the wrapper with", tool)
 		}
 	}
+	scripttest.ReadSources(t)
 	dir := t.TempDir()
 	home, bin := filepath.Join(dir, "home"), filepath.Join(dir, "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
@@ -1141,6 +1143,7 @@ func pluginPublishes(t *testing.T) []string {
 	if err != nil {
 		t.Skip("node is not on PATH; the plugin's behavior is not exercised")
 	}
+	scripttest.ReadSources(t)
 	out, err := exec.CommandContext(t.Context(), node, filepath.Join("testdata", "plugin-driver.mjs")).Output()
 	if err != nil {
 		var exit *exec.ExitError
@@ -1294,6 +1297,7 @@ func runLaunchPluginDriver(t *testing.T) launchPluginRun {
 	if err != nil {
 		t.Skip("node is not on PATH; the launch plugin's behavior is not exercised")
 	}
+	scripttest.ReadSources(t)
 	cmd := exec.CommandContext(t.Context(), node, filepath.Join("testdata", "launch-plugin-driver.mjs"))
 	cmd.Env = append(os.Environ(), "TMPDIR="+t.TempDir())
 	out, err := cmd.Output()
