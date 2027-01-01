@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 
 	poolapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 	"github.com/discobox-ai/discobox/server/internal/auth"
@@ -66,6 +67,26 @@ func TestSandboxProcessesAreReadFromThePoolAgent(t *testing.T) {
 			if processes != nil {
 				t.Errorf("processes = %+v beside an error", processes)
 			}
+		})
+	}
+}
+
+// A pool that is not reached, or does not answer, in the time the read allows
+// is a 503 that names it, as on the reads of a whole pool.
+func TestSandboxProcessesNameAPoolThatTookTooLong(t *testing.T) {
+	service, provider, _ := attachWaitFixture(t)
+	provider.ready.Store(true)
+	agent := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	defer agent.Close()
+	provider.agent = agent.URL
+	timeout := sandboxProcessesTimeout
+	sandboxProcessesTimeout = 100 * time.Millisecond
+	defer func() { sandboxProcessesTimeout = timeout }()
+	for name, unreached := range map[string]bool{"not reached": true, "does not answer": false} {
+		t.Run(name, func(t *testing.T) {
+			provider.unreached.Store(unreached)
+			_, err := service.SandboxProcesses(metaCaller(), "project-1", "sb-1")
+			wantStatus(t, err, http.StatusServiceUnavailable, "pool pool-1 did not answer within 100ms")
 		})
 	}
 }

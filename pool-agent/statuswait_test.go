@@ -345,3 +345,32 @@ func TestASandboxStartedAgainIsNotMeasuredAgainstItsLastRun(t *testing.T) {
 		t.Errorf("the last run's ranking was kept: %+v", got)
 	}
 }
+
+// A poll that was under way when its sandbox stopped does not put back the
+// sample of the run that ended, and the same poll of a sandbox that kept
+// running keeps its sample.
+func TestAPollThatOutlastsItsSandboxKeepsNoSample(t *testing.T) {
+	for name, stops := range map[string]bool{"stopped meanwhile": true, "still running": false} {
+		t.Run(name, func(t *testing.T) {
+			usage := sample(time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC), 1, proc(7, 1, 1, "go", 1)).Usage
+			resources, err := usage.MarshalJSON()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var poller *sandboxAgentStatusPoller
+			agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if stops {
+					poller.sandboxStateChanged(t.Context(), "sandbox-1", sandboxruntime.StateStopping)
+				}
+				_, _ = fmt.Fprintf(w, `{"resources":%s}`, resources)
+			}))
+			defer agent.Close()
+			poller = statusWaitTestPoller(t, map[string]*httptest.Server{"sandbox-1": agent})
+			poller.samples = map[string]sandboxResourceSample{}
+			poller.pollAndReport(t.Context(), []string{"sandbox-1"})
+			if _, kept := poller.ResourceSamples()["sandbox-1"]; kept == stops {
+				t.Errorf("sample kept = %v, want %v", kept, !stops)
+			}
+		})
+	}
+}

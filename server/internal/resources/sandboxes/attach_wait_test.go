@@ -35,6 +35,9 @@ type provisioningProvider struct {
 	recordingProvider
 	ready    atomic.Bool
 	hostDown atomic.Bool
+	// unreached has the acquire wait, as for a pool whose host is being
+	// replaced, until its context ends.
+	unreached atomic.Bool
 	// refused, when set, runs each time the acquire answers "not yet".
 	refused func()
 	// agent, when set, is the pool agent's address that clients lead to. scopes
@@ -44,12 +47,16 @@ type provisioningProvider struct {
 	use    sandbox.Use
 }
 
-func (p *provisioningProvider) AcquireHTTPClient(_ context.Context, _ sandbox.SandboxRef, _ []byte, scopes []string, use sandbox.Use, _ execcaller.Caller) (*transport.HTTPClientLease, error) {
+func (p *provisioningProvider) AcquireHTTPClient(ctx context.Context, _ sandbox.SandboxRef, _ []byte, scopes []string, use sandbox.Use, _ execcaller.Caller) (*transport.HTTPClientLease, error) {
 	if !p.ready.Load() {
 		if p.refused != nil {
 			p.refused()
 		}
 		return nil, sandbox.ErrNotFound
+	}
+	if p.unreached.Load() {
+		<-ctx.Done()
+		return nil, fmt.Errorf("wait for the pool: %w", ctx.Err())
 	}
 	if p.hostDown.Load() {
 		return nil, fmt.Errorf(`pool "pool-1": %w: container abc health check is starting`, sandbox.ErrPoolNotReachable)

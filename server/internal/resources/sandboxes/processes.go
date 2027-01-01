@@ -20,14 +20,13 @@ import (
 	services "github.com/discobox-ai/discobox/server/internal/services"
 )
 
-const (
-	// sandboxProcessesTimeout bounds asking a pool agent for what it already
-	// holds.
-	sandboxProcessesTimeout = 10 * time.Second
-	// maxSandboxProcesses bounds what its answer makes the server hold: ten
-	// processes, whose command lines the sandbox wrote.
-	maxSandboxProcesses = 4 << 20
-)
+// sandboxProcessesTimeout bounds asking a pool agent for what it already holds.
+// A variable so a test need not wait it out.
+var sandboxProcessesTimeout = 10 * time.Second
+
+// maxSandboxProcesses bounds what a pool agent's answer makes the server hold:
+// ten processes, whose command lines the sandbox wrote.
+const maxSandboxProcesses = 4 << 20
 
 // SandboxProcesses lists a running sandbox's busiest processes, as its pool's
 // agent last ranked them (ADR 27-01-01-163 §2). The request goes no further
@@ -38,11 +37,21 @@ func (s *Service) SandboxProcesses(ctx context.Context, projectID, sandboxID str
 	if principal, ok := auth.PrincipalFromContext(ctx); ok && services.ReadsAsProgram(principal) {
 		return nil, apperrors.NewStatusError(http.StatusForbidden, "a discobox's processes are not read by another discobox or a workload")
 	}
-	ctx, cancel := context.WithTimeout(ctx, sandboxProcessesTimeout)
+	// The pool is asked under its own deadline, which leaves the caller's
+	// context to read the sandbox with once the pool has taken too long.
+	asking, cancel := context.WithTimeout(ctx, sandboxProcessesTimeout)
 	defer cancel()
-	lease, sandboxModel, err := s.AcquireRunningSandboxHTTPClient(ctx, projectID, sandboxID, []string{poolagentauth.ScopeProcessRead}, services.SandboxObserve)
+	lease, sandboxModel, err := s.AcquireRunningSandboxHTTPClient(asking, projectID, sandboxID, []string{poolagentauth.ScopeProcessRead}, services.SandboxObserve)
 	if errors.Is(err, sandbox.ErrNotRunning) {
 		return nil, s.SandboxNotRunning(ctx, projectID, sandboxID)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		// A failed acquire returns no row, so the pool's name is read here.
+		sandboxModel, readErr := s.store.GetSandbox(ctx, projectID, sandboxID)
+		if readErr != nil {
+			return nil, apperrors.NotFound(readErr, "sandbox not found")
+		}
+		return nil, sandboxProcessesTimedOut(sandboxModel.PoolID, err)
 	}
 	if err != nil {
 		return nil, err
@@ -52,11 +61,14 @@ func (s *Service) SandboxProcesses(ctx context.Context, projectID, sandboxID str
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	req, err := http.NewRequestWithContext(asking, http.MethodGet, target.String(), nil)
 	if err != nil {
 		return nil, err
 	}
 	resp, err := sandboxagentclient.HTTPClient(lease).Do(req)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil, sandboxProcessesTimedOut(sandboxModel.PoolID, err)
+	}
 	if err != nil {
 		return nil, apperrors.StatusError{Status: http.StatusBadGateway, Message: "the discobox's pool could not be reached; try again once it is connected", Cause: err}
 	}
@@ -65,6 +77,9 @@ func (s *Service) SandboxProcesses(ctx context.Context, projectID, sandboxID str
 		return nil, s.SandboxNotRunning(ctx, projectID, sandboxID)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSandboxProcesses))
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil, sandboxProcessesTimedOut(sandboxModel.PoolID, err)
+	}
 	if err != nil {
 		return nil, apperrors.StatusError{Status: http.StatusBadGateway, Message: "the discobox's pool stopped answering", Cause: err}
 	}
@@ -76,6 +91,17 @@ func (s *Service) SandboxProcesses(ctx context.Context, projectID, sandboxID str
 		return nil, apperrors.StatusError{Status: http.StatusBadGateway, Message: "the discobox's pool answered with processes that cannot be read", Cause: err}
 	}
 	return &processes, nil
+}
+
+// sandboxProcessesTimedOut is the answer for a pool that took longer than
+// sandboxProcessesTimeout, whether to be reached or to answer. The reads of a
+// whole pool answer alike (pools.poolReadError).
+func sandboxProcessesTimedOut(poolID string, cause error) error {
+	return apperrors.StatusError{
+		Status:  http.StatusServiceUnavailable,
+		Message: fmt.Sprintf("pool %s did not answer within %s when it was asked for the discobox's processes", poolID, sandboxProcessesTimeout),
+		Cause:   cause,
+	}
 }
 
 // sandboxProcessesRefusal is the pool agent's refusal in its own words. The
