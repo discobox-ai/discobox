@@ -252,8 +252,8 @@ for all six coding harnesses. The shell harness carries none of them.
   only the key it names, so a third party's bundle built `FROM` a harness's
   carries the layers that one contributed. Layers merge by identity — `env` per key, `volumes`/`files` by path,
   `secrets` by name, groups, egress hosts and hook events by union; a harness's scalar fields
-  (a hook provider among them), commands, and
-  `config` go to the last layer that sets them — and none of them may unset.
+  (a hook provider among them) and commands go to the last layer that sets
+  them — and none of them may unset.
   A layer is a fragment: only the merged result is validated, at registration.
   A layer that names an `apiVersion` names `discobox.ai/image/v1`
   (`ImageAPIVersion`), which every manifest Discobox ships declares, or
@@ -279,7 +279,7 @@ for all six coding harnesses. The shell harness carries none of them.
   `%UID%`/`%GID%`; a tree the image ships is handed to a group (setgid and
   `additionalGroups`, [ADR 0107](../docs/adr/0107-homebrew-is-image-content-on-an-overlay-handed-to-a-group.md)); a per-user file is a `harness.files` entry
   ([sandbox-agent REVIEW](../sandbox-agent/REVIEW.md), "Boot cost"). A cache path is per sandbox user unless it declares
-  `scope: shared`, which is refused on a `data` path (`ValidateVolumeScope`,
+  `scope: shared`, which is refused on a `data` path (`ValidateVolume`,
   [ADR 0094](../docs/adr/0094-the-pool-cache-is-partitioned-by-the-sandbox-users-uid.md)).
   An env value's `%HOME%` is expanded by `ExpandEnvHomeTokens`, and left in
   place when the home is not yet known.
@@ -423,9 +423,9 @@ for all six coding harnesses. The shell harness carries none of them.
   `sandbox-agent/image.darwin.json` (the env and PATH of a macOS sandbox, and
   no volumes, groups, desktop or Docker). `image.json` carries what is true of every Linux box the platform provisions
   rather than of any harness:
-  - `DISPLAY=:0`, because the base ships the socket-activated desktop (Xorg
-    dummy on `:0`, Xfce, x11vnc, websockify — see
-    [`sandbox-agent/DESIGN.md`](../sandbox-agent/DESIGN.md)) unconditionally.
+  - `DISPLAY=:0`, because the platform's `desktop` feature installs the
+    socket-activated desktop (Xorg dummy on `:0`, Xfce, x11vnc, websockify — see
+    [`sandbox-agent/DESIGN.md`](../sandbox-agent/DESIGN.md)).
     Without it nothing in a sandbox can open a window: `DISPLAY` reaches an exec
     only through `sandbox.json`'s env, which is where the image layer lands. It
     is safe to declare always because nothing runs until something connects —
@@ -449,11 +449,12 @@ for all six coding harnesses. The shell harness carries none of them.
     `/nix/var/nix/daemon-socket` carved back onto `data`. The store is
     pool-shared, so a closure one sandbox realizes is free for the next; the
     per-user profile state is not, because both are keyed by username and every
-    sandbox in a pool runs the same user. The base image ships its own store
-    aside and leaves `/nix` empty precisely so this cache bind hides nothing — a
-    cache path is always a plain bind. See ADR 0075. `daemon-socket` is
-    per-sandbox for a different reason: it holds the address each sandbox's
-    own `nix-daemon.socket` listens on, and a socket path on a shared
+    sandbox in a pool runs the same user. A cache path is always a plain
+    bind, which would hide a store installed at `/nix`, so the platform's `nix`
+    feature puts the store it installs at `/usr/local/lib/discobox/nix`.
+    `discobox-nix-seed.service` copies that store into the cache. See ADR 0075.
+    `daemon-socket` is per-sandbox for a different reason: it holds the address
+    each sandbox's own `nix-daemon.socket` listens on, and a socket path on a shared
     directory names one listener for the whole pool. Nothing else the image
     listens on lives under `/nix` (ADR 26-10-14-129; the wiring is in
     [`sandbox-agent/DESIGN.md`](../sandbox-agent/DESIGN.md)). All three
@@ -463,13 +464,15 @@ for all six coding harnesses. The shell harness carries none of them.
     (`.discobox-seeded`), so a restore that left the profiles behind re-seeds
     them rather than trusting a stamp that travelled without them.
   - The Homebrew prefix, `/home/linuxbrew/.linuxbrew`, as a `data` volume:
-    the image ships content there, so boot wires it as an overlay and a
-    sandbox's own installs persist. The tree is handed to the `brew` group
-    rather than to a uid
+    the platform's `brew` feature installs Homebrew there, and a sandbox's own
+    installs persist. Boot wires it as an overlay or as a bind
+    ([`sandbox-agent/DESIGN.md`](../sandbox-agent/DESIGN.md) says which). The
+    tree is handed to the `brew` group rather than to a uid
     ([ADR 0107](../docs/adr/0107-homebrew-is-image-content-on-an-overlay-handed-to-a-group.md)).
     It is `excludeFromExport`: `brew install`'s results are the same kind of
-    thing as `apt-get install`'s, and the image's own Homebrew is still the
-    overlay's lower layer after a restore.
+    thing as `apt-get install`'s. The record of how the volume was wired stays
+    behind with it, so a restored box wires the prefix as a new box does. Its
+    Homebrew is the snapshot's, or the one the `brew` feature installs again.
   - The **agent version store**, `%HOME%/.local/share/discobox/agents` on
     `cache`, and npm's download cache `%HOME%/.npm` beside it
     ([ADR 0114](../docs/adr/0114-a-sandbox-pins-its-agent-version-from-a-pool-cached-store.md)).
@@ -483,8 +486,10 @@ for all six coding harnesses. The shell harness carries none of them.
     machine's data root can be FUSE, which no overlay upper directory takes
     ([ADR 26-11-23-993](../docs/adr/26-11-23-993-container-runtime-state-is-on-the-boxs-root-never-on-a-declared-volume.md)).
     It is not exported.
-  - `features`: `desktop` and `docker`, because the base image's filesystem
-    ships both, and a manifest that leaves a feature out has not got it.
+  - `features`: `desktop` and `docker`, because a manifest that leaves a
+    feature out has not got it. The platform's `desktop` feature installs the
+    desktop. Its `docker` feature installs no Docker: it configures the Docker
+    that the box's image already has.
   - The rest of the persistent and cached paths, the `brew`, `docker`, and
     `kvm` supplementary groups, the `NIX_*`/`HOMEBREW_*`/`PATH`/
     `NPM_CONFIG_PREFIX` env, and the pnpm `storeDir` seed file.
@@ -555,7 +560,7 @@ for all six coding harnesses. The shell harness carries none of them.
   - [`opencode`](opencode/DESIGN.md) — opencode 2 (`@opencode/cli`).
   - [`copilot`](copilot/DESIGN.md) — GitHub Copilot CLI (`@github/copilot`).
   - [`omp`](omp/DESIGN.md) — omp, "oh-my-pi" (`@oh-my-pi/pi-coding-agent`),
-    on the base image's Bun.
+    on the Bun that the platform's `bun` feature installs.
   - [`pi`](pi/DESIGN.md) — pi (`@earendil-works/pi-coding-agent`), the agent
     omp descends from, on the base image's Node.
   - [`shell`](shell/DESIGN.md) — the login shell, and the end of the
@@ -586,8 +591,10 @@ a denylist, so an event the CLI ships next is not published by default.
 | [omp](omp/DESIGN.md#hooks) | extension in `~/.omp/agent/extensions/` (no system layer, [ADR 26-10-14-718](../docs/adr/26-10-14-718-the-omp-harness-imports-its-credentials-and-publishes-through-an-extension.md)) |
 | [pi](pi/DESIGN.md#hooks) | extension in `~/.pi/agent/extensions/` (no system layer, [ADR 26-10-15-259](../docs/adr/26-10-15-259-the-pi-harness-delivers-auth-json-and-exchanges-copilot-in-the-sandbox.md)) |
 
-Every hook runs `discobox-hook-publish --provider <harness> --event <name>`,
-the sandbox agent's generic publisher.
+Every published event runs
+`discobox-hook-publish --provider <provider> --event <name>`, the sandbox
+agent's generic publisher. Claude Code's `SessionStart` also runs rex's own
+hook ([Claude Code](claude-code/DESIGN.md#hooks)).
 
 Each harness's `image.json` declares what its wiring publishes, as
 `harness.hooks`: the `provider` it publishes as, which a canonical name is

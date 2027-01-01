@@ -33,11 +33,11 @@ fi
 # non-login exec gets — /etc/profile overwrites PATH outright, which is the
 # reason this file exists at all.
 #
-# HOMEBREW_NO_AUTO_UPDATE is not a preference: the prefix is an overlay whose
-# lower layer is image content, so brew's habit of `git pull`ing its own
-# repository before an install would copy the whole repository up into this
-# sandbox's data volume. Formula data still refreshes — that comes from the
-# JSON API, which this does not touch.
+# HOMEBREW_NO_AUTO_UPDATE is not a preference: where the prefix is an overlay
+# over a snapshot's Homebrew, brew's habit of `git pull`ing its own repository
+# before an install would copy the whole repository up into this sandbox's data
+# volume. Formula data still refreshes — that comes from the JSON API, which
+# this does not touch.
 export HOMEBREW_PREFIX="${HOMEBREW_PREFIX:-/home/linuxbrew/.linuxbrew}"
 export HOMEBREW_CELLAR="${HOMEBREW_CELLAR:-$HOMEBREW_PREFIX/Cellar}"
 export HOMEBREW_REPOSITORY="${HOMEBREW_REPOSITORY:-$HOMEBREW_PREFIX/Homebrew}"
