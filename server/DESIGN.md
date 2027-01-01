@@ -1075,6 +1075,14 @@ may do is coordinated in the database
 | An OAuth secret's renewal | Under `secret-renewal/<secret>`, behind the per-process singleflight (`resources/secrets`). |
 | Pool health and the upgrade watch | Reset and watched only by a server that starts with no other member live (`service.Start`). |
 
+Each server opens at most 25 connections to the database, and keeps them open
+between bursts of queries. With a read DSN, it opens at most 25 more to the
+database that DSN names. A default PostgreSQL accepts 97 connections from
+ordinary users, so three servers fit when none of them has a read DSN on the
+same PostgreSQL server. More connections than that need a higher
+`max_connections`. `gormdb` sets the limits, and its `DESIGN.md` in
+`discobox-ai/x` gives the reasons.
+
 Not shared yet, and so outside what several servers support: iroh (one
 identity, #2232), local-VM providers (#2237), and a project's Rex endpoint,
 whose clients and tickets are one server's (#2487). A peer revoked through a server
