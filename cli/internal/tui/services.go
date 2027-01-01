@@ -102,7 +102,13 @@ type serviceVerbMsg struct {
 }
 
 // openServices asks for the discobox's services and opens the menu on them.
+// The leader, the palette and the box menu all come through here, so this is
+// where a tool that has the window answers instead of being covered. A page or
+// the audit screen covers the tool itself, and the menu opens over either one.
 func (m *Model) openServices() tea.Cmd {
+	if p := m.screenPane(); p != nil && !m.pageOpen() && m.isOnScreen(p) {
+		return m.underScreen(p)
+	}
 	m.recordConsoleUse("services")
 	if m.paneBox.ID == "" {
 		return nil

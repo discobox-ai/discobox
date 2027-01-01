@@ -265,9 +265,6 @@ type jumpPaneMsg struct{ n int }
 // opened beside the primary and focused.
 type newTerminalMsg struct{}
 
-// openServicesMsg is the leader plus S0: open the discobox's declared services.
-type openServicesMsg struct{}
-
 // jumpServiceMsg is the leader plus S and a digit: focus the service pane
 // wearing that number, counted from one in the order the repository declares
 // them.
@@ -799,12 +796,6 @@ func (m *Model) updatePaneMsg(tagged paneMsg) tea.Cmd {
 			return m.underScreen(p)
 		}
 		return m.newTerminal()
-
-	case openServicesMsg:
-		if m.hasScreen(p) {
-			return m.underScreen(p)
-		}
-		return m.openServices()
 
 	case zoomPaneMsg:
 		if p.tool != "" {
