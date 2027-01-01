@@ -148,6 +148,8 @@ unchanged status is still sent in these cases:
   the next report is what makes it decide again.
 - The server accepted a new runtime state for the sandbox, or the sandbox's
   agent had been unreachable.
+- A client edited the sandbox's name, description, or tags. The server records
+  the edit itself, so the last report no longer says what the server holds.
 
 The server reduces a status by the same rules when it receives one, and when
 it moves one from the old columns (§5). An older pool agent sends whole
