@@ -174,6 +174,7 @@ var PersonRoutes = []PersonRoute{
 	{Method: "", Path: "sandboxes/*/git-caches/**", Need: admin},
 	{Method: "GET", Path: "sandboxes/*/agent/harness-hooks", Need: member, own: ownSandbox},
 	{Method: "GET", Path: "sandboxes/*/agent/exec-events", Need: member, own: ownSandbox},
+	{Method: "GET", Path: "sandboxes/*/agent/status", Need: member, own: ownSandbox},
 	{Method: "GET", Path: "sandboxes/*/agent/watch", Need: member, own: ownSandbox},
 	{Method: "POST", Path: "sandboxes/*/agent/reprovision", Need: member, own: ownSandbox},
 	{Method: "GET", Path: "sandboxes/*/agent/provision/logs", Need: member, own: ownSandbox},

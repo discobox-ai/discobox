@@ -90,17 +90,12 @@ type Handler interface {
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/files/archive
 	ExportSandboxFiles(ctx context.Context, params ExportSandboxFilesParams) (ExportSandboxFilesOK, error)
-	// GetSandboxAgentInventory implements get-sandbox-agent-inventory operation.
-	//
-	// What the sandbox's exec, service and tool lists and its terminals' screens answer right now, in
-	// one document, so the control plane can answer those reads while the sandbox is not running (ADR
-	// 26-10-11-657). Only a token carrying the inventory scope may read it.
-	//
-	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/inventory
-	GetSandboxAgentInventory(ctx context.Context, params GetSandboxAgentInventoryParams) (*SandboxAgentInventory, error)
 	// GetSandboxAgentStatus implements get-sandbox-agent-status operation.
 	//
-	// Get sandbox-agent-reported status (git status, harness session state, active connections).
+	// Reads what the sandbox's agent says of the sandbox now: the state of its sources, its terminal
+	// sessions, the ports it serves, its processes, its idle-stop policy and its provisioning. runtime.
+	// agentStatus on the sandbox has only the part of it that listings show.
+	// It never starts the sandbox: it conflicts (409) when the sandbox is not running.
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/status
 	GetSandboxAgentStatus(ctx context.Context, params GetSandboxAgentStatusParams) (*SandboxAgentStatusResponse, error)
@@ -392,13 +387,12 @@ type Handler interface {
 	UpdateSandboxAgentMeta(ctx context.Context, req *UpdateSandboxMetaBody, params UpdateSandboxAgentMetaParams) (*SandboxAgentMeta, error)
 	// WaitSandboxAgentStatus implements wait-sandbox-agent-status operation.
 	//
-	// Answers with the version of what wakes the pool, the sandbox's listening ports, its harness
-	// configuration capture, and the state of its provisioning and of each feature in it. A call without
-	// `after`, or with an `after` that is not the current version, is answered at once; a call naming
-	// the current version is held until either changes or the agent's hold (25 seconds) passes, and then
-	// answered with the version as it is. The pool waits here so a newly bound port, or a harness
-	// sign-in to save, is reported at once rather than at the next status poll (ADR 26-11-03-815, ADR
-	// 26-11-09-062).
+	// Answers with the version of what wakes the pool, which is the state of the sandbox's provisioning
+	// and of each feature in it, and its out-of-memory kills. A call without `after`, or with an `after`
+	// that is not the current version, is answered at once. A call naming the current version is held
+	// until either changes or the agent's hold (25 seconds) passes, and then answered with the version
+	// as it is. The pool waits here so that a feature that fails, or a kill, is reported at once rather
+	// than at the next status poll.
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/status/wait
 	WaitSandboxAgentStatus(ctx context.Context, params WaitSandboxAgentStatusParams) (*SandboxAgentStatusWaitResponse, error)

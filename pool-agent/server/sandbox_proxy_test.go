@@ -221,7 +221,7 @@ func TestSandboxExecProxyRejectsTerminalScope(t *testing.T) {
 // proxy about a missing IP address — true, and useless. The upstream here fails
 // the test if it is reached at all: the request must not survive the latch.
 // A transcript read is the request here because it is a read that still goes
-// through the latch (ADR 26-10-11-657 §5); the lists do not.
+// through the latch (ADR 26-10-12-711 §1); the lists do not.
 func TestSandboxExecProxyRejectsArchivedSandbox(t *testing.T) {
 	projectID := "project-1"
 	poolID := "pool-1"

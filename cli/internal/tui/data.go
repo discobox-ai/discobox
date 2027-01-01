@@ -2352,13 +2352,12 @@ type ReviewComment struct {
 }
 
 // ErrNotRunning is what Execs and Services answer for a discobox that is not
-// running. The server answers those reads from what the discobox last posted
-// rather than start it (ADR 26-10-11-657), and the workspace must not take
-// that for what is in the discobox now: it opens a tab for every live session
-// a listing reports, and a session the discobox last reported running went
-// down with it. Attaching would also start the discobox, and the poll must
-// never be what does that — a discobox stopped under an open workspace stays
-// stopped.
+// running. The server refuses those reads rather than start it
+// (ADR 26-12-31-025 §6): a discobox stopped under an open workspace stays
+// stopped. A server of an earlier release answers them with what the discobox
+// last posted, and that is this error too: the workspace opens a tab for every
+// live session a listing reports, and attaching to one would start the
+// discobox.
 var ErrNotRunning = errors.New("the discobox is not running")
 
 type DataSource interface {

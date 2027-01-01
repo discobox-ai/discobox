@@ -76,9 +76,7 @@ func TestEveryPublishedOperationIsServedByTheServer(t *testing.T) {
 	// These operations are used by the pool on the sandbox agent's listener.
 	// Keep their transport paths and methods even when the server routes move.
 	private := map[string]string{
-		"GET status":                       "get-sandbox-agent-status",
 		"GET status/wait":                  "wait-sandbox-agent-status",
-		"GET inventory":                    "get-sandbox-agent-inventory",
 		"GET runtime-config":               "get-sandbox-runtime-config",
 		"PUT runtime-config":               "put-sandbox-runtime-config",
 		"POST autostop/confirm":            "confirm-sandbox-autostop",

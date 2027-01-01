@@ -15,9 +15,9 @@ import (
 	"github.com/discobox-ai/discobox/cli/internal/tui"
 )
 
-// storedAnswerServer is a server whose discobox is not running: its reads are
-// answered with what the discobox last posted, stamped observedAt, and its
-// own row says the given runtime state (ADR 26-10-11-657 §4).
+// storedAnswerServer is a server of an earlier release whose discobox is not
+// running: its reads are answered with what the discobox last posted, stamped
+// observedAt, and its own row says the given runtime state.
 func storedAnswerServer(t *testing.T, sandboxID, runtimeState string) *App {
 	t.Helper()
 	const observedAt = `"observedAt":"2026-10-11T00:00:00Z"`

@@ -1,6 +1,6 @@
 // Package statuswait is the version behind GET .../status/wait: each part of
-// the status that wakes the pool (ADR 26-11-03-815, ADR 26-11-09-062) keeps a
-// Signal, and Wait holds a caller on all of them at once.
+// the status that wakes the pool (ADR 26-11-03-815) keeps a Signal, and Wait
+// holds a caller on all of them at once.
 package statuswait
 
 import (

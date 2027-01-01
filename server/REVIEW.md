@@ -253,3 +253,9 @@
   `os.Stderr` gets past both log export and `logOutput`. The SQL logger does
   that on purpose, and `server/DESIGN.md` says so; a new one should not do it
   by accident.
+- Before you delete a middleware with its feature, read every route that it
+  matches, not only the one it is named for. Why: `inventory_report_limit.go`
+  also held the body limits of the skills and source reset routes, which a
+  discobox may call. Deleting it with the inventory would have let one send a
+  body without end into the server's memory. Those limits are now in
+  `limitRequestBodies`, with a test of both routers.

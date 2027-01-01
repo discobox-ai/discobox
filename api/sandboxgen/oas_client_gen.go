@@ -109,17 +109,12 @@ type Invoker interface {
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/files/archive
 	ExportSandboxFiles(ctx context.Context, params ExportSandboxFilesParams) (ExportSandboxFilesOK, error)
-	// GetSandboxAgentInventory invokes get-sandbox-agent-inventory operation.
-	//
-	// What the sandbox's exec, service and tool lists and its terminals' screens answer right now, in
-	// one document, so the control plane can answer those reads while the sandbox is not running (ADR
-	// 26-10-11-657). Only a token carrying the inventory scope may read it.
-	//
-	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/inventory
-	GetSandboxAgentInventory(ctx context.Context, params GetSandboxAgentInventoryParams) (*SandboxAgentInventory, error)
 	// GetSandboxAgentStatus invokes get-sandbox-agent-status operation.
 	//
-	// Get sandbox-agent-reported status (git status, harness session state, active connections).
+	// Reads what the sandbox's agent says of the sandbox now: the state of its sources, its terminal
+	// sessions, the ports it serves, its processes, its idle-stop policy and its provisioning. runtime.
+	// agentStatus on the sandbox has only the part of it that listings show.
+	// It never starts the sandbox: it conflicts (409) when the sandbox is not running.
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/status
 	GetSandboxAgentStatus(ctx context.Context, params GetSandboxAgentStatusParams) (*SandboxAgentStatusResponse, error)
@@ -411,13 +406,12 @@ type Invoker interface {
 	UpdateSandboxAgentMeta(ctx context.Context, request *UpdateSandboxMetaBody, params UpdateSandboxAgentMetaParams) (*SandboxAgentMeta, error)
 	// WaitSandboxAgentStatus invokes wait-sandbox-agent-status operation.
 	//
-	// Answers with the version of what wakes the pool, the sandbox's listening ports, its harness
-	// configuration capture, and the state of its provisioning and of each feature in it. A call without
-	// `after`, or with an `after` that is not the current version, is answered at once; a call naming
-	// the current version is held until either changes or the agent's hold (25 seconds) passes, and then
-	// answered with the version as it is. The pool waits here so a newly bound port, or a harness
-	// sign-in to save, is reported at once rather than at the next status poll (ADR 26-11-03-815, ADR
-	// 26-11-09-062).
+	// Answers with the version of what wakes the pool, which is the state of the sandbox's provisioning
+	// and of each feature in it, and its out-of-memory kills. A call without `after`, or with an `after`
+	// that is not the current version, is answered at once. A call naming the current version is held
+	// until either changes or the agent's hold (25 seconds) passes, and then answered with the version
+	// as it is. The pool waits here so that a feature that fails, or a kill, is reported at once rather
+	// than at the next status poll.
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/status/wait
 	WaitSandboxAgentStatus(ctx context.Context, params WaitSandboxAgentStatusParams) (*SandboxAgentStatusWaitResponse, error)
@@ -1571,144 +1565,12 @@ func (c *Client) sendExportSandboxFiles(ctx context.Context, params ExportSandbo
 	return result, nil
 }
 
-// GetSandboxAgentInventory invokes get-sandbox-agent-inventory operation.
-//
-// What the sandbox's exec, service and tool lists and its terminals' screens answer right now, in
-// one document, so the control plane can answer those reads while the sandbox is not running (ADR
-// 26-10-11-657). Only a token carrying the inventory scope may read it.
-//
-// GET /api/projects/{projectId}/sandboxes/{sandboxId}/inventory
-func (c *Client) GetSandboxAgentInventory(ctx context.Context, params GetSandboxAgentInventoryParams) (*SandboxAgentInventory, error) {
-	res, err := c.sendGetSandboxAgentInventory(ctx, params)
-	return res, err
-}
-
-func (c *Client) sendGetSandboxAgentInventory(ctx context.Context, params GetSandboxAgentInventoryParams) (res *SandboxAgentInventory, err error) {
-	otelAttrs := []attribute.KeyValue{
-		otelogen.OperationID("get-sandbox-agent-inventory"),
-		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/inventory"),
-	}
-	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
-
-	// Run stopwatch.
-	startTime := time.Now()
-	defer func() {
-		// Use floating point division here for higher precision (instead of Millisecond method).
-		elapsedDuration := time.Since(startTime)
-		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
-	}()
-
-	// Increment request counter.
-	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
-
-	// Start a span for this request.
-	ctx, span := c.cfg.Tracer.Start(ctx, GetSandboxAgentInventoryOperation,
-		trace.WithAttributes(otelAttrs...),
-		clientSpanKind,
-	)
-	// Track stage for error reporting.
-	var stage string
-	defer func() {
-		if err != nil {
-			span.RecordError(err)
-			span.SetStatus(codes.Error, stage)
-			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
-		}
-		span.End()
-	}()
-
-	stage = "BuildURL"
-	u := uri.Clone(c.requestURL(ctx))
-	var pathParts [5]string
-	pathParts[0] = "/api/projects/"
-	{
-		// Encode "projectId" parameter.
-		e := uri.NewPathEncoder(uri.PathEncoderConfig{
-			Param:   "projectId",
-			Style:   uri.PathStyleSimple,
-			Explode: false,
-		})
-		if err := func() error {
-			return e.EncodeValue(conv.StringToString(params.ProjectId))
-		}(); err != nil {
-			return res, errors.Wrap(err, "encode path")
-		}
-		encoded, err := e.Result()
-		if err != nil {
-			return res, errors.Wrap(err, "encode path")
-		}
-		pathParts[1] = encoded
-	}
-	pathParts[2] = "/sandboxes/"
-	{
-		// Encode "sandboxId" parameter.
-		e := uri.NewPathEncoder(uri.PathEncoderConfig{
-			Param:   "sandboxId",
-			Style:   uri.PathStyleSimple,
-			Explode: false,
-		})
-		if err := func() error {
-			return e.EncodeValue(conv.StringToString(params.SandboxId))
-		}(); err != nil {
-			return res, errors.Wrap(err, "encode path")
-		}
-		encoded, err := e.Result()
-		if err != nil {
-			return res, errors.Wrap(err, "encode path")
-		}
-		pathParts[3] = encoded
-	}
-	pathParts[4] = "/inventory"
-	uri.AddPathParts(u, pathParts[:]...)
-
-	stage = "EncodeQueryParams"
-	q := uri.NewQueryEncoder()
-	{
-		// Encode "known" parameter.
-		cfg := uri.QueryParameterEncodingConfig{
-			Name:    "known",
-			Style:   uri.QueryStyleForm,
-			Explode: true,
-		}
-
-		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
-			if val, ok := params.Known.Get(); ok {
-				return e.EncodeValue(conv.StringToString(val))
-			}
-			return nil
-		}); err != nil {
-			return res, errors.Wrap(err, "encode query")
-		}
-	}
-	u.RawQuery = q.Values().Encode()
-
-	stage = "EncodeRequest"
-	r, err := ht.NewRequest(ctx, "GET", u)
-	if err != nil {
-		return res, errors.Wrap(err, "create request")
-	}
-
-	stage = "SendRequest"
-	resp, err := c.cfg.Client.Do(r)
-	if err != nil {
-		return res, errors.Wrap(err, "do request")
-	}
-	body := resp.Body
-	defer body.Close()
-
-	stage = "DecodeResponse"
-	result, err := decodeGetSandboxAgentInventoryResponse(resp)
-	if err != nil {
-		return res, errors.Wrap(err, "decode response")
-	}
-
-	return result, nil
-}
-
 // GetSandboxAgentStatus invokes get-sandbox-agent-status operation.
 //
-// Get sandbox-agent-reported status (git status, harness session state, active connections).
+// Reads what the sandbox's agent says of the sandbox now: the state of its sources, its terminal
+// sessions, the ports it serves, its processes, its idle-stop policy and its provisioning. runtime.
+// agentStatus on the sandbox has only the part of it that listings show.
+// It never starts the sandbox: it conflicts (409) when the sandbox is not running.
 //
 // GET /api/projects/{projectId}/sandboxes/{sandboxId}/status
 func (c *Client) GetSandboxAgentStatus(ctx context.Context, params GetSandboxAgentStatusParams) (*SandboxAgentStatusResponse, error) {
@@ -1794,6 +1656,27 @@ func (c *Client) sendGetSandboxAgentStatus(ctx context.Context, params GetSandbo
 	}
 	pathParts[4] = "/status"
 	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeQueryParams"
+	q := uri.NewQueryEncoder()
+	{
+		// Encode "only" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "only",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Only.Get(); ok {
+				return e.EncodeValue(conv.StringToString(string(val)))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	u.RawQuery = q.Values().Encode()
 
 	stage = "EncodeRequest"
 	r, err := ht.NewRequest(ctx, "GET", u)
@@ -6713,13 +6596,12 @@ func (c *Client) sendUpdateSandboxAgentMeta(ctx context.Context, request *Update
 
 // WaitSandboxAgentStatus invokes wait-sandbox-agent-status operation.
 //
-// Answers with the version of what wakes the pool, the sandbox's listening ports, its harness
-// configuration capture, and the state of its provisioning and of each feature in it. A call without
-// `after`, or with an `after` that is not the current version, is answered at once; a call naming
-// the current version is held until either changes or the agent's hold (25 seconds) passes, and then
-// answered with the version as it is. The pool waits here so a newly bound port, or a harness
-// sign-in to save, is reported at once rather than at the next status poll (ADR 26-11-03-815, ADR
-// 26-11-09-062).
+// Answers with the version of what wakes the pool, which is the state of the sandbox's provisioning
+// and of each feature in it, and its out-of-memory kills. A call without `after`, or with an `after`
+// that is not the current version, is answered at once. A call naming the current version is held
+// until either changes or the agent's hold (25 seconds) passes, and then answered with the version
+// as it is. The pool waits here so that a feature that fails, or a kill, is reported at once rather
+// than at the next status poll.
 //
 // GET /api/projects/{projectId}/sandboxes/{sandboxId}/status/wait
 func (c *Client) WaitSandboxAgentStatus(ctx context.Context, params WaitSandboxAgentStatusParams) (*SandboxAgentStatusWaitResponse, error) {

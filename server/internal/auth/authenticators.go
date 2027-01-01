@@ -257,10 +257,6 @@ var poolRuntimeActions = map[string]int{
 	"sandbox-secret-rejections":   0,
 	"sandbox-agent-status-tokens": 0,
 	"sandbox-agent-status":        0,
-	// What each sandbox's list reads answer, posted when it changes
-	// (ADR 26-10-11-657 §2). One call reports a batch, so it takes no
-	// trailing ID.
-	"sandbox-inventories": 0,
 	// The pool's resource report (ADR 0071, resource accounting). It addresses the pool itself, so
 	// it takes no trailing ID.
 	"resources": 0,

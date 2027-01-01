@@ -77,9 +77,9 @@ func localTools() ([]tools.Definition, error) {
 
 // toolCatalog is every tool one discobox can be worked on with.
 //
-// observedAt is zero unless the discobox was not running: its own layers are
-// then what it last posted, at that time, and may not be what it declares now
-// (ADR 26-10-11-657 §4).
+// observedAt is zero unless the discobox was not running and its server is an
+// older one: the discobox's own layers are then what it last posted, at that
+// time, and may not be what it declares now.
 func (a *App) toolCatalog(ctx context.Context, client *apiclientgen.Client, projectID, sandboxID string) (catalog []tools.Definition, observedAt time.Time, err error) {
 	boxed, observedAt, err := sandboxTools(ctx, client, projectID, sandboxID)
 	if err != nil {
@@ -114,9 +114,8 @@ func findTool(catalog []tools.Definition, id string) (tools.Definition, error) {
 }
 
 // errSandboxToolsNotReadable is the tool listing refused with a conflict. A
-// discobox that is not running is not started to list its tools: it is
-// answered from what it last posted, and refused when it posted no tools
-// (ADR 26-10-11-657 §4). Listing stops there. Running a tool is use, and
+// discobox that is not running is not started to list its tools, and the
+// server refuses. Listing stops there. Running a tool is use, and
 // goes on to start the discobox (runTool).
 var errSandboxToolsNotReadable = errors.New("the discobox's tools cannot be read")
 

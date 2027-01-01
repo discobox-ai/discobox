@@ -9,12 +9,9 @@ import (
 	"github.com/discobox-ai/discobox/cli/internal/tui"
 )
 
-// sandboxPortTargets is what the sandbox is serving, as its agent last reported
-// it — the ports its own processes were seen listening on (ADR 0046) and the
-// ones its services declare (ADR 0076). It rides the same push that carries the
-// git state and the terminal titles, so a listing can show it for every row
-// without reaching into anything, and `discobox proxy` can forward it without
-// asking the sandbox anything else.
+// sandboxPortTargets is what the sandbox is serving, as its agent says now
+// (withLivePorts) — the ports its own processes were seen listening on (ADR 0046) and the
+// ones its services declare (ADR 0076).
 //
 // The bind address is kept, because a forward has to name a host to dial:
 // the tunnel dials from inside the sandbox's network namespace, and a process
@@ -138,8 +135,8 @@ func sandboxListeningPorts(sb apimodel.Sandbox) []tui.Port {
 	return out
 }
 
-// reportedPorts is the agent's last port report, or nothing when it has not
-// made one. Both the forward and the header are drawn from it, so they can
+// reportedPorts is the ports the sandbox was read with, or nothing when it was
+// read without them. Both the forward and the header are drawn from it, so they can
 // never disagree about what the sandbox is serving.
 func reportedPorts(sb apimodel.Sandbox) []sandboxapi.SandboxAgentListeningPort {
 	agentStatus, ok := sb.Runtime.AgentStatus.Get()

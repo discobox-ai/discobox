@@ -129,9 +129,8 @@ func (a *App) newSandboxServiceLogsCommand() *cobra.Command {
 }
 
 // listSandboxServices lists a discobox's declared services. Like the exec
-// listing it does not start a discobox that is not running: observedAt is
-// then when the discobox last posted what is returned, and zero for a live
-// answer (ADR 26-10-11-657 §4).
+// listing it does not start a discobox that is not running, which is refused
+// (notRunning). observedAt is as listSandboxExecs has it.
 func listSandboxServices(ctx context.Context, client *apiclientgen.Client, projectID, sandboxID string) ([]apimodel.SandboxService, time.Time, error) {
 	res, err := client.ListSandboxServices(ctx, apiclientgen.ListSandboxServicesParams{
 		ProjectId: projectID,

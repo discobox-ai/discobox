@@ -8,7 +8,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/programstatus"
 )
 
-// A pool agent reports on each sandbox every 15 to 60 seconds. Each kind of
+// A pool agent reports on each sandbox often. Each kind of
 // report has a table of its own, with one row per sandbox, so that a report
 // that changes nothing the server acts on writes one narrow row and neither
 // writes nor locks the sandboxes row (ADR 26-12-31-025). The store inserts a
@@ -20,8 +20,8 @@ import (
 // reports, only an agent status writes it (Store.UpdateSandboxAgentStatus).
 type SandboxAgentReport struct {
 	SandboxID string `gorm:"primaryKey;column:sandbox_id;type:text"`
-	// Status is the agent's status document, without the raw process counters
-	// (WithoutProcessCounters). Nil until the agent has reported.
+	// Status is the part of the agent's status that is kept
+	// (agentreport.Reduce). Nil until the agent has reported.
 	Status     RawJSON    `gorm:"column:status;type:text"`
 	ObservedAt *time.Time `gorm:"column:observed_at"`
 	// ProbeAt is when the pool last asked the agent for a status, whether or
@@ -290,24 +290,4 @@ func powerFacts(status []byte) (powerDown string, wakeAt *time.Time) {
 		return SandboxPowerDownIdle, wakeAt
 	}
 	return "", wakeAt
-}
-
-// WithoutProcessCounters is an agent status without its resources member: the
-// cumulative counters of every process, which the pool agent turns into the
-// rates of the resource report. Nothing reads them from a stored status, and
-// they are most of its size (ADR 26-12-31-025 §2).
-func WithoutProcessCounters(status RawJSON) RawJSON {
-	var members map[string]json.RawMessage
-	if json.Unmarshal(status, &members) != nil {
-		return status
-	}
-	if _, ok := members["resources"]; !ok {
-		return status
-	}
-	delete(members, "resources")
-	stripped, err := json.Marshal(members)
-	if err != nil {
-		return status
-	}
-	return stripped
 }

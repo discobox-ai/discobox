@@ -284,11 +284,10 @@ clock, so poll skew inside a tick cannot distort a rate. A missing previous
 sample reports *no* rate rather than zero: "not measured yet" and "idle" are
 different claims.
 
-**The status relay stays opaque.** Two fields are read out of the polled
-payload — `observedAt` and `resources` — and the payload itself is still
-forwarded as received, never re-serialized from a parsed structure, so a field
-this agent does not model still reaches the control plane. The computed figures
-travel in this agent's own report, never merged into the sandbox-agent's.
+**A new status member is not reported until `pkg/agentreport` names it.** The
+poller sends the control plane only the members that package lists, and drops
+every other one. The computed figures travel in this agent's own resource
+report. They are never merged into the sandbox agent's status.
 
 **The pool's snapshots ride every report** (`snapshots`, from
 `Runtime.Snapshots`): an image list and a few small records, cheap enough
@@ -470,7 +469,7 @@ authorization. See [Machine agent endpoints](sandboxruntime/DESIGN.md#machine-ag
 ```mermaid
 flowchart LR
     poll["status poll<br/>statuspoll.go"] --> dialer
-    wait["port wait<br/>statuswait.go"] --> dialer
+    wait["status wait<br/>statuswait.go"] --> dialer
     proxy["sandbox-agent and port proxies<br/>server/sandbox_proxy.go"] --> dialer
     health["boot health wait<br/>waitForSandboxAgent"] --> dialer
     deliver["runtime-config delivery<br/>runtimeconfig.go"] --> dialer
@@ -514,7 +513,7 @@ flowchart LR
   agent speaks TLS ([The Agent's TLS](#the-agents-tls)); every other port is
   the sandbox's own, and stays as the runtime dials it.
 - The connection is never an authority. The sandbox agent validates its own
-  token on every request — the status poll's `status:read` and `inventory:read` token (ADR 0030),
+  token on every request — the status poll's `status:read` token (ADR 0030),
   the proxy's downstream `Authorization`, the pool-signed runtime-config
   token — and a lost connection is not a
   power-state signal: power state comes from the runtime's own channel below.
@@ -1049,13 +1048,13 @@ exec-events reads are what the sandbox recorded about itself (ADR 0130), and
 starting a stopped sandbox to read them would undo the stop they may be read to
 explain — ADR 0108's idle stop above all. The same holds for a terminal's
 screen and a wait on it (ADR 0137), the watch on a box's execs and hooks
-([ADR 26-12-15-192](../docs/adr/26-12-15-192-a-box-streams-its-execs-and-hooks-to-a-watcher.md)), and for listing execs, services or tools
-and reading one exec or service ([ADR 26-10-11-657](../docs/adr/26-10-11-657-a-stopped-discobox-is-read-from-what-it-last-posted.md) §4). A sandbox that is not running answers
+([ADR 26-12-15-192](../docs/adr/26-12-15-192-a-box-streams-its-execs-and-hooks-to-a-watcher.md)), its status, and for listing execs, services or tools
+and reading one exec or service ([ADR 26-12-31-025](../docs/adr/26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md) §6). A sandbox that is not running answers
 409 saying so, with the state it was found in in
 `X-Discobox-Sandbox-Not-Running` (`model.SandboxNotRunningHeader`): that
-header is how the control plane knows to answer the screen and the lists from
-the sandbox's last inventory. One still booting is refused the same way by
-an observe — the audit reads, the screen and the wait, which an orchestrator
+header is how the control plane knows to answer with its own refusal, which
+tells a person how to start the sandbox. One still booting is refused the same way by
+an observe — the audit reads, the status, the screen and the wait, which an orchestrator
 polls; an inspect — the lists — waits the boot out (`waitOutBoot`), which
 starts nothing, because a client that has just created or started a sandbox
 lists it next. One the runtime does not know passes through to the proxy. The
@@ -1372,16 +1371,15 @@ or push failure never affects sandbox lifecycle. The bearer token for each
 sandbox-agent call is a short-lived, `status:read`-only token the control
 plane mints on request (`/api/pool-agent/{pool_id}/sandbox-agent-status-tokens`)
 and the poller caches per sandbox, refreshing before expiry. Cache fills are
-serialized across ticks and port waiters, so concurrent misses reuse the
+serialized across ticks and status waiters, so concurrent misses reuse the
 first mint; the shared state mutex is released during the mint request. Pool-agent holds
 no key sandbox-agent trusts on its own, so this indirection is what lets the
 poll loop reach sandbox-agent's authenticated status route without discobox-
 server ever originating a request into a sandbox itself. See
 [ADR 0030](../docs/adr/0030-pool-agent-polls-and-pushes-sandbox-agent-status.md).
 
-Between ticks the poller **waits on each running sandbox's ports, harness
-configuration, provisioning and out-of-memory kills** (`statuswait.go`, [ADR 26-11-03-815](../docs/adr/26-11-03-815-a-pool-waits-on-a-sandboxs-ports-and-reports-a-change-at-once.md),
-[ADR 26-11-09-062](../docs/adr/26-11-09-062-a-harness-change-wakes-the-pool-like-a-port.md),
+Between ticks the poller **waits on each running sandbox's provisioning and
+out-of-memory kills** (`statuswait.go`, [ADR 26-11-03-815](../docs/adr/26-11-03-815-a-pool-waits-on-a-sandboxs-ports-and-reports-a-change-at-once.md),
 [ADR 26-11-11-560](../docs/adr/26-11-11-560-reprovision-reruns-a-running-boxs-failed-features-in-place.md) §6,
 [ADR 26-12-01-242](../docs/adr/26-12-01-242-an-out-of-memory-kill-in-a-box-is-recorded-by-its-sandbox-agent-and-reported-as-the-boxs-state.md) §3):
 one held `GET .../status/wait` per sandbox, with the same token. A waiter is
@@ -1390,11 +1388,11 @@ it leaves running), and the tick starts and prunes them as a backstop — except
 for a sandbox whose state changed after the tick listed, which its list is
 older than. The
 first call names no version, and the agent answers it at once. Each later call
-names the last version seen. The agent holds that call until the sandbox's
-ports change, a feature's provisioning state changes, an out-of-memory kill is
-recorded in the sandbox, or 25s pass. The version is opaque, and the pool never
+names the last version seen. The agent holds that call until a feature's
+provisioning state changes, an out-of-memory kill is recorded in the sandbox, or
+25s pass. Ports do not wake it, because they are not reported. The version is opaque, and the pool never
 learns which change moved it. A changed version — the first answer
-included, since a port may have been bound before the waiter connected — wakes the loop, which polls and
+included, since a feature may have failed before the waiter connected — wakes the loop, which polls and
 pushes that sandbox's status then, on the same loop as the tick so reports
 stay ordered; queued wakes are drained into one batch. Wakes for one sandbox
 are at least 2s apart, since the box decides what its version is; a change
@@ -1403,20 +1401,25 @@ anything itself. An agent answering 404 or no version predates the route and
 is asked again every five minutes; a failed wait retries after 2s, and a
 quick answer with the version named backs off rather than spin.
 
-The standing tick also reads each sandbox's **inventory** (`inventorypoll.go`,
-[ADR 26-10-11-657](../docs/adr/26-10-11-657-a-stopped-discobox-is-read-from-what-it-last-posted.md) §2) — what its exec, service and tool lists and its terminals' screens
-answer — with the same token, which carries `inventory:read` beside
-`status:read`, and posts what it read to
-`/api/pool-agent/{pool_id}/sandbox-inventories`. An inventory is sent in full only
-when it changed: the sandbox agent is asked with the digest the control plane
-last took (`?known=`) and answers "unchanged" to it, and the entry then
-carries the digest alone, which moves the stored inventory's observation time
-forward. A digest counts as taken only once the control plane's answer does
-not name the sandbox as wanted, so an inventory it does not hold is sent in
-full on the next tick. A report carries at most 8 MiB of inventories
-(`inventoryReportBatches`), so a large pool's first tick is several reports
-rather than one the size of the pool. An inventory over 4 MiB is not posted, and a sandbox agent without the route — or a token
-without the scope, from a control plane older than this — is skipped quietly.
+**What is sent** ([ADR 26-12-31-025](../docs/adr/26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md) §2).
+The poller reduces each status with [`pkg/agentreport`](../pkg/agentreport) to
+what the server acts on and what a listing shows. It sends the result only when
+it differs from the last report that the server accepted (`statusreport.go`).
+Most polls send nothing. An unchanged report is sent when:
+
+- the last client access is a minute later than the one last sent
+- the last accepted report is 10 minutes old
+- the sandbox asks for a power-down, because the server may have put the last
+  one off
+- the server accepted a new runtime state for the sandbox
+  (`statesAccepted`), the runtime reported a state change, or the agent was
+  unreachable
+
+The record of the last report is taken before the poll and replaced when it is
+forgotten, so a report that was already on its way when a state changed does not
+count as accepted. The resource counters in the status stay in the pool agent,
+for its own resource report. Everything else in a status is read live, through
+the sandbox-agent proxy (`GET .../sandboxes/{sandboxId}/status`).
 
 `pool-sync` (scope `pool:sync`) is how a shared host daemon reclaims *whole*
 orphaned pools, which no single pool agent can do alone (it dies with its pool).

@@ -1014,8 +1014,8 @@ Drive it from `-H shell` boxes of the dev pool (see the console section for
   bridge `Started` lines and the first `discobox-exec-*` unit. A file's mtime is
   when it was staged, not when it was renamed into place, so `ready`'s mtime
   predates the units it waits for.
-- The applied revision the control plane sees:
-  `d admin box get <id> -o json | jq .runtime.agentStatus.runtimeConfigRevision`.
+- The applied revision, which only the running box's own status has:
+  `curl -s --unix-socket <server socket> http://d/api/projects/<project>/sandboxes/<id>/agent/status | jq .runtimeConfigRevision`.
 - Secrets reaching a running box: `d secret create`, then
   `d secret bind <secret> --harness <shell-config> --as ENV` (or `--project-wide`,
   or a box); every box the binding covers gets it, running ones by a pushed
@@ -1378,8 +1378,9 @@ discobox-power sleep --wake-in 2m --note x`, then watch the row:
 `sqlite3 -readonly .tmp/discobox/discobox.db "select runtime_state,
 wake_at, wake_epoch from sandboxes where id='<sbx>'"` every 10s.
 
-- Handed over first: `admin box get <id> -o json | jq .runtime.agentStatus.autostop`
-  shows `controlPlanePower: true` *and* an `idle` field once the pool has
+- Handed over first: `jq .autostop` of the running box's own status
+  (`GET /api/projects/<project>/sandboxes/<id>/agent/status`) shows
+  `controlPlanePower: true` *and* an `idle` field once the pool has
   delivered `agent.controlPlanePower` (a second runtime-config revision); the
   box has `/run/discobox/control-plane-power`.
 - Expected: `stopped` with `wake_at` set within ~20s (a status poll, a push,

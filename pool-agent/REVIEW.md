@@ -346,8 +346,8 @@ The sandbox-directed routes have no problem document to carry a `type`: they
 are proxied onward and refuse in plain text, which git and the CLI relay to a
 person as it stands. Their condition travels in a header instead.
 `requireRunning`'s 409 sets `model.SandboxNotRunningHeader` to the state it
-found, and the control plane answers the reads it holds an inventory for from
-that inventory when it sees it (ADR 26-10-11-657 §4). Do not let it match the
+found, and the control plane replaces the refusal of a list, a screen or the
+status with its own when it sees it (ADR 26-12-31-025 §6). Do not let it match the
 text there either.
 
 ## Running is not ready
@@ -1401,17 +1401,22 @@ is #2285 again.
 ## The status loop is the only thing that pushes status
 
 - **A status waiter only wakes the loop** (`statuswait.go`, `waitForChanges`;
-  ADRs 26-11-03-815 and 26-11-09-062).
+  ADR 26-11-03-815).
   It never polls the status or pushes a report itself: the control plane
   keeps the last status written, not the newest, so a second pusher would let
   an older report land after a newer one.
+- **What decides that a report was accepted is read before the report's time**
+  (`pollAndReport`). The control plane passes over a report whose `probeAt` is
+  older than the sandbox's last state change, and answers as if it took it. Read
+  `acceptedReportOf` and `stateChangesSoFar` before `probeAt` is taken, or a
+  state that is accepted in between has the poller record a report that the
+  control plane dropped, and an unchanged status is not sent again for 10 minutes.
 - **A waiter must not spin.** Every way a wait can come back without holding —
   a failure, a 404, no version, the named version answered at once — is
   followed by a pause, or one sandbox with an older or broken agent costs a
   connection per millisecond. So is a *changed* version: the box decides what
-  its version is, so a hostile agent, or an honest test run starting servers,
-  moves it on every answer, and each wake is a status computation and a
-  control-plane write. Wakes for one sandbox are spaced by the pool
+  its version is, so a hostile agent moves it on every answer, and each wake is
+  a status computation and may be a control-plane write. Wakes for one sandbox are spaced by the pool
   (`sandboxAgentStatusWakeSpacing`), never by what the sandbox answers.
 - **A tick's list does not undo a newer start or stop.** Listing sandboxes is
   not instant, and a start delta that arrives during it is newer than the

@@ -64,14 +64,11 @@ const (
 	// processes through its agent's relay (ADR 26-11-24-418 §3). Nothing
 	// else carries it.
 	ScopePoolPprof = "pool:pprof"
-	// ScopeStatusRead authorizes only the sandbox-agent status endpoint, and
-	// ScopeInventoryRead only its inventory endpoint (ADR 26-10-11-657 §1).
-	// They are the two scopes MintSandboxAgentStatusTokens mints, hardcoded
-	// there rather than accepted from the caller, so a pool agent can never
-	// obtain a sandbox-agent token broader than those two reads through that
-	// path.
-	ScopeStatusRead    = "status:read"
-	ScopeInventoryRead = "inventory:read"
+	// ScopeStatusRead authorizes only the sandbox-agent status endpoint. It is
+	// the one scope MintSandboxAgentStatusTokens mints, hardcoded there rather
+	// than accepted from the caller, so a pool agent can never obtain a
+	// sandbox-agent token broader than that read through that path.
+	ScopeStatusRead = "status:read"
 
 	TokenTTL  = 15 * time.Minute
 	ClockSkew = 5 * time.Minute

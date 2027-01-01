@@ -16,7 +16,7 @@ import (
 // The provisioning log reaches a running sandbox's agent with exec:read, as
 // an inspect, which never starts one (ADR 26-11-25-752 §5).
 func TestProvisionLogsReachARunningSandbox(t *testing.T) {
-	router, stubs, reached := inventoryReadFixture(t, model.SandboxRuntimeStateRunning, func(w http.ResponseWriter, r *http.Request) {
+	router, stubs, reached := runningReadFixture(t, model.SandboxRuntimeStateRunning, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/sandboxes/sandbox-1/provision/logs") {
 			http.Error(w, "wrong route "+r.Method+" "+r.URL.Path, http.StatusTeapot)
 			return
@@ -42,16 +42,13 @@ func TestProvisionLogsReachARunningSandbox(t *testing.T) {
 // A sandbox that is not running is refused with a conflict: starting it
 // would begin a run that writes the log asked for.
 func TestProvisionLogsRefuseASandboxThatIsNotRunning(t *testing.T) {
-	router, stubs, reached := inventoryReadFixture(t, model.SandboxRuntimeStateStopped, notRunningAnswer)
+	router, _, reached := runningReadFixture(t, model.SandboxRuntimeStateStopped, notRunningAnswer)
 	resp := getProvisionLogs(router)
 	if *reached != 1 {
 		t.Fatalf("pool reached %d times", *reached)
 	}
 	if resp.Code != http.StatusConflict || !strings.Contains(resp.Body.String(), "is not running") {
 		t.Fatalf("status = %d, body = %s", resp.Code, resp.Body.String())
-	}
-	if len(stubs.inventoryReads) != 0 {
-		t.Fatal("answered from the inventory")
 	}
 }
 

@@ -32,14 +32,14 @@ func TestTerminalReadsDistinguishPreparationFromUnknownTerminal(t *testing.T) {
 	token := signToken("project-1", "sandbox-1", "worker-1", ScopeExecRead)
 	for _, suffix := range []string{"", "/screen"} {
 		t.Run("primary"+suffix, func(t *testing.T) {
-			resp := getInventory(t, router, "/api/projects/project-1/sandboxes/sandbox-1/execs/primary"+suffix, token)
+			resp := getAsPool(t, router, "/api/projects/project-1/sandboxes/sandbox-1/execs/primary"+suffix, token)
 			body := strings.ToLower(resp.Body.String())
 			if resp.Code == http.StatusNotFound || !strings.Contains(body, "prepar") && !strings.Contains(body, "provision") {
 				t.Errorf("terminal read while preparing = %d %s; want preparation guidance instead of missing exec", resp.Code, resp.Body.String())
 			}
 		})
 		t.Run("unknown"+suffix, func(t *testing.T) {
-			resp := getInventory(t, router, "/api/projects/project-1/sandboxes/sandbox-1/execs/exec-does-not-exist"+suffix, token)
+			resp := getAsPool(t, router, "/api/projects/project-1/sandboxes/sandbox-1/execs/exec-does-not-exist"+suffix, token)
 			if resp.Code != http.StatusNotFound {
 				t.Errorf("unknown terminal = %d %s; want 404", resp.Code, resp.Body.String())
 			}
@@ -81,13 +81,13 @@ func TestCommandCreationWhilePreparingIsCancelable(t *testing.T) {
 	if resp.Code != http.StatusConflict || !strings.Contains(resp.Body.String(), "preparing") {
 		t.Fatalf("cancellation = %d %s", resp.Code, resp.Body.String())
 	}
-	list := getInventory(t, router, "/api/projects/project-1/sandboxes/sandbox-1/execs", token)
+	list := getAsPool(t, router, "/api/projects/project-1/sandboxes/sandbox-1/execs", token)
 	if list.Code != http.StatusOK || !strings.Contains(list.Body.String(), `"execs":[]`) {
 		t.Fatalf("canceled creation left an exec: %d %s", list.Code, list.Body.String())
 	}
 	cfg.Provision.Fail(errors.New("core installation failed"))
 	for _, suffix := range []string{"", "/screen"} {
-		failed := getInventory(t, router, "/api/projects/project-1/sandboxes/sandbox-1/execs/primary"+suffix, token)
+		failed := getAsPool(t, router, "/api/projects/project-1/sandboxes/sandbox-1/execs/primary"+suffix, token)
 		if failed.Code != http.StatusConflict || !strings.Contains(failed.Body.String(), "core installation failed") {
 			t.Fatalf("failed preparation = %d %s", failed.Code, failed.Body.String())
 		}
@@ -104,7 +104,7 @@ func TestPrimaryReadsBeforeRecordAndShim(t *testing.T) {
 	token := signToken("project-1", "sandbox-1", "worker-1", ScopeExecRead)
 	// No provision gate remains, but boot has not yet made the first record.
 	for _, suffix := range []string{"", "/screen"} {
-		resp := getInventory(t, built.router, "/api/projects/project-1/sandboxes/sandbox-1/execs/primary"+suffix, token)
+		resp := getAsPool(t, built.router, "/api/projects/project-1/sandboxes/sandbox-1/execs/primary"+suffix, token)
 		if resp.Code != http.StatusConflict || !strings.Contains(resp.Body.String(), "preparing") {
 			t.Fatalf("before record: %d %s", resp.Code, resp.Body.String())
 		}
@@ -114,12 +114,12 @@ func TestPrimaryReadsBeforeRecordAndShim(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"primary", e.ID} {
-		resp := getInventory(t, built.router, "/api/projects/project-1/sandboxes/sandbox-1/execs/"+id+"/screen", token)
+		resp := getAsPool(t, built.router, "/api/projects/project-1/sandboxes/sandbox-1/execs/"+id+"/screen", token)
 		if resp.Code != http.StatusConflict || !strings.Contains(resp.Body.String(), "preparing") {
 			t.Fatalf("before shim: %d %s", resp.Code, resp.Body.String())
 		}
 	}
-	resp := getInventory(t, built.router, "/api/projects/project-1/sandboxes/sandbox-1/execs/primary", token)
+	resp := getAsPool(t, built.router, "/api/projects/project-1/sandboxes/sandbox-1/execs/primary", token)
 	if resp.Code != http.StatusOK || !strings.Contains(resp.Body.String(), `"status":"starting"`) {
 		t.Fatalf("starting record: %d %s", resp.Code, resp.Body.String())
 	}

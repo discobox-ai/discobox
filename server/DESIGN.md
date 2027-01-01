@@ -93,8 +93,7 @@ sandboxes name it (`services.SandboxesToAPI`). The rows share the converted
 value, so no code may change a row's pool or harness config in place.
 `summary` converts the same rows, then the handler replaces each row's
 `runtime.agentStatus` and its timestamp with `runtime.agentSummary`
-(`pkg/agentsummary.Derive`, over the report after the current-harness
-normalization), a fixed field set. The server still derives display names and
+(`pkg/agentsummary.Derive`), a fixed field set. The server still derives display names and
 states from the stored report; the view changes only what is served.
 
 Explicit start, repair and purge can publish request progress before their
@@ -167,7 +166,7 @@ Current proxy routes:
   is an action: the server has the pool start a stopped sandbox before it
   forwards.
 - `/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs...`, `.../services...`,
-  `.../harness-hooks`, `.../exec-events`, `.../reprovision`, `.../provision/logs` and `.../watch` forward their path suffix to the pool-agent sandbox
+  `.../harness-hooks`, `.../exec-events`, `.../reprovision`, `.../provision/logs`, `.../status` and `.../watch` forward their path suffix to the pool-agent sandbox
   route, which reaches the sandbox-agent exec API. The pool agent and sandbox
   agent own serving that API; the server owns project authorization, scope
   selection, lease/token injection, and naming what each request is for
@@ -432,27 +431,23 @@ See [`internal/rexproject/DESIGN.md`](internal/rexproject/DESIGN.md).
 
 ### Reads of a Sandbox That Is Not Running
 
-Six exec-proxy reads never start a sandbox: listing execs, services or tools,
-reading one exec or service, and a terminal's screen
-([ADR 26-10-11-657](../docs/adr/26-10-11-657-a-stopped-discobox-is-read-from-what-it-last-posted.md)).
-The pool agent refuses them for a sandbox that is not running, marking the
-409 with `X-Discobox-Sandbox-Not-Running`, and the proxy
-(`sandbox_agent_terminals_proxy.go`) answers that refusal from the inventory
-the sandbox last posted (`SandboxService.ReadSandboxInventory`): the part as
-posted, plus `observedAt`. After a harness switch, the new `currentHarnessId` alone is composed from the
-selected config, including in cached status sessions; historical `harnessId`,
-unknown fields and timestamps stay as posted (ADR 26-10-24-650 §4).
-A live answer has no `observedAt`. A sandbox that
-has posted nothing, or lacks the part read, is a 409: one starting or being
-repaired says so (`underwayState`), any other tells the caller that reading
-does not start it and how to.
+Some exec-proxy reads are answered only while the sandbox runs, and never start
+it ([ADR 26-12-31-025](../docs/adr/26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md) §6): listing execs, services or tools,
+reading one exec or service, a terminal's screen, the provisioning log, and the
+sandbox's status. Reprovision follows the same rule, though it acts
+(ADR 26-11-11-560 §5).
 
-Reprovision is an inspect too, so it never starts a sandbox either, but it
-acts and has nothing to answer from an inventory: the same refusal, or a
-stopped sandbox on a pool that cannot be asked, is a 409 saying the sandbox is
-not running (ADR 26-11-11-560 §5). The provisioning log is an inspect on the
-same terms: a stopped sandbox is a 409, and its client shows the status the
-sandbox last posted instead (ADR 26-11-25-752 §5).
+The pool agent refuses them for a sandbox that is not running and marks the 409
+with `X-Discobox-Sandbox-Not-Running`. The proxy
+(`sandbox_agent_terminals_proxy.go`) replaces that refusal with its own 409
+(`SandboxService.SandboxNotRunning`). The message says that the sandbox is not
+running, that the read does not start it, and how to start it. For a sandbox
+that is starting or being repaired, it says to try again. The server keeps no
+copy of what these reads answer.
+
+`GET .../agent/status` is the sandbox's whole status, as its agent computes it
+now. The row's `runtime.agentStatus` is the reduced one that the pool reports
+(`pkg/agentreport`), which has no ports. `only=ports` asks for the ports alone.
 
 ```mermaid
 sequenceDiagram
@@ -460,22 +455,21 @@ sequenceDiagram
     participant S as server proxy
     participant P as pool agent
     participant A as sandbox agent
-    C->>S: GET .../execs
+    C->>S: GET .../agent/execs
     S->>P: proxied (AcquireRunningSandboxHTTPClient)
     alt sandbox running
         P->>A: forwarded
         A-->>C: live answer
     else not running
         P-->>S: 409 + X-Discobox-Sandbox-Not-Running
-        S-->>C: last inventory's answer + observedAt
+        S-->>C: 409, not running
     end
 ```
 
 The pool agent decides, not the row: `runtimeState` lags an action that has
 just started the sandbox. The row is consulted only when the pool is not
-reachable, where a sandbox recorded as stopped is still read from its
-inventory. Every other route is proxied as before, and is what starts a
-stopped sandbox.
+reachable, where a sandbox recorded as stopped is refused as not running.
+Every other route is proxied as before, and is what starts a stopped sandbox.
 
 Authorization must be decidable from request attributes available before body
 interpretation: authenticated principal, method, route/path parameters, query
@@ -1153,6 +1147,19 @@ or a rollback one server at a time, works with these costs:
   server stops corrects the event.
 - The older server may accept a state report that is older than one that a new
   server accepted. The next complete report, within 60 seconds, corrects it.
+- `sandbox_inventories` is dropped once no older server is live. An older
+  server creates the table again when it starts. One that returns without
+  starting, because its lease had lapsed, cannot store an inventory or delete a
+  sandbox until it is restarted.
+- The older server shows no ports for a sandbox whose pool agent is already the
+  new one, because the pool no longer reports them.
+
+A CLI from before this release lists and forwards no ports from a server of this
+release. `discobox proxy --port` still works.
+
+A pool agent from before this release does not forward the status read, and a
+server of this release drops the ports that it reports. The CLI and the console
+show no ports for its sandboxes until the pool agent is upgraded.
 
 ## Why the Server Stopped
 

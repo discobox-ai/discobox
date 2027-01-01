@@ -673,15 +673,7 @@ func sandboxRuntimeToAPI(sandbox *model.Sandbox, reports model.SandboxReports, b
 		runtime.OomKill = converted
 	}
 	if len(reports.Agent.Status) > 0 {
-		status := reports.Agent.Status
-		if sandbox.HarnessChangeID != "" && sandbox.HarnessConfigID != nil {
-			var err error
-			status, err = sandboxAgentStatusCurrentHarness(status, *sandbox.HarnessConfigID)
-			if err != nil {
-				return serverapi.SandboxRuntime{}, err
-			}
-		}
-		if err := json.Unmarshal(status, &runtime.AgentStatus); err != nil {
+		if err := json.Unmarshal(reports.Agent.Status, &runtime.AgentStatus); err != nil {
 			return serverapi.SandboxRuntime{}, fmt.Errorf("sandbox agentStatus: %w", err)
 		}
 	}

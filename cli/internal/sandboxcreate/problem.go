@@ -33,6 +33,18 @@ func (e *ProblemError) Error() string {
 	}
 }
 
+// RequestError is a sandbox agent route's refusal: the status it was answered
+// with, and the message in its body. The message can be the box's own text, so
+// Error escapes it.
+type RequestError struct {
+	Status  int
+	Message string
+}
+
+func (e *RequestError) Error() string {
+	return fmt.Sprintf("request failed: %d %s", e.Status, displaySafe(e.Message))
+}
+
 // ResponseError is the error a response other than the one a call expects
 // stands for: the server's problem as a *ProblemError, the legacy error body
 // as its text, and anything else as what it is.
@@ -50,11 +62,11 @@ func ResponseError(res any) error {
 	}
 	if problem, ok := res.(*apiclientgen.ErrorResponseStatusCode); ok {
 		status := problem.StatusCode
-		if message := displaySafe(problem.Response.Error); message != "" {
-			return fmt.Errorf("request failed: %d %s", status, message)
+		if message := problem.Response.Error; message != "" {
+			return &RequestError{Status: status, Message: message}
 		}
 		if status != 0 {
-			return fmt.Errorf("request failed: %d %s", status, http.StatusText(status))
+			return &RequestError{Status: status, Message: http.StatusText(status)}
 		}
 	}
 	return fmt.Errorf("unexpected response type %T", res)

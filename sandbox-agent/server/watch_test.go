@@ -394,8 +394,8 @@ func TestWatchedExecJoinsWhatTheProgramShows(t *testing.T) {
 // defines it, plus the three the watch joins
 // in. It is written out whole rather than composed: an allOf over
 // SandboxExec, whose additionalProperties is false, would refuse the very
-// fields it adds. observedAt is left out: it marks an answer from the
-// server's inventory, and the watch is only ever the running sandbox's.
+// fields it adds. observedAt is left out: only a server of an
+// earlier release sets it, on an answer for a sandbox that is not running.
 func TestWatchedExecSchemaIsTheListedExecWithWhatItsProgramShows(t *testing.T) {
 	type schema struct {
 		AdditionalProperties *bool          `yaml:"additionalProperties"`

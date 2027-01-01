@@ -482,6 +482,9 @@ flowchart LR
 - A table on one side only, or a column only the target has, fails the move.
   A column only the snapshot has (one an upgrade left: retired, or kept for
   its history) is added to the target and carried.
+- A table that `Migrate` leaves in place for an older server beside this one
+  is dropped from the snapshot, which no server uses (`sandbox_inventories`,
+  ADR 26-12-31-025 §5).
 - A sequence a column draws from is advanced past the copied values.
 - Anything failing rolls back the transaction, `Migrate` included, so the
   target is left as it was.

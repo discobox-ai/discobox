@@ -52,6 +52,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 COPY pkg/agentlayer ./pkg/agentlayer
 COPY pkg/agentcreds ./pkg/agentcreds
+COPY pkg/agentreport ./pkg/agentreport
 COPY api ./api
 COPY pkg/auditid ./pkg/auditid
 COPY pkg/callbudget ./pkg/callbudget

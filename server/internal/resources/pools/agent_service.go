@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm"
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
+	"github.com/discobox-ai/discobox/pkg/agentreport"
 	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/poolhealth"
@@ -222,13 +223,12 @@ func (s *Service) sandboxesOnPool(ctx context.Context, pool *model.Pool) (map[st
 
 // MintSandboxAgentStatusTokens mints short-lived sandbox-agent tokens for the
 // sandboxes a pool agent requests, so its standing poll can read each
-// sandbox agent's status (ADR 0030) and inventory (ADR 26-10-11-657) without
-// discobox-server ever originating a call into a sandbox itself.
+// sandbox agent's status (ADR 0030) without discobox-server ever originating a
+// call into a sandbox itself.
 //
-// The minted scopes are always exactly ScopeStatusRead and
-// ScopeInventoryRead, Go literals never derived from the request: there is no
-// code path here, buggy or malicious, by which this endpoint can mint
-// anything broader.
+// The minted scope is always exactly ScopeStatusRead, a Go literal never
+// derived from the request: there is no code path here, buggy or malicious, by
+// which this endpoint can mint anything broader.
 func (s *Service) MintSandboxAgentStatusTokens(ctx context.Context, poolID string, input services.MintSandboxAgentStatusTokensBody) (*services.MintSandboxAgentStatusTokensResponseBody, error) {
 	poolID = strings.TrimSpace(poolID)
 	if poolID == "" {
@@ -261,7 +261,7 @@ func (s *Service) MintSandboxAgentStatusTokens(ctx context.Context, poolID strin
 			ProjectID: pool.ProjectID,
 			PoolID:    poolID,
 			SandboxID: sandboxID,
-			Scopes:    []string{poolagentauth.ScopeStatusRead, poolagentauth.ScopeInventoryRead},
+			Scopes:    []string{poolagentauth.ScopeStatusRead},
 		})
 		if err != nil {
 			return nil, err
@@ -320,18 +320,22 @@ func (s *Service) ReportSandboxAgentStatus(ctx context.Context, poolID string, p
 		} else if !hasSample {
 			continue
 		}
-		// The raw counters of every process, which the pool agent turns into
-		// the rates of the resource report. Nothing reads them here, and they
-		// are most of a status (ADR 26-12-31-025 §2).
-		delete(sample, "resources")
-		status, err := json.Marshal(sample)
+		// A pool agent of an earlier release sends the status whole.
+		encoded, err := json.Marshal(sample)
+		if err != nil {
+			continue
+		}
+		status, err := agentreport.Reduce(encoded)
 		if err != nil {
 			continue
 		}
 		report := store.SandboxAgentStatusReport{
 			ProjectID: pool.ProjectID, PoolID: poolID, SandboxID: sandboxID,
-			Status: status, ObservedAt: observedAt, LastActiveAt: reportedLastAccess(sample, observedAt),
+			Status: model.RawJSON(status), ObservedAt: observedAt,
 			ProbeAt: probeAt, Unreachable: message,
+		}
+		if access := agentreport.LastAccess(status, observedAt); !access.IsZero() {
+			report.LastActiveAt = &access
 		}
 		if meta, ok := reportedMeta(sample); ok {
 			report.Meta = &meta
@@ -372,71 +376,6 @@ func (s *Service) ReportSandboxAgentStatus(ctx context.Context, poolID string, p
 		}
 	}
 	return nil
-}
-
-// maxSandboxInventoryBytes bounds one stored inventory. The pool agent posts
-// nothing larger; this is the same bound held where the row is written.
-const maxSandboxInventoryBytes = 4 << 20
-
-// ReportSandboxInventories records the inventories a pool agent read from its
-// sandboxes — what their list reads answer — so those reads can be answered
-// while a sandbox is not running (ADR 26-10-11-657 §2).
-//
-// An entry with an inventory replaces the one held. An entry with a digest
-// alone says the inventory held under that digest still stood at observedAt;
-// when no inventory is held under it, the sandbox is named in the answer and
-// the pool agent sends it in full next time. Entries naming a sandbox this
-// pool does not host are skipped, as the status batch skips them.
-func (s *Service) ReportSandboxInventories(ctx context.Context, poolID string, input services.ReportSandboxInventoriesBody) (*services.ReportSandboxInventoriesResponseBody, error) {
-	poolID = strings.TrimSpace(poolID)
-	if poolID == "" {
-		return nil, apperrors.NewStatusError(http.StatusBadRequest, "poolId is required")
-	}
-	principal, ok := auth.PrincipalFromContext(ctx)
-	if !ok || principal.Type != auth.PrincipalTypePool || principal.PoolID != poolID {
-		return nil, apperrors.NewStatusError(http.StatusForbidden, "pool agent is not authorized to report sandbox inventories")
-	}
-	pool, err := s.store.GetPoolByID(ctx, poolID)
-	if err != nil {
-		return nil, apperrors.NotFound(err, "pool not found")
-	}
-	hosted, err := s.sandboxesOnPool(ctx, pool)
-	if err != nil {
-		return nil, err
-	}
-	response := &services.ReportSandboxInventoriesResponseBody{Wanted: []string{}}
-	for _, entry := range input.Sandboxes {
-		sandboxID := strings.TrimSpace(entry.SandboxId)
-		digest := strings.TrimSpace(entry.Digest)
-		if sandboxID == "" || digest == "" {
-			continue
-		}
-		if !hosted[sandboxID] {
-			continue
-		}
-		inventory, full := entry.Inventory.Get()
-		if !full {
-			held, err := s.store.ConfirmSandboxInventory(ctx, pool.ProjectID, sandboxID, digest, entry.ObservedAt)
-			if err != nil {
-				return nil, err
-			}
-			if !held {
-				response.Wanted = append(response.Wanted, sandboxID)
-			}
-			continue
-		}
-		document, err := json.Marshal(inventory)
-		if err != nil || len(document) > maxSandboxInventoryBytes {
-			continue
-		}
-		// The store checks again that the pool still hosts the sandbox, in
-		// the transaction that writes: it may have been deleted since the
-		// look above.
-		if err := s.store.PutSandboxInventory(ctx, pool.ProjectID, poolID, sandboxID, digest, document, entry.ObservedAt); err != nil && !errors.Is(err, store.ErrNotFound) {
-			return nil, err
-		}
-	}
-	return response, nil
 }
 
 // reportedMeta is the name, description and tags a status report carries
@@ -656,51 +595,6 @@ func encodePoolResourceReport(reportedAt time.Time, input services.ReportPoolRes
 	var encoder jx.Encoder
 	report.Encode(&encoder)
 	return model.RawJSON(encoder.Bytes())
-}
-
-// reportedLastAccess is the newest client access the status payload carries:
-// the max of the sessions' lastAccessedAt, taken as observedAt when any
-// session has a client attached at observation. This is what makes the
-// sandbox's LastActiveAt mean "a person touched it" — the shim under each
-// terminal records attaches and keystrokes, the report carries them here,
-// and the store only ever moves the column forward. The payload is opaque to
-// this service (it is relayed as the sandbox-agent sent it), so the sessions
-// are decoded here into the schema type they were sent as; a payload without
-// them yields nil, which updates nothing.
-func reportedLastAccess(status map[string]jx.Raw, observedAt time.Time) *time.Time {
-	raw, ok := status["sessions"]
-	if !ok {
-		return nil
-	}
-	// A local struct, not the generated schema type: the payload is relayed
-	// verbatim from whatever sandbox-agent version the sandbox runs, and the
-	// generated type rejects any field it does not declare
-	// (additionalProperties: false). Reading only the two fields this needs
-	// keeps an agent on either side of a schema change from zeroing a
-	// sandbox's last-active time.
-	var sessions []struct {
-		AttacherCount  int        `json:"attacherCount"`
-		LastAccessedAt *time.Time `json:"lastAccessedAt"`
-	}
-	if err := json.Unmarshal(raw, &sessions); err != nil {
-		return nil
-	}
-	var latest time.Time
-	for _, session := range sessions {
-		if session.AttacherCount > 0 && observedAt.After(latest) {
-			latest = observedAt
-		}
-		if session.LastAccessedAt == nil {
-			continue
-		}
-		if at, ok := model.ReportedTime(*session.LastAccessedAt); ok && at.After(latest) {
-			latest = at
-		}
-	}
-	if latest.IsZero() {
-		return nil
-	}
-	return &latest
 }
 
 // powerOperationReports is the batch's power operation records (ADR

@@ -146,17 +146,12 @@ flowchart LR
   verifies the authenticated **pool principal** for that pool, and any
   sandbox ID named is acted on only if that pool hosts it (skipped here, or
   by the store for state/progress batches).
-  The four handlers that take a list of sandboxes (`MintSandboxAgentStatusTokens`,
-  `ReportSandboxAgentStatus`, `ReportSandboxInventories`, and
-  `ReportPoolResources`) read the IDs of the pool's sandboxes with one query per
-  request (`sandboxesOnPool`). They never load a sandbox to check its pool.
-  `ReportSandboxInventories` ([ADR 26-10-11-657](../../../../docs/adr/26-10-11-657-a-stopped-discobox-is-read-from-what-it-last-posted.md) §2) stores an inventory sent in
-  full in `sandbox_inventories`, moves a held one's observation time forward
-  when it is sent by digest alone, and answers with the sandboxes whose
-  digest it does not hold. The router refuses a report body over 16 MiB
-  before the generated server buffers it (`boundInventoryReports`).
+  The three handlers that take a list of sandboxes (`MintSandboxAgentStatusTokens`,
+  `ReportSandboxAgentStatus`, and `ReportPoolResources`) read the IDs of the
+  pool's sandboxes with one query per request (`sandboxesOnPool`). They never
+  load a sandbox to check its pool.
   `MintSandboxAgentStatusTokens` always mints the hardcoded `status:read`
-  and `inventory:read` scopes via `ControlPlane.CreateSandboxAgentToken`,
+  scope via `ControlPlane.CreateSandboxAgentToken`,
   never a caller-supplied one, so this endpoint can never be used to obtain a broader sandbox-agent
   token. `ReportSandboxAgentStatus` and `ReportPoolResources` write each
   sandbox's row in the report tables (`store.UpdateSandboxAgentStatus`,
@@ -164,8 +159,8 @@ flowchart LR
   `WithGeneration`: this telemetry is outside the desired/observed generation
   contract. Agent status also carries the last session access and the reported
   `meta` (ADR 0136), recorded in the same transaction; a report without `meta`
-  leaves the recorded copy alone. The ingest removes the status's `resources`
-  member, the raw process counters, before it stores the status
+  leaves the recorded copy alone. The ingest reduces the status (`agentreport.Reduce`) before it stores it,
+  because an older pool agent sends it whole
   ([ADR 26-12-31-025](../../../../docs/adr/26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md) §2).
   `ReportPoolResources` stores the pool-wide half on the pool row and each
   sandbox's half in `sandbox_resource_reports`; the pool's snapshots ride the

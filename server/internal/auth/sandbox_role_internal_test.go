@@ -272,6 +272,8 @@ func TestSandboxRoleTagsTheDiscoboxesItCreated(t *testing.T) {
 func TestSandboxRoleReachesTheServicesAndPortsOfTheDiscoboxesItCreated(t *testing.T) {
 	checkRole(t, []roleCase{
 		{"list services", roleLead, http.MethodGet, "/api/projects/default/sandboxes/sbx-worker/agent/services", http.StatusOK},
+		{"read its status", roleLead, http.MethodGet, "/api/projects/default/sandboxes/sbx-worker/agent/status", http.StatusOK},
+		{"read a person's discobox's status", roleLead, http.MethodGet, "/api/projects/default/sandboxes/sbx-persons/agent/status", http.StatusForbidden},
 		{"read a service's logs", roleLead, http.MethodGet, "/api/projects/default/sandboxes/sbx-worker/agent/services/web/logs", http.StatusOK},
 		{"restart a service", roleLead, http.MethodPost, "/api/projects/proj-1/sandboxes/sbx-worker/agent/services/web/restart", http.StatusOK},
 		{"stop a person's discobox's service", roleLead, http.MethodPost, "/api/projects/default/sandboxes/sbx-persons/agent/services/web/stop", http.StatusForbidden},

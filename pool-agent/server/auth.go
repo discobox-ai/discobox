@@ -28,6 +28,7 @@ const (
 	ScopeTerminalWrite = "terminal:write"
 	ScopeExecRead      = "exec:read"
 	ScopeExecWrite     = "exec:write"
+	ScopeStatusRead    = "status:read"
 	// ScopeFilesRead and ScopeFilesWrite gate the files API the sandbox agent
 	// serves (ADR 26-10-22-499 §3), checked here as the exec scopes are.
 	ScopeFilesRead  = "files:read"

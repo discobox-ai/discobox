@@ -2134,10 +2134,10 @@ each has its own deadline (`workspacePollTimeout`), so a server or transport
 that stops answering costs one request rather than one every tick for as long
 as the console is open.
 `Execs` and `Services` answer `ErrNotRunning` for a discobox that is not
-running: the server answers those reads from what the discobox last posted
-rather than start it (ADR 26-10-11-657), and a tab opened from that would
-attach to a session that went down with the box, and start it. So the poll
-never restarts a discobox stopped under an open workspace. The poll only ever *adds*: the attach streams deliver their own
+running: the server refuses those reads rather than start it
+(ADR 26-12-31-025 §6). An older server answers them with what the discobox last
+posted, and a tab opened from that would attach to a session that went down with
+the box, and start it. So the poll never restarts a discobox stopped under an open workspace. The poll only ever *adds*: the attach streams deliver their own
 exits (`termpane.ClosedMsg` is the sole driver of the exited transition), so
 each tab transition has exactly one writer. Detach (`leader d`) leaves the
 whole workspace — every stream closed at once, every session still running —

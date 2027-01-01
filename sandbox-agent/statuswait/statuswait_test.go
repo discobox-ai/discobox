@@ -9,13 +9,13 @@ import (
 // A caller that names no version, or one that is not current, is answered at
 // once: waiting is the caller's to ask for by naming what it already has.
 func TestWaitAnswersAtOnceUnlessNamedTheCurrentVersion(t *testing.T) {
-	var ports, harness Signal
+	var provision, kills Signal
 	start := time.Now()
-	current := Wait(context.Background(), "", time.Hour, &ports, &harness)
-	if current == "" || current != Version(&ports, &harness) {
-		t.Fatalf("first wait = %q, want the current version %q", current, Version(&ports, &harness))
+	current := Wait(context.Background(), "", time.Hour, &provision, &kills)
+	if current == "" || current != Version(&provision, &kills) {
+		t.Fatalf("first wait = %q, want the current version %q", current, Version(&provision, &kills))
 	}
-	if got := Wait(context.Background(), "stale", time.Hour, &ports, &harness); got != current {
+	if got := Wait(context.Background(), "stale", time.Hour, &provision, &kills); got != current {
 		t.Fatalf("wait on a stale version = %q, want %q", got, current)
 	}
 	if elapsed := time.Since(start); elapsed > time.Second {
@@ -23,11 +23,10 @@ func TestWaitAnswersAtOnceUnlessNamedTheCurrentVersion(t *testing.T) {
 	}
 }
 
-// A caller naming the current version is held until any one signal changes —
-// a port or a harness configuration change (ADR 26-11-09-062) — and answered
-// with the new version as soon as it does.
+// A caller naming the current version is held until any one signal changes,
+// and answered with the new version as soon as it does.
 func TestWaitReturnsWhenAnySignalChanges(t *testing.T) {
-	for name, which := range map[string]int{"ports": 0, "harness": 1} {
+	for name, which := range map[string]int{"provisioning": 0, "kills": 1} {
 		t.Run(name, func(t *testing.T) {
 			signals := []*Signal{{}, {}}
 			before := Version(signals...)

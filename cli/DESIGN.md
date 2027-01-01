@@ -2317,12 +2317,18 @@ root-held port is forwarded only when declared or named with `--port`.
 The mechanics are `internal/portforward`, which knows nothing about sandboxes:
 it is given a `Dialer` and a set of `Target`s, and owns picking local ports,
 accepting, splicing, and reporting. `internal/cli/proxy.go` supplies the two
-sandbox-shaped halves — the listing (`sandboxPortTargets`, the same agent
-report the console's rows are drawn from) and the transport
+sandbox-shaped halves — the listing (`fetchSandboxPortTargets`) and the transport
 (`sandboxPortDialer`, `internal/cli/port_tunnel.go`) — and prints the events. The
 console runs the same forwarder over the same transport and draws the events
 instead (below).
 
+- The ports come from the running sandbox, not from its row. `withLivePorts`
+  (`internal/cli/live_ports.go`) asks `GET .../agent/status?only=ports` and puts
+  the answer in the row it was given as `agentStatus.ports`, where the code that
+  reads ports already looks. It asks nothing when the row already has ports,
+  which an older server reports. A 404 or 409 means no ports: the server has no
+  such route, or the sandbox is not running. The console asks for the sandbox in
+  focus, on each beat, and waits at most 2 seconds.
 - The transport is the control plane's `/api/projects/{p}/sandboxes/{s}/tcp/attach`
   websocket, which is ADR 0024 §3's tunnel exposed at the HTTP edge. Each
   forwarded connection is one websocket, and `tunnelConn`
@@ -2404,9 +2410,8 @@ instead (below).
   the default host, which is the answer for a published or activated one.
 - The listing is polled rather than streamed. The project's event stream
   ([ADR 26-10-29-316](../docs/adr/26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md))
-  carries no ports, and the ports themselves reach
-  the control plane on the sandbox-agent's own cadence (ADR 0046), which is what
-  bounds freshness either way.
+  carries no ports, and the sandbox agent finds a port on its own cadence
+  (ADR 0046), which bounds how fresh the answer is.
 
 ## Resource Views
 

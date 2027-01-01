@@ -32,8 +32,8 @@ const ErrorTypeSandboxImageUnavailable = "https://discobox.ai/errors/sandbox-ima
 // put one in. The sandbox-directed routes are proxied onward, and what they
 // refuse with is plain text, because it is relayed to a person — by git, by
 // the CLI — as it stands. So the condition travels beside the text instead of
-// in it. The control plane answers the reads it holds an inventory for from
-// that inventory when it sees this header (ADR 26-10-11-657 §4).
+// in it. The control plane replaces the refusal of a list, a screen or the
+// status with its own when it sees this header (ADR 26-12-31-025 §6).
 const SandboxNotRunningHeader = "X-Discobox-Sandbox-Not-Running"
 
 // PoolAgentHeader is on every response a pool agent's own listener writes,

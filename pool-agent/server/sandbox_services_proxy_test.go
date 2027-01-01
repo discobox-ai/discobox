@@ -31,6 +31,8 @@ func TestSandboxServiceProxyForwardsEveryRoute(t *testing.T) {
 		{"provisioning log", http.MethodGet, "/provision/logs?item=core&follow=true", "/api/projects/project-1/sandboxes/sandbox-1/provision/logs", ScopeExecRead},
 		{"watch", http.MethodGet, "/watch", "/api/projects/project-1/sandboxes/sandbox-1/watch", ScopeExecRead},
 		{"a service named watch", http.MethodGet, "/services/watch", "/api/projects/project-1/sandboxes/sandbox-1/services/watch", ScopeExecRead},
+		{"status", http.MethodGet, "/status?only=ports", "/api/projects/project-1/sandboxes/sandbox-1/status", ScopeStatusRead},
+		{"a service named status", http.MethodGet, "/services/status", "/api/projects/project-1/sandboxes/sandbox-1/services/status", ScopeExecRead},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			router, sign := newServiceProxyRouter(t, tc.want)
@@ -63,6 +65,8 @@ func TestSandboxServiceProxyRequiresExecScopes(t *testing.T) {
 		{"reprovision with only exec:read", http.MethodPost, "/reprovision", ScopeExecRead},
 		{"provisioning log without exec:read", http.MethodGet, "/provision/logs", ScopeSandboxHTTP},
 		{"watch without exec:read", http.MethodGet, "/watch", ScopeSandboxHTTP},
+		{"status with only exec:read", http.MethodGet, "/status", ScopeExecRead},
+		{"an exec named status with only status:read", http.MethodGet, "/execs/status", ScopeStatusRead},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			router, sign := newServiceProxyRouter(t, "")

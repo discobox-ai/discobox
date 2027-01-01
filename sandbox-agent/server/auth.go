@@ -34,11 +34,6 @@ const (
 	// carrying it are minted server-side with this scope hardcoded, never
 	// derived from a caller's request (see server's MintSandboxAgentStatusTokens).
 	ScopeStatusRead = "status:read"
-	// ScopeInventoryRead authorizes only the inventory route (ADR 26-10-11-657
-	// §1). It is minted beside status:read, for the pool agent's poll, and is
-	// its own scope because the inventory holds what status never did:
-	// terminal content and exec records.
-	ScopeInventoryRead = "inventory:read"
 	// ScopeTCPConnect gates the direct-tcpip tunnel endpoint (ADR 0024 §3).
 	ScopeTCPConnect = "tcp:connect"
 	// ScopeUnixConnect gates SSH stream-local forwarding.
@@ -317,14 +312,8 @@ func (a *SignedTokenAuthenticator) authorizeRequest(r *http.Request, claims Sign
 	return nil
 }
 
-// inventoryRoute reports whether path is the sandbox's inventory route itself.
-func inventoryRoute(path string) bool {
-	segments := strings.Split(strings.Trim(path, "/"), "/")
-	return len(segments) == 6 && segments[0] == "api" && segments[1] == "projects" && segments[3] == "sandboxes" && segments[5] == "inventory"
-}
-
 // autostopPoolRoute is the confirm route or the resumed route, told by its
-// whole route, like the inventory: their scope is the pool's alone, and
+// whole route: their scope is the pool's alone, and
 // nothing else may be reachable with it.
 func autostopPoolRoute(path string) bool {
 	segments := strings.Split(strings.Trim(path, "/"), "/")
@@ -363,6 +352,14 @@ func provisionLogsRoute(path string) bool {
 	return len(segments) == 7 && segments[0] == "api" && segments[1] == "projects" && segments[3] == "sandboxes" && segments[5] == "provision" && segments[6] == "logs"
 }
 
+// statusRoute reports whether path is the sandbox's status or the wait on it,
+// by its whole route.
+func statusRoute(path string) bool {
+	segments := strings.Split(strings.Trim(path, "/"), "/")
+	return (len(segments) == 6 || len(segments) == 7 && segments[6] == "wait") &&
+		segments[0] == "api" && segments[1] == "projects" && segments[3] == "sandboxes" && segments[5] == "status"
+}
+
 // watchRoute reports whether path is the watch on the sandbox's execs and
 // hooks, by its whole route.
 func watchRoute(path string) bool {
@@ -384,7 +381,7 @@ func routedPath(r *http.Request) string {
 }
 
 // filesRoute reports the operation of a files API route, told by its whole
-// route like the inventory: an exec or a service named "files" is not one.
+// route: an exec or a service named "files" is not one.
 func filesRoute(path string) (string, bool) {
 	segments := strings.Split(strings.Trim(path, "/"), "/")
 	if len(segments) != 7 || segments[0] != "api" || segments[1] != "projects" || segments[3] != "sandboxes" || segments[5] != "files" {
@@ -469,18 +466,10 @@ func requiredRequestScope(r *http.Request) string {
 	// The status route reports git/session/connection telemetry and nothing
 	// else, so it is gated on its own narrow scope rather than exec:read.
 	// The wait on its ports belongs to it and is read with the same scope
-	// (ADR 26-11-03-815 §2).
-	if r.Method == http.MethodGet && (strings.HasSuffix(r.URL.Path, "/status") || strings.HasSuffix(r.URL.Path, "/status/wait")) {
+	// (ADR 26-11-03-815 §2). Both are told by the whole route: a service named
+	// "status" is not one.
+	if r.Method == http.MethodGet && statusRoute(routedPath(r)) {
 		return ScopeStatusRead
-	}
-	// The inventory is told by its whole route, never by a suffix: it is read
-	// with a scope of its own, and an exec or a service named "inventory" must
-	// not be readable with it.
-	if inventoryRoute(routedPath(r)) {
-		if r.Method == http.MethodGet {
-			return ScopeInventoryRead
-		}
-		return ""
 	}
 	// Exec events across a sandbox are read-only audit data, read like an exec.
 	// Named before /execs, which this path does not contain: without its own

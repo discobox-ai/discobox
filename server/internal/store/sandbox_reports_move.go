@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/discobox-ai/discobox/pkg/agentreport"
 	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
@@ -200,7 +201,7 @@ func (s *Store) moveSandboxReports(ctx context.Context, sandboxID string) (bool,
 			return err
 		}
 		reports := columns.Reports()
-		reports.Agent.Status = model.WithoutProcessCounters(reports.Agent.Status)
+		reports.Agent.Status = reducedStatus(reports.Agent.Status)
 		// Its last probe, which the sandboxes row no longer records.
 		reports.Agent.ProbeAt = sandbox.AgentProbeAt
 		if err := insertSandboxReportsTx(tx, reports); err != nil {
@@ -217,6 +218,17 @@ func (s *Store) moveSandboxReports(ctx context.Context, sandboxID string) (bool,
 		return nil
 	})
 	return moved, err
+}
+
+// reducedStatus is the part of an agent status that is kept. What an earlier
+// release stored is not trusted to be a status: a document that cannot be
+// reduced is no report.
+func reducedStatus(status model.RawJSON) model.RawJSON {
+	report, err := agentreport.Reduce(status)
+	if err != nil {
+		return nil
+	}
+	return model.RawJSON(report)
 }
 
 // retiredDocumentColumns clears the two documents and their observation times.
@@ -379,7 +391,7 @@ func (s *Store) mergeSandboxReports(ctx context.Context, sandboxID string, clear
 
 		written := map[string]any{}
 		if laterTime(old.Agent.ObservedAt, reports.Agent.ObservedAt) {
-			reports.Agent.Status = model.WithoutProcessCounters(old.Agent.Status)
+			reports.Agent.Status = reducedStatus(old.Agent.Status)
 			reports.Agent.ObservedAt = old.Agent.ObservedAt
 			if err := tx.Select("status", "observed_at").Updates(&reports.Agent).Error; err != nil {
 				return err
@@ -434,7 +446,8 @@ func (s *Store) mergeSandboxReports(ctx context.Context, sandboxID string, clear
 // moved, merges what an older server wrote for those that have, and deletes the
 // report rows of a sandbox that an older server deleted. It then corrects every
 // sandbox event that does not match its sandbox, such as after a change of
-// which harness config owns a refused secret (noteRejectionsTx).
+// which harness config owns a refused secret (noteRejectionsTx), and drops the
+// table of inventories that releases before this one kept.
 //
 // While an older server is live it moves nothing and corrects no event: the two
 // releases would keep replacing each other's.
@@ -468,9 +481,28 @@ func (s *Store) SettleSandboxReports(ctx context.Context) error {
 		return err
 	}), s.deleteOrphanSandboxReports(ctx)}
 	if !older {
-		errs = append(errs, correctSandboxEvents(read, write))
+		errs = append(errs, correctSandboxEvents(read, write), s.dropSandboxInventories(ctx))
 	}
 	return errors.Join(errs...)
+}
+
+// dropSandboxInventories drops sandbox_inventories, which held what each
+// sandbox's execs, services, tools and screens last were (ADR 26-12-31-025
+// §6). An older server writes it, and creates it again when it starts, so it is
+// dropped only while none is live, and looked for on every pass.
+func (s *Store) dropSandboxInventories(ctx context.Context) error {
+	const table = "sandbox_inventories"
+	write, err := s.getWrite(ctx)
+	if err != nil || !write.Migrator().HasTable(table) {
+		return err
+	}
+	return s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
+		older, err := cluster.OlderServersLive(tx, model.ServerLevelSandboxReports)
+		if err != nil || older {
+			return err
+		}
+		return tx.Migrator().DropTable(table)
+	})
 }
 
 // deleteOrphanSandboxReports deletes the report rows whose sandbox is gone. A

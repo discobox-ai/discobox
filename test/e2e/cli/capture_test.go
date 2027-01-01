@@ -81,6 +81,20 @@ func TestCapture(t *testing.T) {
 			t.Fatalf("stdout with --color always = %q, want %q", got, want)
 		}
 	})
+
+	t.Run("Capturing a stopped box is refused and leaves it stopped", func(t *testing.T) {
+		t.Parallel()
+		id := newBox(t)
+		run(t, "stop", id)
+		waitState(t, id, "stopped")
+		res := try(t, "capture", id)
+		if res.code == 0 || res.stdout != "" || !strings.Contains(res.stderr, "is not running") {
+			t.Fatalf("capture of a stopped box: exit %d, stdout %q, stderr %q; want a refusal that says it is not running", res.code, res.stdout, res.stderr)
+		}
+		if got := boxState(t, list(t), id); got != "stopped" {
+			t.Fatalf("STATE = %q, want %q", got, "stopped")
+		}
+	})
 }
 
 // captureJSON is the box's screen as `capture -o json` gives it.

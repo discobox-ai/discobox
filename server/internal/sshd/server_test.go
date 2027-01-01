@@ -76,7 +76,7 @@ func (f *fakeSandboxService) AcquireSandboxHTTPClient(ctx context.Context, proje
 func (f *fakeSandboxService) AcquireRunningSandboxHTTPClient(context.Context, string, string, []string, services.SandboxUse) (*services.HTTPClientLease, *model.Sandbox, error) {
 	panic("not implemented")
 }
-func (f *fakeSandboxService) ReadSandboxInventory(context.Context, string, string, []string, services.InventoryRead) ([]byte, error) {
+func (f *fakeSandboxService) SandboxNotRunning(context.Context, string, string) error {
 	panic("not implemented")
 }
 func (f *fakeSandboxService) UpgradeBasis(context.Context, string) (services.SandboxUpgradeBasis, error) {

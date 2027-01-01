@@ -750,8 +750,7 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   `/run/discobox/raw-secrets` by whatever starts the process, into that
   process's environment and nothing else. A new start path passes
   `RawEnv` through rather than putting the value in `Env`: `Env` is recorded
-  in the exec's runtime file, answered by the exec API and posted in the
-  inventory.
+  in the exec's runtime file and answered by the exec API.
 - **Nothing of an exec's environment goes on the shim's command line, in its
   unit's properties, or in the shim's own environment** (#1076). Every user in
   the sandbox reads the first two (`/proc/<pid>/cmdline`, `systemctl show`),
@@ -1356,20 +1355,17 @@ user waits on every single start.
   pipes open past the kill, so without it the poll outlasts its deadline.
 - **The status wait holds only on the current version.** `GET .../status/wait`
   answers at once unless the caller named the version it has now — one
-  opaque token joining the port snapshot's signal, provisioning's and the
-  out-of-memory kills' (`statuswait.Wait`, ADR 26-11-11-560 §6, ADR
-  26-12-01-242 §3). A harness change moves none of these signals, because
-  nothing reads a harness's files out of a box (ADR 26-12-18-506 §1). The
-  hold is the agent's (`statuswait.Hold`), never a parameter. A change to
-  any must move the version, and a tick or rescan that changed nothing must not, or the pool
-  re-pushes the same status twice a second.
+  opaque token joining provisioning's signal and the out-of-memory kills'
+  (`statuswait.Wait`, ADR 26-11-11-560 §6, ADR 26-12-01-242 §3). Only what the
+  pool reports moves it, so neither a harness change (ADR 26-12-18-506 §1) nor a
+  port (ADR 26-12-31-025 §6) does. The hold is the agent's (`statuswait.Hold`),
+  never a parameter. A change to either must move the version, and a check that
+  changed nothing must not, or the pool polls the whole status for nothing.
 - **Moving the version is not free.** Each move the pool sees is a status
-  computation here (git status for every source) and a control-plane write;
-  a test run's short-lived listeners already move it on most ticks, which the
-  pool's per-sandbox wake spacing is what bounds. Weigh a change that makes
-  the version move more often, such as a new field in the snapshot or a finer
-  probe state, against the status computation and control-plane write that
-  each move costs, not only against the scan.
+  computation here (git status for every source) and may be a control-plane
+  write. The pool's wake spacing for each sandbox bounds them. Weigh a change
+  that makes the version move more often, such as a finer progress step, against
+  that cost.
 - **Output is not activity; a changed screen is.** `screenBuffer.sumText`
   hashes cell content only. Adding styles, the cursor, the scrollback (filled
   on every `CSI 2J`), or raw byte counts to it makes a self-drawn blinking

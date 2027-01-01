@@ -44,14 +44,11 @@ type routerTestServices struct {
 	sandboxLease   *services.HTTPClientLease
 	sandboxScopes  []string
 	sandboxUses    []services.SandboxUse
-	// sandboxLeases counts the clients leased onto a sandbox; inventoryReads
-	// is every read answered from an inventory, and inventory what answers
-	// it (inventoryErr instead, when set).
-	sandboxLeases  int
-	inventoryReads []services.InventoryRead
-	inventory      []byte
-	inventoryErr   error
-	// poolUnreachable makes the acquire for an inventory read refuse a
+	// sandboxLeases counts the clients leased onto a sandbox, and notRunning
+	// names each sandbox a request was refused for because it is not running.
+	sandboxLeases int
+	notRunning    []string
+	// poolUnreachable makes the acquire for a running sandbox refuse a
 	// stopped sandbox, as it does when the pool cannot be asked.
 	poolUnreachable bool
 	console         *stubPoolConsole
@@ -314,15 +311,11 @@ func (s *routerTestServices) AcquireRunningSandboxHTTPClient(ctx context.Context
 	return s.AcquireSandboxHTTPClient(ctx, projectID, sandboxID, scopes, use)
 }
 
-func (s *routerTestServices) ReadSandboxInventory(_ context.Context, _, _ string, scopes []string, read services.InventoryRead) ([]byte, error) {
+func (s *routerTestServices) SandboxNotRunning(_ context.Context, _, sandboxID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sandboxScopes = append([]string(nil), scopes...)
-	s.inventoryReads = append(s.inventoryReads, read)
-	if s.inventoryErr != nil {
-		return nil, s.inventoryErr
-	}
-	return s.inventory, nil
+	s.notRunning = append(s.notRunning, sandboxID)
+	return apperrors.NewStatusError(http.StatusConflict, "discobox "+sandboxID+" is not running")
 }
 
 func (s *routerTestServices) UpdateSandbox(_ context.Context, projectID, sandboxID string, input services.UpdateSandboxBody) (*model.Sandbox, error) {
@@ -967,10 +960,6 @@ func (s *routerTestServices) ReportPoolResources(context.Context, string, servic
 
 func (s *routerTestServices) ListPoolHeldSandboxes(context.Context, string) ([]string, error) {
 	return nil, nil
-}
-
-func (s *routerTestServices) ReportSandboxInventories(context.Context, string, services.ReportSandboxInventoriesBody) (*services.ReportSandboxInventoriesResponseBody, error) {
-	return &services.ReportSandboxInventoriesResponseBody{Wanted: []string{}}, nil
 }
 
 func (s *routerTestServices) ReportSandboxAgentStatus(context.Context, string, time.Time, services.ReportSandboxAgentStatusBody) error {

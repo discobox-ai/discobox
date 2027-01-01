@@ -306,12 +306,10 @@ type SandboxStateClient interface {
 }
 
 // SandboxAgentStatusClient mints scoped sandbox-agent tokens and pushes
-// polled sandbox-agent status batches (ADR 0030) and inventories
-// (ADR 26-10-11-657) to the control plane.
+// polled sandbox-agent status batches (ADR 0030) to the control plane.
 type SandboxAgentStatusClient interface {
 	MintSandboxAgentStatusTokens(ctx context.Context, req MintSandboxAgentStatusTokensRequest) (*MintSandboxAgentStatusTokensResponse, error)
 	ReportSandboxAgentStatus(ctx context.Context, req SandboxAgentStatusReportRequest) error
-	ReportSandboxInventories(ctx context.Context, req SandboxInventoryReportRequest) (*SandboxInventoryReportResponse, error)
 }
 
 // HostedPlatform is the one platform this pool hosts, which its agent declares
@@ -552,8 +550,8 @@ type HeldSandboxesRequest struct {
 
 // MintSandboxAgentStatusTokensRequest asks the control plane for short-lived
 // sandbox-agent tokens for the sandboxes this pool hosts, good for reading
-// their status and their inventory and nothing else. It carries no scope: the
-// control plane always mints those two, regardless of what is requested.
+// their status and nothing else. It carries no scope: the control plane
+// always mints the one, regardless of what is requested.
 type MintSandboxAgentStatusTokensRequest struct {
 	ControlPlaneURL string             `json:"-"`
 	ProjectID       string             `json:"-"`
@@ -575,17 +573,12 @@ type MintSandboxAgentStatusTokensResponse struct {
 	Tokens []SandboxAgentStatusToken `json:"tokens"`
 }
 
-// SandboxAgentStatusEntry is one sandbox's polled status, relayed to the
-// control plane opaquely: Status is forwarded as received, never re-serialized
-// from a parsed structure, so a field this agent does not model still reaches
-// the control plane. (encoding/json compacts it in transit; nothing else
-// changes.)
+// SandboxAgentStatusEntry is one sandbox's polled status. Status is the part
+// of it that the control plane keeps (agentreport.Reduce).
 //
-// Resources is the one thing read out of that payload rather than merely
-// forwarded, and it is deliberately not part of it. The relay is unaffected;
-// the counters are copied aside so the resource reporter can difference them
-// across its tick, and they travel to the control plane in that agent-authored
-// report instead (ADR 0071 resource accounting §2).
+// Resources is the cumulative counters the status carried. They are not in the
+// report: the resource reporter differences them across its tick and sends the
+// rates in a report of its own (ADR 0071 resource accounting §2).
 type SandboxAgentStatusEntry struct {
 	SandboxID   string          `json:"sandboxId"`
 	Status      json.RawMessage `json:"status,omitempty"`
@@ -605,33 +598,6 @@ type SandboxAgentStatusReportRequest struct {
 	PrivateKey      ed25519.PrivateKey        `json:"-"`
 	ProbeAt         time.Time                 `json:"-"`
 	Sandboxes       []SandboxAgentStatusEntry `json:"sandboxes"`
-}
-
-// SandboxInventoryEntry is one sandbox's inventory as this tick read it
-// (ADR 26-10-11-657 §2). Inventory is the sandbox agent's answer, relayed as
-// received like a status, and is omitted when the control plane was already
-// given the inventory with this digest: the entry then only says the
-// inventory still stood at ObservedAt.
-type SandboxInventoryEntry struct {
-	SandboxID  string          `json:"sandboxId"`
-	Digest     string          `json:"digest"`
-	ObservedAt time.Time       `json:"observedAt"`
-	Inventory  json.RawMessage `json:"inventory,omitempty"`
-}
-
-// SandboxInventoryReportRequest pushes the inventories this tick read.
-type SandboxInventoryReportRequest struct {
-	ControlPlaneURL string                  `json:"-"`
-	ProjectID       string                  `json:"-"`
-	PoolID          string                  `json:"-"`
-	PrivateKey      ed25519.PrivateKey      `json:"-"`
-	Sandboxes       []SandboxInventoryEntry `json:"sandboxes"`
-}
-
-// SandboxInventoryReportResponse names the sandboxes reported by digest alone
-// whose inventory the control plane does not hold under that digest.
-type SandboxInventoryReportResponse struct {
-	Wanted []string `json:"wanted"`
 }
 
 // Identity is the pool's identity: its key, made on the pool by
