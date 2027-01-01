@@ -9,7 +9,11 @@
   §§1–2 to a server that starts with no other server live: one joining
   running servers waits on no pool, and
   [ADR 26-12-10-585](26-12-10-585-revoking-a-peer-ends-the-requests-it-holds-open.md)
-  §2's re-check at once to a revoke taken by the server that runs iroh)
+  §2's re-check at once to a revoke taken by the server that runs iroh; §7
+  narrowed for one release by
+  [26-12-31-025](26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md):
+  a rollback past it one server at a time works, but the older release shows
+  no agent status or resources for a stopped sandbox until it runs again)
 - **Date**: 2026-12-08
 - Accepted with #2247
 - **Issue**: [#2218](https://github.com/discobox-ai/discobox/issues/2218)
