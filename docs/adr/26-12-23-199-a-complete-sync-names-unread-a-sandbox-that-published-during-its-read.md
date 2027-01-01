@@ -43,7 +43,7 @@ and does not report gone:
 - a sandbox that published a state while the pool was being read, which is
   left out of `states` whether or not the poll read it, and
 - a sandbox whose create the agent has accepted and not finished, when the
-  poll read no state for it and it published none.
+  poll read no state for it and it published none during the read.
 
 A sandbox in neither `states` nor `unread` is gone, as before. A sandbox named
 for the second reason may have been removed during the read. A sandbox named
@@ -119,10 +119,10 @@ did before this decision.
 - A complete sync still records as gone a new sandbox whose create the agent
   has not accepted when it numbers the batch. The create may not have reached
   the agent, or may be waiting for its plan's snapshot.
-- A start or a restart publishes `starting` and never `running`. When the
-  poll's read already saw `running`, the report of `running` waits for one more
-  whole poll. The server sends the sandbox's proxy record again only once it
-  hears `running`.
+- A start or a restart that boots the machine publishes `starting` and never
+  `running`. When the poll's read already saw `running`, the report of
+  `running` waits for one more whole poll. The server sends the sandbox's proxy
+  record again only once it hears `running`.
 - A stop that fails publishes `stopping` and nothing after it. When the poll
   read `running`, the next delta compares with `running` and says nothing, so
   the server keeps `stopping` until a later complete sync.
