@@ -125,9 +125,8 @@ type workspace struct {
 	maximized bool
 	// ending is the exec ids this window has asked the server to kill, so the
 	// poll running behind the kill does not open the pane straight back up.
-	// Entries live for the workspace — exec ids are not reused, and the
-	// listings overlap, so no one answer is proof the kill has landed. See
-	// endPane.
+	// Entries live for the workspace: exec ids are not reused, so keeping one
+	// costs nothing. See endPane.
 	ending map[string]bool
 	// desktop is what the box's service listing said of its desktop, which
 	// the desktop link is drawn from (desktopField).
@@ -1037,9 +1036,9 @@ func (m *Model) endPane(p *pane) tea.Cmd {
 	name, execID, gen := p.name(), p.execID, m.wsGen
 	// The listing is a poll behind the act, so the session it still reports as
 	// live is one this window has already closed the tab for. Remembering it
-	// is what keeps the next tick from opening the tab straight back up — for
-	// the rest of the workspace, since two listings can be in flight at once
-	// and the older of them can land last.
+	// is what keeps the next answer from opening the tab straight back up.
+	// Listings are read one at a time (execsPoll), but the one in flight may
+	// have been taken before the kill.
 	if m.ending == nil {
 		m.ending = map[string]bool{}
 	}
@@ -1284,8 +1283,10 @@ func (m *Model) tabBase(shells bool) int {
 // a line the eye already follows, so the strip costs no row, and both grids
 // come out the same height.
 //
-// The visible tab is lit and never clipped; when the strip outgrows the line,
-// a window of tabs around it is shown with an ellipsis at the clipped end.
+// The visible tab is lit. When the strip outgrows the line, a window of tabs
+// around it is shown with an ellipsis at the clipped end. The visible tab's own
+// label is cut only when it does not fit the line by itself, and a line too
+// short for even a cut label carries no strip.
 //
 // left is the screen column the box starts at, so a click on a label can be
 // routed back to the tab that drew it whichever side it is on, and control is

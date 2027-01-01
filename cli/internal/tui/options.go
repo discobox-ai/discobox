@@ -1184,9 +1184,9 @@ func (o *optionSet) renderChips(st *styles, focused bool) string {
 		add("on " + server.selected())
 	}
 
-	// Nothing chosen, nothing to say. The marker introduces the answers given,
-	// so on its own it introduces nothing and is one more thing on screen that
-	// never changes.
+	// Before the harness listing lands there may be nothing to name, and the
+	// marker introduces nothing on its own. After that the harness is always
+	// a part, so the marker is always drawn.
 	if len(parts) == 0 {
 		return ""
 	}

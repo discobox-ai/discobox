@@ -3322,9 +3322,9 @@ func (m *Model) verbNotes(msg verbDoneMsg) string {
 // ---------------------------------------------------------------------------
 // rename
 
-// renameKey is the letter rename answers to in the list. It is deliberately not
-// bound on the workspace screen: rename needs a name typed into a dialog, and
-// the discobox on screen is one you are already looking at by name.
+// renameKey is the letter rename answers to: in the list, in the box menu, and
+// behind the leader in a pane. It is not in verbs or interactions, because
+// rename needs a name typed into a dialog first. actOn handles it before both.
 const renameKey = "e"
 
 // renameMsg is an accepted name on its way back to the live model, the same way
@@ -5252,8 +5252,9 @@ func (m *Model) paneHints() []hint {
 }
 
 // readableDialog is a scrolling card the window put up to be read rather than
-// answered: the help, and a harness's configuration. Both are longer than the
-// terminal drawing them, so both are searched with / and taken whole with c.
+// answered: the help, a harness's configuration, an audit record and its bodies,
+// the pool cards, and the provisioning card. Each can be longer than the
+// terminal drawing it, so each is searched with / and taken whole with c.
 //
 // The copy is wired here rather than into textDialog because the clipboard is
 // the window's, and it strips the color on the way out: the config card is

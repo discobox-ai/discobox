@@ -2067,8 +2067,8 @@ func (m *Model) withResources(middle, right string, widest [2]string, w int) str
 // grouped by resource — `cpu 12% (4.2/24)  mem 1.2G (9.0/32G)` — then the
 // model tokens it has used, fitted into the room withResources found for them.
 //
-// The machine's halves are one thing and the first to go, all of them together:
-// they are the frame around the figures beside them, and a row that kept the
+// The model tokens are the first to go. The machine's halves go next, all of
+// them together: they are the frame around the figures beside them, and a row that kept the
 // frame on the cpu and dropped it on the memory would be inviting a comparison
 // it had stopped making. What goes after that is whole groups from the right,
 // in the list's own order — the disk, then the memory — so a banner with a

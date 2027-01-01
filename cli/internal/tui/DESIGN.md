@@ -63,9 +63,9 @@ never saved. A login delivered from the harness config is put back over it
   every provider that was signed in to from here.
 
 A plain reset keeps the person's own files and environment. On a harness
-that has any, the reset question offers "Reset, keep your files" first and
-"Reset your files too" (`HarnessResetOverrides`) second (ADR 26-11-04-711
-§1). Each file is either the bundle's file or the person's override of it
+that has any, the reset question offers "Reset, keep your files and
+environment" first and "Reset your files and environment too"
+(`HarnessResetOverrides`) second (ADR 26-11-04-711 §1). Each file is either the bundle's file or the person's override of it
 (`HarnessFileSource`), and the card says which.
 
 The file picker (`f`) also adds a new file of the person's own and edits the
@@ -401,8 +401,8 @@ looks like the thing it will be when it is read back.
 Rows that a given answer makes irrelevant are **hidden** (`formRow.when`,
 `form.hidden`): not drawn, and stepped over. Drawing them dimmed, with why in
 place of a value, read as fields that could not be reached. A locked row is
-the exception — it shows what a credential already is (`unchanged — type to
-replace it`) — and stays. One `hint` line under the form carries the sentence
+the exception — it shows what a credential already is (its kind, `a token`)
+— and stays. One `hint` line under the form carries the sentence
 for the row — or the picker option — under the cursor.
 
 A picker is stepped through with ←→, and **Enter lists every option** under the
@@ -592,9 +592,10 @@ this machine, without a shell (`refreshcmd`). "For the session" is a permission
 in the window's memory, keyed by server, token, and the exact command
 (`sessionKey`): the poll answers that pair's next asks unprompted
 (`renewBySession`), an edited command asks a person again, and a failure drops
-the permission. A request's "Enter new credential…" is the dialog's own step (see
-below), offered for any request but an SSH identity's: a private key is no
-line typed on a card, so that card says how to store one with the CLI, and its
+the permission. A request's "New credential" row is the dialog's own step (see
+below). It is not offered when the box's own binding already holds the requested
+variable, because that variable takes only the secret it has. It is not offered
+for an SSH identity either: a private key is no line typed on a card, so that card says how to store one with the CLI, and its
 picker marks every secret but an SSH key as unable, as a request for a
 variable marks an SSH key (`wrongKind`); F4's new token picks between entering a value and getting it from a
 command, with how long a value lasts (5m unless
@@ -830,7 +831,7 @@ requests.
 The band is **painted, and the text keeps its own colors over it** (`bannerRow`,
 `attentionMark`/`attentionText`/`attentionHint`): a field of color,
 a mark, the subject in bold, the call to action in the middle, and the key in
-dim grey on the right. Reversed video puts the terminal's own background on a
+bold on the right, with the "or" before it in grey. Reversed video puts the terminal's own background on a
 colored field — a slab at a glance, and a struggle to read at a sentence. Every
 band is drawn on a dark red field, `colAlertBG`, with an amber `⚠` mark,
 because each band is something the person must deal with. The band's
@@ -1075,8 +1076,9 @@ pane's stream (`termpane.WithOSC`) while the last report it heard is newer
 than the poll, which lags nothing; a poll observed since then wins, since it
 carries the shim's lifetime rules — a record dropped because its process left
 the foreground — that the pane cannot keep. A repaint on attach carries no
-report, so until the pane hears one the poll stands in, and an OSC 133 `A`
-prompt or the session ending drops what the stream said. The stream takes
+report, so until the pane hears one the poll stands in. An OSC 133 `A` prompt
+drops a `working`, `blocked` or `idle` the stream reported, and keeps a `done`
+or an `error`. Once the session ends, the window uses nothing the stream said. The stream takes
 the box's waiting tags as the poll does (`sandboxmeta.AgentStatus`), so a
 waiting box does not flip back to idle when its stream is newer. The
 record is re-encoded from the parsed fields, never relayed as bytes, and a
@@ -1399,8 +1401,9 @@ the workspace — which attaches — and its own 5s beat (`autoPushEvery`, the
 listing's) for as long as it stays open. The cursor moving down the list pushes
 nothing: nothing is attached to that row. The loop is push → answer → schedule
 rather than a free-running tick, so a transfer that outlasts the beat is never
-overlapped by the next one, and it ends with the workspace's generation like
-every other poll there.
+overlapped by the next one. The loop ends when the workspace closes. Unlike the
+workspace's other polls, it runs under a generation of its own (`pushGen`), so it
+goes on while the workspace is parked in the tree.
 
 **The row says whether the discobox is worth asking about** (`Sandbox.Pushable`,
 `pushable` in `internal/cli/push_auto.go`): a source delivered by pushing it,
@@ -1498,7 +1501,7 @@ The window reads every server the CLI knows (ADR 0116 §4) and otherwise knows
 servers only by name. `List` returns a `Listing`: the rows, each with
 `Sandbox.Server` naming its server, and `Unreachable`, the servers that did not
 answer — the primary among them, since a window that polls goes on listing the
-servers that are up when one goes down ([ADR 0122](../../docs/adr/0122-a-window-that-polls-lists-the-servers-that-answer.md)).
+servers that are up when one goes down ([ADR 0122](../../../docs/adr/0122-a-window-that-polls-lists-the-servers-that-answer.md)).
 A dead primary is reported as an error rather than a note, because every other
 thing on the screen is its. A server still being asked is in
 neither, so a slow server draws no note the next poll takes back. Which of them
@@ -1575,9 +1578,11 @@ poll never trips it) `sandboxList.listedAgo` says so — `listed 40s ago`:
 - in the workspace header, right after the id (`paneHeaderFields`), since
   everything after the id is read off the same listing.
 
-None of these touch the invitation to create the first discobox. That waits
-on `sandboxList.loaded`: until a listing has landed, "no discoboxes here yet" is
-an answer about the project that nobody has. Once one has, it stays put whether
+A late refresh and old rows do not touch the invitation to create the first
+discobox. The invitation waits on `sandboxList.loaded`: until a listing has
+landed, "no discoboxes here yet" is an answer about the project that nobody has.
+It is also not drawn while a note says that a server is `still listing` or `not
+answering`, since that server may have discoboxes. Otherwise it stays put whether
 or not the next refresh is late — the one screen a new user reads must not blink
 at them every time a poll runs long.
 
@@ -1585,7 +1590,7 @@ at them every time a poll runs long.
 narrowed to one server (`server.go`, `sandboxList.server`), one folder
 (`folder.go`) and any number of tags (`tags.go`, `sandboxList.tags`), and the header
 carries all three as one line naming only what is narrowed — `server beta ·
-~/src/foo @ main · #wip #ticket=ENG-12 ▾`, or `all discoboxes ▾` (a folder
+~/src/foo @ main · #ticket=ENG-12 #wip ▾`, or `all discoboxes ▾` (a folder
 that is a GitHub repository reads `owner/repo on github`, with no directory or
 branch: the Source row in the run options says what is cut). Enter or a click opens one card
 (`filterPicker`, `dlgFilter`) with a group per filter: the servers when
@@ -1791,9 +1796,10 @@ the window (`pane.go`/`workspace.go`, over the `termpane` module): attach and
 shell open the workspace screen onto the discobox's own terminals. Every interaction takes exactly one
 discobox, which is what a pane shows, and says so on the menu with the reason
 when a selection holds more. The window never steps aside for a discobox
-action; the `exec` field is the `tea.Exec` handoff `$EDITOR` still needs — on a
-harness's file or a tool's config — and exists as a field only so a test can
-run one without a terminal to release.
+action. The `exec` field is the `tea.Exec` handoff for what still needs the
+terminal: a harness sign-in, and `$EDITOR` on a harness's file, a harness's
+environment or a tool's config. It exists as a field only so a test can run one
+without a terminal to release.
 
 **The row carries composed state and runtime presence** (`Sandbox.State`,
 `Sandbox.HasRuntime`). `State` is narrowed from the server's `displayState`;
@@ -1844,7 +1850,7 @@ exist, repair does not.
 **A box whose image is gone is offered the upgrade** (`imageoffer.go`). The
 server classifies a failure on an image the pool cannot obtain
 (`errorReason: image_unavailable`, `Sandbox.ImageUnavailable`), and no attach
-gets past it. So attach, shell and either editor on such a row ask whether to upgrade
+gets past it. So attach and shell on such a row ask whether to upgrade
 it — re-pinned to the harness's current image, work kept — when `Upgrade` says
 there is one, and say there is nothing to move to when not. It is checked ahead
 of the attach guard, whose answer for a box with no container is repair: that
@@ -1855,7 +1861,7 @@ not left to the next listing, which may be the poll's, requested before the
 failure was recorded. The dialog answers the attach the user just made, so it
 is not the unprompted interruption the list otherwise refuses to raise.
 
-**Rename is a third kind, and only in the list** (`renameKey`, `askRename`). It
+**Rename is a third kind** (`renameKey`, `askRename`). It
 is not a `Verb` — a verb is a word the window already has, and this one needs a
 name typed first — so `e` opens the input dialog on the name the discobox
 *already has*: the usual edit is a word added to a name that is nearly right,
@@ -1873,10 +1879,10 @@ set, else its configured name, and accepting it would freeze it as the name.
 The dialog offers the box's name (`Sandbox.Name`), which never holds the
 activity the row shows after it (ADR 26-11-19-075 §4). An empty
 line clears a name that was given (`Sandbox.GivenName`), which puts the title
-back, as `discobox rename` with no name does. It is deliberately
-absent from `verbs`/`interactions`, which is what keeps it off the workspace
-screen: rename needs a name typed into a dialog, and a discobox you are
-already looking at is one you know the name of.
+back, as `discobox rename` with no name does. It is
+absent from `verbs` and `interactions` because it needs a name typed first.
+`actOn` handles it before both, whether it came from the list, the box menu or
+`leader e` in a pane.
 
 **Settings is `discobox admin box update` as one form** (`settingsKey` `E`,
 `settings.go`). It is a fourth kind, beside rename: one form over everything
@@ -1898,9 +1904,9 @@ holding everything typed, with the refusal on it. Neither card is the window's
 own wait (`dialog.windowWait`), so a create's narration does not write into it
 or take it down. The harness row is drawn on
 every box and answerable only on a stopped one, with why, because the server
-refuses the change otherwise; it offers the enabled harnesses on the box's
-server and the box's own whatever its state, and the box's own alone when the
-listing fails. The name here is the configured handle, not rename's: the form
+refuses the change otherwise. It offers every harness on the box's server, with
+the box's own first and a signed-out one marked. When the listing fails it
+offers the box's own alone. The name here is the configured handle, not rename's: the form
 says so on the row. One box, not archived. It is in the box menu as every list
 action is.
 
@@ -1939,7 +1945,8 @@ cut out of the middle (`truncateMiddle`), because an error's start says what
 failed and its end says why.
 
 **A message clears on the next key or click; an error does not time out.** A
-message that is not an error also goes after `statusHolds`. An error stays
+message that is neither an error nor a warning also goes after `statusHolds`. A
+warning stays until the next key or click. An error stays
 until something is done, and typing into the prompt is not that
 (`typingIntoPrompt`): a create fails a minute after its Enter, often while the
 next prompt is being written, and would otherwise be gone before anyone read it.
@@ -2031,8 +2038,8 @@ been fixed.
 
 The left side is `[services, terminals]`: what the discobox is running on your
 behalf, the code itself running and the harness working on it, while the right
-side is what you opened by hand. Only shells — and tools put away after them —
-split the window, so a discobox
+side is what you opened by hand. Only what is in the shells column splits the
+window: shells, issue and pull request tabs, and tools put away. So a discobox
 with three services and no shell still draws its terminal at the full width.
 Within the column the two kinds are *grouped* rather than strictly aged
 (`execBefore`), and the services come first: they are the discobox's own
@@ -2210,8 +2217,10 @@ height. Tabs are titled by the application's own title, else the session's
 command basename, else its harness, else its id tail — the primary by its
 action, since the virtual id names no session, and by the name the discobox was
 given ahead of all of those (`Model.paneName`, below) — and each carries the
-number it answers to. The visible tab is lit and never clipped, and an overgrown strip
-shows a window around it with an ellipsis at the clipped end. Hidden tabs keep
+number it answers to. The visible tab is lit, and an overgrown strip
+shows a window around it with an ellipsis at the clipped end. The visible tab's
+own label is cut only when it does not fit the edge by itself, and a box too
+narrow for even a cut label draws no strip. Hidden tabs keep
 emulating off-screen at their drawn size, so flipping to one shows where it is
 now.
 
@@ -2226,9 +2235,10 @@ screen, the showing tool.
   and the picker asks for it each time it opens (`resolveTools` →
   `toolsResolved`, cached per box in `Model.toolCatalogs` so a reopen draws the
   last answer while the next arrives). A row's identity is `toolRowKey(id)`;
-  its press is the key the declaration asked for, given first come, first served
-  by `toolKeys` and never one the card already uses (`e`, `s`, `g`, `q`, `j`,
-  `k`). A declaration with a problem is a disabled row with the reason. `Tool.Host`
+  its press is the key the declaration asked for, if `toolKeys` gives it. Tools
+  that run on this machine choose first, then the discobox's, each group in
+  catalog order, and none gets a key the card already uses (`e`, `s`, `g`, `q`,
+  `j`, `k`). A declaration with a problem is a disabled row with the reason. `Tool.Host`
   is what `runTool` dispatches on: a host tool is run, a sandbox tool is opened.
   The header's git summary runs `tools.DiffID` (`ai.discobox.diff`) through
   `runToolWhenKnown`, which waits for the catalog when it is not known yet —
@@ -2344,7 +2354,7 @@ so it costs the panes height and never moves where they start: `paneOrigin`
 counts only what is above them. So the parts arrive
 most-worth-keeping first and the tail goes instead, the way the banner gives up
 its edges (`paneHeaderFields`, `fitFields`). What survives at any width is the
-way out.
+first hint, which in an ordinary pane is the actions menu (`leader .`).
 
 **Either column can take the whole window** (`maximized`, `toggleMaximized`).
 Each box wears a `[+]`/`[-]` button at the right end of its top border
@@ -2387,20 +2397,21 @@ this session is gone. The exec id is then recorded in `Model.ending`, which
 very next tick would open the pane straight back up off a listing that still
 reports it live.
 
-An entry is never forgotten while the workspace lasts. The tick re-arms
-alongside `listExecs` rather than after its answer, so two listings can be in
-flight and the older can land last: an answer saying the session is gone is no
-proof that a later one will say the same. Exec ids are not reused, so holding
-the id costs nothing, `closeWorkspace` drops the map whole, and `endExecFailed`
+An entry is never forgotten while the workspace lasts. Listings are read one at
+a time (`execsPoll`), but the one in flight may have been taken before the kill,
+so it can still report the session live after its pane is gone. Exec ids are not
+reused, so holding the id costs nothing, `closeWorkspace` drops the map whole, and `endExecFailed`
 is the one thing that takes an id back out — a kill the server refused leaves a
 session still running, and hiding that would leave no way back to it short of
 attaching again.
 
-`Model.paneBox` is the discobox the screen is showing, and every one of the
-list's own keys is bound behind the leader against it (`paneOptions` over
-`interactions` and `verbs`, dispatched through the list's own `actOn`) — one key
-map for the two screens, with the same enabled checks and the same
-confirmations. `currentBox` re-reads it from the listing at dispatch time, since
+`Model.paneBox` is the discobox the screen is showing, and the list's action
+keys are bound behind the leader against it (`paneOptions` over
+`consoleCommands`, with the box's actions dispatched through the list's own
+`actOn`) — one key map for the two screens, with the same enabled checks and the
+same confirmations. Answering a request is the exception: it is `C` in the list
+and `leader g` here (`credentialsLeaderKey`). The list's `A` (show archived) and
+`!` (next request) are not bound behind the leader. `currentBox` re-reads it from the listing at dispatch time, since
 the workspace was opened on a snapshot and a diffstat that has since arrived
 changes what is offered. The leader plus `h`/`l` or the arrows moves along the
 strip the screen is — the services, the terminals, then the shells — stopping
@@ -2522,7 +2533,7 @@ rather than a word like "open" that would only mean something where the link
 works.
 
 **The window opens those links itself as well** (`hitURL`, `Model.openLink`,
-`openURL`). The OSC 8 is what a terminal's Ctrl-click follows; the gesture
+`OpenURL`). The OSC 8 is what a terminal's Ctrl-click follows; the gesture
 people actually make at something that looks like a link is a plain click, and
 while the window is asking for the mouse that click arrives here rather than at
 the terminal. So each link is a marked span that lights under the pointer and
@@ -2639,8 +2650,8 @@ that gave an edge up the room comes out negative. They are drawn after the keys
 are marked, since the keys' hit map is made at the far end of the row and the
 readouts sit inside them.
 
-What goes first as the room shrinks is the machine's halves, and they go
-together: a row that kept the frame on the cpu and dropped it on the memory
+What goes first as the room shrinks is the discobox's model tokens
+(`tokenFields`, below). The machine's halves go next, and they go together: a row that kept the frame on the cpu and dropped it on the memory
 would be making half a comparison. They go together for the same reason when
 the machine is only half measured — its free space comes from a statfs that
 answers before the agent has two cpu samples to difference — which is the one
@@ -2681,8 +2692,12 @@ except the reserved ones — and which those are depends on what is in the pane
 stands between a program and its own interrupt, so `paneOptions` passes an empty
 detach key to `termpane.WithPrefix` and the ways out are `leader d` — the
 key screen, tmux and a plain `discobox attach` all detach on — and `leader q`,
-which quits the whole window, the exit Ctrl-C is everywhere else. Both sit in
-the header's top right. Taking Ctrl-C in an attach as "back out of this" reads
+which quits the whole window, the exit Ctrl-C is everywhere else. The header's
+top right offers the ones that apply (`headerHints`). `leader d` is offered as
+"detach" except where the workspace tree is available (`detaches`), because there
+a box is left by switching to another. While a tool has the window it is offered as "put away"
+instead, beside the tree too. `leader q` is offered except in a window that is
+one command's own, where quitting and detaching are the same act. Taking Ctrl-C in an attach as "back out of this" reads
 well right up until it is wrong:
 someone who types it to stop an agent and gets a detached session instead has
 not stopped anything, and nothing on the screen says so. One key with two
@@ -2767,8 +2782,10 @@ from every program the window ever draws. Its default and its spelling live in
 the same key: one leader for both terminals discobox shows you is one thing to
 learn and one thing to change. Outside a pane the window arms the leader itself
 (`leaderArmed`), so `leader q` quits from every screen but the prompt, where
-Ctrl-A stays the composer's start of line; a leader followed by any other key
-is as though it had not been pressed.
+Ctrl-A stays the composer's start of line. On those screens `leader k` also opens
+the palette, and the leader with the tree's entry and movement keys works as it
+does in a pane, where the tree is available. A leader followed by a key that names no
+command on that screen is as though it had not been pressed.
 
 **The window answers the mouse on every screen it draws over the terminal**
 (`View`, `mouse.go`, ADR 0088). Native selection is traded for the
@@ -2792,8 +2809,8 @@ never reached. A builder cannot forget an attribute it does not set.
 (`zones.go`). There is no widget tree here — every screen is strings joined to
 strings — so each renderer marks the controls it drew, in the coordinates it
 drew them in, and whatever places the block pushes the origin it placed it at
-(`zones.push`/`pop`; a modal is rendered before it can be centered, so `place`
-shifts its marks once instead). Positions are never computed a second time: a
+(`zones.push`/`pop`; a modal's origin is not known until it has been drawn, so
+`place` draws it twice and keeps the second pass's marks). Positions are never computed a second time: a
 column header budgeted apart from its rows drifts off them, which is why
 `tailColumns` budgets both, and a hit map that drifts is invisible until
 someone reports a click landing on the wrong thing. A list records which rows it actually drew
@@ -2810,8 +2827,8 @@ of its own would be snapped back by the next refresh. The middle button pastes
 the last selection, which is what the middle button pastes everywhere else
 (`Model.primaryText` — X11's primary, not the clipboard).
 
-Every screen the window draws marks its own controls: the rows of all four
-lists (`markList`), the header's filter, the workspace header's git summary
+Every screen the window draws marks its own controls: the rows of every
+list (`markList`), the header's filter, the workspace header's git summary
 (which opens discobox-review) and its links (the desktop and the forwarded web
 ports), the composer and the strip under it, the
 title band's two offers, a menu's rows and a card's, the run options and the
@@ -2856,10 +2873,8 @@ other than where it was clicked is worse than one that did not move. A modal is 
 A card is centered on whatever it comes out at, so where it lands is not known
 until it has been drawn, and a renderer that shades the row under the pointer
 has to know before it draws — which no amount of moving its marks afterwards
-can give it. What is left over — prose, borders, column headings, a dialog's
-text input — is not a control and drives the selection instead. A dialog's
-input takes no caret from a press: the textinput has no coordinate to give it,
-and the field is already focused when the card opens.
+can give it. What is left over — prose, borders, column headings — is not a
+control and drives the selection instead.
 
 **A hint that names a key is a button for that key.** `hints()` answers in
 `hint` pairs — what it says, and the keystrokes it stands for, several of them
@@ -2879,7 +2894,7 @@ window asks for all-motion (`View`) and answers a bare move itself
 one subscribed to buttons alone gets no more than before. The renderer asks
 `zones.hovering` with the numbers it is about to mark with. A menu's rows and a card's shade too, in the label
 alone: the chevron stays the cursor's, so what the pointer is on and what Enter
-would run never say the same thing. The four screen lists are left out — their
+would run never say the same thing. The screen lists are left out — their
 cursor is a whole-row background that already competes with the marks and the
 selection colors, and a third band chasing the pointer across them would be
 one too many. The list's title band is the same idea from the other side
@@ -3023,8 +3038,9 @@ are; it takes the rows the body does not need, and half of them when the body
 is long too. The rows under the body are counted as the box wraps them
 (`rowsOf`), so a key line wider than a narrow card costs the two rows it draws.
 The wheel over a menu or a form moves its cursor, as it does on every list in
-the window; over the body it scrolls. Two things are still not cut: a form's
-rows, and the floor of three rows a body or a menu is left with, so a window
+the window; over the body it scrolls. A form's rows are windowed around the
+cursor too (`form.rowRoom`, and `form.listRoom` for an open picker). One thing is
+still not cut: the floor of three rows a body or a menu is left with, so a window
 too short for the answers and that floor is one the card overruns after all.
 
 The run options panel and the create card are held to the same rule, each by
@@ -3131,9 +3147,10 @@ one is open — abandons it and puts the body back where it was.
 `Model.readableDialog`). A card longer than the window has no other way out of it,
 and reading a key reference somewhere else is a fair thing to want. The field
 is nil unless a `*Model` wires one — the clipboard is the window's, not the
-dialog's — and the key is then neither offered nor answered. Both scrolling
-cards wire it, through `Model.readableDialog`: the help and a harness's
-configuration. The copy is `ansi.Strip`ped on the way out, because the config
+dialog's — and the key is then neither offered nor answered. The long
+cards wire it, through `Model.readableDialog`: the help, a harness's
+configuration, an audit record and its bodies, the pool cards and the
+provisioning card. The copy is `ansi.Strip`ped on the way out, because the config
 card renders through `styles` and what belongs on a clipboard is the text
 rather than a screenshot of it.
 
@@ -3342,9 +3359,10 @@ form; success refreshes both selectors and focuses the new variant. The request
 and result retain their server, and a late response replaces only its own wait
 dialog. `s` makes it the default, `v`
 reads the whole configuration, `f` edits one of its files, and `r` resets it to
-its bundle's defaults, asking first since it deletes the settings and logins
-saved to it — and, on a harness with files a person added or overrode, which
-reset is meant: keeping those files, first, or removing them too. Unlike the list, `r` is not a refresh here: the screen re-reads
+its bundle's defaults. It asks first, since a reset signs out of every provider
+signed in to from here and deletes those logins. On a harness with files a
+person added or overrode, or environment variables they set, it also asks which
+reset is meant: keeping those, first, or removing them too. Unlike the list, `r` is not a refresh here: the screen re-reads
 itself on the tick while it is up, and after every action.
 
 `.` — and the right button on a row — opens those actions as a menu
@@ -3384,7 +3402,7 @@ escape by hand and re-asserts it after both spellings of the reset, because a
 style cannot paint across content that carries its own colors.
 
 **The machine gets a row of its own, and is never called a pool.** The row
-under the list says what Discobox has here and how much of it is in use
+above the list's title band says what Discobox has here and how much of it is in use
 (`machineText`), which is what somebody about to start another discobox wants
 to know; it does not name the pool it measures, because the word adds nothing
 to that answer (ADR 26-12-15-029). Pools are named where somebody goes looking
@@ -3421,7 +3439,7 @@ where an absent one is merely absent.
 **The usage columns are labeled, by the same arithmetic that lays them out.**
 `cpu mem disk` sit over their own cells (`sandboxList.header`), because "1.2 GiB"
 beside "94%" does not say which is memory and which is disk. Only those three
-are labeled — the name, the state and the git position are read without help,
+and the `tokens` column (below) are labeled — the name, the state and the git position are read without help,
 and a header over every column would spend a line spelling out what the rows
 already make plain.
 
@@ -3721,21 +3739,24 @@ splits into are the create path's to answer.
 Because the header follows the row, the row's order cannot follow the header.
 Leading with the current folder would reorder the choices every time the list
 moved, and left-right would then only ever reach the first two of them. The order
-is fixed (the session's directory, the listing's sources, `no source`) and which
+is the last create's source, the session's directory, the listing's sources, the
+header's folder and a typed source where the listing lacks them, and `no source`.
+Choosing a source does not reorder them. A create does, by changing the one that
+leads. Which
 entry counts as unchanged is carried by `option.unchanged` instead — so the panel
 can stay silent about a source the header already names without the ordering
 being what says it.
 
-The harness is on the strip by the same rule: only a chosen one is named.
-Lighting it whether or not it was chosen would name the project default as
-though someone had picked it, which is both a line you stop reading and a claim
-the window cannot stand behind — an unset harness emits no `--harness` at all,
-and what it resolves to is settled by the server at create, from the default as
-it is then rather than as this listing last saw it.
+The harness is always on the strip, because it is the most consequential part of
+what Enter runs. The project default, or `(default)` where the project has none,
+is drawn muted. A chosen one is drawn in the gold of the other changed options
+while the composer has the keyboard. An unset harness still emits no `--harness`:
+the server settles it at create, from the default as it is then rather than as
+this listing last saw it.
 
-The strip goes with it: with nothing chosen there is nothing to introduce, so
-the `⏵⏵` marker is not drawn either and the line is empty. A marker that is
-always there is one more thing on screen that never changes.
+The `⏵⏵` marker takes the harness's color: muted for the default, gold for a
+chosen one. With nothing else chosen, the line is empty only until the harness
+listing has landed.
 
 **The harness row claims nothing it cannot stand behind.** Index zero is the
 project default where the project has one, and `(default)` where it does not —
@@ -3823,8 +3844,10 @@ composer offers Up only while it works.
 
 Where the cursor lands entering the list is `listLanding`, and only decides the
 *first* time (`sandboxList.visited`): Up is a direction, so it lands on the row
-nearest the prompt — the last; Tab lands at the top. After that every key returns the cursor to the sandbox it was left on, because leaving
-the list to type something and coming back is not the same as arriving at it.
+nearest the prompt — the last; Tab lands at the top. After that every key that enters the list from the prompt returns the cursor to
+the sandbox it was left on, because leaving the list to type something and coming
+back is not the same as arriving at it. Down from the filter does not: it always
+goes to the first row, which is the row directly below the filter.
 `resetCursor` clears `visited` when the folder, server, or tag changes: a
 different set of sandboxes is a list nobody has chosen a row in.
 
@@ -3961,7 +3984,7 @@ What `discobox provision` lists and follows, the console shows in two places
 | `settings.go` | the settings form: `discobox admin box update` as one card over a box's name, harness, egress level and discobox API access |
 | `form.go` | the form dialog: rows typed into or chosen between, the ones an answer makes irrelevant hidden |
 | `theme.go` | the palette and every style, built against the detected profile |
-| `logo.go` | the mark, embedded from `logo.chars` as captured |
+| `logo.go` | the mark, drawn from the cell data in `logo.json`, which `scripts/logo-cells.mjs` generates from the `logo.chars` capture |
 | `editor.go` | Alt-E or F2: the prompt in `$EDITOR` |
 | `readline.go` | the composer's emacs mode: the word keys, the kill ring, undo, transpose words |
 | `pane.go` | one terminal pane: its keys, messages, chrome and cursor |
