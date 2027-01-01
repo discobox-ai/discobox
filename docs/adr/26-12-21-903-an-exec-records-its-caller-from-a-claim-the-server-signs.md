@@ -2,7 +2,10 @@
 
 - **Status**: Accepted. Narrowed by
   [26-12-29-690](26-12-29-690-discobox-trusts-no-discobot-assertion-and-always-refuses-a-request-that-carries-one.md):
-  the caller kind `user` in a new record means the operator alone
+  the caller kind `user` in a new record means the operator alone. Narrowed by
+  [26-12-31-025](26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md)
+  §6: a stopped sandbox's execs are not listed, so only the sandbox agent
+  applies the caller filter
 - **Date**: 2026-12-21
 - **Accepted by merging [#2673](https://github.com/discobox-ai/discobox/pull/2673), 2026-12-21**
 - **Issue**: [#2670](https://github.com/discobox-ai/discobox/issues/2670)

@@ -1,6 +1,7 @@
 # 26-12-02-780 — The desktop asks for a token the sandbox makes, and forwarding stays as it is
 
-- **Status**: Accepted
+- **Status**: Accepted (the control plane no longer keeps the token, since
+  [26-12-31-025](26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md) §6 removed the inventory)
 - **Date**: 2026-12-02
   Decided by the owner on [#1582](https://github.com/discobox-ai/discobox/issues/1582),
   2026-12-02, and recorded with its implementation.
