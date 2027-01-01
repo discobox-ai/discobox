@@ -274,11 +274,11 @@ func TestReportSandboxAgentStatusWritesOwnedSandbox(t *testing.T) {
 	}
 }
 
-// A pool's report that a running sandbox's agent is unreachable hands the
-// sandboxes service the row as it stood, so the power-down its stored status
-// asks for is tried again (ADR 26-12-09-943 §1). What that asks for is the
-// sandboxes service's to decide.
-func TestAnUnreachableReportHandsOnTheStoredRow(t *testing.T) {
+// A pool's report that a running sandbox's agent is unreachable tells the
+// sandboxes service which sandbox it is, and leaves the stored status for that
+// service to read, so the power-down the status asks for is tried again
+// (ADR 26-12-09-943 §1).
+func TestAnUnreachableReportHandsOnTheSandbox(t *testing.T) {
 	svc, _ := newAgentServiceTestFixture(t)
 	reporter := &capturingReporter{}
 	svc.sandboxReporter = reporter
@@ -300,8 +300,15 @@ func TestAnUnreachableReportHandsOnTheStoredRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(reporter.unreachable) != 1 || reporter.unreachable[0].ID != "sandbox-a" || string(reporter.unreachable[0].AgentStatus) != stored {
-		t.Fatalf("handed on %+v, want sandbox-a's row with its stored status", reporter.unreachable)
+	if !reflect.DeepEqual(reporter.unreachable, []string{"sandbox-a"}) {
+		t.Fatalf("handed on %v, want sandbox-a", reporter.unreachable)
+	}
+	sb, err := svc.store.GetSandbox(ctx, "project-1", "sandbox-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(sb.AgentStatus) != stored || sb.RuntimeState != model.SandboxRuntimeStateRunning {
+		t.Fatalf("status = %s, runtime state = %s, want both as they stood before the report", sb.AgentStatus, sb.RuntimeState)
 	}
 }
 
@@ -331,6 +338,125 @@ func TestReportSandboxAgentStatusSkipsSandboxOutsidePool(t *testing.T) {
 	}
 	if got.AgentStatusObservedAt != nil {
 		t.Fatalf("agentStatusObservedAt = %v, want nil (pool-a must not write onto pool-b's sandbox)", got.AgentStatusObservedAt)
+	}
+}
+
+// Each handler that takes a pool's list of sandboxes acts on the pool's own,
+// skips another pool's and unknown ones without an error, and reads which are
+// the pool's with one query however many the list names. Loading every named
+// sandbox whole was a third of the server's CPU (#3025).
+func TestAPoolsListOfSandboxesIsCheckedWithOneQuery(t *testing.T) {
+	ids := []string{"sandbox-b", "sandbox-a", "does-not-exist", "sandbox-a2"}
+	owned := []string{"sandbox-a", "sandbox-a2"}
+	at := time.Now().UTC().Truncate(time.Second)
+
+	// reported is which sandboxes hold what a handler writes, by the column
+	// it dates the write with.
+	reported := func(observedAt func(*model.Sandbox) *time.Time) func(*testing.T, *Service) []string {
+		return func(t *testing.T, svc *Service) []string {
+			t.Helper()
+			var written []string
+			for _, id := range []string{"sandbox-a", "sandbox-a2", "sandbox-b"} {
+				sb, err := svc.store.GetSandbox(context.Background(), "project-1", id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if observedAt(sb) != nil {
+					written = append(written, id)
+				}
+			}
+			return written
+		}
+	}
+	for name, tc := range map[string]struct {
+		// call sends the list and returns the sandboxes the answer names.
+		call func(context.Context, *Service) ([]string, error)
+		// written is the sandboxes the call wrote, where the answer names none.
+		written func(*testing.T, *Service) []string
+	}{
+		"mint tokens": {call: func(ctx context.Context, svc *Service) ([]string, error) {
+			resp, err := svc.MintSandboxAgentStatusTokens(ctx, "pool-a", services.MintSandboxAgentStatusTokensBody{SandboxIds: ids})
+			if err != nil {
+				return nil, err
+			}
+			var minted []string
+			for _, token := range resp.Tokens {
+				minted = append(minted, token.SandboxId)
+			}
+			return minted, nil
+		}},
+		"agent status": {
+			call: func(ctx context.Context, svc *Service) ([]string, error) {
+				var body services.ReportSandboxAgentStatusBody
+				for _, id := range ids {
+					body.Sandboxes = append(body.Sandboxes, serverapi.SandboxAgentStatusEntry{
+						SandboxId: id, ObservedAt: at,
+						Status: serverapi.NewOptSandboxAgentStatusEntryStatus(serverapi.SandboxAgentStatusEntryStatus{}),
+					})
+				}
+				return nil, svc.ReportSandboxAgentStatus(ctx, "pool-a", time.Time{}, body)
+			},
+			written: reported(func(sb *model.Sandbox) *time.Time { return sb.AgentStatusObservedAt }),
+		},
+		"inventories": {call: func(ctx context.Context, svc *Service) ([]string, error) {
+			var body services.ReportSandboxInventoriesBody
+			for _, id := range ids {
+				body.Sandboxes = append(body.Sandboxes, inventoryEntry(id, "sha256:one", at, nil))
+			}
+			resp, err := svc.ReportSandboxInventories(ctx, "pool-a", body)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Wanted, nil
+		}},
+		"resources": {
+			call: func(ctx context.Context, svc *Service) ([]string, error) {
+				body := services.ReportPoolResourcesBody{Report: serverapi.PoolResourceReport{ReportedAt: at}}
+				for _, id := range ids {
+					body.Sandboxes = append(body.Sandboxes, serverapi.SandboxResourceConsumption{SandboxId: id})
+				}
+				return nil, svc.ReportPoolResources(ctx, "pool-a", body)
+			},
+			written: reported(func(sb *model.Sandbox) *time.Time { return sb.ResourcesObservedAt }),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, _ := newAgentServiceTestFixture(t)
+			ctx := poolPrincipalContext(t, "pool-a")
+			if err := svc.store.CreateSandbox(ctx, &model.Sandbox{
+				ID: "sandbox-a2", ProjectID: "project-1", PoolID: "pool-a", CreatedByUserID: "user-1", Name: "sandbox-a2",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var ownership, whole int
+			if err := svc.store.Transaction(ctx, func(_ *store.Store, tx *gorm.DB) error {
+				return tx.Callback().Query().After("gorm:query").Register("test:count", func(db *gorm.DB) {
+					sql := strings.NewReplacer("`", "", `"`, "").Replace(db.Statement.SQL.String())
+					switch {
+					case strings.HasPrefix(sql, "SELECT id FROM sandboxes WHERE project_id = ? AND pool_id = ?"):
+						ownership++
+					case strings.HasPrefix(sql, "SELECT * FROM sandboxes"):
+						whole++
+					}
+				})
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			got, err := tc.call(ctx, svc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ownership != 1 || whole != 0 {
+				t.Errorf("ownership queries = %d, whole sandbox loads = %d, want 1 and 0", ownership, whole)
+			}
+			if tc.written != nil {
+				got = tc.written(t, svc)
+			}
+			if !reflect.DeepEqual(got, owned) {
+				t.Errorf("acted on %v, want %v", got, owned)
+			}
+		})
 	}
 }
 

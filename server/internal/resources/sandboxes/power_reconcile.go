@@ -433,13 +433,23 @@ func (s *Service) SandboxAgentStatusReported(ctx context.Context, projectID, san
 // stored asks for a power-down of this run (reportedPowerDown). A request the
 // live agent refused before it died ended its reconcile with nothing to retry,
 // and no new status will come to mark it; the pool may now carry it out
-// unconfirmed (ADR 26-12-09-943 §1). sb is the row as it stood before the
-// report.
-func (s *Service) SandboxAgentUnreachableReported(ctx context.Context, sb *model.Sandbox) error {
-	if _, ok := reportedPowerDown(sb); !ok || s.engine == nil {
+// unconfirmed (ADR 26-12-09-943 §1). The report leaves the stored status and
+// the runtime state as they were, so the row is read after it.
+func (s *Service) SandboxAgentUnreachableReported(ctx context.Context, projectID, sandboxID string) error {
+	if s.engine == nil {
 		return nil
 	}
-	return s.engine.MarkDirtyDrift(ctx, SandboxPowerResourceType, SandboxDirtyID(sb.ProjectID, sb.ID))
+	sb, err := s.store.OnCurrentRead().SandboxPowerStatus(ctx, projectID, sandboxID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, ok := reportedPowerDown(sb); !ok {
+		return nil
+	}
+	return s.engine.MarkDirtyDrift(ctx, SandboxPowerResourceType, SandboxDirtyID(projectID, sandboxID))
 }
 
 // cancelSandboxWake is what every power instruction from outside does to the

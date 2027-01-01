@@ -992,9 +992,11 @@ func TestAnUnreachableAgentMarksAPowerDownItsStoredStatusAsks(t *testing.T) {
 			f := newPowerFixture(t)
 			f.setRuntime(t, model.SandboxRuntimeStateRunning)
 			f.report(t, tc.status)
-			sb := f.load(t)
-			sb.AgentStatusEarlierRun = tc.earlierRun
-			if err := f.svc.SandboxAgentUnreachableReported(context.Background(), sb); err != nil {
+			if tc.earlierRun {
+				f.setRuntime(t, model.SandboxRuntimeStateStopped)
+				f.setRuntime(t, model.SandboxRuntimeStateRunning)
+			}
+			if err := f.svc.SandboxAgentUnreachableReported(context.Background(), "project-1", f.sandboxID); err != nil {
 				t.Fatal(err)
 			}
 			rows, err := f.svc.engine.ListDirty(context.Background(), SandboxPowerResourceType)
