@@ -213,6 +213,7 @@ type SandboxAgentSummaryGit = apigen.SandboxAgentSummaryGit
 type SandboxAgentSummaryProgram = apigen.SandboxAgentSummaryProgram
 type SandboxAgentUninitializedSubmodule = apigen.SandboxAgentUninitializedSubmodule
 type SandboxArchive = apigen.SandboxArchive
+type SandboxAuditRecords = apigen.SandboxAuditRecords
 type SandboxAutomaticRepair = apigen.SandboxAutomaticRepair
 type SandboxBindingInput = apigen.SandboxBindingInput
 type SandboxCPUConsumption = apigen.SandboxCPUConsumption

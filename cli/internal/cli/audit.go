@@ -246,7 +246,7 @@ func httpAuditTable(follow bool) auditTable[apimodel.HTTPAuditExchange] {
 		columns: []auditColumn{
 			{name: "TIME", width: 12}, {name: "POOL", width: 22}, {name: "ID", width: 12},
 			{name: "DISCOBOX", width: 22}, {name: "METHOD", width: 7}, {name: "STATUS", width: 7},
-			{name: "REFUSED BY", width: 10}, {name: "SECRETS", width: 22}, {name: "TOKENS", width: 20}, {name: "URL"},
+			{name: "REFUSED BY", width: 11}, {name: "SECRETS", width: 22}, {name: "TOKENS", width: 20}, {name: "URL"},
 		},
 		row: func(e apimodel.HTTPAuditExchange) []string {
 			return []string{
@@ -302,8 +302,9 @@ func httpAuditStatus(e apimodel.HTTPAuditExchange) string {
 
 // httpAuditRefuser is what refused a request the proxy never sent, read from
 // the start of its reason: the destination policy ("host denied"), a
-// credential's routes ("route: …"), the discobox API's gate ("gate: …"), or a
-// credential the control plane could not resolve ("credential unavailable: …").
+// credential's routes ("route: …"), the discobox API's gate ("gate: …"), a
+// credential the control plane could not resolve ("credential unavailable: …"),
+// or the limit on the discobox's audit records ("audit limit reached: …").
 // Empty for a request the proxy sent.
 func httpAuditRefuser(blocked bool, reason string) string {
 	switch {
@@ -315,6 +316,8 @@ func httpAuditRefuser(blocked bool, reason string) string {
 		return "route"
 	case strings.HasPrefix(reason, "credential unavailable:"):
 		return "credential"
+	case strings.HasPrefix(reason, "audit limit reached:"):
+		return "audit limit"
 	case strings.HasPrefix(reason, "host"):
 		return "host"
 	}

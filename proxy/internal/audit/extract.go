@@ -74,6 +74,10 @@ type usageMessage struct {
 	format    string
 	position  int64
 	record    wsrecord.Record
+	// recorded is a message read from the connection's recording, once the
+	// connection has ended. Every message is read so, and some also as they
+	// are sent, so only these are counted when their row is dropped.
+	recorded bool
 }
 
 // extractor is the recorder's usage state. Its routes are the configuration
@@ -311,7 +315,7 @@ func (r *Recorder) runUsageJob(ctx context.Context, job usageJob) {
 type usageWrite struct {
 	ctx      context.Context
 	clientID string
-	apply    func(tx *gorm.DB) error
+	apply    func(tx *gorm.DB, s *settlement) error
 	done     chan error
 }
 
@@ -319,7 +323,7 @@ type usageWrite struct {
 // for it. apply reads again, inside its transaction, whatever it changes by:
 // the record may have been purged, swept or rewritten since it was read. A
 // change to a client purged since is dropped as its rows are (dropPurged).
-func (r *Recorder) writeUsage(ctx context.Context, clientID string, apply func(tx *gorm.DB) error) error {
+func (r *Recorder) writeUsage(ctx context.Context, clientID string, apply func(tx *gorm.DB, s *settlement) error) error {
 	write := usageWrite{ctx: ctx, clientID: clientID, apply: apply, done: make(chan error, 1)}
 	r.enqueueMu.RLock()
 	if r.closed.Load() {
@@ -346,7 +350,7 @@ func (r *Recorder) writeUsage(ctx context.Context, clientID string, apply func(t
 
 // applyUsage is the writer's half of writeUsage.
 func (r *Recorder) applyUsage(write usageWrite) {
-	write.done <- r.db.WithContext(write.ctx).Transaction(write.apply)
+	write.done <- r.settle(write.ctx, write.apply)
 }
 
 // takeUsage reads a record's usage inside tx, and reports whether the record
@@ -443,7 +447,9 @@ func (r *Recorder) readExchange(ctx context.Context, id auditid.ExchangeID, form
 		}
 		windows = usage.PlanWindows(header)
 	}
-	return r.writeUsage(ctx, row.ClientID, func(tx *gorm.DB) error {
+	// Cut before the rollup counts it, which must name the model as the row does.
+	next = shapeUsage(next)
+	return r.writeUsage(ctx, row.ClientID, func(tx *gorm.DB, s *settlement) error {
 		current, ok, err := takeUsage(tx, &HTTPExchange{}, "id = ?", row.ID)
 		if err != nil || !ok {
 			return err
@@ -454,7 +460,7 @@ func (r *Recorder) readExchange(ctx context.Context, id auditid.ExchangeID, form
 		if err := observePlan(ctx, tx, row, windows); err != nil {
 			return err
 		}
-		if err := tx.Model(&HTTPExchange{}).Where("id = ?", row.ID).Updates(usageUpdates(next)).Error; err != nil {
+		if err := s.updateExchange(tx, row.ID, next); err != nil {
 			return err
 		}
 		return rollUp(tx, row.ClientID, current, next)
@@ -474,7 +480,7 @@ func (r *Recorder) readConnection(ctx context.Context, row usageRow, format stri
 		}
 		state, reason = UsageStateUnavailable, "the connection's recording was reclaimed before it was read"
 	}
-	return r.writeUsage(ctx, row.ClientID, func(tx *gorm.DB) error {
+	return r.writeUsage(ctx, row.ClientID, func(tx *gorm.DB, s *settlement) error {
 		current, ok, err := takeUsage(tx, &HTTPExchange{}, "id = ?", row.ID)
 		if err != nil || !ok {
 			return err
@@ -483,8 +489,8 @@ func (r *Recorder) readConnection(ctx context.Context, row usageRow, format stri
 			// A recording read before keeps the responses it gave.
 			state, reason = UsageStateConnection, ""
 		}
-		return tx.Model(&HTTPExchange{}).Where("id = ?", row.ID).
-			Updates(map[string]any{"usage_state": state, "usage_format": format, "usage_version": UsageExtractorVersion, "usage_reason": reason}).Error
+		current.State, current.Format, current.Version, current.Reason = state, format, UsageExtractorVersion, reason
+		return s.updateExchange(tx, row.ID, current)
 	})
 }
 
@@ -528,6 +534,7 @@ func (r *Recorder) readRecording(ctx context.Context, row usageRow, format strin
 			format:    format,
 			position:  position,
 			record:    record,
+			recorded:  true,
 		}); err != nil {
 			return err
 		}
@@ -552,7 +559,10 @@ func (r *Recorder) recordMessage(ctx context.Context, message usageMessage) erro
 			next.setCounts(response.Counts)
 		}
 	}
-	return r.writeUsage(ctx, message.clientID, func(tx *gorm.DB) error {
+	next = shapeUsage(next)
+	dropped := false
+	err := r.writeUsage(ctx, message.clientID, func(tx *gorm.DB, s *settlement) error {
+		dropped = false
 		current, ok, err := takeUsage(tx, &WebSocketResponse{}, "stream_session_id = ? AND position = ?", message.sessionID, message.position)
 		if err != nil {
 			return err
@@ -564,23 +574,71 @@ func (r *Recorder) recordMessage(ctx context.Context, message usageMessage) erro
 			if message.record.Time.Before(r.retainedFrom()) {
 				return nil
 			}
-			if err := tx.Create(&WebSocketResponse{
+			response := &WebSocketResponse{
 				CreatedAt:       message.record.Time.UTC(),
 				ClientID:        message.clientID,
 				StreamSessionID: message.sessionID,
 				Position:        message.position,
 				Usage:           next,
-			}).Error; err != nil {
+			}
+			response.Charge = footprintOf(response).ceiling()
+			if !r.ledger.reserve(message.clientID, rowWebSocket, response.Charge) {
+				// Dropped with its tokens, so the rollup stays the sum of
+				// the rows.
+				dropped = true
+				return nil
+			}
+			s.taken = append(s.taken, reservation{clientID: message.clientID, kind: rowWebSocket, bytes: response.Charge})
+			if err := tx.Create(response).Error; err != nil {
 				return err
 			}
+			s.tables[webSocketTable].cursor = max(s.tables[webSocketTable].cursor, int64(response.ID))
+			s.add(message.clientID, rowWebSocket, response.Charge)
 			return rollUp(tx, message.clientID, Usage{}, next)
 		}
-		if err := tx.Model(&WebSocketResponse{}).Where("stream_session_id = ? AND position = ?", message.sessionID, message.position).
-			Updates(usageUpdates(next)).Error; err != nil {
+		var response WebSocketResponse
+		if err := tx.Where("stream_session_id = ? AND position = ?", message.sessionID, message.position).Take(&response).Error; err != nil {
+			return err
+		}
+		response.Usage = next
+		if err := s.recharge(tx, webSocketTable, int64(response.ID), response.ClientID, rowWebSocket, response.Charge, footprintOf(&response), usageUpdates(next)); err != nil {
 			return err
 		}
 		return rollUp(tx, message.clientID, current, next)
 	})
+	if err != nil || !dropped {
+		return err
+	}
+	if message.recorded {
+		r.dropped.Add(1)
+		r.client(message.clientID).dropped.Add(1)
+	}
+	r.writeNotice(message.clientID, "", "", noticeWebSocketRows)
+	return nil
+}
+
+// updateExchange writes an HTTP row's usage, cut by shapeUsage, and charges the row for the text it
+// now holds.
+func (s *settlement) updateExchange(tx *gorm.DB, id auditid.ExchangeID, next Usage) error {
+	var row HTTPExchange
+	if err := tx.Where("id = ?", id).Take(&row).Error; err != nil {
+		return err
+	}
+	row.Usage = next
+	return s.recharge(tx, httpTable, int64(id), row.ClientID, httpTable.kindOf(row.Admitted), row.Charge, httpFootprint(&row), usageUpdates(next))
+}
+
+// recharge applies updates to a row and charges it for its new size. A rewritten
+// row is charged its ceiling, since one that grows can split its page. A row an
+// earlier release wrote has no charge, and keeps none.
+func (s *settlement) recharge(tx *gorm.DB, table countedTable, id int64, clientID string, kind rowKind, charge int64, size footprint, updates map[string]any) error {
+	if charge > 0 {
+		updates["charge"] = size.ceiling()
+		if s.tables[table].counted(id) {
+			s.add(clientID, kind, size.ceiling()-charge)
+		}
+	}
+	return tx.Table(countedModels[table].name).Where("id = ?", id).Updates(updates).Error
 }
 
 // forgetClient drops what the extractor holds of a client its purge took.
@@ -777,7 +835,7 @@ func (r *Recorder) reconsider(ctx context.Context, row usageRow) error {
 // clearUsage takes a row out of its client's totals, with the responses of a
 // connection's, by what they hold when the change is applied.
 func (r *Recorder) clearUsage(ctx context.Context, row usageRow) error {
-	return r.writeUsage(ctx, row.ClientID, func(tx *gorm.DB) error {
+	return r.writeUsage(ctx, row.ClientID, func(tx *gorm.DB, s *settlement) error {
 		current, ok, err := takeUsage(tx, &HTTPExchange{}, "id = ?", row.ID)
 		if err != nil || !ok {
 			return err
@@ -792,11 +850,11 @@ func (r *Recorder) clearUsage(ctx context.Context, row usageRow) error {
 					return err
 				}
 			}
-			if err := tx.Where("stream_session_id = ?", row.StreamSessionID).Delete(&WebSocketResponse{}).Error; err != nil {
+			if _, err := s.delete(tx, webSocketTable, 0, "stream_session_id = ?", row.StreamSessionID); err != nil {
 				return err
 			}
 		}
-		if err := tx.Model(&HTTPExchange{}).Where("id = ?", row.ID).Updates(usageUpdates(Usage{})).Error; err != nil {
+		if err := s.updateExchange(tx, row.ID, Usage{}); err != nil {
 			return err
 		}
 		return rollUp(tx, row.ClientID, current, Usage{})

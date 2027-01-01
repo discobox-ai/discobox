@@ -165,7 +165,7 @@ characters escaped.`,
 	}
 	cmd.Flags().StringVar(&sandboxID, "discobox", "", "Only this discobox's lookups; a deleted one needs its full ID")
 	cmd.Flags().StringVar(&poolID, "pool", "", "Only lookups answered by this pool")
-	cmd.Flags().StringVar(&name, "name", "", "Only lookups of this name")
+	cmd.Flags().StringVar(&name, "name", "", "Only lookups of this name, in full, as \"discobox admin audit get\" shows it")
 	cmd.Flags().Var(since, "since", "Only lookups from this long ago (e.g. 1h) or since this RFC 3339 time")
 	cmd.Flags().IntVar(&limit, "limit", defaultAuditLimit, "Maximum number of lookups to return")
 	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "Keep printing lookups as they are recorded")

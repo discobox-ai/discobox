@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -57,6 +58,8 @@ type passthroughTunnel struct {
 	authority string
 	start     time.Time
 	record    audit.Tunnel
+	// admission is the room reserved for its rows.
+	admission *audit.Admission
 }
 
 func (h *httpProxy) servePassthrough(req *http.Request, client net.Conn, entry string) {
@@ -83,12 +86,29 @@ func (h *httpProxy) servePassthrough(req *http.Request, client net.Conn, entry s
 		record: audit.Tunnel{ID: newTunnelID(), Entry: entry, UpstreamProxy: h.upstreamProxyFor(addr)},
 	}
 
+	// Its open and close rows, or a failed dial's one.
+	admission, ok := h.audit.AdmitHTTP(h.tunnelEvent(t, 0), 2)
+	if !ok {
+		span.SetAttributes(attribute.Bool("proxy.blocked", true))
+		writeConnectStatus(req, client, http.StatusInsufficientStorage, http.Header{"X-Should-Retry": {"false"}}, auditLimitMessage+"\n")
+		event := h.tunnelEvent(t, http.StatusInsufficientStorage)
+		event.Tunnel, event.Blocked, event.BlockedReason = audit.Tunnel{}, true, auditLimitReason
+		h.audit.RecordHTTP(event)
+		return
+	}
+	t.admission = admission
+	defer admission.Release()
+
 	target, err := h.dialPassthrough(ctx, addr)
 	if err != nil {
 		recordSpanError(span, err)
 		t.record.Phase = audit.TunnelPhaseFailed
 		t.record.Error = err.Error()
-		writeConnectStatus(req, client, http.StatusBadGateway, t.record.UpstreamProxy,
+		var header http.Header
+		if t.record.UpstreamProxy != "" {
+			header = http.Header{UpstreamProxyHeader: {t.record.UpstreamProxy}}
+		}
+		writeConnectStatus(req, client, http.StatusBadGateway, header,
 			fmt.Sprintf("passthrough to %s failed: %v\n", authority, err))
 		h.recordTunnel(t, http.StatusBadGateway)
 		return
@@ -97,7 +117,7 @@ func (h *httpProxy) servePassthrough(req *http.Request, client net.Conn, entry s
 	if remote := target.RemoteAddr(); remote != nil {
 		t.record.DialedAddress = remote.String()
 	}
-	if !writeConnectStatus(req, client, http.StatusOK, "", "") {
+	if !writeConnectStatus(req, client, http.StatusOK, nil, "") {
 		return
 	}
 
@@ -236,7 +256,14 @@ func (h *httpProxy) recordTunnel(t *passthroughTunnel, status int) {
 	if t.record.Phase == audit.TunnelPhaseClose {
 		duration = time.Since(t.start)
 	}
-	h.audit.RecordHTTP(audit.HTTPEvent{
+	event := h.tunnelEvent(t, status)
+	event.Duration = duration
+	h.audit.RecordHTTP(event)
+}
+
+// tunnelEvent is a tunnel's audit event as far as it is known now.
+func (h *httpProxy) tunnelEvent(t *passthroughTunnel, status int) audit.HTTPEvent {
+	return audit.HTTPEvent{
 		Context:       t.ctx,
 		Time:          time.Now().UTC(),
 		ClientID:      t.client.ID,
@@ -246,24 +273,22 @@ func (h *httpProxy) recordTunnel(t *passthroughTunnel, status int) {
 		Host:          t.authority,
 		URL:           t.authority,
 		Status:        status,
-		Duration:      duration,
 		Tunnel:        t.record,
-	})
+		Admission:     t.admission,
+	}
 }
 
-// writeConnectStatus answers a hijacked CONNECT. Over HTTP/1 the status line
-// is written to the connection; over HTTP/2 the stream's ResponseWriter
-// carries it. It reports whether the answer was sent.
-func writeConnectStatus(req *http.Request, client net.Conn, status int, upstream, body string) bool {
+// writeConnectStatus answers a hijacked CONNECT. Over HTTP/1 the answer is
+// written to the connection; over HTTP/2 the stream's ResponseWriter carries it.
+// It reports whether the answer was sent.
+func writeConnectStatus(req *http.Request, client net.Conn, status int, header http.Header, body string) bool {
 	if req.ProtoMajor == 2 {
 		stream, ok := client.(interface{ ResponseWriter() http.ResponseWriter })
 		if !ok {
 			return false
 		}
 		w := stream.ResponseWriter()
-		if upstream != "" {
-			w.Header().Set(UpstreamProxyHeader, upstream)
-		}
+		maps.Copy(w.Header(), header)
 		w.WriteHeader(status)
 		if body != "" {
 			_, _ = io.WriteString(w, body)
@@ -273,9 +298,7 @@ func writeConnectStatus(req *http.Request, client net.Conn, status int, upstream
 	var b strings.Builder
 	fmt.Fprintf(&b, "HTTP/1.1 %d %s\r\n", status, http.StatusText(status))
 	if status != http.StatusOK {
-		if upstream != "" {
-			fmt.Fprintf(&b, "%s: %s\r\n", UpstreamProxyHeader, upstream)
-		}
+		_ = header.Write(&b)
 		fmt.Fprintf(&b, "Content-Type: text/plain; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n", len(body))
 	}
 	b.WriteString("\r\n")

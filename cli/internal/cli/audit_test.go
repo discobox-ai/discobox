@@ -331,3 +331,16 @@ func TestHTTPAuditNamesTheSecretsSpent(t *testing.T) {
 	}
 	t.Fatalf("columns %v, want SECRETS", names)
 }
+
+// The row that marks the audit limit is no request: it has no method and no
+// URL, reads as its reason, and is not folded with anything.
+func TestHTTPAuditRecordOfTheAuditLimit(t *testing.T) {
+	notice := apimodel.HTTPAuditExchange{ID: "http_9", Blocked: true, BlockedReason: apiclientgen.NewOptString("audit limit reached: requests are refused until older records expire")}
+	record := httpAuditRecord(notice)
+	if record.summary != "blocked refused: audit limit reached: requests are refused until older records expire" || record.group != "" || record.groupSummary != "" {
+		t.Fatalf("record = %q, group %q", record.summary, record.group)
+	}
+	if by := httpAuditRefuser(true, notice.BlockedReason.Value); by != "audit limit" {
+		t.Fatalf("refused by %q", by)
+	}
+}

@@ -30,6 +30,10 @@ type AuditReader interface {
 	// Usage reads a sandbox's model tokens, and those since taskSince when
 	// it is set (ADR 26-12-01-953 §§5–6), which the resource report carries.
 	Usage(ctx context.Context, sandboxID string, taskSince time.Time) (proxy.AuditUsage, error)
+	// Standing reads what a sandbox's records hold of the audit database, and
+	// what their limit refused (ADR 26-12-21-741 §5), which the resource
+	// report carries.
+	Standing(ctx context.Context, sandboxID string) (proxy.AuditStanding, error)
 }
 
 // PoolListHTTPAudit relays the pool proxy's HTTP audit (ADR 0130 §4).
@@ -277,6 +281,7 @@ func poolHTTPAuditExchangeDetail(read proxy.AuditHTTPExchangeDetail) workerapimo
 		ResponseHeaders:          unmarshalAuditHeaders(row.ResponseHeaders),
 		RequestHeadersTruncated:  workerapi.NewOptBool(row.RequestHeadersTruncated),
 		ResponseHeadersTruncated: workerapi.NewOptBool(row.ResponseHeadersTruncated),
+		RequestLineTruncated:     workerapi.NewOptBool(row.RequestLineTruncated),
 		DurationMillis:           workerapi.NewOptInt64(row.DurationMillis),
 		EnqueuedAt:               workerapi.NewOptDateTime(row.EnqueuedAt),
 		WrittenAt:                workerapi.NewOptDateTime(row.WrittenAt),

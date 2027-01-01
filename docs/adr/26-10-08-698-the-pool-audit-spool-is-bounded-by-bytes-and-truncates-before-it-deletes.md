@@ -1,6 +1,6 @@
 # 26-10-08-698 — The pool audit spool is bounded by bytes, and truncates before it deletes
 
-- **Status**: Accepted
+- **Status**: Accepted (§2's last paragraph, which leaves the SQLite database without a bound, amended by [26-12-21-741](26-12-21-741-a-sandbox-past-its-audit-database-bound-has-its-requests-refused.md): each sandbox's rows are bounded, and past the bound its requests are refused)
 - **Date**: 2026-10-08
 - **Relates to**: the age retention in [proxy/DESIGN.md](../../proxy/DESIGN.md#retention)
   (`Recording.Retention`, `DISCOBOX_PROXY_AUDIT_RETENTION`), which this keeps

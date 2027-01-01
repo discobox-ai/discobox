@@ -1,7 +1,8 @@
 # 26-12-21-741 — A sandbox past its audit database bound has its requests refused
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-21
+  Accepted by merging #2680, 2026-12-21
 - **Issue**: [#2571](https://github.com/discobox-ai/discobox/issues/2571)
 - **Amends**: [26-10-08-698](26-10-08-698-the-pool-audit-spool-is-bounded-by-bytes-and-truncates-before-it-deletes.md)
   §2, whose last paragraph leaves the SQLite database without a bound. The

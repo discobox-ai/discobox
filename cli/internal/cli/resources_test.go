@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -420,5 +421,59 @@ func TestPoolResourcesLeavesAnotherDisksTreesOutOfTheRemainder(t *testing.T) {
 	// 15.5GiB as before, and the 41.0GiB cache is no longer taken off it.
 	if !strings.Contains(out, "not attributed 56.5GiB") {
 		t.Errorf("output missing the remainder with the cache disk left out:\n%s", out)
+	}
+}
+
+// auditedSandboxResources is a box whose audit records hold 3/4 of a 2 GiB
+// limit, with refused lookups and requests spliced in.
+func auditedSandboxResources(maxBytes, requests, lookups int64) string {
+	return fmt.Sprintf(`{"sandboxId":"sandbox-1","observedAt":"2026-08-27T12:00:00Z",`+
+		`"storage":{"sandboxId":"sandbox-1","dataBytes":2147483648,"configBytes":0,"sourcesBytes":0,"secretsBytes":0,"originsBytes":0,"totalBytes":2147483648,`+
+		`"auditRecords":{"bytes":1610612736,"requestBytes":1073741824,"refusedRequestBytes":268435456,"dnsBytes":268435456,"webSocketResponseBytes":0,`+
+		`"maxBytes":%d,"refusedRequests":%d,"refusedLookups":%d}}}`, maxBytes, requests, lookups)
+}
+
+// A box's audit records are shown beside its disk, never in it, with how near
+// their limit they are, and what the limit refused is said on a line of its
+// own.
+func TestResourcesShowAuditRecordsAndWhatTheirLimitRefused(t *testing.T) {
+	const refusals = "reached the 2.0GiB limit on its audit records: 12 requests and 3 DNS lookups refused since the pool's proxy started"
+	for _, tc := range []struct {
+		name                string
+		max, requests, dns  int64
+		pool, box, unwanted []string
+	}{
+		{"near the limit", 2 << 30, 0, 0, []string{"AUDIT", "2.0GiB", "1.5GiB (75%)"},
+			[]string{"2.0GiB total", "1.5GiB of a 2.0GiB limit", "requests 1.0GiB, refused requests 256.0MiB, DNS lookups 256.0MiB, WebSocket model responses 0B"}, []string{"reached the"}},
+		{"refusing", 2 << 30, 12, 3, []string{"sandbox-1 " + refusals}, []string{refusals}, nil},
+		{"no limit", 0, 0, 0, []string{"1.5GiB"}, []string{"1.5GiB (no limit)"}, []string{"1.5GiB (75", "limit on", "of a"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sandbox := sandboxRuntime("sandbox-1", "fix-login", auditedSandboxResources(tc.max, tc.requests, tc.dns))
+			pool := poolWithWholeDisk(false)
+			server := completionServer(t, map[string]string{
+				"/projects/project-1/pools":               `{"pools":[` + pool + `]}`,
+				"/projects/project-1/pools/pool-1":        pool,
+				"/projects/project-1/sandboxes":           `{"sandboxes":[` + sandbox + `]}`,
+				"/projects/project-1/sandboxes/sandbox-1": sandbox,
+			})
+			poolOut := runCLI(t, server.URL, "admin", "pool", "resources", "pool-1")
+			boxOut := runCLI(t, server.URL, "admin", "box", "resources", "fix-login")
+			for _, check := range []struct {
+				out  string
+				want []string
+			}{{poolOut, tc.pool}, {boxOut, tc.box}} {
+				for _, want := range check.want {
+					if !strings.Contains(check.out, want) {
+						t.Errorf("output missing %q:\n%s", want, check.out)
+					}
+				}
+				for _, unwanted := range tc.unwanted {
+					if strings.Contains(check.out, unwanted) {
+						t.Errorf("output has %q:\n%s", unwanted, check.out)
+					}
+				}
+			}
+		})
 	}
 }

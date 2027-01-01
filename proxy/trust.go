@@ -431,6 +431,7 @@ func (h *httpProxy) refuseUntrusted(req, outbound *http.Request, meta *requestMe
 		RawBindingIDs:        meta.spentRawBindingIDs(),
 		RedactRequestHeaders: meta.redactRequestHeaders(),
 		RequestHeaders:       req.Header,
+		Admission:            meta.admission,
 	})
 	meta.span.End()
 	return resp

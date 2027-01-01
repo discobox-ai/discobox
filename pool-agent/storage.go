@@ -71,6 +71,31 @@ type SandboxStorage struct {
 	RecordingBytes int64 `json:"recordingBytes"`
 	// TotalBytes is every figure above, summed.
 	TotalBytes int64 `json:"totalBytes"`
+	// AuditRecords is its records in the pool proxy's audit database. They
+	// are not in TotalBytes: the pool's own ProxyAuditBytes counts the
+	// database, which every sandbox shares. Nil when the proxy did not answer
+	// this sweep.
+	AuditRecords *SandboxAuditRecords `json:"auditRecords,omitempty"`
+}
+
+// SandboxAuditRecords is what one sandbox's records hold of the pool proxy's
+// audit database, and what was refused for want of room there (ADR
+// 26-12-21-741 §5).
+type SandboxAuditRecords struct {
+	// Bytes is the four kinds below, summed.
+	Bytes int64 `json:"bytes"`
+	// RequestBytes is the requests, SOCKS connects and SSH operations that were sent, and
+	// RefusedRequestBytes those the proxy refused, for any reason.
+	RequestBytes           int64 `json:"requestBytes"`
+	RefusedRequestBytes    int64 `json:"refusedRequestBytes"`
+	DNSBytes               int64 `json:"dnsBytes"`
+	WebSocketResponseBytes int64 `json:"webSocketResponseBytes"`
+	// MaxBytes is the most Bytes may be, zero for no limit.
+	MaxBytes int64 `json:"maxBytes"`
+	// RefusedRequests and RefusedLookups are what the limit refused since the
+	// pool proxy started.
+	RefusedRequests uint64 `json:"refusedRequests"`
+	RefusedLookups  uint64 `json:"refusedLookups"`
 }
 
 // PoolStorage is what this pool holds on disk.

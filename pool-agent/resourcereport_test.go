@@ -765,6 +765,11 @@ func (s *stubUsage) Usage(_ context.Context, sandboxID string, since time.Time) 
 	return s.usage[sandboxID], nil
 }
 
+// Standing is not what these tests read.
+func (*stubUsage) Standing(context.Context, string) (proxy.AuditStanding, error) {
+	return proxy.AuditStanding{}, nil
+}
+
 // Each sandbox's entry carries its tokens as the proxy counted them, with the
 // task asked from its last send, and a sandbox nothing was counted for
 // carries none.
@@ -778,7 +783,7 @@ func TestTheReportCarriesEachSandboxsModelUsage(t *testing.T) {
 		"sbx_a": {SeriesID: "series-1", Models: []modelusage.ModelCounts{{Model: "m", Requests: 1, Counts: modelusage.Counts{Input: 5}}}},
 	}}
 	reporter := testReporter(runtime)
-	reporter.usage = usage
+	reporter.audit = usage
 	sandboxes := []SandboxResourceUsage{{SandboxID: "sbx_a"}, {SandboxID: "sbx_b"}}
 	reporter.attachModelUsage(context.Background(), sandboxes)
 
@@ -799,6 +804,11 @@ type stalledUsage struct{}
 func (stalledUsage) Usage(ctx context.Context, _ string, _ time.Time) (proxy.AuditUsage, error) {
 	<-ctx.Done()
 	return proxy.AuditUsage{}, ctx.Err()
+}
+
+func (stalledUsage) Standing(ctx context.Context, _ string) (proxy.AuditStanding, error) {
+	<-ctx.Done()
+	return proxy.AuditStanding{}, ctx.Err()
 }
 
 type recordingResourceClient struct {
@@ -827,7 +837,7 @@ func TestAStalledUsageReadStillSendsTheReport(t *testing.T) {
 		}},
 		samples:   stubResourceSource{},
 		client:    client,
-		usage:     stalledUsage{},
+		audit:     stalledUsage{},
 		usageWait: 50 * time.Millisecond,
 		storage:   &storageScanner{},
 		previous:  map[string]sandboxResourceSample{},
@@ -867,11 +877,15 @@ func (s slowFirstUsage) Usage(ctx context.Context, sandboxID string, _ time.Time
 	return proxy.AuditUsage{SeriesID: "series-" + sandboxID}, nil
 }
 
+func (slowFirstUsage) Standing(context.Context, string) (proxy.AuditStanding, error) {
+	return proxy.AuditStanding{}, nil
+}
+
 // A sandbox whose read always spends the reads' time does not starve the
 // ones sorted after it: the next tick starts after the read that stopped.
 func TestAStalledFirstSandboxDoesNotStarveTheRest(t *testing.T) {
 	reporter := testReporter(sandboxruntime.NewMemorySandboxRuntime())
-	reporter.usage = slowFirstUsage{stalled: "sbx_a"}
+	reporter.audit = slowFirstUsage{stalled: "sbx_a"}
 	reporter.usageWait = 50 * time.Millisecond
 	read := map[string]bool{}
 	for range 2 {

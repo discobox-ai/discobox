@@ -196,7 +196,8 @@ func (s *Server) handleControlListDNS(w http.ResponseWriter, r *http.Request) {
 // pool's totals when none is given. A sandbox-scoped token always has one
 // (scopeToToken), so it never reads the totals, which count its neighbours'.
 func (s *Server) handleControlDropped(w http.ResponseWriter, r *http.Request) {
-	writeControlJSON(w, s.audit.Drops(r.URL.Query().Get("client_id")), nil)
+	clientID := r.URL.Query().Get("client_id")
+	writeControlJSON(w, AuditStanding{Drops: s.audit.Drops(clientID), BoundStatus: s.audit.Bound(clientID)}, nil)
 }
 
 // handleControlUsage answers with one client's model usage (ADR 26-12-01-953

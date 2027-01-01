@@ -124,9 +124,10 @@ func TestProviderConfigFieldsAffectWorkerConfigRevision(t *testing.T) {
 		"sandboxIdleTimeout": func(cfg *Config) { cfg.SandboxIdleTimeout = poolruntime.Duration(2 * time.Minute) },
 		// The spool budget too: the proxy unit reads it from the container's
 		// environment at start (ADR 26-10-08-698 §5).
-		"proxyAuditMaxSize":    func(cfg *Config) { cfg.MaxSize = "20GiB" },
-		"proxyAuditMaxPercent": func(cfg *Config) { cfg.MaxPercent = "10%" },
-		"proxyAuditBodyHead":   func(cfg *Config) { cfg.BodyHead = "1MiB" },
+		"proxyAuditMaxSize":        func(cfg *Config) { cfg.MaxSize = "20GiB" },
+		"proxyAuditMaxPercent":     func(cfg *Config) { cfg.MaxPercent = "10%" },
+		"proxyAuditBodyHead":       func(cfg *Config) { cfg.BodyHead = "1MiB" },
+		"proxyAuditMaxSandboxSize": func(cfg *Config) { cfg.MaxSandboxSize = "1GiB" },
 	}
 
 	for _, field := range configJSONFields(t, reflect.TypeOf(Config{})) {

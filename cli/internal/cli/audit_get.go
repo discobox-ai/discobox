@@ -130,6 +130,7 @@ func (a *App) printHTTPAuditRecord(ctx context.Context, out io.Writer, asJSON bo
 		{"url", terminalSafe(detail.URL)},
 		{"host", terminalSafe(detail.Host)},
 		{"status", httpAuditDetailStatus(detail)},
+		{"cut", auditRequestLineField(detail.RequestLineTruncated.Or(false))},
 		{"duration", (time.Duration(detail.DurationMillis.Or(0)) * time.Millisecond).String()},
 		{"secrets", a.auditSecretNames(ctx, client, projectID, detail.SwappedSecretIds)},
 		{"raw bindings", terminalSafe(strings.Join(detail.RawBindingIds, ", "))},
@@ -351,6 +352,15 @@ func auditFieldPair(value, detail string) string {
 		return terminalSafe(detail)
 	}
 	return terminalSafe(value) + " (" + terminalSafe(detail) + ")"
+}
+
+// auditRequestLineField says that a refused request's method and URL are not
+// whole. Empty, and left out, when they are.
+func auditRequestLineField(truncated bool) string {
+	if !truncated {
+		return ""
+	}
+	return "the method and URL are longer than the audit keeps, and are cut"
 }
 
 func httpAuditDetailStatus(detail *apimodel.HTTPAuditExchangeDetail) string {

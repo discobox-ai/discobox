@@ -482,6 +482,7 @@ func (h *httpProxy) refuseDestination(req, outbound *http.Request, meta *request
 		SwappedSecretIDs:     meta.swappedSecretIDs,
 		RedactRequestHeaders: meta.redactRequestHeaders(),
 		RequestHeaders:       req.Header,
+		Admission:            meta.admission,
 	})
 	meta.span.End()
 	return resp

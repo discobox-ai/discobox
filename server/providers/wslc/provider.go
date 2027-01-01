@@ -153,7 +153,7 @@ func engineConfig(cfg Config, imageSync *dockerworker.DevelopmentImageSynchroniz
 		DevelopmentImageSync: imageSync,
 		ProgressReporter:     progress,
 		ProxyAuditRetention:  cfg.ProxyAuditRetention.Value(),
-		AuditSpoolBudget:     cfg.AuditSpoolBudget,
+		AuditLimits:          cfg.AuditLimits,
 		SandboxIdleTimeout:   cfg.SandboxIdleTimeout.Value(),
 	}
 }

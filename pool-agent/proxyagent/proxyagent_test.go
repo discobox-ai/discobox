@@ -259,7 +259,7 @@ func TestEnsureSandboxMaterialReusesClientCertificate(t *testing.T) {
 // which a sandbox has no route for. Only the proxy-trust subset is forwarded --
 // the pool agent's wider environment is not the unit's business.
 func TestUnitEnvironmentForwardsProxyTrustVars(t *testing.T) {
-	got := proxyEnvironment([]string{
+	got := forwardedEnvironment([]string{
 		"HTTPS_PROXY=http://172.30.0.1:17008",
 		"NO_PROXY=127.0.0.1,localhost",
 		"SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt",
@@ -291,7 +291,7 @@ func TestUnitEnvironmentForwardsProxyTrustVars(t *testing.T) {
 
 // A pool with direct egress has no proxy vars, and must not gain empty ones.
 func TestUnitEnvironmentOmitsAbsentProxyVars(t *testing.T) {
-	if got := proxyEnvironment([]string{"PATH=/usr/bin"}); got != "" {
+	if got := forwardedEnvironment([]string{"PATH=/usr/bin"}); got != "" {
 		t.Fatalf("expected nothing forwarded, got %q", got)
 	}
 }

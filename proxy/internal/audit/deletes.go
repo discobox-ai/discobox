@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -28,8 +29,8 @@ const deleteBatchTarget = time.Second
 // (nextDeleteBatch) where rows are cheap.
 const deleteBatchFirst = 8
 
-// deleteBatches deletes the rows of model's table that where selects, each
-// batch one statement and its own transaction, pausing deleteBatchPause
+// deleteBatches deletes the rows of table that where selects, each batch its
+// own transaction, which takes the rows' charges off their clients' accounts, pausing deleteBatchPause
 // between them, until none is left. The first batch is deleteBatchFirst rows;
 // each next one is sized by how long the one before held the lock, timed from
 // when its transaction had the lock, so a wait for the other proxy does not
@@ -44,12 +45,11 @@ const deleteBatchFirst = 8
 // counted, as under any burst. The pause is not
 // skipped outside a handover, since the proxy being replaced does not know of
 // one. where must select rows through an index or the primary key: the
-// subquery that picks each batch runs inside the batch's transaction.
+// read that picks each batch runs inside the batch's transaction.
 //
 // It stops when ctx ends, between batches or by interrupting one, and
 // reports what the batches before it removed, which stay removed.
-func deleteBatches(ctx context.Context, db *gorm.DB, model any, where string, args ...any) (int64, error) {
-	db = db.WithContext(ctx)
+func (r *Recorder) deleteBatches(ctx context.Context, table countedTable, where string, args ...any) (int64, error) {
 	var total int64
 	limit := deleteBatchFirst
 	for {
@@ -57,12 +57,12 @@ func deleteBatches(ctx context.Context, db *gorm.DB, model any, where string, ar
 		var held time.Duration
 		// The write pool begins IMMEDIATE, so the callback runs once the
 		// transaction holds the write lock.
-		err := db.Transaction(func(tx *gorm.DB) error {
+		err := r.settle(ctx, func(tx *gorm.DB, s *settlement) error {
 			began := time.Now()
-			batch := tx.Model(model).Select("id").Where(where, args...).Limit(limit)
-			res := tx.Where("id IN (?)", batch).Delete(model)
-			deleted, held = res.RowsAffected, time.Since(began)
-			return res.Error
+			var err error
+			deleted, err = s.delete(tx, table, limit, where, args...)
+			held = time.Since(began)
+			return err
 		})
 		if err != nil {
 			return total, err
@@ -80,6 +80,41 @@ func deleteBatches(ctx context.Context, db *gorm.DB, model any, where string, ar
 		case <-timer.C:
 		}
 	}
+}
+
+// delete deletes at most limit of the rows of table that where selects, all of
+// them when limit is zero, and takes their charges off their clients' accounts.
+func (s *settlement) delete(tx *gorm.DB, table countedTable, limit int, where string, args ...any) (int64, error) {
+	name := countedModels[table].name
+	var rows []struct {
+		ID       int64
+		ClientID string
+		Admitted bool
+		Charge   int64
+	}
+	query := tx.Table(name).Select("id, client_id, "+table.admittedColumn()+" AS admitted, charge").Where(where, args...)
+	if limit > 0 {
+		query = query.Limit(limit)
+	}
+	if err := query.Scan(&rows).Error; err != nil || len(rows) == 0 {
+		return 0, err
+	}
+	var deleted int64
+	for batch := range slices.Chunk(rows, writeBatchMax) {
+		ids := make([]int64, len(batch))
+		for i, row := range batch {
+			ids[i] = row.ID
+			if s.tables[table].counted(row.ID) {
+				s.add(row.ClientID, table.kindOf(row.Admitted), -row.Charge)
+			}
+		}
+		res := tx.Where("id IN ?", ids).Delete(countedModels[table].model)
+		if res.Error != nil {
+			return deleted, res.Error
+		}
+		deleted += res.RowsAffected
+	}
+	return deleted, nil
 }
 
 // nextDeleteBatch sizes the batch after one of limit rows that took took: in

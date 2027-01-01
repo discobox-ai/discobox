@@ -95,6 +95,7 @@ func NewServer(ctx context.Context, cfg Config, certs *CertificateBundle, resolv
 	recorder.ConfigureHeaderLimit(cfg.Recording.MaxHeaderBytes)
 	recorder.ConfigureUnaudited(cfg.Recording.UnauditedClients)
 	recorder.ConfigureRetention(cfg.Recording.Retention)
+	recorder.ConfigureBound(cfg.Recording.clientBound())
 	recorder.ConfigureSpoolBudget(audit.SpoolBudget{
 		MaxBytes:   cfg.Recording.MaxSpoolBytes,
 		MaxPercent: cfg.Recording.MaxSpoolPercent,
@@ -634,6 +635,17 @@ func (s *Server) enforceSpoolBudget(ctx context.Context) {
 
 // DNSAuditEvent is one DNS query to record in the proxy's audit trail.
 type DNSAuditEvent = audit.DNSEvent
+
+// AuditAdmission is the room reserved for a lookup's audit row (AdmitDNS).
+type AuditAdmission = audit.Admission
+
+// AdmitDNS reserves room for a lookup's audit row before the lookup is sent
+// upstream. It reports false when the row would not fit the share of its
+// sandbox's audit limit that lookups have: the lookup must be refused, not sent.
+// The caller sets the admission on the event it records and releases it after.
+func (s *Server) AdmitDNS(event DNSAuditEvent) (*AuditAdmission, bool) {
+	return s.audit.AdmitDNS(event)
+}
 
 // RecordDNS audits a DNS query answered in this process on the proxy's behalf:
 // the pool's sandbox DNS runs beside the proxy and shares its trail, its

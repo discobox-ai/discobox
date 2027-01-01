@@ -30,6 +30,13 @@ type AuditWebSocketResponse = audit.WebSocketResponse
 // AuditUsageRecord is a model response's tokens on its record.
 type AuditUsageRecord = audit.Usage
 
+// AuditStanding is what a client's trail has lost, and where the client stands
+// against the bound on its rows; or the pool's totals.
+type AuditStanding struct {
+	audit.Drops
+	audit.BoundStatus
+}
+
 // AuditBodyFormatCache is the body format of a response recorded by reference
 // to the response cache entry it was served from (ADR 26-10-08-698 §1).
 const AuditBodyFormatCache = audit.BodyFormatCache
@@ -90,6 +97,35 @@ func NewControlClient(baseURL string, key ed25519.PrivateKey, projectID, poolID 
 		claims:  ControlTokenClaims{ProjectID: projectID, PoolID: poolID, Scopes: []string{ScopeAuditRead}},
 		http:    httpClient,
 	}
+}
+
+// Standing returns what a sandbox's trail has lost and where the sandbox stands
+// against the bound on its rows. An empty sandboxID reads the pool's totals.
+func (c *ControlClient) Standing(ctx context.Context, sandboxID string) (AuditStanding, error) {
+	claims := c.claims
+	claims.SandboxID = sandboxID
+	token, err := CreateControlToken(c.key, claims)
+	if err != nil {
+		return AuditStanding{}, err
+	}
+	target := c.baseURL + "/audit/dropped"
+	if params := sandboxParams(sandboxID); len(params) > 0 {
+		target += "?" + params.Encode()
+	}
+	resp, err := c.get(ctx, target, token)
+	if err != nil {
+		return AuditStanding{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return AuditStanding{}, fmt.Errorf("proxy control API answered %d: %s", resp.StatusCode, strings.TrimSpace(string(detail)))
+	}
+	var standing AuditStanding
+	if err := json.NewDecoder(resp.Body).Decode(&standing); err != nil {
+		return AuditStanding{}, fmt.Errorf("decode the audit standing: %w", err)
+	}
+	return standing, nil
 }
 
 // ListHTTP returns audited HTTP exchanges, newest first unless the query asks

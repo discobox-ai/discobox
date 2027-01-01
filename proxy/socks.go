@@ -186,6 +186,25 @@ func (r *socksRule) Allow(ctx context.Context, req *socks5.Request) (context.Con
 	case !validName:
 		reason = socksInvalidHostReason
 	}
+	event := audit.SOCKSEvent{
+		Operation:     "connect",
+		Context:       ctx,
+		ClientID:      client.ID,
+		ClientSubject: client.Subject,
+		ClientSerial:  client.Serial,
+		Destination:   host,
+		Port:          req.DestAddr.Port,
+		Allowed:       allowed,
+	}
+	if allowed {
+		event.ConnectionID = rand.Text()
+		admission, ok := r.proxy.audit.AdmitSOCKS(event)
+		if !ok {
+			allowed, reason, event.ConnectionID = false, auditLimitReason, ""
+		}
+		event.Admission = admission
+		defer admission.Release()
+	}
 	ctx, span := proxyTracer().Start(ctx, "proxy.socks.connect",
 		trace.WithAttributes(append(clientAttrs(client),
 			attribute.String("server.address", host),
@@ -194,23 +213,15 @@ func (r *socksRule) Allow(ctx context.Context, req *socks5.Request) (context.Con
 		)...),
 	)
 	defer span.End()
-	event := audit.SOCKSEvent{
-		Operation:     "connect",
-		Context:       ctx,
-		Time:          time.Now().UTC(),
-		ClientID:      client.ID,
-		ClientSubject: client.Subject,
-		ClientSerial:  client.Serial,
-		Destination:   host,
-		Port:          req.DestAddr.Port,
-		Allowed:       allowed,
-		BlockedReason: reason,
-	}
+	event.Context, event.Time = ctx, time.Now().UTC()
+	event.Allowed, event.BlockedReason = allowed, reason
+	r.proxy.audit.RecordSOCKS(event)
 	if allowed {
-		event.ConnectionID = rand.Text()
+		// Later rows of the connection copy this event, and the admission was
+		// for this row alone.
+		event.Admission = nil
 		ctx = context.WithValue(ctx, socksConnectEvent{}, event)
 	}
-	r.proxy.audit.RecordSOCKS(event)
 	return ctx, allowed
 }
 

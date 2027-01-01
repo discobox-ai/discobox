@@ -12,6 +12,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/layout"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
+	"github.com/discobox-ai/discobox/proxy"
 )
 
 func testScanner(poolID string) *storageScanner {
@@ -383,5 +384,46 @@ func TestSweepCountsTheDaemonCallAndBoundsIt(t *testing.T) {
 	}
 	if walk := scanner.Snapshot(); walk == nil || walk.DurationMillis < 50 {
 		t.Errorf("the sweep's cost = %+v, want the daemon call's 50ms in it", walk)
+	}
+}
+
+// stubStanding answers for every sandbox but the one it fails for.
+type stubStanding struct {
+	stubUsage
+	fails string
+}
+
+func (s *stubStanding) Standing(_ context.Context, sandboxID string) (proxy.AuditStanding, error) {
+	if sandboxID == s.fails {
+		return proxy.AuditStanding{}, errors.New("connection refused")
+	}
+	var standing proxy.AuditStanding
+	standing.Bytes.Sent, standing.Bytes.Refused, standing.Bytes.DNS, standing.Bytes.WebSocketResponses = 100, 20, 3, 1
+	standing.MaxBytes, standing.RefusedRequests, standing.RefusedLookups = 1000, 7, 8
+	return standing, nil
+}
+
+// A sweep carries what each sandbox's records hold of the audit database,
+// outside its total, and a sandbox the proxy did not answer for goes without.
+func TestASweepCarriesEachSandboxsAuditRecords(t *testing.T) {
+	scanner := testScanner("pool_1")
+	scanner.root = layout.ContainerAt(t.TempDir())
+	scanner.sandboxIDs = func(context.Context) ([]string, error) { return []string{"sbx_a", "sbx_b"}, nil }
+	scanner.diskUsage = func(context.Context) (sandboxruntime.DiskUsage, error) { return sandboxruntime.DiskUsage{}, nil }
+	scanner.logger = slog.New(slog.DiscardHandler)
+	scanner.audit = &stubStanding{fails: "sbx_b"}
+	if _, ok := scanner.sweep(t.Context()); !ok {
+		t.Fatal("the sweep did not finish")
+	}
+	walked := scanner.Snapshot().Sandboxes
+	want := SandboxAuditRecords{Bytes: 124, RequestBytes: 100, RefusedRequestBytes: 20, DNSBytes: 3, WebSocketResponseBytes: 1, MaxBytes: 1000, RefusedRequests: 7, RefusedLookups: 8}
+	if got := walked[0].AuditRecords; got == nil || *got != want {
+		t.Fatalf("sbx_a's audit records = %+v, want %+v", got, want)
+	}
+	if walked[0].TotalBytes != 0 {
+		t.Fatalf("sbx_a's total = %d, want its audit records left out of it", walked[0].TotalBytes)
+	}
+	if got := walked[1].AuditRecords; got != nil {
+		t.Fatalf("sbx_b's audit records = %+v, want none", got)
 	}
 }

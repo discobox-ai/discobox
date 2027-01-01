@@ -202,6 +202,12 @@ type RecordingConfig struct {
 	MaxSpoolPercent float64
 	// BodyHeadBytes is what a spool file keeps when the budget truncates it.
 	BodyHeadBytes int64
+	// MaxClientBytes is the most one client's rows may hold of the database
+	// (ADR 26-12-21-741): past it the client's requests are refused until older
+	// rows expire. Nil is DefaultMaxClientBytes while Retention is set, and no
+	// bound without it, since no row would ever expire to make room. Zero is
+	// no bound.
+	MaxClientBytes *int64
 	// UnauditedClients are client IDs whose traffic is not recorded at all:
 	// no row and no spool file. A client ID is the identity of the
 	// certificate the proxy issued the client, so no other client can pass
@@ -209,6 +215,18 @@ type RecordingConfig struct {
 	// (pool-agent/proxyagent.EngineClientID): its polls of its driver's
 	// service are the pool's own bookkeeping, not a sandbox's traffic.
 	UnauditedClients []string
+}
+
+// clientBound is the bound MaxClientBytes stands for, zero for none.
+func (c RecordingConfig) clientBound() int64 {
+	switch {
+	case c.MaxClientBytes != nil:
+		return *c.MaxClientBytes
+	case c.Retention > 0:
+		return DefaultMaxClientBytes
+	default:
+		return 0
+	}
 }
 
 // UsageConfig is each client's usage routes (ADR 26-12-01-953 §3), keyed by
@@ -263,6 +281,10 @@ const (
 	// DefaultBodyHeadBytes keeps enough of a body to identify it: a status
 	// line, a JSON envelope, an archive's first entries.
 	DefaultBodyHeadBytes = 64 << 10
+
+	// DefaultMaxClientBytes is the most one client's rows may hold of the
+	// audit database.
+	DefaultMaxClientBytes = audit.DefaultClientBytes
 
 	// minSweepInterval and maxSweepInterval bound how often a retention pass
 	// runs, whatever the window is set to.
@@ -342,6 +364,9 @@ func (c Config) Validate() error {
 		}
 		if c.Recording.Retention < 0 {
 			return errors.New("recording retention cannot be negative")
+		}
+		if c.Recording.MaxClientBytes != nil && *c.Recording.MaxClientBytes < 0 {
+			return errors.New("recording max client bytes cannot be negative")
 		}
 		if c.Recording.MaxSpoolBytes < 0 {
 			return errors.New("recording max spool bytes cannot be negative")

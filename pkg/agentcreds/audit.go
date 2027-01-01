@@ -22,8 +22,8 @@ const PathAuditSOCKS = "/" + Version + "/audit/socks"
 
 // AuditSOCKSEvent is one row of the caller's SOCKS audit. Operation is
 // "connect" for the connect itself; on a connection whose SSH the pool
-// terminated, "ssh-session", always refused (the pool could not take the
-// session up; Reason says why), "ssh-host-key" (Detail: the pool's record recorded, matched or
+// terminated, "ssh-session" (the pool's sign-in to the remote, Detail: the
+// user; or, refused, a session the pool could not take up), "ssh-host-key" (Detail: the pool's record recorded, matched or
 // refused the remote's key), "ssh-auth" (an SSH key offered to the remote;
 // Detail: the user), "ssh-exec" or "ssh-subsystem" (Detail: the command),
 // "ssh-agent-forwarding", always refused, "ssh-port-forwarding", always

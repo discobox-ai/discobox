@@ -90,6 +90,8 @@ type WebSocketResponse struct {
 	// Position is the message's index among the recording's records.
 	Position int64 `gorm:"uniqueIndex:idx_websocket_response_position"`
 	Usage    Usage `gorm:"embedded;embeddedPrefix:usage_"`
+	// Charge is HTTPExchange's.
+	Charge int64 `gorm:"not null;default:0"`
 }
 
 // UsageRollup is one client's running total for one model (§5). It is

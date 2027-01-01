@@ -44,6 +44,10 @@ const (
 	// store, the Docker daemon's disk usage. Past it the sweep goes on with
 	// those figures absent.
 	storageDiskUsageTimeout = 2 * time.Minute
+	// storageAuditReadTimeout bounds all of one sweep's reads of the sandboxes'
+	// audit records from the pool proxy, together. A sandbox not read by then
+	// is reported without them.
+	storageAuditReadTimeout = 10 * time.Second
 )
 
 // storageScanner walks the pool's trees on an interval it sets from what the
@@ -74,6 +78,9 @@ type storageScanner struct {
 	// once per sweep, since it costs about what the walk does (ADR
 	// 26-11-14-896 §3).
 	diskUsage func(context.Context) (sandboxruntime.DiskUsage, error)
+	// audit is where each sandbox's audit records are read from, once per
+	// sweep. Nil in a test without a proxy.
+	audit sandboxAuditSource
 
 	dutyCycle   float64
 	minInterval time.Duration
@@ -83,7 +90,7 @@ type storageScanner struct {
 	last *PoolStorageWalk
 }
 
-func newStorageScanner(logger *slog.Logger, root layout.Root, bootstrap Bootstrap, sandboxIDs func(context.Context) ([]string, error), diskUsage func(context.Context) (sandboxruntime.DiskUsage, error)) *storageScanner {
+func newStorageScanner(logger *slog.Logger, root layout.Root, bootstrap Bootstrap, sandboxIDs func(context.Context) ([]string, error), diskUsage func(context.Context) (sandboxruntime.DiskUsage, error), audit sandboxAuditSource) *storageScanner {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -94,6 +101,7 @@ func newStorageScanner(logger *slog.Logger, root layout.Root, bootstrap Bootstra
 		logger:      logger,
 		sandboxIDs:  sandboxIDs,
 		diskUsage:   diskUsage,
+		audit:       audit,
 		dutyCycle:   storageScanDutyCycle,
 		minInterval: storageScanMinInterval,
 		maxInterval: storageScanMaxInterval,
@@ -165,6 +173,7 @@ func (s *storageScanner) sweep(ctx context.Context) (time.Duration, bool) {
 	if !ok {
 		return 0, false
 	}
+	s.attachAuditRecords(ctx, walk.Sandboxes)
 	// The call is part of the sweep's cost, which the duty cycle spaces
 	// sweeps by: on a large daemon it costs about what the walk does.
 	walk.DurationMillis += asking.Milliseconds()
@@ -196,6 +205,37 @@ func (s *storageScanner) sweep(ctx context.Context) (time.Duration, bool) {
 			"sandboxes", len(walk.Sandboxes))
 	}
 	return interval, true
+}
+
+// attachAuditRecords adds what each sandbox's records hold of the proxy's audit
+// database. One the proxy could not answer for goes without them this sweep.
+func (s *storageScanner) attachAuditRecords(ctx context.Context, sandboxes []SandboxStorage) {
+	if s.audit == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, storageAuditReadTimeout)
+	defer cancel()
+	for i := range sandboxes {
+		if err := ctx.Err(); err != nil {
+			s.logger.Warn("audit record reads stopped; the sweep goes without the rest", "poolId", s.poolID, "unread", len(sandboxes)-i, "error", err)
+			return
+		}
+		standing, err := s.audit.Standing(ctx, sandboxes[i].SandboxID)
+		if err != nil {
+			s.logger.Warn("read a sandbox's audit records", "sandboxId", sandboxes[i].SandboxID, "error", err)
+			continue
+		}
+		sandboxes[i].AuditRecords = &SandboxAuditRecords{
+			Bytes:                  standing.Bytes.Total(),
+			RequestBytes:           standing.Bytes.Sent,
+			RefusedRequestBytes:    standing.Bytes.Refused,
+			DNSBytes:               standing.Bytes.DNS,
+			WebSocketResponseBytes: standing.Bytes.WebSocketResponses,
+			MaxBytes:               standing.MaxBytes,
+			RefusedRequests:        standing.RefusedRequests,
+			RefusedLookups:         standing.RefusedLookups,
+		}
+	}
 }
 
 // nextInterval spends dutyCycle of wall time walking: a sweep that cost d is
