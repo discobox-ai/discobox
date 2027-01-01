@@ -803,8 +803,8 @@ func (a *App) sandboxExecAttachDone(ctx context.Context, projectID, sandboxID, e
 		return false, err
 	}
 	if _, stored := exec.ObservedAt.Get(); stored {
-		// The discobox is not running, and this is the record it last posted:
-		// it says what the exec was, not what it is, and may well say running.
+		// The discobox is not running, and its server, an older one, answers
+		// with the record it last posted: it says what the exec was, not what it is, and may well say running.
 		// A stopped discobox took the terminal with it, as above. One that is
 		// on its way up has not answered yet, so ask again.
 		if done, stopErr := a.sandboxStoppedAttachDone(ctx, projectID, sandboxID); done {
@@ -915,8 +915,8 @@ type sandboxExecRecordResponse struct {
 
 type sandboxExecRecordsResponse struct {
 	Execs []sandboxExecRecord `json:"execs"`
-	// ObservedAt is set when the discobox was not running and the server
-	// answered from what it last posted (ADR 26-10-11-657 §4).
+	// ObservedAt is set by an older server that answered for a discobox that
+	// was not running with what it last posted.
 	ObservedAt *time.Time `json:"observedAt"`
 	// CallerFilter is the caller filter the answer was narrowed by, and
 	// UnknownCallers how many execs have no recorded caller.
@@ -944,8 +944,8 @@ type sandboxExecRecord struct {
 	HarnessID        *string                        `json:"harnessId"`
 	Primary          *bool                          `json:"primary"`
 	Caller           *execcaller.Caller             `json:"caller"`
-	// ObservedAt is set on a record read while the discobox was not running:
-	// it is what the discobox last posted, and when (ADR 26-10-11-657 §4).
+	// ObservedAt is set by an older server on a record read while the
+	// discobox was not running: it is when the discobox last posted it.
 	ObservedAt *time.Time `json:"observedAt"`
 }
 
@@ -1009,6 +1009,9 @@ const waitSandboxExecExitPollInterval = 150 * time.Millisecond
 func (a *App) waitSandboxExecExit(ctx context.Context, projectID, sandboxID, execID string) (apimodel.SandboxExec, error) {
 	for {
 		exec, err := a.getSandboxExec(ctx, projectID, sandboxID, execID)
+		if notRunning(err) {
+			return apimodel.SandboxExec{}, fmt.Errorf("discobox %s stopped before exec %s finished", sandboxID, execID)
+		}
 		if err != nil {
 			return apimodel.SandboxExec{}, err
 		}
@@ -1017,9 +1020,9 @@ func (a *App) waitSandboxExecExit(ctx context.Context, projectID, sandboxID, exe
 			return *exec, nil
 		}
 		if observedAt, stored := exec.ObservedAt.Get(); stored {
-			// The discobox stopped under the exec. What is read now is the
-			// record it last posted, which will say this forever: polling it
-			// would never end.
+			// The discobox stopped under the exec, and its server, an older
+			// one, answers with the record it last posted. That will say this
+			// forever: polling it would never end.
 			return apimodel.SandboxExec{}, fmt.Errorf("discobox %s stopped before exec %s finished: it was last seen %s, %s", sandboxID, exec.ID, exec.Status, formatAge(observedAt))
 		}
 		select {
@@ -1116,11 +1119,13 @@ func noteUnknownCallers(cmd *cobra.Command, listing sandboxExecListing) {
 }
 
 // listSandboxExecs lists a discobox's execs, those caller created when it is
-// not empty: a filter as execcaller.Caller.Matches reads it. A discobox that is not running
-// is not started to answer: the server answers with what it last posted, and
-// observedAt is then when it posted it (ADR 26-10-11-657 §4). It is zero for
-// a live answer. A caller that acts on a record — attaches to it, waits on it
-// — has to look: a stored record can say running for a discobox that is down.
+// not empty: a filter as execcaller.Caller.Matches reads it. A discobox that is
+// not running is not started to answer: the server refuses (notRunning).
+//
+// A server of an earlier release answered with what the discobox last posted,
+// and observedAt is then when it posted it. It is zero for a live answer. A
+// caller that acts on a record, by attaching to it or waiting on it, has to
+// look: a stored record can say running for a discobox that is down.
 func (a *App) listSandboxExecs(ctx context.Context, projectID, sandboxID, caller string) (sandboxExecListing, error) {
 	suffix := ""
 	if caller != "" {
@@ -1147,8 +1152,16 @@ func (a *App) listSandboxExecs(ctx context.Context, projectID, sandboxID, caller
 	return listing, nil
 }
 
+// notRunning reports whether a read was refused because its discobox is not
+// running.
+func notRunning(err error) bool {
+	var refused *sandboxcreate.RequestError
+	return errors.As(err, &refused) && refused.Status == http.StatusConflict
+}
+
 // storedAnswerNote is what a listing says under itself when the discobox was
-// not running and the server answered with what it last posted.
+// not running and the server, one of an earlier release, answered with what it
+// last posted.
 func storedAnswerNote(observedAt time.Time) string {
 	return fmt.Sprintf("The discobox is not running: this is what it last reported, %s.", formatAge(observedAt))
 }
@@ -1227,7 +1240,14 @@ func (a *App) execJSON(ctx context.Context, method, projectID, sandboxID, suffix
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-		return fmt.Errorf("request failed: %d %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		message := strings.TrimSpace(string(data))
+		var refusal struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(data, &refusal) == nil && refusal.Error != "" {
+			message = refusal.Error
+		}
+		return &sandboxcreate.RequestError{Status: resp.StatusCode, Message: message}
 	}
 	if out == nil {
 		return nil
@@ -1341,6 +1361,11 @@ func copySandboxExecInput(ctx context.Context, s *client.Session, interactive bo
 
 func (a *App) returnSandboxExecStatus(ctx context.Context, projectID, sandboxID, execID string) error {
 	exec, err := a.getSandboxExec(ctx, projectID, sandboxID, execID)
+	if notRunning(err) {
+		// How the command ended is not known, and saying nothing would report
+		// it as a success.
+		return fmt.Errorf("discobox %s stopped before exec %s reported a result", sandboxID, execID)
+	}
 	if err != nil {
 		return err
 	}

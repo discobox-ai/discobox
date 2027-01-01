@@ -51,7 +51,8 @@ type TableCount struct {
 //
 //  1. A snapshot of the file (VACUUM INTO) is migrated with Migrate, so a
 //     file from any release reaches this release's schema and the file
-//     itself is never written.
+//     itself is never written. A table that Migrate leaves for the running
+//     server to drop is dropped from the snapshot.
 //  2. In one transaction on the target: an existing table is refused, or
 //     with Replace dropped; Migrate makes the schema; whatever its steps
 //     wrote is truncated; every table is copied, in foreign-key order, as
@@ -78,6 +79,11 @@ func MoveToPostgres(ctx context.Context, cfg MoveConfig) ([]TableCount, error) {
 	defer source.Close()
 	if err := source.Migrate(ctx); err != nil {
 		return nil, fmt.Errorf("migrate the snapshot to this release's schema: %w", err)
+	}
+	// Migrate leaves it for an older server that may be live beside this one
+	// (ADR 26-12-31-025 §5). No server uses a snapshot.
+	if err := source.Write.WithContext(ctx).Migrator().DropTable("sandbox_inventories"); err != nil {
+		return nil, fmt.Errorf("drop sandbox_inventories from the snapshot: %w", err)
 	}
 
 	target, err := New(Config{Driver: gormdb.DriverPostgres, DSN: cfg.Target})

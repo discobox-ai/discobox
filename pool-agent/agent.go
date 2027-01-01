@@ -752,7 +752,7 @@ func Serve(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap
 		go runtime.WatchSandboxStates(ctx, logger, func(reportCtx context.Context, batch sandboxruntime.SandboxStateBatch) error {
 			states := make([]SandboxState, 0, len(batch.States))
 			for _, observed := range batch.States {
-				// A sandbox seen starting or stopping has its ports waited on
+				// A sandbox seen starting or stopping has its status waited on
 				// from that moment, not from the next status tick
 				// (ADR 26-11-03-815 §3). A machine state poll can also
 				// observe a transition on the tick that sends a complete sync.
@@ -766,7 +766,7 @@ func Serve(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap
 					StartedFrom: sandboxStartedFrom(observed.StartedFrom),
 				})
 			}
-			return reporter.ReportSandboxStates(reportCtx, SandboxStateRequest{
+			if err := reporter.ReportSandboxStates(reportCtx, SandboxStateRequest{
 				ControlPlaneURL: bootstrap.ControlPlaneURL,
 				ProjectID:       bootstrap.ProjectID,
 				PoolID:          bootstrap.PoolID,
@@ -777,7 +777,11 @@ func Serve(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap
 				Complete:        batch.Complete,
 				States:          states,
 				Unread:          batch.Unread,
-			})
+			}); err != nil {
+				return err
+			}
+			poller.statesAccepted(states, batch.Complete)
+			return nil
 		})
 		// Provisioning progress rides the same channel, reported by whoever is
 		// doing the work rather than derived from what the runtime observes, so it

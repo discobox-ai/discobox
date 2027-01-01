@@ -871,7 +871,7 @@ func TestSchedulablePoolExpiryOnAPoolThatServedBeforeIsComingBack(t *testing.T) 
 }
 
 func TestSandboxAgentLeaseForwardsSandboxAgentAuthority(t *testing.T) {
-	for _, scope := range []string{poolagentauth.ScopeTerminalRead, poolagentauth.ScopeTerminalWrite, poolagentauth.ScopeExecRead, poolagentauth.ScopeExecWrite} {
+	for _, scope := range []string{poolagentauth.ScopeTerminalRead, poolagentauth.ScopeTerminalWrite, poolagentauth.ScopeExecRead, poolagentauth.ScopeExecWrite, poolagentauth.ScopeStatusRead} {
 		t.Run(scope, func(t *testing.T) {
 			runtimeProvider := newTestRuntimeProvider(t, "project-1", "pool-1")
 			runtimeProvider.staticToken = true

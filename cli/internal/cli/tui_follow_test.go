@@ -52,6 +52,8 @@ type followServer struct {
 	// secret.
 	secretLists int
 	secretReads map[string]int
+	// portReads counts the live port reads of one box.
+	portReads int
 }
 
 func newFollowServer(t *testing.T, stream bool, ids ...string) (*followServer, *httptest.Server) {
@@ -159,6 +161,12 @@ func (f *followServer) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"sandboxes":[%s]}`, strings.Join(rows, ","))
+	case strings.HasSuffix(path, "/agent/status"):
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.portReads++
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"ports":[]}`)
 	case strings.Contains(path, "/sandboxes/"):
 		id := path[strings.LastIndex(path, "/")+1:]
 		f.mu.Lock()
@@ -475,8 +483,11 @@ func TestConsoleReadsTheFocusBesideASummaryListing(t *testing.T) {
 		t.Fatalf("lists=%d reads=%v, want a listing and a read of the focus every beat", lists, reads)
 	}
 	server.mu.Lock()
-	views := slices.Clone(server.views)
+	views, portReads := slices.Clone(server.views), server.portReads
 	server.mu.Unlock()
+	if portReads != 3 {
+		t.Fatalf("ports read %d times, want the focus's alone, every beat", portReads)
+	}
 	if slices.ContainsFunc(views, func(v string) bool { return v != "summary" }) {
 		t.Fatalf("views = %v, want every listing a summary one", views)
 	}

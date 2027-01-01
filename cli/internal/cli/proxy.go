@@ -167,7 +167,7 @@ func (a *App) runProxy(ctx context.Context, client *apiclientgen.Client, project
 	// forgetting them.
 	var reported []portforward.Target
 	for {
-		listed, err := fetchSandboxPortTargets(ctx, client, projectID, sandboxID)
+		listed, err := a.fetchSandboxPortTargets(ctx, client, projectID, sandboxID)
 		if err != nil {
 			// The sandbox is asked again on the next tick. A listing that
 			// failed is not a reason to drop the ports already bound: the
@@ -283,7 +283,7 @@ func linkHost(address string) string {
 
 // fetchSandboxPortTargets reads the sandbox and returns what it says its own
 // processes are serving, as forward targets.
-func fetchSandboxPortTargets(ctx context.Context, client *apiclientgen.Client, projectID, sandboxID string) ([]portforward.Target, error) {
+func (a *App) fetchSandboxPortTargets(ctx context.Context, client *apiclientgen.Client, projectID, sandboxID string) ([]portforward.Target, error) {
 	res, err := client.GetSandbox(ctx, apiclientgen.GetSandboxParams{ProjectId: projectID, SandboxId: sandboxID})
 	if err != nil {
 		return nil, err
@@ -294,6 +294,9 @@ func fetchSandboxPortTargets(ctx context.Context, client *apiclientgen.Client, p
 	}
 	if sandbox == nil {
 		return nil, nil
+	}
+	if err := a.withLivePorts(ctx, projectID, sandbox); err != nil {
+		return nil, err
 	}
 	return sandboxPortTargets(*sandbox), nil
 }

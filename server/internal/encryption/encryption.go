@@ -50,10 +50,6 @@ func SandboxSecretState(projectID, sandboxID string) Field {
 	return Field{Scope: projectID, Purpose: "sandboxes.secret_state", ResourceID: projectID + "/" + sandboxID}
 }
 
-func SandboxInventory(projectID, sandboxID string) Field {
-	return Field{Scope: projectID, Purpose: "sandbox_inventories.document", ResourceID: projectID + "/" + sandboxID}
-}
-
 // SandboxProviderSecrets is a provider instance's encrypted_config: the
 // fields its definition types secret (ADR 26-10-31-694 §1).
 func SandboxProviderSecrets(projectID, providerID string) Field {

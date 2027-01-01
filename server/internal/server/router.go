@@ -209,7 +209,7 @@ func NewRouter(svc services.Services) (*chi.Mux, error) {
 	// close an oversized request's connection, and the progress middleware's
 	// writer would hide that from it.
 	api.generated = generated
-	router.Mount("/", boundInventoryReports(requestprogress.Middleware(generated)))
+	router.Mount("/", limitRequestBodies(requestprogress.Middleware(generated)))
 	return router, nil
 }
 
@@ -471,7 +471,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	// close an oversized request's connection, and the progress middleware's
 	// writer would hide that from it.
 	api.generated = generated
-	router.Mount("/", boundInventoryReports(requestprogress.Middleware(generated)))
+	router.Mount("/", limitRequestBodies(requestprogress.Middleware(generated)))
 	// SSH's only front door, on the same router so SSH is reachable wherever
 	// the API is, which is what both `discobox tools ssh` and a written
 	// ssh_config rely on (ADR 0057).

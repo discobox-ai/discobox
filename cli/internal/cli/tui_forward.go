@@ -37,7 +37,7 @@ func (d *apiDataSource) Forward(ctx context.Context, sandboxID string) (tui.Forw
 		Dialer:  dialer,
 		Observe: forward.observe,
 	})
-	go forward.follow(ctx, d.client, d.projectID, sandboxID)
+	go forward.follow(ctx, d.app, d.client, d.projectID, sandboxID)
 	return forward, nil
 }
 
@@ -110,11 +110,11 @@ func (f *tuiForward) observe(event portforward.Event) {
 // A listing that failed is not reported. The window has nowhere to put an error
 // that recurs on a timer, the ports already bound are still good, and the
 // workspace's exec poll swallows its own listing errors for the same reason.
-func (f *tuiForward) follow(ctx context.Context, client *apiclientgen.Client, projectID, sandboxID string) {
+func (f *tuiForward) follow(ctx context.Context, app *App, client *apiclientgen.Client, projectID, sandboxID string) {
 	ticker := time.NewTicker(proxyPollInterval)
 	defer ticker.Stop()
 	for {
-		if targets, err := fetchSandboxPortTargets(ctx, client, projectID, sandboxID); err == nil {
+		if targets, err := app.fetchSandboxPortTargets(ctx, client, projectID, sandboxID); err == nil {
 			f.forwarder.Set(targets)
 		}
 		select {

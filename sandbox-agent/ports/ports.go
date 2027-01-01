@@ -36,22 +36,19 @@ import (
 	"context"
 	"log/slog"
 	"net/netip"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/discobox-ai/discobox/sandbox-agent/statuswait"
 )
 
 // DefaultInterval is how often the watcher rescans the socket table: this
 // platform's platformInterval. Only newly appeared sockets cost anything beyond
 // the scan itself, so it is set by how quickly a port should show up rather
 // than by scan cost. On Linux that is half a second: a sign-in's callback port
-// has to reach the person's machine before their browser is sent to it, and the
-// pool waits on the snapshot rather than polling it (ADR 26-11-03-815).
+// has to reach the person's machine before their browser is sent to it
+// (ADR 26-11-03-815 §1).
 const DefaultInterval = platformInterval
 
 // probeConcurrency bounds how many listeners are probed at once. A sandbox that
@@ -212,9 +209,6 @@ type Watcher struct {
 	mu       sync.Mutex
 	state    map[endpoint]*portState
 	snapshot []Port
-	// changes moves whenever the snapshot does, for the status wait to hold
-	// on (ADR 26-11-03-815 §2).
-	changes statuswait.Signal
 }
 
 // portState is what the watcher remembers about one port between ticks. The
@@ -292,15 +286,6 @@ func (w *Watcher) Run(ctx context.Context) {
 			w.tick(ctx)
 		}
 	}
-}
-
-// Changes is the snapshot's change signal: its version moves whenever the
-// snapshot does. A nil watcher has none.
-func (w *Watcher) Changes() *statuswait.Signal {
-	if w == nil {
-		return nil
-	}
-	return &w.changes
 }
 
 // Snapshot is the most recent observation, ordered by port, with a number's
@@ -540,21 +525,7 @@ func (w *Watcher) publish() {
 			FirstSeenAt: state.firstSeenAt,
 		})
 	}
-	// A tick that found what the last one did is no change: waking a waiter
-	// for it would have the pool push the same ports again twice a second.
-	if slices.EqualFunc(snapshot, w.snapshot, Port.equal) {
-		return
-	}
 	w.snapshot = snapshot
-	w.changes.Changed()
-}
-
-// equal is whether two observations of a port say the same thing.
-func (p Port) equal(other Port) bool {
-	return p.Port == other.Port &&
-		slices.Equal(p.Addresses, other.Addresses) && p.Protocol == other.Protocol &&
-		p.Declared == other.Declared && p.ServiceID == other.ServiceID &&
-		p.ServiceName == other.ServiceName && p.FirstSeenAt.Equal(other.FirstSeenAt)
 }
 
 // socketKey identifies the set of sockets currently behind a port. A port bound

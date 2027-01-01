@@ -430,6 +430,15 @@ type Handler interface {
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}
 	GetSandbox(ctx context.Context, params GetSandboxParams) (GetSandboxRes, error)
+	// GetSandboxAgentStatus implements get-sandbox-agent-status operation.
+	//
+	// Reads what the sandbox's agent says of the sandbox now: the state of its sources, its terminal
+	// sessions, the ports it serves, its processes, its idle-stop policy and its provisioning. runtime.
+	// agentStatus on the sandbox has only the part of it that listings show.
+	// It never starts the sandbox: it conflicts (409) when the sandbox is not running.
+	//
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/status
+	GetSandboxAgentStatus(ctx context.Context, params GetSandboxAgentStatusParams) (GetSandboxAgentStatusRes, error)
 	// GetSandboxCredentialRequest implements get-sandbox-credential-request operation.
 	//
 	// Poll an agent credential request.
@@ -983,13 +992,6 @@ type Handler interface {
 	//
 	// POST /api/pool-agent/{poolId}/sandbox-agent-status
 	ReportSandboxAgentStatus(ctx context.Context, req *ReportSandboxAgentStatusBody, params ReportSandboxAgentStatusParams) (ReportSandboxAgentStatusRes, error)
-	// ReportSandboxInventories implements report-sandbox-inventories operation.
-	//
-	// Report the inventory of one or more hosted sandboxes, in full when it changed and by digest when
-	// it did not.
-	//
-	// POST /api/pool-agent/{poolId}/sandbox-inventories
-	ReportSandboxInventories(ctx context.Context, req *ReportSandboxInventoriesBody, params ReportSandboxInventoriesParams) (ReportSandboxInventoriesRes, error)
 	// ReportSandboxSecretRejection implements report-sandbox-secret-rejection operation.
 	//
 	// Report what an upstream made of a swapped credential.

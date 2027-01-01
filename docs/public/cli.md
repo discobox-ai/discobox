@@ -5458,9 +5458,9 @@ attach, resize the terminal, or count as activity.
 
 Every row of the screen is printed, blank ones included, so a row can be found
 by its place on the screen; --trim drops the blank rows below the last line
-written. A discobox that is not running is read from the screen it last
-posted, and says so on stderr. One still starting, or being repaired, has no
-screen yet: capture says so on stderr and exits 124, without waiting for it.
+written. A discobox that is not running has no screen: capture fails and does
+not start it. One still starting, or being repaired, has no screen yet:
+capture says so on stderr and exits 124, without waiting for it.
 A terminal whose program has exited shows its last screen for a while, and
 says so on stderr too.
 ~~~~

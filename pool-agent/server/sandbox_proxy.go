@@ -34,16 +34,16 @@ func registerSandboxProxyRoutes(router chi.Router, service *sandboxService) {
 	// Whether each route below starts a stopped sandbox is not said here: the
 	// control plane marks every request's token with its use, and onUse obeys
 	// it (ADR 26-10-12-711 §2). As it marks them today: the sandbox's own
-	// audit data, a terminal's screen and a wait on it are observes; listing
-	// execs, services or tools, and reading one exec or service, are inspects,
-	// which it answers from the sandbox's last inventory when this agent
-	// refuses them (ADR 26-10-11-657 §4); the unbounded reads — logs, events,
-	// resource samples — start the sandbox, as every action does.
+	// audit data, its status, a terminal's screen and a wait on it are
+	// observes; listing execs, services or tools, and reading one exec or
+	// service, are inspects; the unbounded reads — logs, events, resource
+	// samples — start the sandbox, as every action does.
 	router.Method(http.MethodGet, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/harness-hooks", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
 	router.Method(http.MethodGet, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/exec-events", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
 	// The watch on the sandbox's execs and hooks, a stream the control plane
 	// marks an observe: watching must not start what an idle stop put down.
 	router.Method(http.MethodGet, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/watch", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
+	router.Method(http.MethodGet, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/status", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
 	// Reading a terminal's screen, or waiting on it, is not use (ADR 0137 §2):
 	// an orchestrator polling its workers must not start one idle stop put
 	// down, or keep one from ever stopping. Typing into it is use, and does.
@@ -405,6 +405,12 @@ func sandboxAgentRequiredScope(r *http.Request) string {
 		}
 		return ""
 	}
+	if statusRoute(r.URL.EscapedPath()) {
+		if r.Method == http.MethodGet {
+			return ScopeStatusRead
+		}
+		return ""
+	}
 	if strings.Contains(r.URL.Path, "/services") {
 		switch r.Method {
 		case http.MethodGet:
@@ -471,6 +477,13 @@ func provisionLogsRoute(path string) bool {
 func watchRoute(path string) bool {
 	segments := strings.Split(strings.Trim(path, "/"), "/")
 	return len(segments) == 8 && segments[0] == "api" && segments[1] == "project" && segments[3] == "pool" && segments[5] == "sandboxes" && segments[7] == "watch"
+}
+
+// statusRoute reports whether path is the sandbox's status, by its whole
+// route: an exec or a service named "status" is not it.
+func statusRoute(path string) bool {
+	segments := strings.Split(strings.Trim(path, "/"), "/")
+	return len(segments) == 8 && segments[0] == "api" && segments[1] == "project" && segments[3] == "pool" && segments[5] == "sandboxes" && segments[7] == "status"
 }
 
 func parsePort(value string) (int, bool) {

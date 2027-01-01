@@ -13,6 +13,7 @@ import (
 	"time"
 
 	sandboxapi "github.com/discobox-ai/discobox/api/sandboxgen"
+	"github.com/discobox-ai/discobox/pkg/agentreport"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 	"github.com/discobox-ai/vm/pkg/machine"
 )
@@ -48,21 +49,20 @@ func startSandboxAgentStatusPoller(ctx context.Context, logger *slog.Logger, boo
 		logger = slog.Default()
 	}
 	poller := &sandboxAgentStatusPoller{
-		logger:      logger,
-		bootstrap:   bootstrap,
-		identity:    identity,
-		runtime:     runtime,
-		client:      client,
-		tokens:      map[string]cachedSandboxAgentToken{},
-		samples:     map[string]sandboxResourceSample{},
-		inventories: map[string]string{},
-		wake:        make(chan string, sandboxAgentStatusWakeQueue),
-		waiters:     map[string]context.CancelFunc{},
+		logger:    logger,
+		bootstrap: bootstrap,
+		identity:  identity,
+		runtime:   runtime,
+		client:    client,
+		tokens:    map[string]cachedSandboxAgentToken{},
+		samples:   map[string]sandboxResourceSample{},
+		wake:      make(chan string, sandboxAgentStatusWakeQueue),
+		waiters:   map[string]context.CancelFunc{},
 	}
 	// One loop, so each sandbox's reports come in the order they were observed
 	// (the control plane keeps the last status written, not the newest). A
-	// sandbox whose ports or harness configuration changed is checked in on it
-	// too, between ticks, for the same reason (ADR 26-11-03-815 §3).
+	// sandbox whose status wait answered a change is checked in on it too,
+	// between ticks, for the same reason (ADR 26-11-03-815 §3).
 	go func() {
 		ticker := time.NewTicker(sandboxAgentStatusPollInterval)
 		defer ticker.Stop()
@@ -109,14 +109,16 @@ type sandboxAgentStatusPoller struct {
 	// the resource reporter so the two loops share one poll of each sandbox
 	// rather than each making its own (ADR 0071 resource accounting §2).
 	samples map[string]sandboxResourceSample
-	// inventories is the digest of the inventory the control plane last took
-	// from each sandbox (reportInventories).
-	inventories map[string]string
+	// reports is what the control plane last accepted about each sandbox, so
+	// that a status which says the same is not sent again (statusreport.go).
+	reports map[string]*acceptedReport
+	// states is the state the control plane last accepted for each sandbox.
+	states map[string]string
 	// converging holds the sandboxes a runtime-config delivery is under way
 	// for (convergeRuntimeConfig).
 	converging sync.Map
-	// wake carries a sandbox whose status wait answered a change to the loop, which checks it
-	// in at once (statuswait.go).
+	// wake carries a sandbox whose status wait answered a change to the loop,
+	// which checks it in at once (statuswait.go).
 	wake chan string
 	// waiters cancels the status wait held on each running sandbox, by
 	// sandbox ID; guarded by mu.
@@ -142,7 +144,7 @@ func (p *sandboxAgentStatusPoller) ResourceSamples() map[string]sandboxResourceS
 
 // tick polls every currently-running hosted sandbox, each independently, so
 // one unreachable or erroring sandbox never blocks or fails the batch, then
-// pushes whatever was successfully collected this tick.
+// pushes the reports that say something new.
 func (p *sandboxAgentStatusPoller) tick(ctx context.Context) {
 	listedAfter := p.stateChangesSoFar()
 	sandboxes, err := p.runtime.ListSandboxes(ctx)
@@ -157,22 +159,32 @@ func (p *sandboxAgentStatusPoller) tick(ctx context.Context) {
 		}
 	}
 	p.waitOn(ctx, running, listedAfter)
+	p.forgetReportsExcept(running)
 	p.pollAndReport(ctx, running)
-	p.reportInventories(ctx, running)
 }
 
-// pollAndReport polls each of running and pushes what it collected as one
-// batch.
+// pollAndReport polls each of running and pushes the reports that are due
+// (sandboxAgentStatusPoller.due) as one batch.
 func (p *sandboxAgentStatusPoller) pollAndReport(ctx context.Context, running []string) {
 	if len(running) == 0 {
 		return
+	}
+	// Read before probeAt, which the control plane orders the reports by. It
+	// passes over a report whose probe is older than the sandbox's last state
+	// change, without saying so. A change that is accepted from here on leaves
+	// that report unrecorded, so the next poll sends it again.
+	stateChanges := p.stateChangesSoFar()
+	accepted := make(map[string]*acceptedReport, len(running))
+	for _, sandboxID := range running {
+		accepted[sandboxID] = p.acceptedReportOf(sandboxID)
 	}
 	probeAt := time.Now().UTC()
 	tokens := p.ensureTokens(ctx, running)
 
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	entries := make([]SandboxAgentStatusEntry, 0, len(running))
+	var entries []SandboxAgentStatusEntry
+	var sent []sentReport
 	var unreachableEntries []SandboxAgentStatusEntry
 	for _, sandboxID := range running {
 		token, ok := tokens[sandboxID]
@@ -183,7 +195,6 @@ func (p *sandboxAgentStatusPoller) pollAndReport(ctx context.Context, running []
 		go func(sandboxID, token string) {
 			defer wg.Done()
 			started := time.Now()
-			stateChanges := p.stateChangesSoFar()
 			entry, err := p.pollOne(ctx, sandboxID, token)
 			p.mu.Lock()
 			if p.stateChangedAt[sandboxID] > stateChanges {
@@ -236,13 +247,18 @@ func (p *sandboxAgentStatusPoller) pollAndReport(ctx context.Context, running []
 					Unreachable: strings.ToValidUTF8(message, "�"),
 				}
 			}
-			mu.Lock()
 			if entry.Unreachable != "" {
+				// The next answer is news, whatever it says.
+				p.forgetReport(sandboxID)
+				mu.Lock()
 				unreachableEntries = append(unreachableEntries, entry)
-			} else {
+				mu.Unlock()
+			} else if report := newSentReport(accepted[sandboxID], entry, probeAt); p.due(report) {
+				mu.Lock()
 				entries = append(entries, entry)
+				sent = append(sent, report)
+				mu.Unlock()
 			}
-			mu.Unlock()
 			if entry.Resources != nil {
 				p.mu.Lock()
 				p.samples[sandboxID] = sandboxResourceSample{Usage: *entry.Resources}
@@ -253,8 +269,11 @@ func (p *sandboxAgentStatusPoller) pollAndReport(ctx context.Context, running []
 	wg.Wait()
 
 	// A server rolled back to the old schema still accepts healthy samples.
-	for _, batch := range [][]SandboxAgentStatusEntry{entries, unreachableEntries} {
-		if len(batch) == 0 {
+	for _, batch := range []struct {
+		entries []SandboxAgentStatusEntry
+		sent    []sentReport
+	}{{entries: entries, sent: sent}, {entries: unreachableEntries}} {
+		if len(batch.entries) == 0 {
 			continue
 		}
 		if err := p.client.ReportSandboxAgentStatus(ctx, SandboxAgentStatusReportRequest{
@@ -263,10 +282,12 @@ func (p *sandboxAgentStatusPoller) pollAndReport(ctx context.Context, running []
 			PoolID:          p.bootstrap.PoolID,
 			PrivateKey:      p.identity.PrivateKey,
 			ProbeAt:         probeAt,
-			Sandboxes:       batch,
+			Sandboxes:       batch.entries,
 		}); err != nil {
 			p.logger.Warn("push sandbox-agent status batch", "error", err)
+			continue
 		}
+		p.reportsAccepted(batch.sent)
 	}
 }
 
@@ -303,12 +324,11 @@ func (p *sandboxAgentStatusPoller) pollOne(ctx context.Context, sandboxID, token
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return SandboxAgentStatusEntry{}, fmt.Errorf("status %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
 	}
-	// A few fields are read out of the payload; the payload itself is still
-	// relayed as received below, never re-serialized from a parsed structure:
-	// a field this agent does not model still reaches the control plane.
-	// observedAt orders the report, resources carries the cumulative counters
-	// the resource reporter differences, and runtimeConfigRevision is what the
-	// sandbox has applied of the pool's runtime-config document.
+	// What the pool itself reads of the status. What the control plane keeps
+	// of it is the report below (ADR 26-12-31-025 §2). observedAt orders the
+	// report, resources carries the cumulative counters the resource reporter
+	// differences, and runtimeConfigRevision is what the sandbox has applied
+	// of the pool's runtime-config document.
 	//
 	// autostop.controlPlanePower, rawSecrets, secretMetadata and signIns are read too:
 	// a sandbox that advertises one is handed it through the document
@@ -353,9 +373,13 @@ func (p *sandboxAgentStatusPoller) pollOne(ctx context.Context, sandboxID, token
 	if decoded.Resources != nil && decoded.Resources.ObservedAt.IsZero() {
 		decoded.Resources.ObservedAt = observedAt
 	}
+	report, err := agentreport.Reduce(data)
+	if err != nil {
+		return SandboxAgentStatusEntry{}, err
+	}
 	return SandboxAgentStatusEntry{
 		SandboxID:  sandboxID,
-		Status:     json.RawMessage(data),
+		Status:     report,
 		ObservedAt: observedAt,
 		Resources:  decoded.Resources,
 	}, nil

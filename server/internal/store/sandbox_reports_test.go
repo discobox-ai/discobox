@@ -659,3 +659,42 @@ func TestSandboxReportsTakesAFixedNumberOfQueries(t *testing.T) {
 		t.Fatalf("queries with unmoved sandboxes = %d for two and %d for five, want the same", two, all)
 	}
 }
+
+// The inventories an earlier release kept are dropped once no server of one is
+// live, and again when one came back and made the table anew.
+func TestThePassDropsTheInventoriesOnceNoOlderServerIsLive(t *testing.T) {
+	for engine, open := range wakeStores() {
+		t.Run(engine, func(t *testing.T) {
+			s := open(t)
+			var exists bool
+			inTx := func(fn func(tx *gorm.DB) error) {
+				t.Helper()
+				if err := s.Transaction(t.Context(), func(_ *store.Store, tx *gorm.DB) error { return fn(tx) }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			settled := func(when string, want bool) {
+				t.Helper()
+				if err := s.SettleSandboxReports(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				inTx(func(tx *gorm.DB) error { exists = tx.Migrator().HasTable("sandbox_inventories"); return nil })
+				if exists != want {
+					t.Fatalf("%s: the table exists = %t, want %t", when, exists, want)
+				}
+			}
+			settled("no table", false)
+			for range 2 {
+				inTx(func(tx *gorm.DB) error {
+					return tx.Exec("CREATE TABLE sandbox_inventories (sandbox_id text PRIMARY KEY)").Error
+				})
+				if engine == "postgres" { // the only database several servers share
+					leave := olderServer(t, s)
+					settled("an older server is live", true)
+					leave()
+				}
+				settled("no older server is live", false)
+			}
+		})
+	}
+}

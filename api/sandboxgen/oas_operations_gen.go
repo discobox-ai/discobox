@@ -14,7 +14,6 @@ const (
 	CreateSandboxExecOperation              OperationName = "CreateSandboxExec"
 	DeleteSandboxExecOperation              OperationName = "DeleteSandboxExec"
 	ExportSandboxFilesOperation             OperationName = "ExportSandboxFiles"
-	GetSandboxAgentInventoryOperation       OperationName = "GetSandboxAgentInventory"
 	GetSandboxAgentStatusOperation          OperationName = "GetSandboxAgentStatus"
 	GetSandboxExecOperation                 OperationName = "GetSandboxExec"
 	GetSandboxExecResourcesOperation        OperationName = "GetSandboxExecResources"

@@ -17,8 +17,7 @@ import (
 //
 //   - an action or a read starts a stopped sandbox before next runs;
 //   - an inspect is served only while the sandbox is running, after waiting
-//     out a boot something else began: the lists the control plane answers
-//     from the sandbox's last inventory while it is down (ADR 26-10-11-657 §4),
+//     out a boot something else began: the lists of execs, services and tools,
 //     which a client that has just created or started a sandbox reads next;
 //   - an observe is served only while the sandbox is running, and answers at
 //     once: what an orchestrator polls.
@@ -129,9 +128,9 @@ func (s *sandboxService) startOnUse(need sandboxNeed, next http.Handler) http.Ha
 //
 // It is startOnUse's opposite, for every read the control plane marks as not
 // itself a use of the sandbox: its audit data (ADR 0130) — harness hooks and
-// exec events — its terminals' screens and waits (ADR 0137 §2), and the lists
-// the control plane answers from the sandbox's last inventory while it is
-// down — execs, services, tools (ADR 26-10-11-657 §4). Starting is right
+// exec events — its terminals' screens and waits (ADR 0137 §2), its status,
+// and the lists of its execs, services and tools (ADR 26-12-31-025 §6).
+// Starting is right
 // where a request is a use of the sandbox. Such a read is not one, and
 // starting a stopped sandbox to read it would undo the stop it may be reading
 // about — the idle stop of ADR 0108 above all — or, for an orchestrator

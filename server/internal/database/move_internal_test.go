@@ -328,6 +328,40 @@ func TestMoveFromAReleaseSchema(t *testing.T) {
 	}
 }
 
+// A file from a release that stored inventories still has their table, which
+// this release's schema does not. Migrate leaves it for the running server to
+// drop, and the move does not need that server to have run.
+func TestMoveLeavesOutTheInventories(t *testing.T) {
+	target := postgresTarget(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "discobox.db")
+	old, err := New(Config{Driver: gormdb.DriverSQLite, DSN: "sqlite3://" + path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema, err := os.ReadFile(filepath.Join("testdata", "releases", "v0.18.1.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Write.Exec(string(schema)).Error; err != nil {
+		t.Fatal(err)
+	}
+	fill(t, old.Write)
+	old.Close()
+
+	counts, err := MoveToPostgres(ctx, MoveConfig{Source: path, Scratch: dir, Target: target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(counts, func(c TableCount) bool { return c.Table == "sandboxes" && c.Target == 1 }) {
+		t.Fatalf("counts = %v, want the sandbox carried", counts)
+	}
+	if openPostgres(t, target).Write.Migrator().HasTable("sandbox_inventories") {
+		t.Fatal("the target has sandbox_inventories")
+	}
+}
+
 // A target with a table in it is refused and left as it was, unless told to
 // replace it; and a move that fails leaves the target as it found it.
 func TestMoveLeavesTheTargetAsItWasUnlessItCommits(t *testing.T) {

@@ -384,30 +384,18 @@ a dirty row no other reconcile returns over.
   frozen is refused by the pool. `WakeAt` and `WakeEpoch` have two writers, so `UpdateSandbox` never writes
   them (`sandboxWakeColumns`).
 
-## A sandbox that is not running is read from its inventory
+## A sandbox that is not running is not read
 
-`ReadSandboxInventory` (`inventory.go`) answers one read — the exec, service
-or tool list, one exec or service, a terminal's screen — from the
-`sandbox_inventories` row the pool agent last reported for the sandbox
-([ADR 26-10-11-657](../../../../docs/adr/26-10-11-657-a-stopped-discobox-is-read-from-what-it-last-posted.md) §4).
-The answer preserves posted fields, including unknown ones, plus
-`observedAt`; records are served as posted, so an exec last seen running reads
-as running. The primary terminal's alias is resolved as the sandbox agent
-resolves it: a primary that is starting or running, else the most recently
-created one. No inventory, or none of that part, is a 409 naming
-`discobox start`; an exec or service the list does not hold is a 404. It is
-authorized exactly as the live read is.
+`AcquireRunningSandboxHTTPClient` (`running.go`) is the acquire for a request
+that only a running sandbox answers, whose use is an inspect or, for a
+terminal's screen and the status, an observe
+([ADR 26-12-31-025](../../../../docs/adr/26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md) §6). It leases as
+`AcquireSandboxHTTPClient` does, since the pool agent, not the row, says whether
+the sandbox is running. It refuses with `sandbox.ErrNotRunning` only a sandbox
+recorded as stopped or suspended whose pool is not reachable.
 
-`AcquireRunningSandboxHTTPClient` is the acquire for those reads, whose use is
-an inspect or, for the screen, an observe. It leases
-as `AcquireSandboxHTTPClient` does — the pool agent, not the row, says
-whether the sandbox is running — and refuses with `sandbox.ErrNotRunning`
-only a sandbox recorded as stopped or suspended whose pool is not reachable.
-
-An exec listing with a `caller` filter is narrowed here (`execsByCaller`), with
-the rule the sandbox agent uses for a running sandbox
-(`execcaller.Caller.Matches`). An inventory posted by an agent that records no
-callers has every exec counted in `unknownCallers`.
+`SandboxNotRunning` is the 409 that the caller gets in either case. It names
+`discobox start`, or says that a start or repair is under way.
 
 ## What a request is for
 
@@ -422,8 +410,8 @@ that mark.
 | --- | --- | --- | --- | --- |
 | action | exec attach, create, input, start, delete; service start, stop, restart; HTTP, tcp and udp; ssh; the worktree's git; save harness configuration; meta write | the pool is asked to start it before the lease is handed out | waited for | repaired, once |
 | read | exec logs, events, resources; service logs; a source's origin, and what the pool's cache holds of it | started by the pool agent when the request arrives | answered at once | answered at once |
-| inspect | exec list and get; service list and get; tools; reprovision; the provisioning log | never started: the pool agent waits out a boot under way and refuses it otherwise, and the refusal is answered from the sandbox's last inventory ([below](#a-sandbox-that-is-not-running-is-read-from-its-inventory)), or for reprovision, which acts only in a running sandbox, and the provisioning log, which is read only from one, with a 409 ([ADR 26-11-11-560](../../../../docs/adr/26-11-11-560-reprovision-reruns-a-running-boxs-failed-features-in-place.md) §5, [ADR 26-11-25-752](../../../../docs/adr/26-11-25-752-a-box-serves-its-provisioning-log-per-item-or-combined-and-a-client-waiting-on-it-tails-it.md) §5) | answered at once | answered at once |
-| observe | terminal screen, exec wait, exec-events, harness-hooks, the watch ([ADR 26-12-15-192](../../../../docs/adr/26-12-15-192-a-box-streams-its-execs-and-hooks-to-a-watcher.md)) | refused by the pool agent, a boot under way included; the screen is answered from the inventory | answered at once | answered at once |
+| inspect | exec list and get; service list and get; tools; reprovision; the provisioning log | never started: the pool agent waits out a boot under way and refuses it otherwise, with a 409 ([below](#a-sandbox-that-is-not-running-is-not-read); for reprovision and the provisioning log see [ADR 26-11-11-560](../../../../docs/adr/26-11-11-560-reprovision-reruns-a-running-boxs-failed-features-in-place.md) §5, [ADR 26-11-25-752](../../../../docs/adr/26-11-25-752-a-box-serves-its-provisioning-log-per-item-or-combined-and-a-client-waiting-on-it-tails-it.md) §5) | answered at once | answered at once |
+| observe | the status, terminal screen, exec wait, exec-events, harness-hooks, the watch ([ADR 26-12-15-192](../../../../docs/adr/26-12-15-192-a-box-streams-its-execs-and-hooks-to-a-watcher.md)) | refused by the pool agent, a boot under way included | answered at once | answered at once |
 
 A sandbox principal may acquire exec and files scopes only for a current direct
 child in its project, with API access enabled. Attach and write scopes also
@@ -1859,10 +1847,7 @@ re-materializes the sandbox's bindings (`materializeSandboxSecrets`): the new
 config's apply, and the sandbox's own bindings keep winning per variable.
 
 The pending target has an indexed `PendingHarnessConfigID` foreign key, so it
-cannot be deleted while reservation or promotion is outstanding. Terminal
-inventory and cached status sessions compose only the new `currentHarnessId`
-from the selected config, leaving historical fields and timestamps as posted.
-The original initial prompt is cleared when selecting another harness.
+cannot be deleted while reservation or promotion is outstanding. The original initial prompt is cleared when selecting another harness.
 
 ### A start across a pending upgrade
 

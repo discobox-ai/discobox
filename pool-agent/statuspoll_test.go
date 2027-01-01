@@ -1,21 +1,19 @@
 package poolagent
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
-	sandboxapi "github.com/discobox-ai/discobox/api/sandboxgen"
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 )
@@ -55,23 +53,8 @@ type fakeSandboxAgentStatusClient struct {
 	mu       sync.Mutex
 	reported []SandboxAgentStatusEntry
 	mints    int
-	// inventories is every inventory report made, in order; wanted is what
-	// the next one is answered with, and inventoryErr fails it instead.
-	inventories  [][]SandboxInventoryEntry
-	wanted       []string
-	inventoryErr error
-}
-
-func (c *fakeSandboxAgentStatusClient) ReportSandboxInventories(_ context.Context, req SandboxInventoryReportRequest) (*SandboxInventoryReportResponse, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.inventories = append(c.inventories, append([]SandboxInventoryEntry(nil), req.Sandboxes...))
-	if c.inventoryErr != nil {
-		return nil, c.inventoryErr
-	}
-	wanted := c.wanted
-	c.wanted = nil
-	return &SandboxInventoryReportResponse{Wanted: wanted}, nil
+	// statusErr fails the status reports.
+	statusErr error
 }
 
 func (c *fakeSandboxAgentStatusClient) MintSandboxAgentStatusTokens(_ context.Context, req MintSandboxAgentStatusTokensRequest) (*MintSandboxAgentStatusTokensResponse, error) {
@@ -90,6 +73,9 @@ func (c *fakeSandboxAgentStatusClient) MintSandboxAgentStatusTokens(_ context.Co
 func (c *fakeSandboxAgentStatusClient) ReportSandboxAgentStatus(_ context.Context, req SandboxAgentStatusReportRequest) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.statusErr != nil {
+		return c.statusErr
+	}
 	c.reported = append(c.reported, req.Sandboxes...)
 	return nil
 }
@@ -240,14 +226,19 @@ func TestSandboxAgentStatusPollConvergesOnTheAppliedRuntimeConfig(t *testing.T) 
 // TestSandboxAgentStatusPollerCachesTokensAcrossTicks confirms a cached,
 // unexpired token is reused rather than re-minted on every tick.
 func TestSandboxAgentStatusPollerCachesTokensAcrossTicks(t *testing.T) {
-	good := httptest.NewServer(statusOKHandler("2026-01-01T00:00:00Z"))
+	var polled atomic.Int32
+	answer := statusOKHandler("2026-01-01T00:00:00Z")
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		polled.Add(1)
+		answer(w, r)
+	}))
 	defer good.Close()
 
 	runtime := &statusPollTestRuntime{
 		MemorySandboxRuntime: sandboxruntime.NewMemorySandboxRuntime(),
 		servers:              map[string]*httptest.Server{"sandbox-1": good},
 	}
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := runtime.CreateSandbox(ctx, &workerapimodel.PoolSandboxCreateRequest{SandboxId: "sandbox-1"}); err != nil {
 		t.Fatalf("seed sandbox: %v", err)
 	}
@@ -268,14 +259,14 @@ func TestSandboxAgentStatusPollerCachesTokensAcrossTicks(t *testing.T) {
 
 	client.mu.Lock()
 	mints := client.mints
-	reported := len(client.reported)
 	client.mu.Unlock()
 
 	if mints != 1 {
 		t.Fatalf("mint calls = %d, want 1 (token should be cached across ticks)", mints)
 	}
-	if reported != 3 {
-		t.Fatalf("reported entries across 3 ticks = %d, want 3", reported)
+	// A held status wait reaches the same server, so more than three is fine.
+	if n := polled.Load(); n < 3 {
+		t.Fatalf("the agent was asked %d times across 3 ticks, want every tick", n)
 	}
 }
 
@@ -365,71 +356,35 @@ func TestSandboxAgentStatusPollerRefreshesExpiringToken(t *testing.T) {
 	}
 }
 
-// The counters this agent differences are decoded out of a payload it otherwise
-// relays untouched. This pins the one direction that is not covered by the
-// relay itself: sandbox-agent's own status JSON must decode into the counters
-// the resource reporter reads, and the relayed bytes must survive unchanged.
-func TestPollDecodedStatusCarriesResourceCountersAndRelaysVerbatim(t *testing.T) {
-	payload := []byte(`{
-		"sources": [],
-		"sessions": [],
-		"ports": [],
-		"observedAt": "2026-08-27T12:00:00Z",
-		"resources": {
-			"observedAt": "2026-08-27T11:59:59Z",
-			"source": "cgroup",
-			"cpu": {"usageUsec": 8204113000, "userUsec": 6000000000, "systemUsec": 2204113000},
-			"memory": {"currentBytes": 6442450944, "virtualBytes": 12884901888, "residentBytes": 5368709120},
-			"processCount": 42,
-			"processes": [
-				{"pid": 100, "command": "node", "cmdline": "node vitest",
-				 "startTicks": 5512, "cpuUsec": 3400000, "virtualBytes": 8589934592, "residentBytes": 4294967296}
-			]
-		}
-	}`)
+// The counters the resource reporter differences are read out of the status
+// the sandbox agent answers, and they are not in the report.
+func TestPollReadsTheCountersAndReportsTheStatusWithoutThem(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{
+			"sources": [], "sessions": [], "ports": [{"port": 8080}], "signIns": true,
+			"observedAt": "2026-08-27T12:00:00Z",
+			"resources": {
+				"observedAt": "2026-08-27T11:59:59Z", "source": "cgroup",
+				"cpu": {"usageUsec": 8204113000, "userUsec": 6000000000, "systemUsec": 2204113000},
+				"memory": {"currentBytes": 6442450944, "virtualBytes": 12884901888, "residentBytes": 5368709120},
+				"processCount": 42,
+				"processes": [{"pid": 100, "command": "node", "cmdline": "node vitest", "startTicks": 5512, "cpuUsec": 3400000, "virtualBytes": 8589934592, "residentBytes": 4294967296}]
+			}
+		}`))
+	}))
+	defer srv.Close()
+	poller, client := reportTestPoller(t, srv)
+	poller.tick(t.Context())
 
-	var decoded struct {
-		ObservedAt time.Time                             `json:"observedAt"`
-		Resources  *sandboxapi.SandboxAgentResourceUsage `json:"resources"`
+	usage := poller.ResourceSamples()["sandbox-1"].Usage
+	if usage.CPU.UsageUsec != 8_204_113_000 || usage.Memory.VirtualBytes != 12_884_901_888 ||
+		len(usage.Processes) != 1 || usage.Processes[0].StartTicks != 5512 {
+		t.Errorf("counters = %+v", usage)
 	}
-	if err := json.Unmarshal(payload, &decoded); err != nil {
-		t.Fatalf("decode sandbox-agent status: %v", err)
+	if len(client.reported) != 1 {
+		t.Fatalf("reported %d entries, want 1", len(client.reported))
 	}
-	if decoded.Resources == nil {
-		t.Fatal("resources did not decode")
-	}
-	if decoded.Resources.CPU.UsageUsec != 8_204_113_000 {
-		t.Errorf("usageUsec = %d", decoded.Resources.CPU.UsageUsec)
-	}
-	if decoded.Resources.Memory.VirtualBytes != 12_884_901_888 || decoded.Resources.Memory.ResidentBytes != 5_368_709_120 {
-		t.Errorf("memory = %+v", decoded.Resources.Memory)
-	}
-	if len(decoded.Resources.Processes) != 1 || decoded.Resources.Processes[0].StartTicks != 5512 {
-		t.Errorf("processes = %+v", decoded.Resources.Processes)
-	}
-
-	// The entry the poller builds relays the payload byte for byte; only
-	// observedAt and resources are read out of it.
-	entry := SandboxAgentStatusEntry{
-		SandboxID:  "sbx_a",
-		Status:     payload,
-		ObservedAt: decoded.ObservedAt,
-		Resources:  decoded.Resources,
-	}
-	relayed, err := json.Marshal(entry)
-	if err != nil {
-		t.Fatalf("marshal entry: %v", err)
-	}
-	// Compacted, because encoding/json compacts a json.RawMessage on the way
-	// out — but never re-serialized from a parsed structure, so no field the
-	// pool agent does not know about can be dropped or reordered.
-	if !bytes.Contains(relayed, []byte(`"processCount":42`)) {
-		t.Error("the relayed status lost a field the pool agent does not model")
-	}
-	if !bytes.Contains(relayed, []byte(`"cmdline":"node vitest"`)) {
-		t.Error("the relayed status lost nested content")
-	}
-	if bytes.Contains(relayed, []byte(`"Resources"`)) {
-		t.Error("the decoded counters leaked onto the status channel; they belong to the resource report")
+	if got, want := string(client.reported[0].Status), `{"observedAt":"2026-08-27T12:00:00Z","sessions":[],"signIns":true,"sources":[]}`; got != want {
+		t.Errorf("report = %s, want %s", got, want)
 	}
 }

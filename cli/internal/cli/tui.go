@@ -846,6 +846,9 @@ func (d *apiDataSource) readListing(ctx context.Context, focus string) ([]apimod
 			f.failed(false, ids)
 			return nil, nil, err
 		}
+		if id == focus && sb != nil {
+			_ = d.app.withLivePorts(ctx, d.projectID, sb) // The row is drawn without them.
+		}
 		f.got(id, sb)
 		read[id] = true
 	}
@@ -870,6 +873,7 @@ func (d *apiDataSource) withFocusDetail(ctx context.Context, sandboxes []apimode
 	if err != nil || sb == nil {
 		return sandboxes
 	}
+	_ = d.app.withLivePorts(ctx, d.projectID, sb) // The row is drawn without them.
 	sandboxes[i] = *sb
 	return sandboxes
 }
@@ -896,8 +900,8 @@ func (d *apiDataSource) listSandboxes(ctx context.Context) ([]apimodel.Sandbox, 
 	return sandboxes, nil
 }
 
-// Detail is one box read with its whole agent report, from the server the
-// window lists it on, on the listing's leash.
+// Detail is one box read with its agent report and the ports it serves now,
+// from the server the window lists it on, on the listing's leash.
 func (d *apiDataSource) Detail(ctx context.Context, box tui.ListFocus) (tui.Sandbox, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, pollTimeout)
 	defer cancel()
@@ -909,6 +913,7 @@ func (d *apiDataSource) Detail(ctx context.Context, box tui.ListFocus) (tui.Sand
 	if err != nil || sb == nil {
 		return tui.Sandbox{}, false, err
 	}
+	_ = source.app.withLivePorts(ctx, source.projectID, sb) // The row is drawn without them.
 	hostID, _ := hostid.Get()
 	row := toTUISandbox(*sb, hostID)
 	row.Server = box.Server

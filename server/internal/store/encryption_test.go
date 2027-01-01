@@ -9,7 +9,6 @@ import (
 	"encoding/base64"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/discobox-ai/discobox/server/internal/config"
 	"github.com/discobox-ai/discobox/server/internal/database"
@@ -86,9 +85,6 @@ func TestPrepareEncryptionResealsEveryStoredValueOnce(t *testing.T) {
 	if err := unsealed.CreateSandbox(ctx, &model.Sandbox{ID: "sandbox-1", ProjectID: "project-1", PoolID: "pool-1", CreatedByUserID: "user-1", Name: "one", SecretState: []byte("state")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := unsealed.PutSandboxInventory(ctx, "project-1", "pool-1", "sandbox-1", "sha256:one", []byte(`{"screens":{}}`), time.Now().UTC()); err != nil {
-		t.Fatal(err)
-	}
 	// A value an earlier release sealed with encryptionKey.
 	oldKey := newLocalKey(t)
 	legacyValue := []byte(`{"token":"legacy-token"}`)
@@ -107,14 +103,13 @@ func TestPrepareEncryptionResealsEveryStoredValueOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareEncryption: %v", err)
 	}
-	if report.Resealed != 4 {
-		t.Fatalf("Resealed = %d, want 4 (two secrets, a secret state, an inventory)", report.Resealed)
+	if report.Resealed != 3 {
+		t.Fatalf("Resealed = %d, want 3 (two secrets, a secret state)", report.Resealed)
 	}
 	for _, raw := range [][]byte{
 		rawColumn(t, db, "secrets", "encrypted_value", "id = ?", "sec-plain"),
 		rawColumn(t, db, "secrets", "encrypted_value", "id = ?", "sec-legacy"),
 		rawColumn(t, db, "sandboxes", "secret_state", "id = ?", "sandbox-1"),
-		rawColumn(t, db, "sandbox_inventories", "document", "sandbox_id = ?", "sandbox-1"),
 	} {
 		if !encryption.Sealed(raw) {
 			t.Fatalf("a value is still %q after the re-seal", raw[:min(len(raw), 12)])

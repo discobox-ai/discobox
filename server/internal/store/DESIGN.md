@@ -403,7 +403,7 @@ IDs already carried by persisted rows.
 With `WithKeyring`, the store seals secret material on write with the
 project's own data key (ADR 26-11-02-902) and opens it only on request:
 `secrets.encrypted_value` (`OpenSecretValue`), `sandboxes.secret_state`
-(`OpenSandboxSecretState`), `sandbox_inventories.document` and
+(`OpenSandboxSecretState`) and
 `sandbox_provider_instances.encrypted_config` (`OpenSandboxProviderSecrets`). Each value is
 bound to its `encryption.Field`. Reads also accept a value stored unsealed or
 sealed by an earlier release; a write seals it again. Deleting secrets
@@ -668,7 +668,8 @@ observations cannot extend or revive an attempt.
 
 ## Sandbox Reports
 
-A pool agent reports on each sandbox every 15 to 60 seconds. Each kind of
+A pool agent reports on each sandbox's resources every 30 seconds and its state
+every 60 seconds, and sends its agent status when the status changes, or every 10 minutes. Each kind of
 report has a table of its own, with one row per sandbox and no secondary index
 ([ADR 26-12-31-025](../../../docs/adr/26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md)).
 
@@ -719,8 +720,10 @@ reports in columns of `sandboxes` (`model.SandboxReportColumns`).
   migration merges too, before it compares events.
 - `SettleSandboxReports` is the pass that one server makes every minute, as the
   reconcile resource `sandboxReports` (`resources/sandboxes/reports.go`). It
-  moves, merges, deletes report rows whose sandbox is gone, and corrects
-  events. While an older server is live it moves nothing and corrects no event.
+  moves, merges, deletes report rows whose sandbox is gone, corrects events,
+  and drops `sandbox_inventories`, a table that older servers write
+  (`dropSandboxInventories`). While an older server is live it moves nothing,
+  corrects no event, and drops nothing.
 - The old columns are kept because an older server beside this one still uses
   them. ADR 26-12-31-025 §5 says when they go.
 

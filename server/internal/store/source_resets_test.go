@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
@@ -12,7 +13,9 @@ func TestWorkSourceResetIsOrderedAndScopedToHostingPool(t *testing.T) {
 	ctx := t.Context()
 	s := newTestStore(t)
 	createTestPool(t, s, "project-1", "pool-1")
-	inventoryTestSandbox(t, s, "sandbox-1")
+	if err := s.CreateSandbox(ctx, &model.Sandbox{ID: "sandbox-1", ProjectID: "project-1", PoolID: "pool-1", CreatedByUserID: "user-1", Name: "sandbox-1"}); err != nil {
+		t.Fatal(err)
+	}
 	allow := func(*store.Store) error { return nil }
 	first := strings.Repeat("a", 40)
 	second := strings.Repeat("b", 40)

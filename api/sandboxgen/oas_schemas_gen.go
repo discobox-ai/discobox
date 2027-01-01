@@ -427,6 +427,40 @@ func (s ExportSandboxFilesOK) Read(p []byte) (n int, err error) {
 	return s.Data.Read(p)
 }
 
+type GetSandboxAgentStatusOnly string
+
+const (
+	GetSandboxAgentStatusOnlyPorts GetSandboxAgentStatusOnly = "ports"
+)
+
+// AllValues returns all GetSandboxAgentStatusOnly values.
+func (GetSandboxAgentStatusOnly) AllValues() []GetSandboxAgentStatusOnly {
+	return []GetSandboxAgentStatusOnly{
+		GetSandboxAgentStatusOnlyPorts,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s GetSandboxAgentStatusOnly) MarshalText() ([]byte, error) {
+	switch s {
+	case GetSandboxAgentStatusOnlyPorts:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *GetSandboxAgentStatusOnly) UnmarshalText(data []byte) error {
+	switch GetSandboxAgentStatusOnly(data) {
+	case GetSandboxAgentStatusOnlyPorts:
+		*s = GetSandboxAgentStatusOnlyPorts
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
 // Ref: #/components/schemas/HarnessHookLog
 type HarnessHookLog struct {
 	// Claude Code's name for the same event, absent when Claude Code has no name for it. Match on this
@@ -902,6 +936,52 @@ func (o OptFloat64) Or(d float64) float64 {
 	return d
 }
 
+// NewOptGetSandboxAgentStatusOnly returns new OptGetSandboxAgentStatusOnly with value set to v.
+func NewOptGetSandboxAgentStatusOnly(v GetSandboxAgentStatusOnly) OptGetSandboxAgentStatusOnly {
+	return OptGetSandboxAgentStatusOnly{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptGetSandboxAgentStatusOnly is optional GetSandboxAgentStatusOnly.
+type OptGetSandboxAgentStatusOnly struct {
+	Value GetSandboxAgentStatusOnly
+	Set   bool
+}
+
+// IsSet returns true if OptGetSandboxAgentStatusOnly was set.
+func (o OptGetSandboxAgentStatusOnly) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptGetSandboxAgentStatusOnly) Reset() {
+	var v GetSandboxAgentStatusOnly
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptGetSandboxAgentStatusOnly) SetTo(v GetSandboxAgentStatusOnly) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptGetSandboxAgentStatusOnly) Get() (v GetSandboxAgentStatusOnly, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptGetSandboxAgentStatusOnly) Or(d GetSandboxAgentStatusOnly) GetSandboxAgentStatusOnly {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptHarnessHookLog returns new OptHarnessHookLog with value set to v.
 func NewOptHarnessHookLog(v HarnessHookLog) OptHarnessHookLog {
 	return OptHarnessHookLog{
@@ -1264,52 +1344,6 @@ func (o OptSandboxAgentCloneProgress) Get() (v SandboxAgentCloneProgress, ok boo
 
 // Or returns value if set, or given parameter if does not.
 func (o OptSandboxAgentCloneProgress) Or(d SandboxAgentCloneProgress) SandboxAgentCloneProgress {
-	if v, ok := o.Get(); ok {
-		return v
-	}
-	return d
-}
-
-// NewOptSandboxAgentInventoryScreens returns new OptSandboxAgentInventoryScreens with value set to v.
-func NewOptSandboxAgentInventoryScreens(v SandboxAgentInventoryScreens) OptSandboxAgentInventoryScreens {
-	return OptSandboxAgentInventoryScreens{
-		Value: v,
-		Set:   true,
-	}
-}
-
-// OptSandboxAgentInventoryScreens is optional SandboxAgentInventoryScreens.
-type OptSandboxAgentInventoryScreens struct {
-	Value SandboxAgentInventoryScreens
-	Set   bool
-}
-
-// IsSet returns true if OptSandboxAgentInventoryScreens was set.
-func (o OptSandboxAgentInventoryScreens) IsSet() bool { return o.Set }
-
-// Reset unsets value.
-func (o *OptSandboxAgentInventoryScreens) Reset() {
-	var v SandboxAgentInventoryScreens
-	o.Value = v
-	o.Set = false
-}
-
-// SetTo sets value to v.
-func (o *OptSandboxAgentInventoryScreens) SetTo(v SandboxAgentInventoryScreens) {
-	o.Set = true
-	o.Value = v
-}
-
-// Get returns value and boolean that denotes whether value was set.
-func (o OptSandboxAgentInventoryScreens) Get() (v SandboxAgentInventoryScreens, ok bool) {
-	if !o.Set {
-		return v, false
-	}
-	return o.Value, true
-}
-
-// Or returns value if set, or given parameter if does not.
-func (o OptSandboxAgentInventoryScreens) Or(d SandboxAgentInventoryScreens) SandboxAgentInventoryScreens {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -3105,7 +3139,7 @@ func (s *ResourceSnapshot) SetTerminalId(val string) {
 // An eligible sleep request from /run/discobox/sleep. Present only after control-plane handover and
 // a minimum 15 seconds from the latest request mtime; primary OSC 7501 working or a status read
 // failure defers eligibility until two minutes from that mtime. Absence can mean a request is still
-// waiting. The runtime powers down after fresh eligibility confirmation (ADR 26-11-04-746).
+// waiting. The runtime powers down after fresh eligibility confirmation.
 // Ref: #/components/schemas/SandboxAgentAutostopSleep
 type SandboxAgentAutostopSleep struct {
 	// The latest pending request's file name. Text the sandbox chose; escape it before printing it.
@@ -3136,9 +3170,8 @@ func (s *SandboxAgentAutostopSleep) SetRequestedAt(val time.Time) {
 
 // The sandbox's own idle-stop policy, as it sees the sandbox at observedAt. Until its pool hands its
 // power to the control plane the sandbox powers itself off once nothing has happened in it for the
-// idle timeout; after, it reports idle, sleep and its next wake and the control plane powers it (ADR
-// 26-10-16-337). The next sandbox-directed request starts it again. Every string in it is text the
-// sandbox chose.
+// idle timeout; after, it reports idle, sleep and its next wake and the control plane powers it. The
+// next sandbox-directed request starts it again. Every string in it is text the sandbox chose.
 // Ref: #/components/schemas/SandboxAgentAutostopStatus
 type SandboxAgentAutostopStatus struct {
 	// Present once the pool has handed the sandbox's power to the control plane, and true when the
@@ -3148,8 +3181,7 @@ type SandboxAgentAutostopStatus struct {
 	// the request starts it again.
 	Blocked OptBool `json:"blocked"`
 	// Always true from a sandbox agent that can hand its power to the control plane - report idle, sleep
-	// and wake rather than power itself off. The pool hands it over only to a sandbox that says so (ADR
-	// 26-10-16-337 §8).
+	// and wake rather than power itself off. The pool hands it over only to a sandbox that says so.
 	ControlPlanePower OptBool `json:"controlPlanePower"`
 	// Present once the pool has handed the sandbox's power to the control plane, and true when the idle
 	// timeout has passed with no sleep request pending. Pending sleep suppresses idle so shutdown cannot
@@ -3607,109 +3639,6 @@ func (s *SandboxAgentGitSourceStatus) SetTruncated(val OptBool) {
 // SetUninitializedSubmodules sets the value of UninitializedSubmodules.
 func (s *SandboxAgentGitSourceStatus) SetUninitializedSubmodules(val []SandboxAgentUninitializedSubmodule) {
 	s.UninitializedSubmodules = val
-}
-
-// What a sandbox's list reads answer, posted so that they can be answered while it is not running
-// (ADR 26-10-11-657). A part the sandbox cannot answer is absent, not empty.
-// Ref: #/components/schemas/SandboxAgentInventory
-type SandboxAgentInventory struct {
-	// Hash of execs, services, tools and screens, and of nothing else. Two inventories with one digest
-	// answer every read alike.
-	Digest string `json:"digest"`
-	// What listing the sandbox's execs answers.
-	Execs []SandboxExec `json:"execs"`
-	// When the sandbox agent took this inventory, on the sandbox's clock.
-	ObservedAt time.Time `json:"observedAt"`
-	// The visible screen of every exec that has one, by exec ID, with no scrollback.
-	Screens OptSandboxAgentInventoryScreens `json:"screens"`
-	// What listing the sandbox's services answers.
-	Services []SandboxService `json:"services"`
-	// What listing the sandbox's tools answers.
-	Tools []SandboxTool `json:"tools"`
-	// True when the digest is the one the caller named as known. The parts are then omitted.
-	Unchanged OptBool `json:"unchanged"`
-}
-
-// GetDigest returns the value of Digest.
-func (s *SandboxAgentInventory) GetDigest() string {
-	return s.Digest
-}
-
-// GetExecs returns the value of Execs.
-func (s *SandboxAgentInventory) GetExecs() []SandboxExec {
-	return s.Execs
-}
-
-// GetObservedAt returns the value of ObservedAt.
-func (s *SandboxAgentInventory) GetObservedAt() time.Time {
-	return s.ObservedAt
-}
-
-// GetScreens returns the value of Screens.
-func (s *SandboxAgentInventory) GetScreens() OptSandboxAgentInventoryScreens {
-	return s.Screens
-}
-
-// GetServices returns the value of Services.
-func (s *SandboxAgentInventory) GetServices() []SandboxService {
-	return s.Services
-}
-
-// GetTools returns the value of Tools.
-func (s *SandboxAgentInventory) GetTools() []SandboxTool {
-	return s.Tools
-}
-
-// GetUnchanged returns the value of Unchanged.
-func (s *SandboxAgentInventory) GetUnchanged() OptBool {
-	return s.Unchanged
-}
-
-// SetDigest sets the value of Digest.
-func (s *SandboxAgentInventory) SetDigest(val string) {
-	s.Digest = val
-}
-
-// SetExecs sets the value of Execs.
-func (s *SandboxAgentInventory) SetExecs(val []SandboxExec) {
-	s.Execs = val
-}
-
-// SetObservedAt sets the value of ObservedAt.
-func (s *SandboxAgentInventory) SetObservedAt(val time.Time) {
-	s.ObservedAt = val
-}
-
-// SetScreens sets the value of Screens.
-func (s *SandboxAgentInventory) SetScreens(val OptSandboxAgentInventoryScreens) {
-	s.Screens = val
-}
-
-// SetServices sets the value of Services.
-func (s *SandboxAgentInventory) SetServices(val []SandboxService) {
-	s.Services = val
-}
-
-// SetTools sets the value of Tools.
-func (s *SandboxAgentInventory) SetTools(val []SandboxTool) {
-	s.Tools = val
-}
-
-// SetUnchanged sets the value of Unchanged.
-func (s *SandboxAgentInventory) SetUnchanged(val OptBool) {
-	s.Unchanged = val
-}
-
-// The visible screen of every exec that has one, by exec ID, with no scrollback.
-type SandboxAgentInventoryScreens map[string]SandboxExecScreen
-
-func (s *SandboxAgentInventoryScreens) init() SandboxAgentInventoryScreens {
-	m := *s
-	if m == nil {
-		m = map[string]SandboxExecScreen{}
-		*s = m
-	}
-	return m
 }
 
 // Ref: #/components/schemas/SandboxAgentListeningPort
@@ -5218,9 +5147,9 @@ type SandboxAgentSessionStatus struct {
 	// no client ever has.
 	LastAccessedAt OptDateTime `json:"lastAccessedAt"`
 	Primary        bool        `json:"primary"`
-	// What the program in the session last reported of itself over OSC 7501 (ADR 26-10-16-424). Where
-	// present it is the session's status, harness and all, and nothing is derived beside it. Absent when
-	// the program reported nothing it still stands by.
+	// What the program in the session last reported of itself over OSC 7501. Where present it is the
+	// session's status, harness and all, and nothing is derived beside it. Absent when the program
+	// reported nothing it still stands by.
 	ProgramStatus OptSandboxAgentProgramStatus `json:"programStatus"`
 	StartedAt     OptDateTime                  `json:"startedAt"`
 	TerminalId    string                       `json:"terminalId"`
@@ -5331,7 +5260,7 @@ func (s *SandboxAgentSessionStatus) SetTitle(val OptString) {
 }
 
 // One source's convergence onto its target. A materialized source is not by itself ready - the pool
-// still settles the sandbox's spec on it and says so with the document's delivered (ADR 0055).
+// still settles the sandbox's spec on it and says so with the document's delivered.
 // Ref: #/components/schemas/SandboxAgentSourceState
 type SandboxAgentSourceState struct {
 	// The commit the source was materialized at, as its materialized marker records it - not where the
@@ -5574,29 +5503,29 @@ type SandboxAgentStatusResponse struct {
 	// snapshot from a standing watcher rather than computed per request, since classifying a port means
 	// connecting to it; it can be up to one watcher interval stale.
 	Ports []SandboxAgentListeningPort `json:"ports"`
-	// The sandbox's provisioning this boot, its /run/discobox/provision.json (ADR 26-10-16-423 §6).
-	// Absent from a sandbox agent that predates it.
+	// The sandbox's provisioning this boot, its /run/discobox/provision.json. Absent from a sandbox
+	// agent that predates it.
 	Provision OptSandboxAgentProvisionStatus `json:"provision"`
-	// Always true from a sandbox agent that takes raw secrets (ADR 26-10-27-840). The pool sends a
-	// runtime-config document's rawSecrets only to a sandbox that says so.
+	// Always true from a sandbox agent that takes raw secrets. The pool sends a runtime-config
+	// document's rawSecrets only to a sandbox that says so.
 	RawSecrets OptBool `json:"rawSecrets"`
 	// This sandbox's CPU and memory consumption as cumulative counters. Absent on a platform where
 	// neither the cgroup nor procfs could be read.
 	Resources OptSandboxAgentResourceUsage `json:"resources"`
-	// The revision of the runtime-config document the sandbox has applied (ADR 0126 §3). Absent while
-	// it has applied none.
+	// The revision of the runtime-config document the sandbox has applied. Absent while it has applied
+	// none.
 	RuntimeConfigRevision OptInt64 `json:"runtimeConfigRevision"`
-	// Always true from a sandbox agent that takes secret metadata (ADR 26-12-03-730). The pool sends a
-	// runtime-config document's secretMetadata only to a sandbox that says so.
+	// Always true from a sandbox agent that takes secret metadata. The pool sends a runtime-config
+	// document's secretMetadata only to a sandbox that says so.
 	SecretMetadata OptBool `json:"secretMetadata"`
 	// Terminal sessions only, live and ended alike - every terminal a record still exists for, typically
 	// just the primary. One-shot execs are not sessions and never appear.
 	Sessions []SandboxAgentSessionStatus `json:"sessions"`
-	// Always true from a sandbox agent that takes what secretMetadata says of a sign-in (ADR
-	// 26-12-15-359 §5). The pool sends it only to a sandbox that says so, here or on /healthz.
+	// Always true from a sandbox agent that takes what secretMetadata says of a sign-in. The pool sends
+	// it only to a sandbox that says so, here or on /healthz.
 	SignIns OptBool `json:"signIns"`
-	// How far the sandbox has converged each source the applied runtime-config document names (ADR 0126
-	// §4). Absent while no document names a source.
+	// How far the sandbox has converged each source the applied runtime-config document names. Absent
+	// while no document names a source.
 	SourceStates []SandboxAgentSourceState     `json:"sourceStates"`
 	Sources      []SandboxAgentGitSourceStatus `json:"sources"`
 	// Always true from a sandbox agent that takes the SSH part of a runtime-config document: its
@@ -5828,10 +5757,9 @@ func (s *SandboxAgentStatusResponseAppliedSourceResets) init() SandboxAgentStatu
 
 // Ref: #/components/schemas/SandboxAgentStatusWaitResponse
 type SandboxAgentStatusWaitResponse struct {
-	// Opaque; changes whenever the sandbox's listening ports do or its harness configuration capture
-	// publishes a new candidate or state, and is never the same across a restart of its agent. Named for
-	// the ports alone, which were all it versioned at first; the name stays so a pool and an agent
-	// upgraded apart still read each other (ADR 26-11-09-062 §1).
+	// Opaque. Changes whenever the state of the sandbox's provisioning does or an out-of-memory kill is
+	// recorded, and is never the same across a restart of its agent. It is named for the ports, which it
+	// versioned at first, so that a pool and an agent upgraded apart still read each other.
 	PortsVersion string `json:"portsVersion"`
 }
 
@@ -6186,8 +6114,8 @@ type SandboxExec struct {
 	ID string `json:"id"`
 	// Caller-supplied exec metadata.
 	Metadata OptSandboxExecMetadata `json:"metadata"`
-	// Set only when this was answered from the discobox's last inventory rather than by the discobox,
-	// which was not running - when the discobox posted it (ADR 26-10-11-657). Absent from a live answer.
+	// Set only by a server from before this release, which answered for a discobox that was not running
+	// with what the discobox had last posted - when it was posted. This server never sets it.
 	ObservedAt OptDateTime `json:"observedAt"`
 	// Sandbox-local process ID when known.
 	Pid OptInt64 `json:"pid"`
@@ -6832,8 +6760,8 @@ type SandboxExecScreen struct {
 	Exited bool `json:"exited"`
 	// The visible screen, one string per row, trailing blanks trimmed.
 	Lines []string `json:"lines"`
-	// Set only when this was answered from the discobox's last inventory rather than by the discobox,
-	// which was not running - when the discobox posted it (ADR 26-10-11-657). Absent from a live answer.
+	// Set only by a server from before this release, which answered for a discobox that was not running
+	// with what the discobox had last posted - when it was posted. This server never sets it.
 	ObservedAt OptDateTime `json:"observedAt"`
 	// When the program last wrote output.
 	OutputAt OptDateTime `json:"outputAt"`
@@ -7443,8 +7371,8 @@ type SandboxExecsResponse struct {
 	//  and when whoever answered is too old to know the filter, whose answer then holds everything.
 	CallerFilter OptString     `json:"callerFilter"`
 	Execs        []SandboxExec `json:"execs"`
-	// Set only when this was answered from the discobox's last inventory rather than by the discobox,
-	// which was not running - when the discobox posted it (ADR 26-10-11-657). Absent from a live answer.
+	// Set only by a server from before this release, which answered for a discobox that was not running
+	// with what the discobox had last posted - when it was posted. This server never sets it.
 	ObservedAt OptDateTime `json:"observedAt"`
 	// How many of the sandbox's execs have no recorded caller, which no caller filter but unknown shows.
 	// Set only with callerFilter.
@@ -8741,8 +8669,8 @@ type SandboxService struct {
 	ID string `json:"id"`
 	// Display name from the declaration's front matter, defaulted from the filename.
 	Name string `json:"name"`
-	// Set only when this was answered from the discobox's last inventory rather than by the discobox,
-	// which was not running - when the discobox posted it (ADR 26-10-11-657). Absent from a live answer.
+	// Set only by a server from before this release, which answered for a discobox that was not running
+	// with what the discobox had last posted - when it was posted. This server never sets it.
 	ObservedAt OptDateTime `json:"observedAt"`
 	// Absolute path to the declaring script inside the sandbox.
 	Path OptString `json:"path"`
@@ -9091,8 +9019,8 @@ func (s *SandboxServiceStatus) UnmarshalText(data []byte) error {
 
 // Ref: #/components/schemas/SandboxServicesResponse
 type SandboxServicesResponse struct {
-	// Set only when this was answered from the discobox's last inventory rather than by the discobox,
-	// which was not running - when the discobox posted it (ADR 26-10-11-657). Absent from a live answer.
+	// Set only by a server from before this release, which answered for a discobox that was not running
+	// with what the discobox had last posted - when it was posted. This server never sets it.
 	ObservedAt OptDateTime      `json:"observedAt"`
 	Services   []SandboxService `json:"services"`
 }
@@ -9591,8 +9519,8 @@ func (s *SandboxToolRuns) UnmarshalText(data []byte) error {
 
 // Ref: #/components/schemas/SandboxToolsResponse
 type SandboxToolsResponse struct {
-	// Set only when this was answered from the discobox's last inventory rather than by the discobox,
-	// which was not running - when the discobox posted it (ADR 26-10-11-657). Absent from a live answer.
+	// Set only by a server from before this release, which answered for a discobox that was not running
+	// with what the discobox had last posted - when it was posted. This server never sets it.
 	ObservedAt OptDateTime   `json:"observedAt"`
 	Tools      []SandboxTool `json:"tools"`
 }

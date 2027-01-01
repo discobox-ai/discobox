@@ -44,9 +44,6 @@ var sealedColumns = []sealedColumn{
 	{"sandboxes", "secret_state", []string{"project_id", "id"}, func(k []string) encryption.Field {
 		return encryption.SandboxSecretState(k[0], k[1])
 	}},
-	{"sandbox_inventories", "document", []string{"project_id", "sandbox_id"}, func(k []string) encryption.Field {
-		return encryption.SandboxInventory(k[0], k[1])
-	}},
 	{"sandbox_provider_instances", "encrypted_config", []string{"project_id", "id"}, func(k []string) encryption.Field {
 		return encryption.SandboxProviderSecrets(k[0], k[1])
 	}},

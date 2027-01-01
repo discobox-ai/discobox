@@ -863,13 +863,13 @@ func authorizeRequestedScopes(ctx context.Context, scopes []string) error {
 		// call of its that reach into a discobox in its project: the push
 		// into its origin (ADR 26-09-24-630 §2), its terminals and services
 		// (ADR 26-10-01-397 §1, ADR 26-10-14-320 §3), writing its meta file
-		// (ADR 26-10-08-447 §1), and HTTP to one of its ports (ADR
-		// 26-10-14-320 §3). Those scopes are all this allows, so a route added
+		// (ADR 26-10-08-447 §1), HTTP to one of its ports (ADR
+		// 26-10-14-320 §3), and its status (ADR 26-12-31-025 §6). Those scopes are all this allows, so a route added
 		// to the role by mistake reaches no legacy terminal or tunnel.
 		// Attaching is refused before this (AcquireSandboxHTTPClient).
 		for _, scope := range scopes {
 			switch scope {
-			case poolagentauth.ScopeSandboxWrite, poolagentauth.ScopeExecRead, poolagentauth.ScopeExecWrite, poolagentauth.ScopeSandboxHTTP, poolagentauth.ScopeFilesRead, poolagentauth.ScopeFilesWrite:
+			case poolagentauth.ScopeSandboxWrite, poolagentauth.ScopeExecRead, poolagentauth.ScopeExecWrite, poolagentauth.ScopeSandboxHTTP, poolagentauth.ScopeFilesRead, poolagentauth.ScopeFilesWrite, poolagentauth.ScopeStatusRead:
 			default:
 				return apperrors.NewStatusError(http.StatusForbidden, "scope is outside the principal’s role: "+scope)
 			}

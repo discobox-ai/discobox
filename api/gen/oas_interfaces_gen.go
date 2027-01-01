@@ -261,6 +261,10 @@ type GetSSHIngressRes interface {
 	getSSHIngressRes()
 }
 
+type GetSandboxAgentStatusRes interface {
+	getSandboxAgentStatusRes()
+}
+
 type GetSandboxCredentialRequestRes interface {
 	getSandboxCredentialRequestRes()
 }
@@ -591,10 +595,6 @@ type ReportPoolSandboxStatesRes interface {
 
 type ReportSandboxAgentStatusRes interface {
 	reportSandboxAgentStatusRes()
-}
-
-type ReportSandboxInventoriesRes interface {
-	reportSandboxInventoriesRes()
 }
 
 type ReportSandboxSecretRejectionRes interface {

@@ -303,11 +303,10 @@ func TestPoolHTTPAuditArtifactAuthorization(t *testing.T) {
 }
 
 // A discobox's own audit data is read only while it runs, and so is its
-// terminal's screen or a wait on it (ADR 0137 §2), and so are the lists the
-// control plane answers from its last inventory while it is down
-// (ADR 26-10-11-657 §4). Reading must not start a stopped one — that would
-// undo the stop being read about — and the refusal names the state in the
-// header the control plane tells it by.
+// terminal's screen or a wait on it (ADR 0137 §2), and so are its status and
+// the lists of its execs, services and tools (ADR 26-12-31-025 §6). Reading
+// must not start a stopped one — that would undo the stop being read about —
+// and the refusal names the state in the header the control plane tells it by.
 func TestSandboxReadsNeverStartAStoppedSandbox(t *testing.T) {
 	for _, tc := range []struct{ method, route string }{
 		{http.MethodGet, "/harness-hooks"},
@@ -320,6 +319,7 @@ func TestSandboxReadsNeverStartAStoppedSandbox(t *testing.T) {
 		{http.MethodGet, "/services"},
 		{http.MethodGet, "/services/web"},
 		{http.MethodGet, "/tools"},
+		{http.MethodGet, "/status"},
 	} {
 		route := tc.route
 		t.Run(route, func(t *testing.T) {
@@ -355,7 +355,7 @@ func TestSandboxReadsNeverStartAStoppedSandbox(t *testing.T) {
 			}
 			call := func() *httptest.ResponseRecorder {
 				req := httptest.NewRequestWithContext(ctx, tc.method, "/api/project/project-1/pool/pool-1/sandboxes/sandbox-1"+route, strings.NewReader(`{}`))
-				req.Header.Set("Authorization", "Bearer "+sign("project-1", "pool-1", "sandbox-1", ScopeExecRead))
+				req.Header.Set("Authorization", "Bearer "+sign("project-1", "pool-1", "sandbox-1", ScopeExecRead, ScopeStatusRead))
 				req.Header.Set(sandboxAgentAuthorizationHeader, "Bearer sandbox-token")
 				resp := httptest.NewRecorder()
 				router.ServeHTTP(resp, req)

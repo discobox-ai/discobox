@@ -3,10 +3,9 @@
 // the exec and its events, and how a listing's caller filter matches it
 // (ADR 26-12-21-903).
 //
-// It is shared because the server signs a caller and filters a stopped box's
-// inventory, the sandbox agent records callers and filters a running box's
-// listings, and the CLI writes them out. All three must agree on what a
-// caller is and on what a filter selects.
+// It is shared because the server signs a caller, the sandbox agent records
+// callers and filters its listings by them, and the CLI prints them. All three
+// must agree on what a caller is.
 package execcaller
 
 import (

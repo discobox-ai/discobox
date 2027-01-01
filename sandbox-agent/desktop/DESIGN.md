@@ -119,13 +119,12 @@ on the desktop rather than on the forward is
   `accessToken` on the image's own `ai.discobox.desktop` declaration, and on
   nothing else (`ManagerConfig.AccessTokens`). The console reads it from the
   listing it already polls; `discobox proxy` reads it when the desktop's port
-  binds and prints the link. The listing is an `exec:read` route and rides the
-  agent's inventory, so the control plane keeps the last token it saw, and a
-  caller that can only read sees it. Using it takes the desktop's port, which
+  binds and prints the link. The listing is an `exec:read` route, answered only
+  by the running box, so a caller that can only read sees the token, and the
+  control plane keeps no copy. Using it takes the desktop's port, which
   a caller reaches only through the box's TCP tunnel (`tcp:connect`) or the
   server's HTTP proxy to its ports (`sandbox:http`), and either could open the
-  desktop before it had a token at all. The kept copy is dead once the box
-  reboots.
+  desktop before it had a token at all.
 - **Only the viewer's port.** The stack behind the viewer listens on 5900
   (x11vnc, no password), 6000 (X), 6080 and 6081 (websockify; 6081 runs as the
   sandbox user, so the port watcher would see it). Each skips the token, so

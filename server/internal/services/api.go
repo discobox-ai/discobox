@@ -77,8 +77,6 @@ type MintSandboxAgentStatusTokensResponseBody = apimodel.MintSandboxAgentStatusT
 type SandboxAgentStatusToken = apimodel.SandboxAgentStatusToken
 type ReportPoolResourcesBody = apimodel.ReportPoolResourcesBody
 type ReportSandboxAgentStatusBody = apimodel.ReportSandboxAgentStatusBody
-type ReportSandboxInventoriesBody = apimodel.ReportSandboxInventoriesBody
-type ReportSandboxInventoriesResponseBody = apimodel.ReportSandboxInventoriesResponseBody
 type OptBool = serverapi.OptBool
 type OptString = serverapi.OptString
 type OptURI = serverapi.OptURI
@@ -186,9 +184,9 @@ var (
 	// repairs nothing.
 	SandboxRead = SandboxUse{Kind: sandbox.UseRead}
 	// SandboxInspect never starts a sandbox; the pool agent waits out a boot
-	// under way and refuses one that is not running. It reads what the
-	// sandbox's last inventory also answers — its execs, services and tools —
-	// and runs its failed provisioning again (ADR 26-11-11-560 §5).
+	// under way and refuses one that is not running. It lists and reads the
+	// sandbox's execs, services and tools, and runs its failed provisioning
+	// again (ADR 26-11-11-560 §5).
 	SandboxInspect = SandboxUse{Kind: sandbox.UseInspect}
 	// SandboxObserve reads what a running sandbox is doing and never starts
 	// one: the pool agent refuses it for a sandbox that is not running.
@@ -280,17 +278,17 @@ type SandboxService interface {
 	// has its pool start it, and repairs it once if it failed and has no
 	// container; a read or an observe answers at once.
 	AcquireSandboxHTTPClient(ctx context.Context, projectID, sandboxID string, scopes []string, use SandboxUse) (*HTTPClientLease, *model.Sandbox, error)
-	// AcquireRunningSandboxHTTPClient is the acquire for a read the sandbox's
-	// inventory can answer (ADR 26-10-11-657 §4), whose use is an inspect or
-	// an observe. The pool agent refuses such a read of a sandbox that is not
-	// running, and the caller answers that from ReadSandboxInventory; this
-	// refuses with sandbox.ErrNotRunning only a sandbox recorded as stopped
-	// whose pool cannot be asked.
+	// AcquireRunningSandboxHTTPClient is the acquire for a request that is
+	// answered only by a running sandbox and does not start one, whose use is
+	// an inspect or an observe. The pool agent refuses it for a sandbox that is
+	// not running. This refuses with sandbox.ErrNotRunning only a sandbox
+	// recorded as stopped whose pool cannot be asked. The caller answers
+	// either refusal with SandboxNotRunning.
 	AcquireRunningSandboxHTTPClient(ctx context.Context, projectID, sandboxID string, scopes []string, use SandboxUse) (*HTTPClientLease, *model.Sandbox, error)
-	// ReadSandboxInventory answers read from the inventory the sandbox last
-	// posted, as the JSON its own route would have answered plus observedAt.
-	// A sandbox that has posted none, or none of that part, is a 409.
-	ReadSandboxInventory(ctx context.Context, projectID, sandboxID string, scopes []string, read InventoryRead) ([]byte, error)
+	// SandboxNotRunning is the error that answers a request refused because its
+	// sandbox is not running: a 409 that says whether the sandbox is on its way
+	// up, and otherwise how to start it.
+	SandboxNotRunning(ctx context.Context, projectID, sandboxID string) error
 	AssignSandboxHarnessSecrets(ctx context.Context, projectID, sandboxID, harnessConfigID string) (map[string]string, error)
 	// ExportSandbox streams the discobox as a `.dbox` archive: its spec, then
 	// its durable tree (ADR 0123 §1). It refuses a running discobox, because a
@@ -569,9 +567,6 @@ type PoolService interface {
 	MintSandboxAgentStatusTokens(ctx context.Context, poolID string, input MintSandboxAgentStatusTokensBody) (*MintSandboxAgentStatusTokensResponseBody, error)
 	GetPoolSandboxRuntimeIntent(context.Context, string, string, int64) (*sandboxconfig.PublishedSandboxRuntime, error)
 	ReportSandboxAgentStatus(ctx context.Context, poolID string, probeAt time.Time, input ReportSandboxAgentStatusBody) error
-	// ReportSandboxInventories records what the pool's sandboxes' list reads
-	// answer, and names the sandboxes it needs in full (ADR 26-10-11-657 §2).
-	ReportSandboxInventories(ctx context.Context, poolID string, input ReportSandboxInventoriesBody) (*ReportSandboxInventoriesResponseBody, error)
 	ReportPoolResources(ctx context.Context, poolID string, input ReportPoolResourcesBody) error
 	// ListPoolHeldSandboxes returns the ID of every sandbox row on the pool, in
 	// any state: the set whose trees the pool agent may not reap
@@ -963,27 +958,3 @@ type AssetContent struct {
 	Size      int64
 	Body      io.ReadCloser
 }
-
-// InventoryRead names one of the reads a sandbox's inventory answers
-// (ADR 26-10-11-657 §4).
-type InventoryRead struct {
-	Part InventoryPart
-	// ID is the exec or service read, for the parts that read one.
-	ID string
-	// Caller filters InventoryExecs to the execs this caller created, as the
-	// sandbox agent's own listing filters them (execcaller.Caller.Matches).
-	// Empty is no filter.
-	Caller string
-}
-
-// InventoryPart is which of a sandbox's routes a read is of.
-type InventoryPart string
-
-const (
-	InventoryExecs    InventoryPart = "execs"
-	InventoryExec     InventoryPart = "exec"
-	InventoryServices InventoryPart = "services"
-	InventoryService  InventoryPart = "service"
-	InventoryTools    InventoryPart = "tools"
-	InventoryScreen   InventoryPart = "screen"
-)

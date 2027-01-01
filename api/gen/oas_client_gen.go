@@ -449,6 +449,15 @@ type Invoker interface {
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}
 	GetSandbox(ctx context.Context, params GetSandboxParams) (GetSandboxRes, error)
+	// GetSandboxAgentStatus invokes get-sandbox-agent-status operation.
+	//
+	// Reads what the sandbox's agent says of the sandbox now: the state of its sources, its terminal
+	// sessions, the ports it serves, its processes, its idle-stop policy and its provisioning. runtime.
+	// agentStatus on the sandbox has only the part of it that listings show.
+	// It never starts the sandbox: it conflicts (409) when the sandbox is not running.
+	//
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/status
+	GetSandboxAgentStatus(ctx context.Context, params GetSandboxAgentStatusParams) (GetSandboxAgentStatusRes, error)
 	// GetSandboxCredentialRequest invokes get-sandbox-credential-request operation.
 	//
 	// Poll an agent credential request.
@@ -1002,13 +1011,6 @@ type Invoker interface {
 	//
 	// POST /api/pool-agent/{poolId}/sandbox-agent-status
 	ReportSandboxAgentStatus(ctx context.Context, request *ReportSandboxAgentStatusBody, params ReportSandboxAgentStatusParams) (ReportSandboxAgentStatusRes, error)
-	// ReportSandboxInventories invokes report-sandbox-inventories operation.
-	//
-	// Report the inventory of one or more hosted sandboxes, in full when it changed and by digest when
-	// it did not.
-	//
-	// POST /api/pool-agent/{poolId}/sandbox-inventories
-	ReportSandboxInventories(ctx context.Context, request *ReportSandboxInventoriesBody, params ReportSandboxInventoriesParams) (ReportSandboxInventoriesRes, error)
 	// ReportSandboxSecretRejection invokes report-sandbox-secret-rejection operation.
 	//
 	// Report what an upstream made of a swapped credential.
@@ -8647,6 +8649,142 @@ func (c *Client) sendGetSandbox(ctx context.Context, params GetSandboxParams) (r
 
 	stage = "DecodeResponse"
 	result, err := decodeGetSandboxResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// GetSandboxAgentStatus invokes get-sandbox-agent-status operation.
+//
+// Reads what the sandbox's agent says of the sandbox now: the state of its sources, its terminal
+// sessions, the ports it serves, its processes, its idle-stop policy and its provisioning. runtime.
+// agentStatus on the sandbox has only the part of it that listings show.
+// It never starts the sandbox: it conflicts (409) when the sandbox is not running.
+//
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/status
+func (c *Client) GetSandboxAgentStatus(ctx context.Context, params GetSandboxAgentStatusParams) (GetSandboxAgentStatusRes, error) {
+	res, err := c.sendGetSandboxAgentStatus(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendGetSandboxAgentStatus(ctx context.Context, params GetSandboxAgentStatusParams) (res GetSandboxAgentStatusRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("get-sandbox-agent-status"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/status"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, GetSandboxAgentStatusOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [5]string
+	pathParts[0] = "/api/projects/"
+	{
+		// Encode "projectId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "projectId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ProjectId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/sandboxes/"
+	{
+		// Encode "sandboxId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "sandboxId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.SandboxId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[3] = encoded
+	}
+	pathParts[4] = "/agent/status"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeQueryParams"
+	q := uri.NewQueryEncoder()
+	{
+		// Encode "only" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "only",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Only.Get(); ok {
+				return e.EncodeValue(conv.StringToString(string(val)))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	u.RawQuery = q.Values().Encode()
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeGetSandboxAgentStatusResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}
@@ -18924,103 +19062,6 @@ func (c *Client) sendReportSandboxAgentStatus(ctx context.Context, request *Repo
 
 	stage = "DecodeResponse"
 	result, err := decodeReportSandboxAgentStatusResponse(resp)
-	if err != nil {
-		return res, errors.Wrap(err, "decode response")
-	}
-
-	return result, nil
-}
-
-// ReportSandboxInventories invokes report-sandbox-inventories operation.
-//
-// Report the inventory of one or more hosted sandboxes, in full when it changed and by digest when
-// it did not.
-//
-// POST /api/pool-agent/{poolId}/sandbox-inventories
-func (c *Client) ReportSandboxInventories(ctx context.Context, request *ReportSandboxInventoriesBody, params ReportSandboxInventoriesParams) (ReportSandboxInventoriesRes, error) {
-	res, err := c.sendReportSandboxInventories(ctx, request, params)
-	return res, err
-}
-
-func (c *Client) sendReportSandboxInventories(ctx context.Context, request *ReportSandboxInventoriesBody, params ReportSandboxInventoriesParams) (res ReportSandboxInventoriesRes, err error) {
-	otelAttrs := []attribute.KeyValue{
-		otelogen.OperationID("report-sandbox-inventories"),
-		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/sandbox-inventories"),
-	}
-	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
-
-	// Run stopwatch.
-	startTime := time.Now()
-	defer func() {
-		// Use floating point division here for higher precision (instead of Millisecond method).
-		elapsedDuration := time.Since(startTime)
-		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
-	}()
-
-	// Increment request counter.
-	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
-
-	// Start a span for this request.
-	ctx, span := c.cfg.Tracer.Start(ctx, ReportSandboxInventoriesOperation,
-		trace.WithAttributes(otelAttrs...),
-		clientSpanKind,
-	)
-	// Track stage for error reporting.
-	var stage string
-	defer func() {
-		if err != nil {
-			span.RecordError(err)
-			span.SetStatus(codes.Error, stage)
-			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
-		}
-		span.End()
-	}()
-
-	stage = "BuildURL"
-	u := uri.Clone(c.requestURL(ctx))
-	var pathParts [3]string
-	pathParts[0] = "/api/pool-agent/"
-	{
-		// Encode "poolId" parameter.
-		e := uri.NewPathEncoder(uri.PathEncoderConfig{
-			Param:   "poolId",
-			Style:   uri.PathStyleSimple,
-			Explode: false,
-		})
-		if err := func() error {
-			return e.EncodeValue(conv.StringToString(params.PoolId))
-		}(); err != nil {
-			return res, errors.Wrap(err, "encode path")
-		}
-		encoded, err := e.Result()
-		if err != nil {
-			return res, errors.Wrap(err, "encode path")
-		}
-		pathParts[1] = encoded
-	}
-	pathParts[2] = "/sandbox-inventories"
-	uri.AddPathParts(u, pathParts[:]...)
-
-	stage = "EncodeRequest"
-	r, err := ht.NewRequest(ctx, "POST", u)
-	if err != nil {
-		return res, errors.Wrap(err, "create request")
-	}
-	if err := encodeReportSandboxInventoriesRequest(request, r); err != nil {
-		return res, errors.Wrap(err, "encode request")
-	}
-
-	stage = "SendRequest"
-	resp, err := c.cfg.Client.Do(r)
-	if err != nil {
-		return res, errors.Wrap(err, "do request")
-	}
-	body := resp.Body
-	defer body.Close()
-
-	stage = "DecodeResponse"
-	result, err := decodeReportSandboxInventoriesResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}

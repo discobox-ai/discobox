@@ -196,9 +196,9 @@ attach, resize the terminal, or count as activity.
 
 Every row of the screen is printed, blank ones included, so a row can be found
 by its place on the screen; --trim drops the blank rows below the last line
-written. A discobox that is not running is read from the screen it last
-posted, and says so on stderr. One still starting, or being repaired, has no
-screen yet: capture says so on stderr and exits 124, without waiting for it.
+written. A discobox that is not running has no screen: capture fails and does
+not start it. One still starting, or being repaired, has no screen yet:
+capture says so on stderr and exits 124, without waiting for it.
 A terminal whose program has exited shows its last screen for a while, and
 says so on stderr too.`,
 		Example: `  discobox capture mybox
@@ -794,7 +794,7 @@ func refusedTerminalBox(ctx context.Context, api *apiclientgen.Client, projectID
 
 // captureRefused answers a screen read that was refused, from the discobox's
 // own state (refusedTerminalBox). A box still starting, or being repaired, has
-// posted no screen yet: capture says it is still starting (or repairing) and
+// no screen yet: capture says it is still starting (or repairing) and
 // exits 124, as a wait that ran out does, and does not wait, since it is a
 // snapshot. One that failed says why. Any other refusal stands as answered.
 func captureRefused(ctx context.Context, stderr io.Writer, api *apiclientgen.Client, projectID, sandboxID string, refused error) error {

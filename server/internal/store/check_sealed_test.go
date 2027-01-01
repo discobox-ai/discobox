@@ -3,7 +3,6 @@ package store_test
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -23,16 +22,13 @@ func TestCheckSealedOpensEverySealedValue(t *testing.T) {
 		if err := s.CreateSandbox(ctx, &model.Sandbox{ID: "sandbox-1", ProjectID: "project-1", PoolID: "pool-1", CreatedByUserID: "user-1", Name: "one", SecretState: []byte("state")}); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.PutSandboxInventory(ctx, "project-1", "pool-1", "sandbox-1", "sha256:one", []byte(`{"screens":{}}`), time.Now().UTC()); err != nil {
-			t.Fatal(err)
-		}
 	}
 
 	unsealed, _ := newTestStoreWithDB(t, false)
 	populate(unsealed)
 	got, err := unsealed.CheckSealed(ctx)
-	if err != nil || got != (store.SealedCheck{Unsealed: 3}) {
-		t.Fatalf("CheckSealed with no provider = %+v, %v; want the secret, the state and the inventory unsealed", got, err)
+	if err != nil || got != (store.SealedCheck{Unsealed: 2}) {
+		t.Fatalf("CheckSealed with no provider = %+v, %v; want the secret and the state unsealed", got, err)
 	}
 
 	_, db := newTestStoreWithDB(t, false)
@@ -40,8 +36,8 @@ func TestCheckSealedOpensEverySealedValue(t *testing.T) {
 	sealed := store.New(db.Write, db.Read, store.WithKeyring(localKeyring(t, db, key)))
 	populate(sealed)
 	got, err = sealed.CheckSealed(ctx)
-	if err != nil || got != (store.SealedCheck{Sealed: 3}) {
-		t.Fatalf("CheckSealed = %+v, %v; want the secret, the state and the inventory sealed", got, err)
+	if err != nil || got != (store.SealedCheck{Sealed: 2}) {
+		t.Fatalf("CheckSealed = %+v, %v; want the secret and the state sealed", got, err)
 	}
 	other := store.New(db.Write, db.Read, store.WithKeyring(localKeyring(t, db, newLocalKey(t))))
 	if _, err := other.CheckSealed(ctx); err == nil {

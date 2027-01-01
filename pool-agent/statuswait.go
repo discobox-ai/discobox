@@ -14,11 +14,12 @@ import (
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 )
 
-// The pool waits on every running sandbox's status wait, so a port a program
-// binds reaches the control plane at once rather than at the next 15-second
-// check-in (ADR 26-11-03-815 §3). The sandbox agent may not call out (ADR
-// 0030), so the pool holds a request open instead: the agent answers it the
-// moment its ports change, or with nothing new once its own hold is up, and
+// The pool waits on every running sandbox's status wait, so a feature that
+// fails to provision, or an out-of-memory kill, reaches the control plane at
+// once rather than at the next 15-second check-in (ADR 26-11-03-815 §3). The
+// sandbox agent may not call out (ADR 0030), so the pool holds a request open
+// instead: the agent answers it the moment either changes, or with nothing new
+// once its own hold is up, and
 // the waiter asks again. The version is opaque here: the pool never learns
 // which of them moved it.
 //
@@ -47,10 +48,9 @@ const (
 	sandboxAgentStatusWaitMinHold = time.Second
 	// sandboxAgentStatusWakeSpacing is the least time between two wakes for
 	// one sandbox. A wake costs a status computation in the box (git status
-	// for every source) and a write to the control plane, and what moves the
-	// version is the box's: a test run starting and stopping servers moves it
-	// twice a second, and a hostile agent can move it on every answer. A
-	// change inside the spacing is not lost: the next wait names the version
+	// for every source) and may cost a write to the control plane, and what
+	// moves the version is the box's: a hostile agent can move it on every
+	// answer. A change inside the spacing is not lost: the next wait names the version
 	// before it and is answered at once.
 	sandboxAgentStatusWakeSpacing = 2 * time.Second
 	// sandboxAgentStatusWakeQueue is how many changed sandboxes can wait for
@@ -60,7 +60,7 @@ const (
 )
 
 // errStatusWaitUnsupported is an agent answering the wait with 404, one older
-// than the route, or with no version, one with no port watcher.
+// than the route, or with no version, one with nothing to wait on.
 var errStatusWaitUnsupported = errors.New("sandbox agent does not answer the status wait")
 
 // waitOn keeps exactly one waiter on each of running, starting the ones that
@@ -72,8 +72,7 @@ var errStatusWaitUnsupported = errors.New("sandbox agent does not answer the sta
 // listing is not instant (a Docker pool inspects every container). A sandbox
 // whose state changed since is left as the change left it: the list is older
 // than what it would undo, and a start it undid would cost the new box its
-// waiter until the next tick — the very seconds a harness binds its sign-in
-// callback in. Changes are counted rather than timed: a clock as coarse as
+// waiter until the next tick, while the box provisions. Changes are counted rather than timed: a clock as coarse as
 // Windows' gives a change and the listing the same time.
 func (p *sandboxAgentStatusPoller) waitOn(ctx context.Context, running []string, listedAfter uint64) {
 	keep := make(map[string]bool, len(running))
@@ -101,9 +100,8 @@ func (p *sandboxAgentStatusPoller) waitOn(ctx context.Context, running []string,
 
 // sandboxStateChanged starts a waiter on a sandbox the runtime has just seen
 // running and stops the one on a sandbox it has seen leave running. Starting at
-// once rather than at the next tick is what catches a port bound in a new
-// box's first seconds — a harness signing in as soon as it starts. ctx is the
-// poller's, never a report's.
+// once rather than at the next tick is what reports the provisioning of a new
+// box's first seconds as it happens. ctx is the poller's, never a report's.
 func (p *sandboxAgentStatusPoller) sandboxStateChanged(ctx context.Context, sandboxID, state string) {
 	if p == nil || strings.TrimSpace(sandboxID) == "" {
 		return
@@ -115,6 +113,7 @@ func (p *sandboxAgentStatusPoller) sandboxStateChanged(ctx context.Context, sand
 	}
 	p.stateChanges++
 	p.stateChangedAt[sandboxID] = p.stateChanges
+	delete(p.reports, sandboxID)
 	delete(p.failures, sandboxID)
 	p.fenceEarlierProbes(sandboxID)
 	if state == sandboxruntime.StateRunning {
@@ -161,12 +160,12 @@ func (p *sandboxAgentStatusPoller) stopWaiterLocked(sandboxID string) {
 }
 
 // waitForChanges waits on one sandbox's status wait until ctx ends, waking the
-// loop each time its version moves. The first call names no version and is answered at
-// once; each call after names the version last seen and is held until there
-// is a newer one.
+// loop each time its version moves. The first call names no version and is
+// answered at once; each call after names the version last seen and is held
+// until there is a newer one.
 //
 // The first answer wakes the loop too. The waiter may have started with the
-// sandbox, before its agent was up, and a port bound while it was getting
+// sandbox, before its agent was up, and what changed while it was getting
 // there would otherwise wait for the tick; one extra check-in per waiter is the
 // price.
 func (p *sandboxAgentStatusPoller) waitForChanges(ctx context.Context, sandboxID string) {
@@ -249,8 +248,9 @@ func (p *sandboxAgentStatusPoller) waitOne(ctx context.Context, sandboxID, token
 		return "", err
 	}
 	// An agent with nothing to wait on answers no version: it is treated as
-	// one without the route. The field keeps its ports name across the
-	// harness change it now also versions (ADR 26-11-09-062 §1).
+	// one without the route. The field keeps its ports name, though ports no
+	// longer move it (ADR 26-12-31-025 §6), so that a pool and an agent
+	// upgraded apart still read each other.
 	if body.PortsVersion == "" {
 		return "", errStatusWaitUnsupported
 	}

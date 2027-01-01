@@ -104,6 +104,12 @@ func (h *Handler) StreamSandboxProvisionLogs(context.Context, serverapi.StreamSa
 	return sandboxAgentRuntimeNotImplemented(), nil
 }
 
+// GetSandboxAgentStatus is forwarded to the sandbox's agent by the reverse
+// proxy.
+func (h *Handler) GetSandboxAgentStatus(context.Context, serverapi.GetSandboxAgentStatusParams) (serverapi.GetSandboxAgentStatusRes, error) {
+	return sandboxAgentRuntimeNotImplemented(), nil
+}
+
 // WatchSandboxAgent is forwarded to the sandbox's agent by the reverse
 // proxy, which answers it.
 func (h *Handler) WatchSandboxAgent(context.Context, serverapi.WatchSandboxAgentParams) (serverapi.WatchSandboxAgentRes, error) {

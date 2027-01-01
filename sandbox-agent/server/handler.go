@@ -651,15 +651,16 @@ func (h *handler) ListHarnessHooks(ctx context.Context, params sandboxapi.ListHa
 	return &response, nil
 }
 
-// WaitSandboxAgentStatus answers with the version of what wakes the pool — the
-// listening ports, the state of the box's provisioning and its features, and
-// its out-of-memory kills — holding a caller that names the current one until
-// any changes (ADR 26-11-03-815 §2, ADR 26-11-11-560 §6, ADR 26-12-01-242 §3).
-// A harness change no longer wakes it (ADR 26-12-18-506 §1). The hold is the agent's to bound, and the request's context
-// ends it early when the pool hangs up. The field keeps its ports name so a
-// pool and agent upgraded apart still read each other.
+// WaitSandboxAgentStatus answers with the version of what wakes the pool, the
+// state of the box's provisioning and its features, and its out-of-memory
+// kills. It holds a caller that names the current one until either changes
+// (ADR 26-11-03-815 §2, ADR 26-11-11-560 §6, ADR 26-12-01-242 §3). Neither a
+// harness change (ADR 26-12-18-506 §1) nor a port (ADR 26-12-31-025 §6) wakes
+// the pool, which reports neither. The hold is the agent's to bound, and the
+// request's context ends it early when the pool hangs up. The field keeps its
+// ports name so a pool and agent upgraded apart still read each other.
 func (h *handler) WaitSandboxAgentStatus(ctx context.Context, params sandboxapi.WaitSandboxAgentStatusParams) (*sandboxapi.SandboxAgentStatusWaitResponse, error) {
-	version := statuswait.Wait(ctx, params.After.Or(""), statuswait.Hold, h.ports.Changes(), h.provision.Changes(), h.oomKills.Changes())
+	version := statuswait.Wait(ctx, params.After.Or(""), statuswait.Hold, h.provision.Changes(), h.oomKills.Changes())
 	return &sandboxapi.SandboxAgentStatusWaitResponse{PortsVersion: version}, nil
 }
 
@@ -675,7 +676,19 @@ func (h *handler) WaitSandboxAgentStatus(ctx context.Context, params sandboxapi.
 // computation that outlasted it would otherwise still be running when the
 // next poll started another beside it, each slowing the other until none
 // finished in time.
-func (h *handler) GetSandboxAgentStatus(ctx context.Context, _ sandboxapi.GetSandboxAgentStatusParams) (*sandboxapi.SandboxAgentStatusResponse, error) {
+//
+// Asked for the ports alone, it computes nothing: a client that forwards a
+// sandbox's ports asks every two seconds, and the rest runs git status on every
+// source.
+func (h *handler) GetSandboxAgentStatus(ctx context.Context, params sandboxapi.GetSandboxAgentStatusParams) (*sandboxapi.SandboxAgentStatusResponse, error) {
+	if params.Only.Or("") == sandboxapi.GetSandboxAgentStatusOnlyPorts {
+		return &sandboxapi.SandboxAgentStatusResponse{
+			ObservedAt: time.Now().UTC(),
+			Sources:    []sandboxapi.SandboxAgentGitSourceStatus{},
+			Sessions:   []sandboxapi.SandboxAgentSessionStatus{},
+			Ports:      h.listeningPorts(),
+		}, nil
+	}
 	status, err := h.statusRuns.Do(ctx, h.agentStatus)
 	if panicked, ok := errors.AsType[*sharedrun.PanicError](err); ok {
 		slog.Error("sandbox agent status computation panicked", "panic", panicked.Value, "stack", string(panicked.Stack))
@@ -718,13 +731,11 @@ func (h *handler) agentStatus(ctx context.Context, _ func() bool) (*sandboxapi.S
 			sessions[i].CurrentHarnessID = h.terminals.CurrentHarnessID()
 		}
 	}
-	listening := h.ports.Snapshot()
-
 	response := sandboxapi.SandboxAgentStatusResponse{
 		ObservedAt: observedAt,
 		Sources:    make([]sandboxapi.SandboxAgentGitSourceStatus, 0, len(sources)),
 		Sessions:   make([]sandboxapi.SandboxAgentSessionStatus, 0, len(sessions)),
-		Ports:      make([]sandboxapi.SandboxAgentListeningPort, 0, len(listening)),
+		Ports:      h.listeningPorts(),
 		Resources:  sandboxAgentResourceUsage(h.resourceSampler.Sample(ctx)),
 	}
 	if metaErr != "" {
@@ -737,9 +748,6 @@ func (h *handler) agentStatus(ctx context.Context, _ func() bool) (*sandboxapi.S
 	}
 	for _, session := range sessions {
 		response.Sessions = append(response.Sessions, sandboxAgentSessionStatus(session))
-	}
-	for _, port := range listening {
-		response.Ports = append(response.Ports, sandboxAgentListeningPort(port))
 	}
 	if state, ok := h.autostop.Status(ctx); ok {
 		response.Autostop = sandboxapi.NewOptSandboxAgentAutostopStatus(sandboxAgentAutostopStatus(state))
@@ -791,6 +799,16 @@ func (h *handler) agentStatus(ctx context.Context, _ func() bool) (*sandboxapi.S
 		}
 	}
 	return &response, nil
+}
+
+// listeningPorts is the standing watcher's snapshot of what the sandbox serves.
+func (h *handler) listeningPorts() []sandboxapi.SandboxAgentListeningPort {
+	listening := h.ports.Snapshot()
+	ports := make([]sandboxapi.SandboxAgentListeningPort, 0, len(listening))
+	for _, port := range listening {
+		ports = append(ports, sandboxAgentListeningPort(port))
+	}
+	return ports
 }
 
 // UpdateSandboxAgentMeta applies a change to the meta file and answers with

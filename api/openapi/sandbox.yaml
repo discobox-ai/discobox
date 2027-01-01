@@ -152,7 +152,7 @@ components:
             type: object
         SandboxAgentAutostopSleep:
             additionalProperties: false
-            description: An eligible sleep request from /run/discobox/sleep. Present only after control-plane handover and a minimum 15 seconds from the latest request mtime; primary OSC 7501 working or a status read failure defers eligibility until two minutes from that mtime. Absence can mean a request is still waiting. The runtime powers down after fresh eligibility confirmation (ADR 26-11-04-746).
+            description: An eligible sleep request from /run/discobox/sleep. Present only after control-plane handover and a minimum 15 seconds from the latest request mtime; primary OSC 7501 working or a status read failure defers eligibility until two minutes from that mtime. Absence can mean a request is still waiting. The runtime powers down after fresh eligibility confirmation.
             properties:
                 request:
                     description: The latest pending request's file name. Text the sandbox chose; escape it before printing it.
@@ -167,13 +167,13 @@ components:
             type: object
         SandboxAgentAutostopStatus:
             additionalProperties: false
-            description: The sandbox's own idle-stop policy, as it sees the sandbox at observedAt. Until its pool hands its power to the control plane the sandbox powers itself off once nothing has happened in it for the idle timeout; after, it reports idle, sleep and its next wake and the control plane powers it (ADR 26-10-16-337). The next sandbox-directed request starts it again. Every string in it is text the sandbox chose.
+            description: The sandbox's own idle-stop policy, as it sees the sandbox at observedAt. Until its pool hands its power to the control plane the sandbox powers itself off once nothing has happened in it for the idle timeout; after, it reports idle, sleep and its next wake and the control plane powers it. The next sandbox-directed request starts it again. Every string in it is text the sandbox chose.
             properties:
                 blocked:
                     description: Present once the pool has handed the sandbox's power to the control plane, and true when the sandbox is idle (idle is true) and waiting on a person - its primary terminal's program reports blocked, or a wait for a credential or trust request's answer is in flight in it. The control plane powers it down as blocked after fresh confirmation, frozen where its pool can, and answering the request starts it again.
                     type: boolean
                 controlPlanePower:
-                    description: Always true from a sandbox agent that can hand its power to the control plane - report idle, sleep and wake rather than power itself off. The pool hands it over only to a sandbox that says so (ADR 26-10-16-337 §8).
+                    description: Always true from a sandbox agent that can hand its power to the control plane - report idle, sleep and wake rather than power itself off. The pool hands it over only to a sandbox that says so.
                     type: boolean
                 idle:
                     description: Present once the pool has handed the sandbox's power to the control plane, and true when the idle timeout has passed with no sleep request pending. Pending sleep suppresses idle so shutdown cannot bypass sleep eligibility. The control plane stops it after fresh confirmation.
@@ -326,44 +326,6 @@ components:
                 - target
                 - clean
                 - observedAt
-            type: object
-        SandboxAgentInventory:
-            additionalProperties: false
-            description: What a sandbox's list reads answer, posted so that they can be answered while it is not running (ADR 26-10-11-657). A part the sandbox cannot answer is absent, not empty.
-            properties:
-                digest:
-                    description: Hash of execs, services, tools and screens, and of nothing else. Two inventories with one digest answer every read alike.
-                    type: string
-                execs:
-                    description: What listing the sandbox's execs answers.
-                    items:
-                        $ref: '#/components/schemas/SandboxExec'
-                    type: array
-                observedAt:
-                    description: When the sandbox agent took this inventory, on the sandbox's clock.
-                    format: date-time
-                    type: string
-                screens:
-                    additionalProperties:
-                        $ref: '#/components/schemas/SandboxExecScreen'
-                    description: The visible screen of every exec that has one, by exec ID, with no scrollback.
-                    type: object
-                services:
-                    description: What listing the sandbox's services answers.
-                    items:
-                        $ref: '#/components/schemas/SandboxService'
-                    type: array
-                tools:
-                    description: What listing the sandbox's tools answers.
-                    items:
-                        $ref: '#/components/schemas/SandboxTool'
-                    type: array
-                unchanged:
-                    description: True when the digest is the one the caller named as known. The parts are then omitted.
-                    type: boolean
-            required:
-                - observedAt
-                - digest
             type: object
         SandboxAgentListeningPort:
             additionalProperties: false
@@ -813,7 +775,7 @@ components:
                     type: boolean
                 programStatus:
                     $ref: '#/components/schemas/SandboxAgentProgramStatus'
-                    description: What the program in the session last reported of itself over OSC 7501 (ADR 26-10-16-424). Where present it is the session's status, harness and all, and nothing is derived beside it. Absent when the program reported nothing it still stands by.
+                    description: What the program in the session last reported of itself over OSC 7501. Where present it is the session's status, harness and all, and nothing is derived beside it. Absent when the program reported nothing it still stands by.
                 startedAt:
                     format: date-time
                     type: string
@@ -830,7 +792,7 @@ components:
             type: object
         SandboxAgentSourceState:
             additionalProperties: false
-            description: One source's convergence onto its target. A materialized source is not by itself ready - the pool still settles the sandbox's spec on it and says so with the document's delivered (ADR 0055).
+            description: One source's convergence onto its target. A materialized source is not by itself ready - the pool still settles the sandbox's spec on it and says so with the document's delivered.
             properties:
                 commit:
                     description: The commit the source was materialized at, as its materialized marker records it - not where the sandbox has moved it since. Absent for a source a pool materialized, whose marker records none.
@@ -916,19 +878,19 @@ components:
                     type: array
                 provision:
                     $ref: '#/components/schemas/SandboxAgentProvisionStatus'
-                    description: The sandbox's provisioning this boot, its /run/discobox/provision.json (ADR 26-10-16-423 §6). Absent from a sandbox agent that predates it.
+                    description: The sandbox's provisioning this boot, its /run/discobox/provision.json. Absent from a sandbox agent that predates it.
                 rawSecrets:
-                    description: Always true from a sandbox agent that takes raw secrets (ADR 26-10-27-840). The pool sends a runtime-config document's rawSecrets only to a sandbox that says so.
+                    description: Always true from a sandbox agent that takes raw secrets. The pool sends a runtime-config document's rawSecrets only to a sandbox that says so.
                     type: boolean
                 resources:
                     $ref: '#/components/schemas/SandboxAgentResourceUsage'
                     description: This sandbox's CPU and memory consumption as cumulative counters. Absent on a platform where neither the cgroup nor procfs could be read.
                 runtimeConfigRevision:
-                    description: The revision of the runtime-config document the sandbox has applied (ADR 0126 §3). Absent while it has applied none.
+                    description: The revision of the runtime-config document the sandbox has applied. Absent while it has applied none.
                     format: int64
                     type: integer
                 secretMetadata:
-                    description: Always true from a sandbox agent that takes secret metadata (ADR 26-12-03-730). The pool sends a runtime-config document's secretMetadata only to a sandbox that says so.
+                    description: Always true from a sandbox agent that takes secret metadata. The pool sends a runtime-config document's secretMetadata only to a sandbox that says so.
                     type: boolean
                 sessions:
                     description: Terminal sessions only, live and ended alike - every terminal a record still exists for, typically just the primary. One-shot execs are not sessions and never appear.
@@ -936,10 +898,10 @@ components:
                         $ref: '#/components/schemas/SandboxAgentSessionStatus'
                     type: array
                 signIns:
-                    description: Always true from a sandbox agent that takes what secretMetadata says of a sign-in (ADR 26-12-15-359 §5). The pool sends it only to a sandbox that says so, here or on /healthz.
+                    description: Always true from a sandbox agent that takes what secretMetadata says of a sign-in. The pool sends it only to a sandbox that says so, here or on /healthz.
                     type: boolean
                 sourceStates:
-                    description: How far the sandbox has converged each source the applied runtime-config document names (ADR 0126 §4). Absent while no document names a source.
+                    description: How far the sandbox has converged each source the applied runtime-config document names. Absent while no document names a source.
                     items:
                         $ref: '#/components/schemas/SandboxAgentSourceState'
                     type: array
@@ -960,7 +922,7 @@ components:
             additionalProperties: false
             properties:
                 portsVersion:
-                    description: Opaque; changes whenever the sandbox's listening ports do or its harness configuration capture publishes a new candidate or state, and is never the same across a restart of its agent. Named for the ports alone, which were all it versioned at first; the name stays so a pool and an agent upgraded apart still read each other (ADR 26-11-09-062 §1).
+                    description: Opaque. Changes whenever the state of the sandbox's provisioning does or an out-of-memory kill is recorded, and is never the same across a restart of its agent. It is named for the ports, which it versioned at first, so that a pool and an agent upgraded apart still read each other.
                     type: string
             required:
                 - portsVersion
@@ -1110,7 +1072,7 @@ components:
                     description: Caller-supplied exec metadata.
                     type: object
                 observedAt:
-                    description: Set only when this was answered from the discobox's last inventory rather than by the discobox, which was not running - when the discobox posted it (ADR 26-10-11-657). Absent from a live answer.
+                    description: Set only by a server from before this release, which answered for a discobox that was not running with what the discobox had last posted - when it was posted. This server never sets it.
                     format: date-time
                     type: string
                 pid:
@@ -1322,7 +1284,7 @@ components:
                         type: string
                     type: array
                 observedAt:
-                    description: Set only when this was answered from the discobox's last inventory rather than by the discobox, which was not running - when the discobox posted it (ADR 26-10-11-657). Absent from a live answer.
+                    description: Set only by a server from before this release, which answered for a discobox that was not running with what the discobox had last posted - when it was posted. This server never sets it.
                     format: date-time
                     type: string
                 outputAt:
@@ -1457,7 +1419,7 @@ components:
                         $ref: '#/components/schemas/SandboxExec'
                     type: array
                 observedAt:
-                    description: Set only when this was answered from the discobox's last inventory rather than by the discobox, which was not running - when the discobox posted it (ADR 26-10-11-657). Absent from a live answer.
+                    description: Set only by a server from before this release, which answered for a discobox that was not running with what the discobox had last posted - when it was posted. This server never sets it.
                     format: date-time
                     type: string
                 unknownCallers:
@@ -1891,7 +1853,7 @@ components:
                     description: Display name from the declaration's front matter, defaulted from the filename.
                     type: string
                 observedAt:
-                    description: Set only when this was answered from the discobox's last inventory rather than by the discobox, which was not running - when the discobox posted it (ADR 26-10-11-657). Absent from a live answer.
+                    description: Set only by a server from before this release, which answered for a discobox that was not running with what the discobox had last posted - when it was posted. This server never sets it.
                     format: date-time
                     type: string
                 path:
@@ -1953,7 +1915,7 @@ components:
             additionalProperties: false
             properties:
                 observedAt:
-                    description: Set only when this was answered from the discobox's last inventory rather than by the discobox, which was not running - when the discobox posted it (ADR 26-10-11-657). Absent from a live answer.
+                    description: Set only by a server from before this release, which answered for a discobox that was not running with what the discobox had last posted - when it was posted. This server never sets it.
                     format: date-time
                     type: string
                 services:
@@ -2125,7 +2087,7 @@ components:
             additionalProperties: false
             properties:
                 observedAt:
-                    description: Set only when this was answered from the discobox's last inventory rather than by the discobox, which was not running - when the discobox posted it (ADR 26-10-11-657). Absent from a live answer.
+                    description: Set only by a server from before this release, which answered for a discobox that was not running with what the discobox had last posted - when it was posted. This server never sets it.
                     format: date-time
                     type: string
                 tools:
@@ -3694,44 +3656,6 @@ paths:
             summary: List recent sandbox harness hook payload logs.
             tags:
                 - Harness Hooks
-    /api/projects/{projectId}/sandboxes/{sandboxId}/inventory:
-        get:
-            description: What the sandbox's exec, service and tool lists and its terminals' screens answer right now, in one document, so the control plane can answer those reads while the sandbox is not running (ADR 26-10-11-657). Only a token carrying the inventory scope may read it.
-            operationId: get-sandbox-agent-inventory
-            parameters:
-                - description: Project that owns the sandbox.
-                  in: path
-                  name: projectId
-                  required: true
-                  schema:
-                    type: string
-                - description: Sandbox resource ID.
-                  in: path
-                  name: sandboxId
-                  required: true
-                  schema:
-                    type: string
-                - description: Digest of the inventory the caller already holds. When the inventory still has it, the answer is marked unchanged and carries no parts.
-                  in: query
-                  name: known
-                  schema:
-                    type: string
-            responses:
-                "200":
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/SandboxAgentInventory'
-                    description: The sandbox's inventory.
-                default:
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/ErrorResponse'
-                    description: Error response.
-            summary: Get what the sandbox's list reads answer, for the control plane to keep.
-            tags:
-                - Sandbox Status
     /api/projects/{projectId}/sandboxes/{sandboxId}/meta:
         patch:
             description: Applies a change to the sandbox's meta file, ~/.discobox/meta.json under the sandbox user's home, and returns what it holds afterwards. The file is read, changed and replaced in one step, so what the sandbox wrote itself and this change does not name is kept. A meta file that is not valid is refused rather than overwritten.
@@ -4245,6 +4169,10 @@ paths:
                 - Sandbox Runtime Config
     /api/projects/{projectId}/sandboxes/{sandboxId}/status:
         get:
+            description: |-
+                Reads what the sandbox's agent says of the sandbox now: the state of its sources, its terminal sessions, the ports it serves, its processes, its idle-stop policy and its provisioning. runtime.agentStatus on the sandbox has only the part of it that listings show.
+
+                It never starts the sandbox: it conflicts (409) when the sandbox is not running.
             operationId: get-sandbox-agent-status
             parameters:
                 - description: Project that owns the sandbox.
@@ -4259,25 +4187,32 @@ paths:
                   required: true
                   schema:
                     type: string
+                - description: Names the one part to read. With ports, the answer has the ports, and its other lists are empty. The whole status reads the Git state of every source, which a client that follows only the ports does not need. A sandbox agent that predates this parameter answers with the whole status.
+                  in: query
+                  name: only
+                  schema:
+                    enum:
+                        - ports
+                    type: string
             responses:
                 "200":
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/SandboxAgentStatusResponse'
-                    description: Sandbox-agent-reported git, harness session, and connection status.
+                    description: The sandbox's status.
                 default:
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/ErrorResponse'
                     description: Error response.
-            summary: Get sandbox-agent-reported status (git status, harness session state, active connections).
+            summary: Get what a sandbox's agent says of it now.
             tags:
                 - Sandbox Status
     /api/projects/{projectId}/sandboxes/{sandboxId}/status/wait:
         get:
-            description: Answers with the version of what wakes the pool, the sandbox's listening ports, its harness configuration capture, and the state of its provisioning and of each feature in it. A call without `after`, or with an `after` that is not the current version, is answered at once; a call naming the current version is held until either changes or the agent's hold (25 seconds) passes, and then answered with the version as it is. The pool waits here so a newly bound port, or a harness sign-in to save, is reported at once rather than at the next status poll (ADR 26-11-03-815, ADR 26-11-09-062).
+            description: Answers with the version of what wakes the pool, which is the state of the sandbox's provisioning and of each feature in it, and its out-of-memory kills. A call without `after`, or with an `after` that is not the current version, is answered at once. A call naming the current version is held until either changes or the agent's hold (25 seconds) passes, and then answered with the version as it is. The pool waits here so that a feature that fails, or a kill, is reported at once rather than at the next status poll.
             operationId: wait-sandbox-agent-status
             parameters:
                 - description: Project that owns the sandbox.
@@ -4310,7 +4245,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/ErrorResponse'
                     description: Error response.
-            summary: Wait for the sandbox's ports, harness configuration or provisioning to change.
+            summary: Wait for the sandbox's provisioning or out-of-memory kills to change.
             tags:
                 - Sandbox Status
     /api/projects/{projectId}/sandboxes/{sandboxId}/tools:

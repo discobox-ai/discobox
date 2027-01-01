@@ -29,7 +29,7 @@ const sandboxAgentRoutePrefix = "/api/projects/{projectId}/sandboxes/{sandboxId}
 // id is spelled like an operation is still what its route says it is.
 //
 //   - observe: a terminal's screen or a wait on it, the sandbox's own audit
-//     data, and the watch on its execs and hooks. Reading these must not
+//     data, its status, and the watch on its execs and hooks. Reading these must not
 //     start what an idle stop put down (ADR 0108, ADR 0137 §2), and what
 //     polls or watches them wants an answer now.
 //   - inspect: listing execs, services or tools, and reading one exec or
@@ -47,13 +47,13 @@ const sandboxAgentRoutePrefix = "/api/projects/{projectId}/sandboxes/{sandboxId}
 //
 // Reprovisioning acts in the sandbox but is not an action: it is held to a
 // running sandbox, never starting one, since a stopped sandbox's next start
-// provisions anyway (ADR 26-11-11-560 §5). It is an inspect the inventory
-// cannot answer, so when the pool agent refuses it as not running, the
-// answer is a conflict. So is reading the provisioning log: a start would begin a
-// run that writes the log being read (ADR 26-11-25-752 §5).
+// provisions anyway (ADR 26-11-11-560 §5). So is reading the provisioning log:
+// a start would begin a run that writes the log being read (ADR 26-11-25-752
+// §5).
 //
-// The inspects and the screen are the reads a sandbox's last inventory
-// answers while it is not running (sandboxInventoryRead, ADR 26-10-11-657 §4).
+// An inspect, a terminal's screen and the status answer only while the sandbox
+// runs. For one that does not, the answer is a conflict that says so
+// (answeredOnlyRunning, ADR 26-12-31-025 §6).
 func registerSandboxAgentTerminalRoutes(router chi.Router, service services.SandboxService) {
 	observe, inspect, read, action := services.SandboxObserve, services.SandboxInspect, services.SandboxRead, services.SandboxAction
 	attach := action("exec attach")
@@ -68,6 +68,7 @@ func registerSandboxAgentTerminalRoutes(router chi.Router, service services.Sand
 		{http.MethodGet, "/harness-hooks", observe},
 		{http.MethodGet, "/exec-events", observe},
 		{http.MethodGet, "/watch", observe},
+		{http.MethodGet, "/status", observe},
 		{http.MethodGet, "/execs", inspect},
 		{http.MethodPost, "/execs", createExec},
 		{http.MethodGet, "/execs/{execId}", inspect},
@@ -126,29 +127,17 @@ func sandboxAgentTerminalProxyHandler(service services.SandboxService, use servi
 			return
 		}
 
-		// A read the sandbox's inventory answers never starts the sandbox
-		// (ADR 26-10-11-657 §4): its pool agent refuses it for a sandbox that
-		// is not running, and that refusal is answered from the inventory
-		// below. So is a stopped sandbox whose pool cannot be asked at all.
-		// Any other inspect is refused the same way, and answered with a
-		// conflict: it acts only in a running sandbox (ADR 26-11-11-560 §5).
 		acquire := service.AcquireSandboxHTTPClient
-		var notRunning func(http.ResponseWriter, *http.Request)
-		if inventoryRead, storedRead := sandboxInventoryRead(r); storedRead {
-			notRunning = func(w http.ResponseWriter, r *http.Request) {
-				serveSandboxInventoryRead(w, r, service, projectID, sandboxID, scopes, inventoryRead)
-			}
-		} else if use.Kind == sandbox.UseInspect {
-			notRunning = func(w http.ResponseWriter, _ *http.Request) {
-				writeSandboxAgentProxyError(w, http.StatusConflict, fmt.Sprintf(
-					"discobox %s is not running, and this acts only in a running discobox without starting one", sandboxID))
-			}
-		}
-		if notRunning != nil {
+		onlyRunning := answeredOnlyRunning(r, use)
+		if onlyRunning {
 			acquire = service.AcquireRunningSandboxHTTPClient
 		}
+		notRunning := func(w http.ResponseWriter, r *http.Request) {
+			err := service.SandboxNotRunning(r.Context(), projectID, sandboxID)
+			writeSandboxAgentProxyError(w, statusCodeForProxyError(err), err.Error())
+		}
 		lease, sandboxModel, err := acquire(r.Context(), projectID, sandboxID, scopes, use)
-		if notRunning != nil && errors.Is(err, sandbox.ErrNotRunning) {
+		if onlyRunning && errors.Is(err, sandbox.ErrNotRunning) {
 			notRunning(w, r)
 			return
 		}
@@ -177,7 +166,7 @@ func sandboxAgentTerminalProxyHandler(service services.SandboxService, use servi
 			// hop on the way that is briefly down: the attach waits it out.
 			proxy.Transport = poolOutageRetry{base: proxy.Transport}
 		}
-		if notRunning != nil {
+		if onlyRunning {
 			// The pool agent found the sandbox not running — stopped, or not
 			// yet done starting — and refused rather than start it, saying
 			// so in a header.
@@ -212,52 +201,17 @@ func sandboxAgentTerminalProxyHandler(service services.SandboxService, use servi
 
 var errSandboxNotRunning = errors.New("the pool agent refused a request into a sandbox that is not running")
 
-// sandboxInventoryRead reports which of the reads a sandbox's inventory
-// answers this request is, if any: listing execs, services or tools, reading
-// one exec or service, or a terminal's screen (ADR 26-10-11-657 §4). Every
-// other route — the actions, and the reads with no last value to answer with
-// — is proxied as it always was.
-func sandboxInventoryRead(r *http.Request) (services.InventoryRead, bool) {
-	if r.Method != http.MethodGet {
-		return services.InventoryRead{}, false
+// answeredOnlyRunning reports whether a request is answered only by a running
+// sandbox, and by a conflict that says so for any other: the inspects, a
+// terminal's screen and the status. The other observes keep the pool agent's
+// own refusal.
+func answeredOnlyRunning(r *http.Request, use services.SandboxUse) bool {
+	if use.Kind == sandbox.UseInspect {
+		return true
 	}
-	// chi has matched the route, so the ids are read from it rather than cut
-	// from the path: an exec named "screen" is still an exec.
-	execID, serviceID := chi.URLParam(r, "execId"), chi.URLParam(r, "serviceId")
+	// chi has matched the route, so an exec named "screen" is still an exec.
 	pattern := strings.TrimPrefix(chi.RouteContext(r.Context()).RoutePattern(), sandboxAgentRoutePrefix)
-	switch {
-	case pattern == "/execs":
-		return services.InventoryRead{Part: services.InventoryExecs, Caller: r.URL.Query().Get("caller")}, true
-	case pattern == "/services":
-		return services.InventoryRead{Part: services.InventoryServices}, true
-	case pattern == "/tools":
-		return services.InventoryRead{Part: services.InventoryTools}, true
-	case strings.HasSuffix(pattern, "/execs/{execId}"):
-		return services.InventoryRead{Part: services.InventoryExec, ID: execID}, true
-	case strings.HasSuffix(pattern, "/execs/{execId}/screen"):
-		return services.InventoryRead{Part: services.InventoryScreen, ID: execID}, true
-	case strings.HasSuffix(pattern, "/services/{serviceId}"):
-		return services.InventoryRead{Part: services.InventoryService, ID: serviceID}, true
-	}
-	return services.InventoryRead{}, false
-}
-
-// serveSandboxInventoryRead answers a read from the sandbox's last inventory.
-func serveSandboxInventoryRead(w http.ResponseWriter, r *http.Request, service services.SandboxService, projectID, sandboxID string, scopes []string, read services.InventoryRead) {
-	// The sandbox agent refuses an empty caller filter. Read as none, it would
-	// answer with every caller's execs.
-	if read.Part == services.InventoryExecs && read.Caller == "" && r.URL.Query().Has("caller") {
-		writeSandboxAgentProxyError(w, http.StatusBadRequest, "the caller filter is empty")
-		return
-	}
-	body, err := service.ReadSandboxInventory(r.Context(), projectID, sandboxID, scopes, read)
-	if err != nil {
-		writeSandboxAgentProxyError(w, statusCodeForProxyError(err), err.Error())
-		return
-	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
+	return pattern == "/status" || pattern == "/execs/{execId}/screen"
 }
 
 func writeSandboxAgentProxyError(w http.ResponseWriter, status int, message string) {
@@ -318,6 +272,10 @@ func sandboxAgentTerminalProxyScopes(r *http.Request) []string {
 			return []string{poolagentauth.ScopeExecRead}
 		}
 		return nil
+	}
+	// The status has a scope of its own, which reads nothing else.
+	if pattern == "/status" && r.Method == http.MethodGet {
+		return []string{poolagentauth.ScopeStatusRead}
 	}
 	// A service is an exec (ADR 0070), so the exec scopes are what gate it:
 	// reading one reads an exec record and its transcript, and starting,

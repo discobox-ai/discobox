@@ -47,8 +47,8 @@ type SandboxAgentStatusReport struct {
 	// PoolID is the reporting pool. When set, the sandbox must be on it.
 	PoolID    string
 	SandboxID string
-	// Status is the agent's status document, without the raw process counters
-	// (model.WithoutProcessCounters).
+	// Status is the part of the agent's status that is kept
+	// (agentreport.Reduce).
 	Status     model.RawJSON
 	ObservedAt time.Time
 	// LastActiveAt is the newest client access the status carried: an attach,

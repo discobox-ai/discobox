@@ -634,6 +634,18 @@ func (UnimplementedHandler) GetSandbox(ctx context.Context, params GetSandboxPar
 	return r, ht.ErrNotImplemented
 }
 
+// GetSandboxAgentStatus implements get-sandbox-agent-status operation.
+//
+// Reads what the sandbox's agent says of the sandbox now: the state of its sources, its terminal
+// sessions, the ports it serves, its processes, its idle-stop policy and its provisioning. runtime.
+// agentStatus on the sandbox has only the part of it that listings show.
+// It never starts the sandbox: it conflicts (409) when the sandbox is not running.
+//
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/status
+func (UnimplementedHandler) GetSandboxAgentStatus(ctx context.Context, params GetSandboxAgentStatusParams) (r GetSandboxAgentStatusRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
 // GetSandboxCredentialRequest implements get-sandbox-credential-request operation.
 //
 // Poll an agent credential request.
@@ -1432,16 +1444,6 @@ func (UnimplementedHandler) ReportPoolSandboxStates(ctx context.Context, req *Re
 //
 // POST /api/pool-agent/{poolId}/sandbox-agent-status
 func (UnimplementedHandler) ReportSandboxAgentStatus(ctx context.Context, req *ReportSandboxAgentStatusBody, params ReportSandboxAgentStatusParams) (r ReportSandboxAgentStatusRes, _ error) {
-	return r, ht.ErrNotImplemented
-}
-
-// ReportSandboxInventories implements report-sandbox-inventories operation.
-//
-// Report the inventory of one or more hosted sandboxes, in full when it changed and by digest when
-// it did not.
-//
-// POST /api/pool-agent/{poolId}/sandbox-inventories
-func (UnimplementedHandler) ReportSandboxInventories(ctx context.Context, req *ReportSandboxInventoriesBody, params ReportSandboxInventoriesParams) (r ReportSandboxInventoriesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 

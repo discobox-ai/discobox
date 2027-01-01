@@ -24,11 +24,11 @@ import (
 // them.
 func (d *apiDataSource) Execs(ctx context.Context, sandboxID string) ([]tui.Exec, error) {
 	listing, err := d.app.listSandboxExecs(ctx, d.projectID, sandboxID, "")
+	if notRunning(err) || !listing.observedAt.IsZero() {
+		return nil, tui.ErrNotRunning
+	}
 	if err != nil {
 		return nil, err
-	}
-	if !listing.observedAt.IsZero() {
-		return nil, tui.ErrNotRunning
 	}
 	out := make([]tui.Exec, 0, len(listing.execs))
 	for _, exec := range listing.execs {
@@ -135,11 +135,11 @@ func (d *apiDataSource) Services(ctx context.Context, sandboxID string) ([]tui.S
 		return nil, err
 	}
 	services, observedAt, err := listSandboxServices(ctx, client, d.projectID, sandboxID)
+	if notRunning(err) || !observedAt.IsZero() {
+		return nil, tui.ErrNotRunning
+	}
 	if err != nil {
 		return nil, err
-	}
-	if !observedAt.IsZero() {
-		return nil, tui.ErrNotRunning
 	}
 	out := make([]tui.Service, 0, len(services))
 	for _, service := range services {

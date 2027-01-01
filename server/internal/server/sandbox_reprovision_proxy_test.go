@@ -15,7 +15,7 @@ import (
 // a use that never starts a sandbox, and the agent's answer is relayed
 // (ADR 26-11-11-560 §5).
 func TestReprovisionReachesARunningSandbox(t *testing.T) {
-	router, stubs, reached := inventoryReadFixture(t, model.SandboxRuntimeStateRunning, func(w http.ResponseWriter, r *http.Request) {
+	router, stubs, reached := runningReadFixture(t, model.SandboxRuntimeStateRunning, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/sandboxes/sandbox-1/reprovision") {
 			http.Error(w, "wrong route "+r.Method+" "+r.URL.Path, http.StatusTeapot)
 			return
@@ -46,14 +46,11 @@ func TestReprovisionReachesARunningSandbox(t *testing.T) {
 // starts one.
 func TestReprovisionRefusesASandboxThatIsNotRunning(t *testing.T) {
 	for _, unreachable := range []bool{false, true} {
-		router, stubs, reached := inventoryReadFixture(t, model.SandboxRuntimeStateStopped, notRunningAnswer)
+		router, stubs, reached := runningReadFixture(t, model.SandboxRuntimeStateStopped, notRunningAnswer)
 		stubs.poolUnreachable = unreachable
 		resp := getSandboxRoute(router, http.MethodPost, "/reprovision", poolagentauth.ScopeExecWrite)
-		if resp.Code != http.StatusConflict || !strings.Contains(resp.Body.String(), "discobox sandbox-1 is not running") || !strings.Contains(resp.Body.String(), "without starting one") {
+		if resp.Code != http.StatusConflict || !strings.Contains(resp.Body.String(), "discobox sandbox-1 is not running") {
 			t.Fatalf("unreachable %v: status = %d, body = %s", unreachable, resp.Code, resp.Body.String())
-		}
-		if len(stubs.inventoryReads) != 0 {
-			t.Fatalf("unreachable %v: answered from the inventory", unreachable)
 		}
 		if want := map[bool]int{false: 1, true: 0}[unreachable]; *reached != want {
 			t.Fatalf("unreachable %v: pool reached %d times, want %d", unreachable, *reached, want)

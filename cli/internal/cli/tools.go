@@ -224,13 +224,13 @@ func (a *App) runTool(cmd *cobra.Command, id, source, program string, args []str
 		return err
 	}
 	ctx := cmd.Context()
-	// A catalog the discobox posted before it stopped is good enough to find
-	// the tool by: running it starts the discobox, which runs what it
-	// declares now.
+	// An older server answers for a stopped discobox with the catalog it last
+	// posted. That is good enough to find the tool by: running it starts the
+	// discobox, which runs what it declares now.
 	catalog, _, err := target.app.toolCatalog(ctx, target.client, target.projectID, target.sandboxID)
 	if errors.Is(err, errSandboxToolsNotReadable) {
-		// Reading the tools does not start a discobox, and this one is down
-		// with none posted. Running a tool is use, though, and use starts it:
+		// Reading the tools does not start a discobox, and this one is
+		// down. Running a tool is use, though, and use starts it:
 		// run nothing in it, which waits for it to come up, then ask it.
 		if _, _, _, startErr := target.app.sandboxCommandOutput(ctx, target.projectID, target.sandboxID, "", []string{"true"}); startErr != nil {
 			return fmt.Errorf("%w; starting the discobox to read them: %w", err, startErr)

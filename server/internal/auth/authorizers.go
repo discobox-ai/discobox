@@ -259,6 +259,8 @@ var sandboxRole = []sandboxRoleRoute{
 	// A discobox's services: reading them and their logs, and starting,
 	// stopping, and restarting the commands it declares.
 	{method: http.MethodGet, path: "sandboxes/*/agent/services", names: childDiscobox},
+	// Its whole status, whose ports are read nowhere else (ADR 26-12-31-025 §6).
+	{method: http.MethodGet, path: "sandboxes/*/agent/status", names: childDiscobox},
 	{method: http.MethodGet, path: "sandboxes/*/agent/services/*", names: childDiscobox},
 	{method: http.MethodGet, path: "sandboxes/*/agent/services/*/logs", names: childDiscobox},
 	{method: http.MethodPost, path: "sandboxes/*/agent/services/*/start", names: withinCaller},
