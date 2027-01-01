@@ -155,3 +155,13 @@ func TestAdoptionCardKeepsActionsWhileReadingOnASmallTerminal(t *testing.T) {
 		}
 	}
 }
+
+// The card names the server a request came from, as the other approval cards
+// do, so an adoption on a registered server is not taken for the primary's.
+func TestAdoptionCardNamesTheServer(t *testing.T) {
+	m := newTestModel(t, newFakeSource(testSandboxes()...))
+	m.openCredentialRequest(CredentialRequest{ID: "adopt_1", Server: "beta", Adoption: &AdoptionAsk{ChildID: "child", RequesterID: "lead", CurrentParentID: "old-lead"}})
+	if card := dialogText(m); !strings.Contains(card, "beta") {
+		t.Fatalf("card does not name the server beta: %s", card)
+	}
+}
