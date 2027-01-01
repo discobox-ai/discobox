@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -109,9 +108,6 @@ func (s *Service) syncSignInRoutes(ctx context.Context, txStore *store.Store, tx
 	if err != nil {
 		return err
 	}
-	// Secrets are locked in ID order, as every writer locking more than one
-	// does, so none waits on another in the opposite order.
-	slices.SortStableFunc(bindings, func(a, b model.SecretBinding) int { return strings.Compare(a.SecretID, b.SecretID) })
 	for _, binding := range bindings {
 		providerID, signIn := signedIn[binding.SecretID]
 		if !signIn {
@@ -121,10 +117,11 @@ func (s *Service) syncSignInRoutes(ctx context.Context, txStore *store.Store, tx
 		if !ok || provider.EnvName != binding.EnvName || provider.ManualRoutes != "" {
 			continue
 		}
-		// Locked: the routes read are written back with the constraint, and
-		// judge which bindings it strands, so a person's edit committed in
-		// between would be written over and misjudged.
-		secret, err := txStore.LockSecret(ctx, config.ProjectID, binding.SecretID)
+		// The caller holds it (store.LockHarnessConfigs): the routes read are
+		// written back with the constraint, and judge which bindings it
+		// strands, so a person's edit committed in between would be written
+		// over and misjudged.
+		secret, err := txStore.GetSecret(ctx, config.ProjectID, binding.SecretID)
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				continue

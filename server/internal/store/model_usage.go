@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/discobox-ai/discobox/pkg/modelusage"
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
@@ -59,7 +60,7 @@ func (s *Store) RecordSandboxModelUsage(ctx context.Context, projectID, poolID, 
 				return err
 			}
 			if counted {
-				hosted = hosted.Clauses(clause.Locking{Strength: "UPDATE"})
+				hosted = hosted.Clauses(locking(lockorder.NoKeyUpdate))
 			}
 			if err := requireRowTx(hosted); err != nil || !counted {
 				return err
@@ -113,7 +114,7 @@ func (s *Store) RecordSandboxModelUsage(ctx context.Context, projectID, poolID, 
 // ends, and reports whether the sandbox has one.
 func lockModelUsageTotalTx(tx *gorm.DB, sandboxID string) (bool, error) {
 	var held []string
-	err := tx.Model(&model.SandboxModelUsageTotal{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+	err := tx.Model(&model.SandboxModelUsageTotal{}).Clauses(locking(lockorder.NoKeyUpdate)).
 		Where("sandbox_id = ?", sandboxID).Pluck("sandbox_id", &held).Error
 	return len(held) > 0, err
 }
@@ -189,6 +190,9 @@ func recordModelSeriesTx(tx *gorm.DB, projectID, sandboxID string, report Sandbo
 			moved = append(moved, row)
 		}
 	}
+	// Every writer of a sandbox's usage holds the sandbox's total
+	// (RecordSandboxModelUsage), so its series may be written in any order.
+	lockorder.Of(tx).AnyOrder("sandbox_model_usages")
 	if len(unnamed) > 0 {
 		if err := tx.Where("sandbox_id = ? AND series_id = ? AND model IN ?", sandboxID, seriesID, slices.Collect(maps.Keys(unnamed))).
 			Delete(&model.SandboxModelUsage{}).Error; err != nil {

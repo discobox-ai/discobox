@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
@@ -120,6 +120,16 @@ func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxState
 		ids, err := sandboxIDsForStateReport(tx, pool.ProjectID, batch)
 		if err != nil {
 			return err
+		}
+		// The row of a sandbox that has not moved is written twice, and the
+		// second write checks the project. None joins these afterwards: a
+		// sandbox that has moved stays moved.
+		if moved, err := countMoved(tx, ids); err != nil {
+			return err
+		} else if moved < len(ids) {
+			if err := holdProject(tx, pool.ProjectID); err != nil {
+				return err
+			}
 		}
 		watermarks, err := lockStateWatermarks(tx, ids)
 		if err != nil {
@@ -537,7 +547,7 @@ func lockStateWatermarks(tx *gorm.DB, ids []string) (map[string]model.SandboxSta
 	out := make(map[string]model.SandboxStateWatermark, len(ids))
 	for chunk := range slices.Chunk(ids, reportPage) {
 		var rows []model.SandboxStateWatermark
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("sandbox_id IN ?", chunk).
+		if err := tx.Clauses(locking(lockorder.NoKeyUpdate)).Where("sandbox_id IN ?", chunk).
 			Order("sandbox_id").Find(&rows).Error; err != nil {
 			return nil, err
 		}
@@ -576,7 +586,7 @@ func sandboxesForStateReport(tx *gorm.DB, ids []string, lock bool) ([]model.Sand
 		"agent_probe_at", "agent_unreachable", "agent_status_earlier_run", "started_from", "pin_refresh", "power_down",
 		"power_operation", sandboxPoolRestartColumn).Order("id")
 	if lock {
-		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+		query = query.Clauses(locking(lockorder.NoKeyUpdate))
 	}
 	var sandboxes []model.Sandbox
 	for chunk := range slices.Chunk(ids, reportPage) {

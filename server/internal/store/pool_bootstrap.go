@@ -5,22 +5,18 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // RecordPoolBootstrap fences executor reports by both attempt and generation.
 // The locked narrow writer preserves evidence across lifecycle/manifest writes.
 func (s *Store) RecordPoolBootstrap(ctx context.Context, poolID, attempt string, generation int64, evidence model.BootstrapEvidence) (*model.PoolBootstrap, error) {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return nil, err
-	}
 	var facts *model.PoolBootstrap
-	err = write.Transaction(func(tx *gorm.DB) error {
+	err := s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
 		var pool model.Pool
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&pool, "id = ?", poolID).Error; err != nil {
+		if err := tx.Clauses(locking(lockorder.NoKeyUpdate)).First(&pool, "id = ?", poolID).Error; err != nil {
 			return mapNotFound(err)
 		}
 		facts = pool.BootstrapFacts()
@@ -49,14 +45,10 @@ func (s *Store) RecordPoolBootstrap(ctx context.Context, poolID, attempt string,
 // the attempt has not ended. A row with no bootstrap document never gets one
 // here: an ambiguous legacy row keeps the bounded registration policy.
 func (s *Store) ReplacePoolBootstrap(ctx context.Context, poolID, attempt string, generation int64) (*model.PoolBootstrap, error) {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return nil, err
-	}
 	var next model.PoolBootstrap
-	err = write.Transaction(func(tx *gorm.DB) error {
+	err := s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
 		var pool model.Pool
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&pool, "id = ?", poolID).Error; err != nil {
+		if err := tx.Clauses(locking(lockorder.NoKeyUpdate)).First(&pool, "id = ?", poolID).Error; err != nil {
 			return mapNotFound(err)
 		}
 		facts := pool.BootstrapFacts()

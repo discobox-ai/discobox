@@ -258,8 +258,12 @@ func (s *Service) applyConfiguredProviders(ctx context.Context, txStore *store.S
 	if err != nil {
 		return nil, err
 	}
+	projectIDs := slices.Sorted(maps.Keys(targets))
+	if err := txStore.LockProjectProviders(ctx, projectIDs...); err != nil {
+		return nil, err
+	}
 	var conflicts []configConflict
-	for _, projectID := range slices.Sorted(maps.Keys(targets)) {
+	for _, projectID := range projectIDs {
 		projectConflicts, err := s.applyProjectProviders(ctx, txStore, txDB, projectID, targets[projectID])
 		if err != nil {
 			return nil, fmt.Errorf("project %s: %w", projectID, err)
@@ -269,12 +273,10 @@ func (s *Service) applyConfiguredProviders(ctx context.Context, txStore *store.S
 	return conflicts, nil
 }
 
-// applyProjectProviders makes one project's providers match entries, holding
-// the project's row, as every writer of its providers does first.
+// applyProjectProviders makes one project's providers match entries. The
+// caller has locked the project and its providers
+// (store.LockProjectProviders).
 func (s *Service) applyProjectProviders(ctx context.Context, txStore *store.Store, txDB *gorm.DB, projectID string, entries []configuredEntry) ([]configConflict, error) {
-	if err := txStore.LockProject(ctx, projectID); err != nil {
-		return nil, err
-	}
 	rows, err := txStore.ListSandboxProviderInstances(ctx, projectID)
 	if err != nil {
 		return nil, err

@@ -49,5 +49,7 @@ go test -count=1 \
 	./server/internal/database \
 	./server/internal/reconcile \
 	./server/internal/store \
+	./server/internal/store/lockrace \
+	./server/internal/resources/gateways \
 	./server/internal/resources/providers \
 	./server/internal/resources/secrets

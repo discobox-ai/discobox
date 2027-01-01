@@ -112,7 +112,8 @@ func anonymousSecret(projectID, value, host string) (*model.Secret, error) {
 }
 
 // materializeSandboxSecrets makes a sandbox's sentinel rows its effective use
-// bindings, reporting whether any row changed.
+// bindings, reporting whether any row changed. It locks the sandbox and then
+// the secrets (store.LockSandboxSentinels).
 //
 // The sentinel is kept wherever it can be: it is a per-sandbox opaque string
 // whose only meaning is the row it maps through, so repointing that row hands
@@ -122,6 +123,9 @@ func anonymousSecret(projectID, value, host string) (*model.Secret, error) {
 // credential file is dead the moment it is replaced. That is why a row
 // records the format it was minted from.
 func materializeSandboxSecrets(ctx context.Context, st *store.Store, sb *model.Sandbox) (bool, error) {
+	if err := st.LockSandboxSentinels(ctx, sb); err != nil {
+		return false, err
+	}
 	effective, err := st.ResolveSandboxBindings(ctx, sb, time.Now().UTC())
 	if err != nil {
 		return false, err
@@ -253,7 +257,7 @@ func (s *Service) AssignSandboxHarnessSecrets(ctx context.Context, projectID, sa
 	var rows []model.SandboxSecret
 	var effective store.EffectiveBindings
 	changed := false
-	if err := s.store.Transaction(ctx, func(txStore *store.Store, _ *gorm.DB) error {
+	if err := s.store.RestartingTransaction(ctx, func(txStore *store.Store, _ *gorm.DB) error {
 		if !alreadyCovered {
 			if _, err := txStore.AttachSandboxHarnessConfig(ctx, projectID, sandboxID, config.ID); err != nil {
 				return err

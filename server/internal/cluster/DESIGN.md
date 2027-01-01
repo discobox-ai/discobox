@@ -54,7 +54,9 @@ flowchart LR
   still saves into the old columns. A sandbox's reports move to their own
   tables only once every live server is at `model.ServerLevelSandboxReports`.
   `OlderServersLive` answers whether one is below a level, and answers no on
-  SQLite without a query.
+  SQLite without a query. The store writes a sandbox's latest event where an
+  older server reads it while any live member is below
+  `model.ServerLevelLockOrder` ([store](../store/DESIGN.md#while-an-older-server-shares-the-database)).
 - **SingleNode.** On SQLite, `Join` clears every lease: no other process can
   hold one, so they are an earlier run's. For the same reason a hold there
   never lapses: renewals that fail (SQLite's one writer busy) are tried

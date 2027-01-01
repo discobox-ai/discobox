@@ -18,6 +18,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/encryption"
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
@@ -348,6 +349,16 @@ func (s *Store) CreateSandbox(ctx context.Context, sandbox *model.Sandbox) error
 			if err := lockProject(tx, persisted.ProjectID); err != nil {
 				return err
 			}
+		} else if err := holdProject(tx, persisted.ProjectID); err != nil {
+			return err
+		}
+		// Held for share, so the create waits for a rename of either, whose
+		// fan-out would miss this sandbox, and for a change of which refusals
+		// the harness config shows (ADR 27-01-01-848 §§3-4).
+		if err := lockSandboxReferences(tx, persisted); err != nil {
+			return err
+		}
+		if persisted.ParentSandboxID != nil {
 			var parent model.Sandbox
 			if err := tx.Where("project_id = ? AND id = ?", persisted.ProjectID, *persisted.ParentSandboxID).First(&parent).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -367,8 +378,6 @@ func (s *Store) CreateSandbox(ctx context.Context, sandbox *model.Sandbox) error
 			persisted.AgentFacts = &model.SandboxAgentFacts{}
 			sandbox.AgentFacts = persisted.AgentFacts
 		}
-		// The insert checks the project and reference foreign keys. On
-		// Postgres those checks already hold key-share locks until commit.
 		if err := tx.Omit(clause.Associations).Create(persisted).Error; err != nil {
 			if gormdb.IsUniqueViolation(err, "idx_sandbox_project_name", "sandboxes", "project_id", "name") {
 				return ErrSandboxNameTaken
@@ -392,6 +401,27 @@ func (s *Store) CreateSandbox(ctx context.Context, sandbox *model.Sandbox) error
 		txStore.sandboxChanged(persisted.ID)
 		return nil
 	})
+}
+
+// lockSandboxReferences locks the pool and the harness configs a sandbox names
+// for share, before the sandbox itself is locked or inserted.
+func lockSandboxReferences(tx *gorm.DB, sandbox *model.Sandbox) error {
+	if err := lockIDs(tx, &model.Pool{}, lockorder.Share, sandbox.PoolID); err != nil {
+		return err
+	}
+	return lockIDs(tx, &model.HarnessConfig{}, lockorder.Share, sandboxHarnessConfigIDs(sandbox)...)
+}
+
+// sandboxHarnessConfigIDs is the harness configs a sandbox's foreign keys
+// name.
+func sandboxHarnessConfigIDs(sandbox *model.Sandbox) []string {
+	var ids []string
+	for _, id := range []*string{sandbox.HarnessConfigID, sandbox.PendingHarnessConfigID} {
+		if id != nil {
+			ids = append(ids, *id)
+		}
+	}
+	return ids
 }
 
 // loadSandboxSkills reads the create-time bodies only for an opted-in read.
@@ -479,7 +509,12 @@ func (s *Store) GetSandbox(ctx context.Context, projectID, sandboxID string, opt
 		Preload("HarnessConfig", withBoundSecrets).
 		Where("project_id = ?", projectID)
 	if opts.forUpdate {
-		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+		// The caller may write the row more than once, or add a row of the
+		// project's, and either checks the project's foreign key.
+		if err := holdProject(read, projectID); err != nil {
+			return nil, err
+		}
+		query = query.Clauses(locking(lockorder.NoKeyUpdate))
 	}
 	sandbox, err := firstByID[model.Sandbox](query, "id", sandboxID)
 	if sandbox, err = withUnmovedFacts(read, sandbox, err); err != nil {
@@ -642,9 +677,10 @@ const sandboxAttachedHarnessColumn = "attached_harness_config_ids"
 // clear: a whole-row save of a copy read before a restart would drop it.
 const sandboxPoolRestartColumn = "pool_restart"
 
-// sandboxEventSeqColumn is the sandbox's latest event, which the event
-// recorder alone writes (ADR 26-10-29-316 §2): a row saved back from a copy
-// read before an event would point it at an older one.
+// sandboxEventSeqColumn is the sandbox's latest event as an older server knows
+// it, which the event recorder alone writes while one is live (ADR
+// 27-01-01-848 §6): a row saved back from a copy read before an event would
+// point it at an older one.
 const sandboxEventSeqColumn = "event_seq"
 
 // sandboxDeleteErrorColumns are the last failed removal of a sandbox being
@@ -797,8 +833,17 @@ func (s *Store) SetSandboxEgress(ctx context.Context, projectID, sandboxID strin
 // attached: it applies already.
 func (s *Store) AttachSandboxHarnessConfig(ctx context.Context, projectID, sandboxID, configID string) (bool, error) {
 	attached := false
-	err := s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
-		sandbox, err := firstByID[model.Sandbox](tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ?", projectID), "id", sandboxID)
+	err := s.RestartingTransaction(ctx, func(txStore *Store, tx *gorm.DB) error {
+		attached = false
+		// The harness config's delete detaches it from every sandbox, so it is
+		// locked against that.
+		if err := txStore.LockSandbox(ctx, projectID, sandboxID, configID); err != nil {
+			return err
+		}
+		if !held(tx, "harness_configs", configID, lockorder.Share) {
+			return ErrNotFound
+		}
+		sandbox, err := firstByID[model.Sandbox](tx.Where("project_id = ?", projectID), "id", sandboxID)
 		if err != nil {
 			return err
 		}
@@ -841,7 +886,7 @@ func (s *Store) SetSandboxDiscoboxAPI(ctx context.Context, projectID, sandboxID 
 func (s *Store) SetSandboxProtected(ctx context.Context, projectID, sandboxID string, protected bool) error {
 	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
 		var box model.Sandbox
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "desired_state", sandboxProtectedColumn).
+		if err := tx.Clauses(locking(lockorder.NoKeyUpdate)).Select("id", "desired_state", sandboxProtectedColumn).
 			Where("project_id = ? AND id = ?", projectID, sandboxID).Take(&box).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrNotFound
@@ -880,21 +925,9 @@ func (s *Store) UpdateSandbox(ctx context.Context, sandbox *model.Sandbox, optio
 	if err != nil {
 		return err
 	}
-	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
-		if tx.Name() == "postgres" {
-			var previous model.Sandbox
-			err := tx.Select("pool_id", "harness_config_id", "pending_harness_config_id").
-				Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).
-				Where("id = ? AND project_id = ?", persisted.ID, persisted.ProjectID).
-				Take(&previous).Error
-			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-				return err
-			}
-			if err == nil {
-				if err := lockSandboxAssociations(tx, &previous, persisted); err != nil {
-					return err
-				}
-			}
+	save := func(txStore *Store, tx *gorm.DB) error {
+		if err := lockSandboxForSave(tx, persisted); err != nil {
+			return err
 		}
 		if opts.generation == nil {
 			if err := tx.Omit(sandboxOmittedColumns...).Save(persisted).Error; err != nil {
@@ -916,7 +949,68 @@ func (s *Store) UpdateSandbox(ctx context.Context, sandbox *model.Sandbox, optio
 		}
 		txStore.sandboxChanged(persisted.ID)
 		return nil
-	})
+	}
+	if s.sandboxEvents != nil {
+		return save(s, s.txWrite.WithContext(ctx))
+	}
+	return s.RestartingTransaction(ctx, save)
+}
+
+// lockSandboxForSave locks a sandbox that is about to be saved whole. A save
+// that puts it on another pool or harness config locks that one for share
+// first, as a create does.
+func lockSandboxForSave(tx *gorm.DB, next *model.Sandbox) error {
+	joined := func() (sandbox model.Sandbox, err error) {
+		var rows []model.Sandbox
+		if err := tx.Select("pool_id", "harness_config_id", "pending_harness_config_id").
+			Where("id = ? AND project_id = ?", next.ID, next.ProjectID).Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
+			return sandbox, err
+		}
+		before := sandboxHarnessConfigIDs(&rows[0])
+		if next.PoolID != rows[0].PoolID {
+			sandbox.PoolID = next.PoolID
+		}
+		for _, id := range sandboxHarnessConfigIDs(next) {
+			if !slices.Contains(before, id) {
+				// Either column will do: what it joins is locked the same.
+				if sandbox.HarnessConfigID == nil {
+					sandbox.HarnessConfigID = &id
+				} else {
+					sandbox.PendingHarnessConfigID = &id
+				}
+			}
+		}
+		return sandbox, nil
+	}
+	joins, err := joined()
+	if err != nil {
+		return err
+	}
+	if err := holdProject(tx, next.ProjectID); err != nil {
+		return err
+	}
+	if err := lockSandboxReferences(tx, &joins); err != nil {
+		return err
+	}
+	if held(tx, "sandboxes", next.ID, lockorder.NoKeyUpdate) {
+		return nil
+	}
+	if err := lockIDs(tx, &model.Sandbox{}, lockorder.NoKeyUpdate, next.ID); err != nil {
+		return err
+	}
+	// Another writer may have moved it off a row that it is now put back on.
+	if joins, err = joined(); err != nil {
+		return err
+	}
+	if joins.PoolID != "" && !settled(tx, "pools", joins.PoolID, lockorder.Share) {
+		return errLocksMoved
+	}
+	for _, id := range sandboxHarnessConfigIDs(&joins) {
+		if !settled(tx, "harness_configs", id, lockorder.Share) {
+			return errLocksMoved
+		}
+	}
+	return nil
 }
 
 // EndSandboxProvisioning marks the sandbox's first create ended
@@ -1064,6 +1158,10 @@ func (s *Store) RecordSandboxStall(ctx context.Context, sandbox *model.Sandbox, 
 // is not recorded (RecordSandboxStall).
 func (s *Store) ClearSandboxStall(ctx context.Context, sandbox *model.Sandbox, generation int64) error {
 	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		// It writes the row twice, so its project is held first.
+		if err := lockSandboxes(tx, sandbox.ProjectID, lockorder.NoKeyUpdate, sandbox.ID); err != nil {
+			return err
+		}
 		row := tx.Model(&model.Sandbox{}).Where("project_id = ? AND id = ?", sandbox.ProjectID, sandbox.ID)
 		if err := row.Session(&gorm.Session{}).UpdateColumn("stall_epoch", gorm.Expr("stall_epoch + 1")).Error; err != nil {
 			return err
@@ -1078,6 +1176,10 @@ func (s *Store) ClearSandboxStall(ctx context.Context, sandbox *model.Sandbox, g
 	})
 }
 
+// DeleteSandbox deletes a sandbox's row and everything that belongs to it. It
+// takes its steps in the store's lock order: the project, the sandbox's report
+// rows, the sandboxes it writes, the sandbox's own rows, its secrets and
+// bindings, and its requests (REVIEW.md, "Lock Order").
 func (s *Store) DeleteSandbox(ctx context.Context, projectID, sandboxID string, options ...SandboxGetOption) error {
 	var opts sandboxGetOptions
 	for _, option := range options {
@@ -1086,28 +1188,31 @@ func (s *Store) DeleteSandbox(ctx context.Context, projectID, sandboxID string, 
 		}
 	}
 
-	// The ID whose report rows are locked. sandboxID may be a prefix of it.
-	lockedID := sandboxID
 	remove := func(txStore *Store, tx *gorm.DB) error {
 		if err := lockProject(tx, projectID); err != nil {
 			return err
 		}
-		// The report rows before any sandbox, as every report locks them.
-		reportsLocked, err := lockSandboxReportsTx(tx, lockedID)
+		// sandboxID may be a prefix, and a lock is taken by the full ID.
+		id, err := fullSandboxID(tx, projectID, sandboxID)
 		if err != nil {
 			return err
 		}
-		if err := txStore.clearSandboxChildrenTx(tx, projectID, sandboxID); err != nil {
+		// The report rows before any sandbox, as every report locks them.
+		reportsLocked, err := lockSandboxReportsTx(tx, id)
+		if err != nil {
 			return err
 		}
-		// Locked before its bindings are deleted, so a binding being written
-		// for it (CreateSecretBinding) either finds it gone or is deleted with
-		// it.
-		query := tx.Scopes(withSandboxEventReferences).Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ?", projectID)
+		if err := txStore.clearSandboxChildrenTx(tx, projectID, id); err != nil {
+			return err
+		}
+		// Locked with its children before its bindings are deleted, so a
+		// binding being written for it (CreateSecretBinding) either finds it
+		// gone or is deleted with it.
+		query := tx.Scopes(withSandboxEventReferences).Where("project_id = ?", projectID)
 		if opts.generation != nil {
 			query = query.Where("generation = ?", *opts.generation)
 		}
-		sandbox, err := firstByID[model.Sandbox](query, "id", sandboxID)
+		sandbox, err := firstByID[model.Sandbox](query, "id", id)
 		if err != nil {
 			if opts.generation != nil && errors.Is(err, ErrNotFound) {
 				return ErrGenerationConflict
@@ -1115,12 +1220,21 @@ func (s *Store) DeleteSandbox(ctx context.Context, projectID, sandboxID string, 
 			return err
 		}
 		if !reportsLocked {
-			lockedID = sandbox.ID
 			if err := requireUnmovedTx(tx, []string{sandbox.ID}); err != nil {
 				return err
 			}
 		}
 		if err := loadUnmovedFacts(tx, sandbox); err != nil {
+			return err
+		}
+		if err := deleteSandboxReportsTx(tx, sandbox.ID); err != nil {
+			return err
+		}
+		if err := deleteSandboxRowsTx(tx, sandbox.ID); err != nil {
+			return err
+		}
+		assignments, err := lockSandboxSecretsTx(tx, projectID, sandbox.ID)
+		if err != nil {
 			return err
 		}
 		deleted, err := DeleteSecretBindingsForTargetTx(tx, projectID, model.SecretBindingTargetSandbox, sandbox.ID)
@@ -1132,39 +1246,10 @@ func (s *Store) DeleteSandbox(ctx context.Context, projectID, sandboxID string, 
 				return err
 			}
 		}
-		if err := deleteSandboxSecretsTx(tx, projectID, sandboxID); err != nil {
+		if err := deleteSandboxSecretsTx(tx, projectID, sandbox.ID, assignments); err != nil {
 			return err
 		}
-		if err := deleteSandboxHostTrustsTx(tx, sandbox.ID); err != nil {
-			return err
-		}
-		if err := tx.Where("sandbox_id = ?", sandbox.ID).Delete(&model.SandboxSuspendReceipt{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("sandbox_id = ?", sandbox.ID).Delete(&model.SandboxSkills{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("sandbox_id = ?", sandbox.ID).Delete(&model.SandboxSourceReset{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("sandbox_id = ?", sandbox.ID).Delete(&model.SandboxSkillRevision{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("sandbox_id = ?", sandbox.ID).Delete(&model.SandboxManagedSkills{}).Error; err != nil {
-			return err
-		}
-		// The total before the rows it sums: a usage report holds the total's
-		// row while it writes the others (RecordSandboxModelUsage).
-		if err := tx.Where("sandbox_id = ?", sandbox.ID).Delete(&model.SandboxModelUsageTotal{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("sandbox_id = ?", sandbox.ID).Delete(&model.SandboxModelUsage{}).Error; err != nil {
-			return err
-		}
-		if err := txStore.DenySandboxOpenRequestsTx(tx, projectID, sandbox.ID); err != nil {
-			return err
-		}
-		if err := deleteSandboxReportsTx(tx, sandbox.ID); err != nil {
+		if err := txStore.closeSandboxRequestsTx(tx, projectID, sandbox.ID, true); err != nil {
 			return err
 		}
 		txStore.sandboxDeleted(sandbox)
@@ -1179,6 +1264,28 @@ func (s *Store) DeleteSandbox(ctx context.Context, projectID, sandboxID string, 
 	return err
 }
 
+// deleteSandboxRowsTx deletes the rows that are one sandbox's alone, in the
+// lock order. The caller holds the sandbox for update.
+func deleteSandboxRowsTx(tx *gorm.DB, sandboxID string) error {
+	// A sandbox's usage series, revisions and receipts are several rows each.
+	// Their other writers hold the sandbox, or its usage total, first.
+	for _, table := range []string{"sandbox_model_usages", "sandbox_skill_revisions", "sandbox_suspend_receipts"} {
+		lockorder.Of(tx).AnyOrder(table)
+	}
+	for _, row := range []any{
+		// The total before the rows it sums: a usage report holds the total's
+		// row while it writes the others (RecordSandboxModelUsage).
+		&model.SandboxModelUsageTotal{}, &model.SandboxModelUsage{},
+		&model.SandboxSkills{}, &model.SandboxManagedSkills{}, &model.SandboxSkillRevision{},
+		&model.SandboxSourceReset{}, &model.SandboxSuspendReceipt{},
+	} {
+		if err := tx.Where("sandbox_id = ?", sandboxID).Delete(row).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // DenySandboxOpenRequestsTx closes as denied by system every request waiting on
 // a person that a sandbox's archive or delete leaves nothing to read: its
 // secret requests, its host trust asks, its API access request, and the
@@ -1186,17 +1293,13 @@ func (s *Store) DeleteSandbox(ctx context.Context, projectID, sandboxID string, 
 // asked is gone, and an archived child cannot be adopted. Refresh requests are
 // about the secret, not the sandbox, and stay open.
 //
-// It locks the project, then the sandbox row, before any request row. The
-// project lock serializes it with filing every kind and with deciding API
-// access and adoption requests, which take it first; a person's secret
-// approval takes no project lock but locks the sandbox before it writes the
-// request, so the sandbox, too, comes before the request here.
+// It locks the project, and then this sandbox with every sandbox asking to
+// adopt it, before it writes a request. Under the project lock, which filing
+// every kind takes, no request is added. Every answer to one locks the
+// sandbox that filed it first, so an answer and this run one after the other.
 //
 // It notes the sandbox and every other whose approvals it closed (ADR
-// 26-12-02-358 §2), so it runs on the transaction's store. The sandboxes
-// asking to adopt this one are noted too, and the event record locks them at
-// commit; so they are locked here with the sandbox, in ID order, before
-// anything is written (store/REVIEW.md).
+// 26-12-02-358 §2), so it runs on the transaction's store.
 func (s *Store) DenySandboxOpenRequestsTx(tx *gorm.DB, projectID, sandboxID string) error {
 	if err := lockProject(tx, projectID); err != nil {
 		return err
@@ -1205,44 +1308,68 @@ func (s *Store) DenySandboxOpenRequestsTx(tx *gorm.DB, projectID, sandboxID stri
 	if err != nil {
 		return err
 	}
-	var locked []model.Sandbox
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
-		Where("project_id = ? AND (id = ? OR id IN ?)", projectID, sandboxID, adopters).
-		Order("id ASC").Find(&locked).Error; err != nil {
+	if err := lockSandboxes(tx, projectID, lockorder.NoKeyUpdate, append(adopters, sandboxID)...); err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(locked, func(sandbox model.Sandbox) bool { return sandbox.ID == sandboxID }) {
+	if !held(tx, "sandboxes", sandboxID, lockorder.NoKeyUpdate) {
 		return ErrNotFound
 	}
+	return s.closeSandboxRequestsTx(tx, projectID, sandboxID, false)
+}
+
+// closeSandboxRequestsTx is DenySandboxOpenRequestsTx once its sandboxes are
+// locked. A purge deletes the sandbox's host trusts and their requests in the
+// same place in the order, where an archive keeps them.
+func (s *Store) closeSandboxRequestsTx(tx *gorm.DB, projectID, sandboxID string, purge bool) error {
 	if err := denySandboxSecretRequestsTx(tx, projectID, sandboxID); err != nil {
 		return err
 	}
-	if err := denySandboxHostTrustRequestsTx(tx, projectID, sandboxID); err != nil {
+	closeTrusts := func() error { return denySandboxHostTrustRequestsTx(tx, projectID, sandboxID) }
+	if purge {
+		closeTrusts = func() error { return deleteSandboxHostTrustsTx(tx, sandboxID) }
+	}
+	if err := closeTrusts(); err != nil {
 		return err
 	}
 	if err := denySandboxAPIAccessRequestsTx(tx, projectID, sandboxID); err != nil {
 		return err
 	}
-	s.attentionChanged(sandboxID)
+	if !purge {
+		s.attentionChanged(sandboxID)
+	}
 	return s.denySandboxAdoptionRequestsTx(tx, projectID, sandboxID)
+}
+
+// lockSandboxSecretsTx locks every secret that a sandbox's purge writes: the
+// ones its bindings are of, which deleting a tree of bindings needs, and the
+// anonymous ones made for it. It answers the secrets assigned to the sandbox.
+func lockSandboxSecretsTx(tx *gorm.DB, projectID, sandboxID string) ([]string, error) {
+	var assigned, bound, anonymous []string
+	if err := tx.Model(&model.SandboxSecret{}).Where("sandbox_id = ?", sandboxID).Pluck("secret_id", &assigned).Error; err != nil {
+		return nil, err
+	}
+	if err := tx.Model(&model.SecretBinding{}).
+		Where("project_id = ? AND target_kind = ? AND target_id = ?", projectID, model.SecretBindingTargetSandbox, sandboxID).
+		Distinct().Pluck("secret_id", &bound).Error; err != nil {
+		return nil, err
+	}
+	if len(assigned) > 0 {
+		if err := tx.Model(&model.Secret{}).Where("project_id = ? AND anonymous = ? AND id IN ?", projectID, true, assigned).
+			Pluck("id", &anonymous).Error; err != nil {
+			return nil, err
+		}
+	}
+	return assigned, lockIDs(tx, &model.Secret{}, lockorder.Update, append(bound, anonymous...)...)
 }
 
 // deleteSandboxSecretsTx removes a sandbox's secret assignments and the anonymous
 // secrets that were created for them. Referenced (non-anonymous) secrets are left
 // untouched.
-func deleteSandboxSecretsTx(tx *gorm.DB, projectID, sandboxID string) error {
-	var assignments []model.SandboxSecret
-	if err := tx.Where("sandbox_id = ?", sandboxID).Find(&assignments).Error; err != nil {
-		return err
-	}
-	if len(assignments) == 0 {
+func deleteSandboxSecretsTx(tx *gorm.DB, projectID, sandboxID string, secretIDs []string) error {
+	if len(secretIDs) == 0 {
 		return nil
 	}
-	secretIDs := make([]string, 0, len(assignments))
-	for _, assignment := range assignments {
-		secretIDs = append(secretIDs, assignment.SecretID)
-	}
-	if err := tx.Where("sandbox_id = ?", sandboxID).Delete(&model.SandboxSecret{}).Error; err != nil {
+	if err := deleteMatching(tx, &model.SandboxSecret{}, "sandbox_id = ?", sandboxID); err != nil {
 		return err
 	}
 	// Null the anonymous secrets' ciphertext before deleting them, as
@@ -1255,9 +1382,8 @@ func deleteSandboxSecretsTx(tx *gorm.DB, projectID, sandboxID string) error {
 	}
 	// The plan windows observed for an anonymous secret go with it, as
 	// DeleteSecret's do.
-	if err := tx.Where("project_id = ? AND secret_id IN (?)", projectID,
-		tx.Model(&model.Secret{}).Select("id").Where("project_id = ? AND anonymous = ? AND id IN ?", projectID, true, secretIDs)).
-		Delete(&model.SecretPlanObservation{}).Error; err != nil {
+	if err := deleteMatching(tx, &model.SecretPlanObservation{}, "project_id = ? AND secret_id IN (?)", projectID,
+		tx.Model(&model.Secret{}).Select("id").Where("project_id = ? AND anonymous = ? AND id IN ?", projectID, true, secretIDs)); err != nil {
 		return err
 	}
 	return tx.Where("project_id = ? AND anonymous = ? AND id IN ?", projectID, true, secretIDs).
@@ -1390,7 +1516,7 @@ func (s *Store) ListSandboxIDsWithDueWake(ctx context.Context, projectID, poolID
 // other instructions; a delayed or lost callback response is safe to resend.
 func (s *Store) CompleteSandboxSuspendTx(ctx context.Context, tx *gorm.DB, projectID, sandboxID, requestID string, epoch int64) (bool, error) {
 	var sb model.Sandbox
-	if err := tx.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ? AND id = ?", projectID, sandboxID).First(&sb).Error; err != nil {
+	if err := tx.WithContext(ctx).Clauses(locking(lockorder.NoKeyUpdate)).Where("project_id = ? AND id = ?", projectID, sandboxID).First(&sb).Error; err != nil {
 		return false, mapNotFound(err)
 	}
 	receipt := model.SandboxSuspendReceipt{SandboxID: sandboxID, RequestID: requestID}

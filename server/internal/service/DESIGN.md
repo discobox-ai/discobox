@@ -179,6 +179,11 @@ application policy, not engine behavior.
 
 `InitializeDefaults(ctx, userID, ...)` runs on every boot and is idempotent:
 
+- Tells the store whether an older server shares the database
+  (`checkOlderServers`), before anything else here. Only the steps of
+  `database.Migrate` write before it. The check of the other servers' levels
+  repeats it every `oidc.CheckInterval`
+  ([store](../store/DESIGN.md#while-an-older-server-shares-the-database)).
 - Upserts the local user and resolves the user's default project by membership
   and the `Default` flag, creating it with a generated ID on first boot.
 - Seeds the built-in harness configs (`harnessconfigs.Service.SeedBuiltIns`).

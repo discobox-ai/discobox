@@ -354,13 +354,18 @@ func PersonWrite(ctx context.Context) bool {
 // ServerLevelSandboxReports keeps each sandbox's reports in tables of their
 // own: a member below it reads and writes them in the sandboxes row, so no
 // sandbox's reports move while one is live (ADR 26-12-31-025 §5).
+// ServerLevelLockOrder keeps a sandbox's latest event in SandboxLatestEvent and
+// takes row locks in the store's one order: a member below it reads and writes
+// sandboxes.event_seq alone, and adds a pool or a sandbox with no lock on its
+// parents (ADR 27-01-01-848 §6).
 const (
 	ServerLevelPeople         = 1
 	ServerLevelSignIns        = 2
 	ServerLevelSignInsWin     = 3
 	ServerLevelNoSaveBack     = 4
 	ServerLevelSandboxReports = 5
-	ServerLevel               = ServerLevelSandboxReports
+	ServerLevelLockOrder      = 6
+	ServerLevel               = ServerLevelLockOrder
 )
 
 // A person's role in a project (ADR 26-12-14-049 §2). Only people are held
@@ -1926,10 +1931,10 @@ type Sandbox struct {
 	// named, which is every row from before the column.
 	MetaName       *string    `gorm:"column:meta_name;type:text" json:"metaName,omitempty" doc:"The name in the sandbox's meta as it last reported it"`
 	MetaObservedAt *time.Time `gorm:"column:meta_observed_at" json:"metaObservedAt,omitempty" doc:"When the sandbox read or wrote MetaName, Description and Tags, on its own clock" format:"date-time"`
-	// EventSeq is the Seq of the sandbox's latest SandboxEvent, which the next
-	// change is compared with and retention always keeps (ADR 26-10-29-316
-	// §§2, 4). Zero is a sandbox with no event yet. Only the store's event
-	// recorder writes it, and UpdateSandbox omits it.
+	// EventSeq is the Seq of the sandbox's latest SandboxEvent as an older
+	// server keeps it. SandboxLatestEvent has replaced it, and the larger of
+	// the two is the latest (ADR 27-01-01-848 §6). The store writes it only
+	// while an older server shares the database, and UpdateSandbox omits it.
 	EventSeq  int64     `gorm:"column:event_seq;not null;default:0;index" json:"-"`
 	CreatedAt time.Time `gorm:"autoCreateTime;<-:create;index:idx_sandbox_project_created,priority:2" json:"createdAt" doc:"Creation timestamp" format:"date-time"`
 	UpdatedAt time.Time `gorm:"autoUpdateTime" json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
@@ -3323,6 +3328,7 @@ func AllModels() []any {
 		&HostTrust{},
 		&SandboxEvent{},
 		&SandboxEventLog{},
+		&SandboxLatestEvent{},
 	}
 }
 

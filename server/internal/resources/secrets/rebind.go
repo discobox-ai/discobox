@@ -91,7 +91,8 @@ func (s *Service) rebind(ctx context.Context, txStore *store.Store, want *model.
 			"binding %s no longer delivers %s; binding %s of %s does now; review it again", replaces, want.EnvName, current.ID, s.secretLabel(ctx, txStore, current)))
 	}
 	// Read again locked: a person's edit committed since the resolution is
-	// either seen here or waits for this rebind.
+	// either seen here or waits for this rebind. The caller locked the
+	// discobox and the secrets of its bindings (store.LockBindings).
 	locked, err := txStore.LockSecretBinding(ctx, current.ProjectID, current.ID)
 	if errors.Is(err, store.ErrNotFound) || (err == nil && (!locked.Use || locked.UseSlot() != want.UseSlot() || locked.SecretID != current.SecretID)) {
 		return nil, nil, apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf(

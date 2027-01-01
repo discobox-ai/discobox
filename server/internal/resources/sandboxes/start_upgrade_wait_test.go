@@ -152,7 +152,7 @@ func TestUpgradeAdmissionCapturesLegacySuccessAndSurvivesMetadataSave(t *testing
 	}
 	stale := storedSandbox(t, svc)
 	repin := sandboxRepin{Available: true}
-	sb, err := svc.recordSandboxIntent(t.Context(), "project-1", "sb-1", model.DesiredStatePresent, false, repin.applyUpgrade)
+	sb, err := svc.recordSandboxIntent(t.Context(), "project-1", "sb-1", model.DesiredStatePresent, false, repin.HarnessConfigID, repin.applyUpgrade)
 	if err != nil {
 		t.Fatal(err)
 	}

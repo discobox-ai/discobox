@@ -29,6 +29,15 @@ func TestPostgresHandoffLockRaces(t *testing.T) {
 			blocker := make(chan error, 1)
 			go func() {
 				blocker <- st.Transaction(ctx, func(txStore *store.Store, tx *gorm.DB) error {
+					if scenario == "revoke" {
+						// The handoff's own locks, in its order.
+						if _, err := txStore.LockHandoffSandboxes(ctx, "project-1", leadID, testSandboxID); err != nil {
+							return err
+						}
+						if _, _, err := txStore.LockHandoffDelegations(ctx, "project-1", secret.ID, []string{parent.ID}); err != nil {
+							return err
+						}
+					}
 					var row any = &model.SecretBinding{}
 					id := parent.ID
 					if scenario == "revision" {

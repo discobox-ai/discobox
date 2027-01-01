@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/discobox-ai/discobox/pkg/sourceref"
 	"github.com/discobox-ai/discobox/server/internal/model"
@@ -20,13 +19,12 @@ var ErrSkillsSourceConflict = errors.New("skills source conflicts with the proje
 
 // CreateProjectSkillsSource appends a skills source to its project's list.
 // The check against the list and the insert share a transaction that holds
-// the project's row for update first, so two adds at once take turns: on a
+// the project's row first, so two adds at once take turns: on a
 // database with more than one writer the second sees the first's row, and
 // the unique index alone would not refuse one repository at two refs.
 func (s *Store) CreateProjectSkillsSource(ctx context.Context, source *model.ProjectSkillsSource) error {
 	return s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
-		var project model.Project
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&project, "id = ?", source.ProjectID).Error; err != nil {
+		if err := lockProject(tx, source.ProjectID); err != nil {
 			return err
 		}
 		// One repository however its URL is spelled (ADR 26-10-15-664 §4):

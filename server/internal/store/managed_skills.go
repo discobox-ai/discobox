@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
@@ -22,7 +23,7 @@ func (s *Store) MutateSandboxSkills(
 	var result model.SandboxManagedSkills
 	err := s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
 		var sandbox model.Sandbox
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select(sandboxEventColumns).Scopes(withSandboxEventReferences).
+		err := tx.Clauses(locking(lockorder.NoKeyUpdate)).Select(sandboxEventColumns).Scopes(withSandboxEventReferences).
 			Where("project_id = ? AND id = ? AND desired_state <> ?", projectID, sandboxID, model.DesiredStateDeleted).
 			Take(&sandbox).Error
 		if err != nil {
@@ -135,7 +136,7 @@ func (s *Store) ObserveSandboxSkills(ctx context.Context, projectID, poolID, san
 	}
 	return s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
 		var sandbox model.Sandbox
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select(sandboxEventColumns).Scopes(withSandboxEventReferences).
+		err := tx.Clauses(locking(lockorder.NoKeyUpdate)).Select(sandboxEventColumns).Scopes(withSandboxEventReferences).
 			Where("project_id = ? AND pool_id = ? AND id = ?", projectID, poolID, sandboxID).
 			Take(&sandbox).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {

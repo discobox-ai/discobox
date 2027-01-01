@@ -211,3 +211,16 @@ type SandboxEventLog struct {
 }
 
 func (SandboxEventLog) TableName() string { return "sandbox_event_log" }
+
+// SandboxLatestEvent is the Seq of a sandbox's latest SandboxEvent, which the
+// next change is compared with and retention always keeps (ADR 26-10-29-316
+// §§2, 4). It is a table of its own, with no foreign key, so that recording an
+// event locks neither the sandbox's row a second time nor its parents (ADR
+// 27-01-01-848 §1). Only the store's event recorder writes it. A row counts
+// only while its sandbox exists: an older server deletes a sandbox without it.
+type SandboxLatestEvent struct {
+	SandboxID string `gorm:"column:sandbox_id;primaryKey;type:text"`
+	Seq       int64  `gorm:"column:seq;not null;index"`
+}
+
+func (SandboxLatestEvent) TableName() string { return "sandbox_latest_events" }

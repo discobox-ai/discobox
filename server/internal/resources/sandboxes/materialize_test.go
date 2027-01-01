@@ -88,7 +88,10 @@ func materialized(t *testing.T, st *store.Store, sandboxID string) map[string]mo
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := materializeSandboxSecrets(ctx, st, sb); err != nil {
+	if err := st.Transaction(ctx, func(txStore *store.Store, _ *gorm.DB) error {
+		_, err := materializeSandboxSecrets(ctx, txStore, sb)
+		return err
+	}); err != nil {
 		t.Fatalf("materialize: %v", err)
 	}
 	rows, err := st.ListSandboxSecrets(ctx, "project-1", sandboxID)

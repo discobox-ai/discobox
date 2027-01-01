@@ -80,7 +80,7 @@ func TestHandoffAuthorityMatrix(t *testing.T) {
 								if err := txStore.CreateSandbox(ctx, target); err != nil {
 									return err
 								}
-								return resourcesecrets.StoreSandboxBindingsTx(ctx, txStore, prepared)
+								return resourcesecrets.StoreSandboxBindingsTx(ctx, txStore, nil, prepared)
 							})
 						}
 						if err == nil {
@@ -159,7 +159,7 @@ func TestHandoffRechecksPreparedAuthority(t *testing.T) {
 				t.Fatal(err)
 			}
 			err = st.Transaction(ctx, func(txStore *store.Store, _ *gorm.DB) error {
-				return resourcesecrets.StoreSandboxBindingsTx(context.Background(), txStore, prepared)
+				return resourcesecrets.StoreSandboxBindingsTx(context.Background(), txStore, nil, prepared)
 			})
 			if !isStatus(err, 403) {
 				t.Fatalf("commit after %s = %v", change, err)
@@ -327,7 +327,7 @@ func TestHandoffFromPolicyUnion(t *testing.T) {
 							if err := txStore.CreateSandbox(ctx, target); err != nil {
 								return err
 							}
-							return resourcesecrets.StoreSandboxBindingsTx(ctx, txStore, prepared)
+							return resourcesecrets.StoreSandboxBindingsTx(ctx, txStore, nil, prepared)
 						})
 					}
 					if err != nil {

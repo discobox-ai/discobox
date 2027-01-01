@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
@@ -30,7 +31,7 @@ func (s *Store) SetSourceReset(ctx context.Context, projectID, sandboxID, slug, 
 	var result model.SandboxSourceReset
 	err := s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
 		var box model.Sandbox
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+		err := tx.Clauses(locking(lockorder.NoKeyUpdate)).Select("id").
 			Where("project_id = ? AND id = ? AND desired_state = ?", projectID, sandboxID, model.DesiredStatePresent).
 			Take(&box).Error
 		if err != nil {

@@ -157,7 +157,7 @@ func (s *Service) CreateSecretBinding(ctx context.Context, projectID string, inp
 		// a route edit or allow-raw taken away locks it FOR UPDATE and judges
 		// the bindings standing then, so one of the two always sees the other
 		// (#1171).
-		locked, err := shareBindingSecret(ctx, txStore, binding)
+		locked, err := lockBindingSecret(ctx, txStore, binding)
 		if err != nil {
 			return err
 		}
@@ -363,16 +363,19 @@ func checkSecretPlaces(binding *model.SecretBinding, secret *model.Secret, paren
 	}
 }
 
-// shareBindingSecret reads a person's binding's target and then its secret
-// FOR SHARE, in the write's transaction (store.ShareBindingSecret). A writer
+// lockBindingSecret locks a person's binding's target and its secret, in the
+// write's transaction (store.LockBindings), and reads the secret. A writer
 // that changes what the secret allows (UpdateSecret's routes and allow-raw, a
 // harness writer's route constraints) locks it FOR UPDATE and judges the
 // bindings standing then, so a binding checked against this row is either
 // seen by that writer or sees its change (#1171). A read made before the
 // transaction lets a binding written beside the edit slip past both checks.
-// A discobox's handoff locks the secret itself (fitDelegation).
-func shareBindingSecret(ctx context.Context, txStore *store.Store, binding *model.SecretBinding) (*model.Secret, error) {
-	secret, err := txStore.ShareBindingSecret(ctx, binding.ProjectID, binding.SecretID, binding.TargetKind, binding.TargetID)
+// A discobox's handoff locks its sandboxes first (lockHandoff).
+func lockBindingSecret(ctx context.Context, txStore *store.Store, binding *model.SecretBinding) (*model.Secret, error) {
+	if err := txStore.LockBindings(ctx, binding.ProjectID, binding.TargetKind, binding.TargetID, binding.SecretID); err != nil {
+		return nil, apperrors.NotFound(err, "the binding's secret or target was not found")
+	}
+	secret, err := txStore.GetSecret(ctx, binding.ProjectID, binding.SecretID)
 	if err != nil {
 		return nil, apperrors.NotFound(err, "the binding's secret or target was not found")
 	}
@@ -466,7 +469,7 @@ func (s *Service) UpdateSecretBinding(ctx context.Context, projectID, bindingID 
 	change := store.BindingChange{Actor: auth.ActorFromContext(ctx)}
 	if err := s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
 		// Checked on the secret read locked here (#1171), as a create is.
-		locked, err := shareBindingSecret(ctx, txStore, binding)
+		locked, err := lockBindingSecret(ctx, txStore, binding)
 		if err != nil {
 			return err
 		}
@@ -544,10 +547,11 @@ func (s *Service) DeleteSecretBinding(ctx context.Context, projectID, bindingID 
 		if err := refuseSignInBinding(binding, secret); err != nil {
 			return err
 		}
-		deleted, err := txStore.DeleteSecretBinding(ctx, projectID, bindingID, store.BindingChange{Actor: principal.Actor()})
+		deleted, err := txStore.DeleteSecretBinding(ctx, projectID, binding.ID, store.BindingChange{Actor: principal.Actor()})
 		if err != nil {
 			return apperrors.NotFound(err, "secret binding not found")
 		}
+		ids = nil
 		for _, binding := range deleted {
 			ids = append(ids, binding.ID)
 		}
@@ -839,48 +843,40 @@ func (s *Service) PrepareSandboxBindings(ctx context.Context, projectID string, 
 // discobox, in the transaction that stores it. Made by a discobox, each is
 // held again to a delegate binding still covering it, and its lifetime fitted
 // to it then: a delegate binding removed since the bindings were prepared
-// refuses the create, which then creates nothing.
-func StoreSandboxBindingsTx(ctx context.Context, txStore *store.Store, prepared SandboxBindings) error {
+// refuses the create, which then creates nothing. own is the bindings that the
+// create itself makes, of its inline values and its import's secrets, which are
+// stored as they are.
+func StoreSandboxBindingsTx(ctx context.Context, txStore *store.Store, own []*model.SecretBinding, prepared SandboxBindings) error {
 	now := time.Now().UTC()
-	// Every secret is locked once, in ID order, before any binding is
-	// checked or stored: a harness writer holds several FOR UPDATE in that
-	// order too, so none waits on another in the opposite order. A
-	// discobox's are locked FOR UPDATE after its handoff's sandboxes, as
-	// fitDelegation locks them again below; a person's FOR SHARE after the
-	// target, and checked again on that row, since PrepareSandboxBindings
-	// read it before this transaction (#1171).
-	order := make([]*model.SecretBinding, 0, len(prepared.Bindings))
-	for _, binding := range prepared.Bindings {
-		if !slices.ContainsFunc(order, func(b *model.SecretBinding) bool { return b.SecretID == binding.SecretID }) {
-			order = append(order, binding)
-		}
+	all := slices.Concat(own, prepared.Bindings)
+	if len(all) == 0 {
+		return nil
 	}
-	slices.SortFunc(order, func(a, b *model.SecretBinding) int { return strings.Compare(a.SecretID, b.SecretID) })
-	if prepared.Grantor != "" && len(order) > 0 {
-		if err := lockHandoff(ctx, txStore, order[0].ProjectID, prepared.Grantor, order[0].TargetID); err != nil {
+	// Every secret is locked once, before any binding is checked or stored.
+	// A discobox's are locked after its handoff's sandboxes. A person's are
+	// checked again on the rows locked here, since PrepareSandboxBindings read
+	// them before this transaction (#1171).
+	first := all[0]
+	if prepared.Grantor != "" {
+		if err := lockHandoff(ctx, txStore, first.ProjectID, prepared.Grantor, first.TargetID); err != nil {
 			return err
 		}
 	}
-	locked := map[string]*model.Secret{}
-	for _, binding := range order {
-		var secret *model.Secret
-		var err error
-		if prepared.Grantor != "" {
-			secret, err = txStore.LockSecret(ctx, binding.ProjectID, binding.SecretID)
-		} else {
-			secret, err = txStore.ShareBindingSecret(ctx, binding.ProjectID, binding.SecretID, binding.TargetKind, binding.TargetID)
+	secretIDs := make([]string, len(all))
+	for i, binding := range all {
+		secretIDs[i] = binding.SecretID
+	}
+	if err := txStore.LockBindings(ctx, first.ProjectID, first.TargetKind, first.TargetID, secretIDs...); err != nil {
+		return apperrors.NotFound(err, "the binding's secret or target was not found")
+	}
+	for _, binding := range own {
+		if err := txStore.CreateSecretBinding(ctx, binding, store.BindingChange{Actor: binding.CreatedBy}); err != nil {
+			return err
 		}
-		if err != nil {
-			return apperrors.NotFound(err, "the binding's secret or target was not found")
-		}
-		locked[secret.ID] = secret
 	}
 	for i, binding := range prepared.Bindings {
 		ttl := prepared.ttls[i]
 		if prepared.Grantor != "" {
-			if err := lockHandoff(ctx, txStore, binding.ProjectID, prepared.Grantor, binding.TargetID); err != nil {
-				return err
-			}
 			if err := binding.BeforeCreate(nil); err != nil {
 				return err
 			}
@@ -891,7 +887,10 @@ func StoreSandboxBindingsTx(ctx context.Context, txStore *store.Store, prepared 
 			ttl = fitted
 		}
 		if prepared.Grantor == "" {
-			secret := locked[binding.SecretID]
+			secret, err := txStore.GetSecret(ctx, binding.ProjectID, binding.SecretID)
+			if err != nil {
+				return apperrors.NotFound(err, "the binding's secret or target was not found")
+			}
 			if err := checkRawBinding(binding, secret); err != nil {
 				return err
 			}

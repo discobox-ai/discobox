@@ -3,12 +3,13 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
 )
@@ -50,11 +51,18 @@ type BindingChange struct {
 // sandbox or harness config the project does not hold is ErrNotFound: deleting
 // either takes its bindings with it (DeleteSecretBindingsForTargetTx), and the
 // target is read FOR SHARE against that delete's FOR UPDATE so the two
-// serialize, as a grant's did. A second use binding for one variable on one
+// serialize, as a grant's did. The secret is read FOR SHARE, which every writer
+// of a binding takes (lockBindingSecrets). A second use binding for one variable on one
 // target, or a second delegate binding of one secret, is a constraint error.
 func (s *Store) CreateSecretBinding(ctx context.Context, binding *model.SecretBinding, change BindingChange) error {
 	return s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
+		if err := holdProject(tx, binding.ProjectID); err != nil {
+			return err
+		}
 		if err := lockBindingTarget(tx, binding.ProjectID, binding.TargetKind, binding.TargetID); err != nil {
+			return err
+		}
+		if err := lockIDs(tx, &model.Secret{}, lockorder.Share, binding.SecretID); err != nil {
 			return err
 		}
 		if err := tx.Create(binding).Error; err != nil {
@@ -81,10 +89,17 @@ func lockBindingTarget(tx *gorm.DB, projectID, kind, targetID string) error {
 	default:
 		return ErrNotFound
 	}
+	table, err := tableName(tx, target)
+	if err != nil {
+		return err
+	}
+	// The caller may hold it already, for a write of its own.
+	query := tx.Model(target).Where("project_id = ? AND id = ?", projectID, targetID)
+	if !held(tx, table, targetID, lockorder.Share) {
+		query = query.Clauses(locking(lockorder.Share))
+	}
 	var ids []string
-	if err := tx.Model(target).Clauses(clause.Locking{Strength: "SHARE"}).
-		Where("project_id = ? AND id = ?", projectID, targetID).
-		Pluck("id", &ids).Error; err != nil {
+	if err := query.Pluck("id", &ids).Error; err != nil {
 		return err
 	}
 	if len(ids) == 0 {
@@ -98,6 +113,14 @@ func lockBindingTarget(tx *gorm.DB, projectID, kind, targetID string) error {
 // second delegate binding of the secret, on its target is a constraint error.
 func (s *Store) UpdateSecretBinding(ctx context.Context, binding *model.SecretBinding, change BindingChange) error {
 	return s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
+		// It writes the row twice and adds an event, so its project is held
+		// first.
+		if err := holdProject(tx, binding.ProjectID); err != nil {
+			return err
+		}
+		if err := lockIDs(tx, &model.Secret{}, lockorder.Share, binding.SecretID); err != nil {
+			return err
+		}
 		binding.UpdatedAt = time.Now().UTC()
 		result := tx.Model(&model.SecretBinding{}).
 			Where("project_id = ? AND id = ?", binding.ProjectID, binding.ID).
@@ -133,8 +156,19 @@ func (s *Store) LockSecretBinding(ctx context.Context, projectID, bindingID stri
 	if err != nil {
 		return nil, err
 	}
+	// Its secret first: a binding never changes the secret it is of.
+	var secretIDs []string
+	if err := write.Model(&model.SecretBinding{}).Where("project_id = ? AND id = ?", projectID, bindingID).Pluck("secret_id", &secretIDs).Error; err != nil {
+		return nil, err
+	}
+	if err := holdProject(write, projectID); err != nil {
+		return nil, err
+	}
+	if err := lockIDs(write, &model.Secret{}, lockorder.Share, secretIDs...); err != nil {
+		return nil, err
+	}
 	var binding model.SecretBinding
-	if err := write.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ? AND id = ?", projectID, bindingID).First(&binding).Error; err != nil {
+	if err := write.Clauses(locking(lockorder.Update)).Where("project_id = ? AND id = ?", projectID, bindingID).First(&binding).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrNotFound
 		}
@@ -296,6 +330,9 @@ func (s *Store) DeleteSecretBinding(ctx context.Context, projectID, bindingID st
 		if err != nil {
 			return err
 		}
+		if err := lockBindingSecrets(tx, projectID, []model.SecretBinding{*binding}); err != nil {
+			return err
+		}
 		deleted, err = deleteBindingTreeTx(tx, binding, model.SecretBindingEventDeleted, change)
 		return err
 	})
@@ -303,11 +340,12 @@ func (s *Store) DeleteSecretBinding(ctx context.Context, projectID, bindingID st
 }
 
 // deleteBindingTreeTx deletes binding and its children, an event each, and
-// returns them. The children go as the system's, caused by their parent.
+// returns them. The children go as the system's, caused by their parent. The
+// caller holds their secret (lockBindingSecrets).
 func deleteBindingTreeTx(tx *gorm.DB, binding *model.SecretBinding, event string, change BindingChange) ([]model.SecretBinding, error) {
 	// Lock before reading children: handoff holds this same row through insert.
 	var current model.SecretBinding
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ? AND id = ?", binding.ProjectID, binding.ID).First(&current).Error; err != nil {
+	if err := tx.Clauses(locking(lockorder.Update)).Where("project_id = ? AND id = ?", binding.ProjectID, binding.ID).First(&current).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}
@@ -378,7 +416,14 @@ func DeleteSecretBindingsForTargetTx(tx *gorm.DB, projectID, kind, targetID stri
 
 // deleteBindingsTx deletes bindings with their children, once each: a child
 // that is also in bindings has gone with its parent by the time it is reached.
+// The bindings are one project's. It locks all their secrets first.
 func deleteBindingsTx(tx *gorm.DB, bindings []model.SecretBinding, change BindingChange) ([]model.SecretBinding, error) {
+	if len(bindings) == 0 {
+		return nil, nil
+	}
+	if err := lockBindingSecrets(tx, bindings[0].ProjectID, bindings); err != nil {
+		return nil, err
+	}
 	gone := map[string]bool{}
 	var deleted []model.SecretBinding
 	for i := range bindings {
@@ -440,6 +485,16 @@ func (s *Store) NextSecretBindingExpiry(ctx context.Context) (*time.Time, error)
 func ExpireSecretBindingTx(tx *gorm.DB, binding *model.SecretBinding, now time.Time) ([]model.SecretBinding, error) {
 	current, err := firstByID[model.SecretBinding](tx.Where("project_id = ?", binding.ProjectID), "id", binding.ID)
 	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if err := lockBindingSecrets(tx, current.ProjectID, []model.SecretBinding{*current}); err != nil {
+		return nil, err
+	}
+	// Read again, now that no renewal can come in between.
+	if current, err = firstByID[model.SecretBinding](tx.Where("project_id = ?", binding.ProjectID), "id", binding.ID); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return nil, nil
 		}
@@ -545,6 +600,9 @@ func (s *Store) DeleteReboundBinding(ctx context.Context, projectID, bindingID s
 		if err != nil {
 			return err
 		}
+		if err := lockBindingSecrets(tx, projectID, []model.SecretBinding{*binding}); err != nil {
+			return err
+		}
 		deleted, err = deleteBindingTreeTx(tx, binding, "", change)
 		return err
 	})
@@ -632,11 +690,31 @@ func (s *Store) ListTargetUseBindings(ctx context.Context, projectID, kind, targ
 // removed.
 func (s *Store) PutTargetUseBinding(ctx context.Context, binding *model.SecretBinding, change BindingChange) ([]model.SecretBinding, error) {
 	var removed []model.SecretBinding
-	err := s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
+	err := s.RestartingTransaction(ctx, func(txStore *Store, tx *gorm.DB) error {
+		removed = nil
+		stands := tx.Where("project_id = ? AND target_kind = ? AND target_id = ? AND use AND NOT ssh_identity AND env_name = ?",
+			binding.ProjectID, binding.TargetKind, binding.TargetID, binding.EnvName)
 		var standing []model.SecretBinding
-		if err := tx.Where("project_id = ? AND target_kind = ? AND target_id = ? AND use AND NOT ssh_identity AND env_name = ?",
-			binding.ProjectID, binding.TargetKind, binding.TargetID, binding.EnvName).Find(&standing).Error; err != nil {
+		if err := stands.Session(&gorm.Session{}).Find(&standing).Error; err != nil {
 			return err
+		}
+		if err := holdProject(tx, binding.ProjectID); err != nil {
+			return err
+		}
+		if err := lockBindingTarget(tx, binding.ProjectID, binding.TargetKind, binding.TargetID); err != nil {
+			return err
+		}
+		if err := lockBindingSecrets(tx, binding.ProjectID, append(slices.Clone(standing), *binding)); err != nil {
+			return err
+		}
+		standing = nil
+		if err := stands.Session(&gorm.Session{}).Find(&standing).Error; err != nil {
+			return err
+		}
+		for _, current := range standing {
+			if !settled(tx, "secrets", current.SecretID, lockorder.NoKeyUpdate) {
+				return errLocksMoved
+			}
 		}
 		for i := range standing {
 			current := &standing[i]

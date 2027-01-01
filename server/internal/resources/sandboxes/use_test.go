@@ -324,7 +324,7 @@ func TestAFailedAutomaticRepairIsNotRepeated(t *testing.T) {
 	}
 
 	// Explicit intent moves the generation on, and with it the bound.
-	if _, err := service.recordSandboxIntent(ctx, "project-1", "sb-1", model.DesiredStatePresent, false); err != nil {
+	if _, err := service.recordSandboxIntent(ctx, "project-1", "sb-1", model.DesiredStatePresent, false, ""); err != nil {
 		t.Fatalf("record intent: %v", err)
 	}
 	waitFor(t, func() bool { return storedSandbox(t, service).Converged() })

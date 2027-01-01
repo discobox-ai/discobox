@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
@@ -22,6 +23,9 @@ import (
 func (s *Store) CreateHostTrustRequest(ctx context.Context, req *model.HostTrustRequest) error {
 	return s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
 		if err := lockProject(tx, req.ProjectID); err != nil {
+			return err
+		}
+		if err := lockSandboxes(tx, req.ProjectID, lockorder.NoKeyUpdate, req.SandboxID); err != nil {
 			return err
 		}
 		box, err := firstByID[model.Sandbox](tx.Where("project_id = ?", req.ProjectID), "id", req.SandboxID)
@@ -64,6 +68,9 @@ func (s *Store) FindPendingHostTrustRequest(ctx context.Context, projectID, sand
 // ErrGenerationConflict once it has been answered.
 func (s *Store) UpdateHostTrustRequestIfPending(ctx context.Context, req *model.HostTrustRequest) error {
 	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		if err := lockSandboxes(tx, req.ProjectID, lockorder.NoKeyUpdate, req.SandboxID); err != nil {
+			return err
+		}
 		result := tx.Model(&model.HostTrustRequest{}).
 			Where("project_id = ? AND id = ? AND status = ?", req.ProjectID, req.ID, model.HostTrustRequestStatusPending).
 			Select("*").
@@ -109,6 +116,9 @@ func (s *Store) ListHostTrustRequests(ctx context.Context, projectID, status str
 func (s *Store) ApproveHostTrustRequest(ctx context.Context, req *model.HostTrustRequest, trust *model.HostTrust) error {
 	now := time.Now().UTC()
 	return s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
+		if err := lockSandboxes(tx, req.ProjectID, lockorder.NoKeyUpdate, req.SandboxID); err != nil {
+			return err
+		}
 		if err := tx.Create(trust).Error; err != nil {
 			return err
 		}
@@ -180,16 +190,22 @@ func (s *Store) DeleteHostTrust(ctx context.Context, projectID, sandboxID, trust
 // deleteSandboxHostTrustsTx removes everything a sandbox's host trust asks
 // left behind: a trust is a sandbox's alone and must not outlive it.
 func deleteSandboxHostTrustsTx(tx *gorm.DB, sandboxID string) error {
-	if err := tx.Where("sandbox_id = ?", sandboxID).Delete(&model.HostTrust{}).Error; err != nil {
-		return err
+	for _, rows := range []any{&model.HostTrustRequest{}, &model.HostTrust{}} {
+		if err := deleteMatching(tx, rows, "sandbox_id = ?", sandboxID); err != nil {
+			return err
+		}
 	}
-	return tx.Where("sandbox_id = ?", sandboxID).Delete(&model.HostTrustRequest{}).Error
+	return nil
 }
 
 // denySandboxHostTrustRequestsTx closes a sandbox's open host trust asks as
 // denied (DenySandboxOpenRequestsTx). The trusts approved before stay until
 // purge: an unarchived sandbox keeps them.
 func denySandboxHostTrustRequestsTx(tx *gorm.DB, projectID, sandboxID string) error {
+	if err := lockMatching(tx, &model.HostTrustRequest{}, lockorder.NoKeyUpdate,
+		"project_id = ? AND sandbox_id = ? AND status = ?", projectID, sandboxID, model.HostTrustRequestStatusPending); err != nil {
+		return err
+	}
 	return tx.Model(&model.HostTrustRequest{}).
 		Where("project_id = ? AND sandbox_id = ? AND status = ?", projectID, sandboxID, model.HostTrustRequestStatusPending).
 		Updates(map[string]any{

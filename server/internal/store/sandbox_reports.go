@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
@@ -108,7 +108,12 @@ func (s *Store) onSandboxReports(ctx context.Context, projectID, sandboxID strin
 			continue
 		}
 		err = s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
-			if err := requireRowTx(tx.Model(&model.Sandbox{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+			// The report may write the sandbox twice, and the second write
+			// checks the project.
+			if err := holdProject(tx, projectID); err != nil {
+				return err
+			}
+			if err := requireRowTx(tx.Model(&model.Sandbox{}).Clauses(locking(lockorder.NoKeyUpdate)).
 				Where("project_id = ? AND id = ?", projectID, sandboxID)); err != nil {
 				return err
 			}
@@ -127,16 +132,24 @@ func (s *Store) onSandboxReports(ctx context.Context, projectID, sandboxID strin
 // requireUnmovedTx answers ErrSandboxReportsMoved when one of the sandboxes
 // given, which the transaction has locked, has report rows.
 func requireUnmovedTx(tx *gorm.DB, sandboxIDs []string) error {
+	moved, err := countMoved(tx, sandboxIDs)
+	if err == nil && moved > 0 {
+		return ErrSandboxReportsMoved
+	}
+	return err
+}
+
+// countMoved is how many of the sandboxes given have report rows.
+func countMoved(tx *gorm.DB, sandboxIDs []string) (int, error) {
+	total := 0
 	for chunk := range slices.Chunk(sandboxIDs, reportPage) {
 		var moved int64
 		if err := tx.Model(&model.SandboxStateWatermark{}).Where("sandbox_id IN ?", chunk).Count(&moved).Error; err != nil {
-			return err
+			return 0, err
 		}
-		if moved > 0 {
-			return ErrSandboxReportsMoved
-		}
+		total += int(moved)
 	}
-	return nil
+	return total, nil
 }
 
 // sandboxFactColumns are the columns of a sandbox that an agent status report
@@ -151,7 +164,7 @@ var sandboxFactColumns = []string{
 func lockAgentReportTx(tx *gorm.DB, sandboxID string) (*model.SandboxAgentReport, error) {
 	var rows []model.SandboxAgentReport
 	if err := tx.Select("sandbox_id", "observed_at", "probe_at", "meta_observed_at", "last_active_at").
-		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Clauses(locking(lockorder.NoKeyUpdate)).
 		Where("sandbox_id = ?", sandboxID).Limit(1).Find(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -178,7 +191,7 @@ func (s *Store) recordAgentStatusTx(tx *gorm.DB, report SandboxAgentStatusReport
 			query = query.Where("pool_id = ?", report.PoolID)
 		}
 		if lock {
-			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+			query = query.Clauses(locking(lockorder.NoKeyUpdate))
 		}
 		var sandbox model.Sandbox
 		if err := query.Take(&sandbox).Error; err != nil {
@@ -363,7 +376,7 @@ func (s *Store) UpdateSandboxMeta(ctx context.Context, projectID, sandboxID stri
 			return err
 		}
 		var sandbox model.Sandbox
-		if err := tx.Select(sandboxFactColumns).Clauses(clause.Locking{Strength: "UPDATE"}).
+		if err := tx.Select(sandboxFactColumns).Clauses(locking(lockorder.NoKeyUpdate)).
 			Where("project_id = ? AND id = ?", projectID, sandboxID).Take(&sandbox).Error; err != nil {
 			return mapNotFound(err)
 		}
@@ -514,19 +527,21 @@ func insertSandboxReportsTx(tx *gorm.DB, reports model.SandboxReports) error {
 }
 
 // lockSandboxReportsTx locks a sandbox's report rows, in the order every
-// transaction that locks more than one of them uses, and reports whether the
-// sandbox has any.
+// transaction that locks more than one of them uses, and reports whether it
+// holds all three. A sandbox's rows are inserted together, so it may find only
+// the later ones when the sandbox's reports move to the tables meanwhile. It
+// has missed a row then, which must not be locked after the sandbox.
 func lockSandboxReportsTx(tx *gorm.DB, sandboxID string) (bool, error) {
-	held := false
+	all := true
 	for _, table := range []any{&model.SandboxAgentReport{}, &model.SandboxResourceReport{}, &model.SandboxStateWatermark{}} {
 		var ids []string
-		if err := tx.Model(table).Clauses(clause.Locking{Strength: "UPDATE"}).
+		if err := tx.Model(table).Clauses(locking(lockorder.Update)).
 			Where("sandbox_id = ?", sandboxID).Pluck("sandbox_id", &ids).Error; err != nil {
 			return false, err
 		}
-		held = held || len(ids) > 0
+		all = all && len(ids) > 0
 	}
-	return held, nil
+	return all, nil
 }
 
 func deleteSandboxReportsTx(tx *gorm.DB, sandboxID string) error {

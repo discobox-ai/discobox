@@ -145,14 +145,12 @@ flowchart LR
   names, where the old routes allowed it, answers 409 naming each binding and
   place (`refuseStrandingBindingsTx`, over `store.StrandedPlaceBindings`),
   so the person editing is told rather than left with grants the proxy
-  refuses. The edit reads the secret locked (`store.LockSecret`) and its
-  bindings after writing it, in one transaction, so a discobox's handoff and a
-  harness writer, which lock or write that row, are serialized with it, and
-  so is a person's binding write (create, update, a create's bindings,
-  approval), which checks its body places against the secret read `FOR
-  SHARE`, after its target, in its own transaction
-  (`store.ShareBindingSecret`, #1171): whichever commits second sees the
-  other. A binding already stranded before the edit, or
+  refuses. The edit locks the secret (`store.LockSecrets`), reads its bindings,
+  and then writes the secret, in one transaction. Every binding write (a person's create
+  or update, a create's bindings, an approval, a handoff) locks the same secret
+  in its own transaction (`store.LockBindings`) before it checks its body
+  places. So an edit and a binding write run one after the other, and the
+  second sees the first (#1171). A binding already stranded before the edit, or
   held to routes that sent the credential nowhere, does not block it. The
   harness writers, which add route constraints with nobody to read a refusal,
   take the stranded routes from such bindings instead, removing one left with
@@ -160,7 +158,7 @@ flowchart LR
 - **A binding lives as long as its target and its parent.** Deleting a sandbox,
   harness config or secret deletes the bindings on it, and what was handed on
   under them (`store.DeleteSecretBindingsForTargetTx`); `CreateSecretBinding`
-  reads the target `FOR SHARE` against the delete's `FOR UPDATE`. Deleting a
+  locks the target `FOR SHARE`, or more strongly, against the delete's `FOR UPDATE`. Deleting a
   binding deletes its children (`DeleteSecretBinding` answers every ID).
 - **Expiry is swept, not polled.** `BindingExpiryReconciler`
   (`secretBindingExpiry`, one row) removes lapsed bindings and their children
@@ -185,10 +183,9 @@ for a program that signs with it or sends it where a swap cannot reach.
   create): the secret allows it (`Secret.AllowRaw`), and the binding is a
   use. Clearing `AllowRaw` deletes the raw
   bindings that stand (`deleteRawBindingsTx`), each recorded and its holders
-  marked. Both read the secret locked in their own transaction — the clear
-  `FOR UPDATE`, a person's binding write `FOR SHARE`
-  (`store.ShareBindingSecret`) — so a raw binding written beside the clear is
-  either deleted by it or refused.
+  marked. The clear (`store.LockSecrets`) and a binding write
+  (`store.LockBindings`) each lock the secret in their own transaction, so a
+  raw binding written beside the clear is either deleted by it or refused.
 - **A person, or a lead under a delegation passing it on raw, and nothing
   asks.** No request asks for raw, and a discobox never allows raw on a
   secret (`guardAllowRaw`). A person approving may grant the value itself

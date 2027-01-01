@@ -137,7 +137,7 @@ func (s *Service) CreateSandboxSecretBinding(ctx context.Context, projectID, tar
 		return nil, err
 	}
 	err = s.store.Transaction(ctx, func(txStore *store.Store, tx *gorm.DB) error {
-		if err := StoreSandboxBindingsTx(ctx, txStore, prepared); err != nil {
+		if err := StoreSandboxBindingsTx(ctx, txStore, nil, prepared); err != nil {
 			return err
 		}
 		return s.markBindingHolders(ctx, txStore, tx, *prepared.Bindings[0])

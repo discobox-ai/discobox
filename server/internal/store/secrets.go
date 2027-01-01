@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/discobox-ai/discobox/pkg/secretformat"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/encryption"
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
@@ -216,36 +216,6 @@ func (s *Store) SignedInHarnessConfigs(ctx context.Context, projectID string) ([
 	return configIDs, nil
 }
 
-// LockSecret reads a project's secret FOR UPDATE, on the caller's
-// transaction: a write decided from the row it read (a route edit judged
-// against the routes it replaces) holds it until commit, so no other writer's
-// change lands between the read and the write.
-func (s *Store) LockSecret(ctx context.Context, projectID, secretID string) (*model.Secret, error) {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return firstByID[model.Secret](write.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ?", projectID), "id", secretID)
-}
-
-// ShareBindingSecret reads a binding's target and then its secret FOR SHARE,
-// on the caller's transaction, refusing a target the project does not hold.
-// A person's binding write checks its routes against the secret it returns
-// (#1171): a route edit (UpdateSecret, a harness writer) takes the secret FOR
-// UPDATE, so the two serialize and whichever commits second sees the other.
-// The target goes first, as a discobox's handoff locks its sandboxes before
-// the secret, so the two never wait on each other in opposite orders.
-func (s *Store) ShareBindingSecret(ctx context.Context, projectID, secretID, targetKind, targetID string) (*model.Secret, error) {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if err := lockBindingTarget(write, projectID, targetKind, targetID); err != nil {
-		return nil, err
-	}
-	return firstByID[model.Secret](write.Clauses(clause.Locking{Strength: "SHARE"}).Where("project_id = ?", projectID), "id", secretID)
-}
-
 // GetSecretByName reads a project's secret by its name, which is unique in
 // the project.
 func (s *Store) GetSecretByName(ctx context.Context, projectID, name string) (*model.Secret, error) {
@@ -359,7 +329,16 @@ func (s *Store) UpdateSecret(ctx context.Context, secret *model.Secret) error {
 	// is: a row saying a credential was refused, standing against a credential
 	// that is no longer there, is the state this must not leave behind. The
 	// same goes for an ask for a new value, which the write has answered.
-	if err := s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
+	if err := s.RestartingTransaction(ctx, func(txStore *Store, tx *gorm.DB) error {
+		// A new value answers what waits for one and clears what was refused
+		// of the old one, and a restamp only the first. Another write moves
+		// neither.
+		if err := lockSecrets(tx, sealed.ProjectID, secretScope{
+			SecretLocks: SecretLocks{SecretIDs: []string{sealed.ID}},
+			strength:    lockorder.Update, requests: replacedValue || restamped, refusals: replacedValue,
+		}); err != nil {
+			return err
+		}
 		// When the value stays, so do the fields that describe it: they have
 		// a writer of their own (MarkSecretValueStale), and a row read before
 		// that write must not put the old ones back (store DESIGN, "Field
@@ -386,18 +365,19 @@ func (s *Store) UpdateSecret(ctx context.Context, secret *model.Secret) error {
 		if !replacedValue && !restamped {
 			return nil
 		}
+		if err := txStore.answerRefreshRequestsTx(tx, sealed.ProjectID, sealed.ID, &model.SecretRefreshAnswer{
+			AnsweredAt: time.Now().UTC(),
+			Via:        model.SecretRefreshViaUpdate,
+		}); err != nil {
+			return err
+		}
 		// A restamp keeps what was recorded against the value: the bytes are
 		// the same, so it is the same credential an upstream refused. It still
 		// answers the ask for a new value, which it has.
-		if replacedValue {
-			if err := txStore.clearSecretRejections(tx, sealed.ProjectID, sealed.ID); err != nil {
-				return err
-			}
+		if !replacedValue {
+			return nil
 		}
-		return txStore.answerRefreshRequestsTx(tx, sealed.ProjectID, sealed.ID, &model.SecretRefreshAnswer{
-			AnsweredAt: time.Now().UTC(),
-			Via:        model.SecretRefreshViaUpdate,
-		})
+		return txStore.clearSecretRejections(tx, sealed.ProjectID, sealed.ID)
 	}); err != nil {
 		return err
 	}
@@ -519,8 +499,17 @@ func (s *Store) FindPendingRefreshRequest(ctx context.Context, projectID, secret
 
 // CreateSecretRefreshRequest opens a refresh request. A second open one on the
 // same secret is a constraint error the caller reads as already open.
+//
+// The secret is held for share, so that a write that replaces its value and
+// answers what waits for it either sees this request or comes first.
 func (s *Store) CreateSecretRefreshRequest(ctx context.Context, req *model.SecretRefreshRequest) error {
 	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		if err := lockSandboxes(tx, req.ProjectID, lockorder.NoKeyUpdate, req.SandboxID); err != nil {
+			return err
+		}
+		if err := lockIDs(tx, &model.Secret{}, lockorder.Share, req.SecretID); err != nil {
+			return err
+		}
 		if err := tx.Create(req).Error; err != nil {
 			return err
 		}
@@ -560,22 +549,49 @@ func (s *Store) ListSecretRefreshRequests(ctx context.Context, projectID, status
 // The request moves from the discobox that needed it before to this one, and
 // both are noted: its approval leaves the one and joins the other.
 func (s *Store) SetRefreshRequestSandbox(ctx context.Context, projectID, requestID, sandboxID string) error {
-	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
-		open := tx.Model(&model.SecretRefreshRequest{}).
-			Where("project_id = ? AND id = ? AND status = ?", projectID, requestID, model.SecretRefreshStatusPending)
-		var before []string
-		if err := open.Session(&gorm.Session{}).Pluck("sandbox_id", &before).Error; err != nil {
+	return s.RestartingTransaction(ctx, func(txStore *Store, tx *gorm.DB) error {
+		open, err := lockOpenRefreshRequest(tx, projectID, requestID, sandboxID)
+		if err != nil || open == nil || open.SandboxID == sandboxID {
 			return err
 		}
-		if len(before) == 0 || before[0] == sandboxID {
-			return nil
-		}
-		if err := open.Update("sandbox_id", sandboxID).Error; err != nil {
+		if err := tx.Model(&model.SecretRefreshRequest{}).Where("id = ?", open.ID).Update("sandbox_id", sandboxID).Error; err != nil {
 			return err
 		}
-		txStore.attentionChanged(before[0], sandboxID)
+		txStore.attentionChanged(open.SandboxID, sandboxID)
 		return nil
 	})
+}
+
+// lockOpenRefreshRequest locks one refresh request that is still open, after
+// the discobox that waits on it, the one it moves to, if any, and its secret,
+// which a writer of a new value holds while it answers what waits. It answers
+// nil for a request that is not open.
+func lockOpenRefreshRequest(tx *gorm.DB, projectID, requestID, movesTo string) (*model.SecretRefreshRequest, error) {
+	read := func(db *gorm.DB) (*model.SecretRefreshRequest, error) {
+		var rows []model.SecretRefreshRequest
+		if err := db.Where("project_id = ? AND id = ? AND status = ?", projectID, requestID, model.SecretRefreshStatusPending).
+			Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
+			return nil, err
+		}
+		return &rows[0], nil
+	}
+	open, err := read(tx)
+	if err != nil || open == nil {
+		return nil, err
+	}
+	if err := lockSandboxes(tx, projectID, lockorder.NoKeyUpdate, open.SandboxID, movesTo); err != nil {
+		return nil, err
+	}
+	if err := lockIDs(tx, &model.Secret{}, lockorder.Share, open.SecretID); err != nil {
+		return nil, err
+	}
+	if open, err = read(tx.Clauses(locking(lockorder.NoKeyUpdate))); err != nil || open == nil {
+		return nil, err
+	}
+	if open.SandboxID != "" && !settled(tx, "sandboxes", open.SandboxID, lockorder.NoKeyUpdate) {
+		return nil, errLocksMoved
+	}
+	return open, nil
 }
 
 // AnswerRefreshRequest closes one open refresh request with how it was
@@ -600,21 +616,18 @@ func (s *Store) DismissRefreshRequest(ctx context.Context, projectID, requestID 
 // the discobox it was waiting on. It returns ErrGenerationConflict when the
 // request is no longer open.
 func (s *Store) closeRefreshRequest(ctx context.Context, projectID, requestID string, closing func(open *gorm.DB) *gorm.DB) error {
-	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
-		open := tx.Model(&model.SecretRefreshRequest{}).
-			Where("project_id = ? AND id = ? AND status = ?", projectID, requestID, model.SecretRefreshStatusPending)
-		var waiting []string
-		if err := open.Session(&gorm.Session{}).Pluck("sandbox_id", &waiting).Error; err != nil {
+	return s.RestartingTransaction(ctx, func(txStore *Store, tx *gorm.DB) error {
+		open, err := lockOpenRefreshRequest(tx, projectID, requestID, "")
+		if err != nil {
 			return err
 		}
-		res := closing(open)
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected == 0 {
+		if open == nil {
 			return ErrGenerationConflict
 		}
-		txStore.attentionChanged(waiting...)
+		if err := closing(tx.Model(&model.SecretRefreshRequest{}).Where("id = ?", open.ID)).Error; err != nil {
+			return err
+		}
+		txStore.attentionChanged(open.SandboxID)
 		return nil
 	})
 }
@@ -670,10 +683,17 @@ func (s *Store) UpdateSecretValueIfUnchanged(ctx context.Context, secret *model.
 	return nil
 }
 
+// DeleteSecret deletes a secret with everything that names it. Inside a larger
+// transaction, the caller has locked it first, with what else that
+// transaction writes (LockSecrets).
 func (s *Store) DeleteSecret(ctx context.Context, projectID, secretID string) error {
-	return s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
+	return s.RestartingTransaction(ctx, func(txStore *Store, tx *gorm.DB) error {
 		sec, err := firstByID[model.Secret](tx.Where("project_id = ?", projectID), "id", secretID)
 		if err != nil {
+			return err
+		}
+		secretID = sec.ID
+		if err := txStore.LockSecrets(ctx, projectID, SecretLocks{SecretIDs: []string{secretID}}); err != nil {
 			return err
 		}
 		// Null the encrypted value before the row is deleted below, so the
@@ -686,22 +706,23 @@ func (s *Store) DeleteSecret(ctx context.Context, projectID, secretID string) er
 		if _, err := deleteSecretBindingsBySecretTx(tx, projectID, secretID); err != nil {
 			return err
 		}
-		open := tx.Where("project_id = ? AND secret_id = ? AND status = ?", projectID, secretID, model.SecretRefreshStatusPending)
-		var waiting []string
-		if err := open.Session(&gorm.Session{}).Model(&model.SecretRefreshRequest{}).Pluck("sandbox_id", &waiting).Error; err != nil {
-			return err
-		}
-		if err := open.Delete(&model.SecretRefreshRequest{}).Error; err != nil {
-			return err
-		}
-		txStore.attentionChanged(waiting...)
-		if err := s.deleteSandboxSecretsBySecret(tx, secretID); err != nil {
-			return err
-		}
-		if err := txStore.clearSecretRejections(tx, projectID, secretID); err != nil {
+		if err := deleteSandboxSecretsBySecret(tx, secretID); err != nil {
 			return err
 		}
 		if err := tx.Where("secret_id = ?", secretID).Delete(&model.SecretPlanObservation{}).Error; err != nil {
+			return err
+		}
+		var waiting []string
+		if err := tx.Model(&model.SecretRefreshRequest{}).
+			Where("project_id = ? AND secret_id = ? AND status = ?", projectID, secretID, model.SecretRefreshStatusPending).
+			Pluck("sandbox_id", &waiting).Error; err != nil {
+			return err
+		}
+		if err := deleteMatching(tx, &model.SecretRefreshRequest{}, "project_id = ? AND secret_id = ? AND status = ?", projectID, secretID, model.SecretRefreshStatusPending); err != nil {
+			return err
+		}
+		txStore.attentionChanged(waiting...)
+		if err := txStore.clearSecretRejections(tx, projectID, secretID); err != nil {
 			return err
 		}
 		return tx.Delete(sec).Error
@@ -717,6 +738,9 @@ func (s *Store) CreateSecretRequest(ctx context.Context, req *model.SecretReques
 	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
 		if req.SandboxID != "" {
 			if err := lockProject(tx, req.ProjectID); err != nil {
+				return err
+			}
+			if err := lockSandboxes(tx, req.ProjectID, lockorder.NoKeyUpdate, req.SandboxID); err != nil {
 				return err
 			}
 			box, err := firstByID[model.Sandbox](tx.Where("project_id = ?", req.ProjectID), "id", req.SandboxID)
@@ -825,6 +849,9 @@ func (s *Store) UpdateSecretRequestIfPending(ctx context.Context, req *model.Sec
 		req.DecidedAt = closedAt(time.Now())
 	}
 	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		if err := lockSandboxes(tx, req.ProjectID, lockorder.NoKeyUpdate, req.SandboxID); err != nil {
+			return err
+		}
 		result := tx.Model(&model.SecretRequest{}).
 			Where("project_id = ? AND id = ? AND status = ?", req.ProjectID, req.ID, model.SecretRequestStatusPending).
 			Select("*").
@@ -844,7 +871,13 @@ func (s *Store) UpdateSecretRequestIfPending(ctx context.Context, req *model.Sec
 // with the answer given, for a writer that knows more about the value than an
 // ordinary update does.
 func (s *Store) AnswerOpenRefreshRequests(ctx context.Context, projectID, secretID string, answer *model.SecretRefreshAnswer) error {
-	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+	return s.RestartingTransaction(ctx, func(txStore *Store, tx *gorm.DB) error {
+		if err := lockSecrets(tx, projectID, secretScope{
+			SecretLocks: SecretLocks{SecretIDs: []string{secretID}},
+			strength:    lockorder.NoKeyUpdate, requests: true,
+		}); err != nil {
+			return err
+		}
 		return txStore.answerRefreshRequestsTx(tx, projectID, secretID, answer)
 	})
 }
@@ -852,6 +885,10 @@ func (s *Store) AnswerOpenRefreshRequests(ctx context.Context, projectID, secret
 // denySandboxSecretRequestsTx closes a sandbox's open secret requests as
 // denied by system, each part with it (DenySandboxOpenRequestsTx).
 func denySandboxSecretRequestsTx(tx *gorm.DB, projectID, sandboxID string) error {
+	if err := lockMatching(tx, &model.SecretRequest{}, lockorder.NoKeyUpdate,
+		"project_id = ? AND sandbox_id = ? AND status = ?", projectID, sandboxID, model.SecretRequestStatusPending); err != nil {
+		return err
+	}
 	return tx.Model(&model.SecretRequest{}).
 		Where("project_id = ? AND sandbox_id = ? AND status = ?",
 			projectID, sandboxID, model.SecretRequestStatusPending).

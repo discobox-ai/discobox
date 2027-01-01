@@ -8,13 +8,13 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/discobox-ai/x/gormdb"
 
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/poolauth"
 	"github.com/discobox-ai/discobox/pkg/poolhealth"
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
@@ -46,18 +46,21 @@ func (s *Store) ListPoolsForProviderInstance(ctx context.Context, projectID, pro
 	return pools, err
 }
 
+// CreatePool holds the project while it adds the pool, so none appears under a
+// transaction that holds it to decide from a provider's pools (LockProject).
 func (s *Store) CreatePool(ctx context.Context, pool *model.Pool) error {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return err
-	}
-	if err := write.Create(pool).Error; err != nil {
-		if gormdb.IsUniqueViolation(err, "idx_pool_project_name", "pools", "project_id", "name") {
-			return ErrPoolNameTaken
+	return s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
+		if err := lockProject(tx, pool.ProjectID); err != nil {
+			return err
 		}
-		return err
-	}
-	return nil
+		if err := tx.Create(pool).Error; err != nil {
+			if gormdb.IsUniqueViolation(err, "idx_pool_project_name", "pools", "project_id", "name") {
+				return ErrPoolNameTaken
+			}
+			return err
+		}
+		return nil
+	})
 }
 
 // ErrPoolNameTaken is CreatePool's and UpdatePool's refusal of a name another
@@ -66,13 +69,18 @@ func (s *Store) CreatePool(ctx context.Context, pool *model.Pool) error {
 // the service checks no name first.
 var ErrPoolNameTaken = errors.New("a pool in this project already holds that name")
 
+// GetPool reads a pool, and locks it when it is read in a transaction, which
+// may write it.
 func (s *Store) GetPool(ctx context.Context, projectID, poolID string) (*model.Pool, error) {
 	read, err := s.getRead(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if s.txWrite != nil {
-		read = read.Clauses(clause.Locking{Strength: "UPDATE"})
+		if err := holdProject(read, projectID); err != nil {
+			return nil, err
+		}
+		read = read.Clauses(locking(s.parentStrength()))
 	}
 	return firstByID[model.Pool](read.Where("project_id = ?", projectID), "id", poolID)
 }
@@ -91,14 +99,22 @@ func (s *Store) GetPoolByName(ctx context.Context, projectID, name string) (*mod
 
 func (s *Store) UpdatePool(ctx context.Context, pool *model.Pool) error {
 	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		// Locked before its sandboxes, and they before it is written: a
+		// sandbox joins a pool by a lock that waits for this one.
+		lock := locking(txStore.parentStrength())
+		if held(tx, "pools", pool.ID, lockorder.NoKeyUpdate) {
+			lock = locking(lockorder.NoKeyUpdate)
+		}
+		if err := holdProject(tx, pool.ProjectID); err != nil {
+			return err
+		}
 		var previous model.Pool
-		err := tx.Select("name").Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Where("id = ?", pool.ID).Take(&previous).Error
+		err := tx.Select("id", "name").Clauses(lock).Where("id = ?", pool.ID).Take(&previous).Error
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		referenceChanged := err == nil && previous.Name != pool.Name
-		if referenceChanged {
-			if err := lockSandboxReference(tx, &model.Pool{}, pool.ID, "UPDATE", ""); err != nil {
+		if err == nil && previous.Name != pool.Name {
+			if err := txStore.sandboxReferenceRenamed(tx, pool.ProjectID, "pool_id", pool.ID); err != nil {
 				return err
 			}
 		}
@@ -108,9 +124,6 @@ func (s *Store) UpdatePool(ctx context.Context, pool *model.Pool) error {
 				return ErrPoolNameTaken
 			}
 			return result.Error
-		}
-		if result.RowsAffected != 0 && referenceChanged {
-			return txStore.sandboxReferenceChanged(tx, pool.ProjectID, "pool_id", pool.ID)
 		}
 		return nil
 	})
@@ -202,6 +215,10 @@ func (s *Store) RecordPoolRestart(ctx context.Context, poolID string, restart mo
 			Where("id = ?", poolID).
 			Select("last_restart").
 			Updates(&model.Pool{LastRestart: &restart}).Error; err != nil {
+			return err
+		}
+		// All of them before the first is written.
+		if err := lockIDs(tx, &model.Sandbox{}, lockorder.NoKeyUpdate, ids...); err != nil {
 			return err
 		}
 		for _, sandboxID := range ids {
@@ -340,13 +357,9 @@ func (s *Store) RecordPoolHost(ctx context.Context, poolID string, runtimeState 
 // agent's first heartbeat stamps, since a key recorded is no agent heard
 // from. A pool enrolled again with the same key changes nothing.
 func (s *Store) EnrollPool(ctx context.Context, poolID, publicKey string) (*model.Pool, error) {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return nil, err
-	}
 	var pool model.Pool
-	err = write.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&pool, "id = ?", poolID).Error; err != nil {
+	err := s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
+		if err := tx.Clauses(locking(lockorder.NoKeyUpdate)).First(&pool, "id = ?", poolID).Error; err != nil {
 			return mapNotFound(err)
 		}
 		pool.PublicKey = publicKey
@@ -390,7 +403,7 @@ func (s *Store) UpdatePoolStatus(ctx context.Context, poolID string, hosts platf
 	now := time.Now().UTC()
 	var stored model.Pool
 	err = s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&stored, "id = ?", poolID).Error; err != nil {
+		if err := tx.Clauses(locking(lockorder.NoKeyUpdate)).First(&stored, "id = ?", poolID).Error; err != nil {
 			return mapNotFound(err)
 		}
 		declaresNamed := recordPoolPlatform(&stored, hosts)
@@ -756,12 +769,13 @@ func (s *Store) settleSandboxPlatform(ctx context.Context, sandbox *model.Sandbo
 // BeginPoolHealthChecks invalidates reports from the previous server process.
 // It runs before workers or HTTP listeners start. Identity and lifecycle survive.
 func (s *Store) BeginPoolHealthChecks(ctx context.Context) error {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return err
-	}
-	return write.WithContext(ctx).Model(&model.Pool{}).Where("1 = 1").
-		UpdateColumn("health_check_started_at", time.Now().UTC()).Error
+	return s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
+		if err := lockMatching(tx, &model.Pool{}, lockorder.NoKeyUpdate, "1 = 1"); err != nil {
+			return err
+		}
+		return tx.Model(&model.Pool{}).Where("1 = 1").
+			UpdateColumn("health_check_started_at", time.Now().UTC()).Error
+	})
 }
 
 // RecordHostMemoryPressure sets what the server reads of its own machine's
@@ -774,27 +788,42 @@ func (s *Store) BeginPoolHealthChecks(ctx context.Context) error {
 // narrow update of its own column, like the telemetry writers above, and
 // leaves updated_at alone: the pool did not change, the machine under it did.
 func (s *Store) RecordHostMemoryPressure(ctx context.Context, providerTypes []string, pressure *model.PoolHostMemoryPressure) error {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return err
-	}
-	local := write.Model(&model.SandboxProviderInstance{}).Select("id").Where("type IN ?", providerTypes)
-	others := write.WithContext(ctx).Model(&model.Pool{}).Where("host_memory_pressure IS NOT NULL")
-	if pressure == nil || len(providerTypes) == 0 {
-		return others.UpdateColumn("host_memory_pressure", nil).Error
-	}
-	encoded, err := json.Marshal(pressure)
-	if err != nil {
-		return err
-	}
-	return write.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&model.Pool{}).
-			Where("host_memory_pressure IS NOT NULL AND provider_instance_id NOT IN (?)", local).
-			UpdateColumn("host_memory_pressure", nil).Error; err != nil {
+	var value any
+	if pressure != nil && len(providerTypes) > 0 {
+		encoded, err := json.Marshal(pressure)
+		if err != nil {
 			return err
 		}
-		return tx.Model(&model.Pool{}).
-			Where("provider_instance_id IN (?) AND (host_memory_pressure IS NULL OR host_memory_pressure <> ?)", local, string(encoded)).
-			UpdateColumn("host_memory_pressure", string(encoded)).Error
+		value = string(encoded)
+	}
+	return s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
+		local := tx.Model(&model.SandboxProviderInstance{}).Select("id").Where("type IN ?", providerTypes)
+		cleared := tx.Where("host_memory_pressure IS NOT NULL")
+		if value != nil {
+			cleared = cleared.Where("provider_instance_id NOT IN (?)", local)
+		}
+		set := tx.Where("provider_instance_id IN (?) AND (host_memory_pressure IS NULL OR host_memory_pressure <> ?)", local, value)
+		var clears, sets []string
+		if err := tx.Model(&model.Pool{}).Where(cleared).Pluck("id", &clears).Error; err != nil {
+			return err
+		}
+		if value != nil {
+			if err := tx.Model(&model.Pool{}).Where(set).Pluck("id", &sets).Error; err != nil {
+				return err
+			}
+		}
+		// Both kinds together, in ID order, before either is written.
+		if err := lockIDs(tx, &model.Pool{}, lockorder.NoKeyUpdate, slices.Concat(clears, sets)...); err != nil {
+			return err
+		}
+		if len(clears) > 0 {
+			if err := tx.Model(&model.Pool{}).Where("id IN ?", clears).UpdateColumn("host_memory_pressure", nil).Error; err != nil {
+				return err
+			}
+		}
+		if len(sets) == 0 {
+			return nil
+		}
+		return tx.Model(&model.Pool{}).Where("id IN ?", sets).UpdateColumn("host_memory_pressure", value).Error
 	})
 }

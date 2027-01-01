@@ -56,7 +56,7 @@ func TestPostgresAPersonsBindingWriteWaitsForARouteEdit(t *testing.T) {
 				}
 				write = func() error {
 					return st.Transaction(ctx, func(txStore *store.Store, _ *gorm.DB) error {
-						return resourcesecrets.StoreSandboxBindingsTx(ctx, txStore, prepared)
+						return resourcesecrets.StoreSandboxBindingsTx(ctx, txStore, nil, prepared)
 					})
 				}
 			case "approval":
@@ -75,7 +75,7 @@ func TestPostgresAPersonsBindingWriteWaitsForARouteEdit(t *testing.T) {
 			edit := make(chan error, 1)
 			go func() {
 				edit <- st.Transaction(context.Background(), func(txStore *store.Store, _ *gorm.DB) error {
-					sec, err := txStore.LockSecret(context.Background(), "project-1", secret.ID)
+					sec, err := lockSecretRow(txStore, secret.ID)
 					if err != nil {
 						return err
 					}
@@ -88,7 +88,7 @@ func TestPostgresAPersonsBindingWriteWaitsForARouteEdit(t *testing.T) {
 			<-locked
 			result := make(chan error, 1)
 			go func() { result <- write() }()
-			waiting := waitForLockWaiter(t, admin, "FOR SHARE")
+			waiting := waitForLockWaiter(t, admin, "FOR NO KEY UPDATE")
 			close(release)
 			if err := <-edit; err != nil {
 				t.Fatal(err)
@@ -175,12 +175,12 @@ func TestPostgresACreatesBindingsLockTheirSecretsInIDOrder(t *testing.T) {
 	writer := make(chan error, 1)
 	go func() {
 		writer <- st.Transaction(context.Background(), func(txStore *store.Store, _ *gorm.DB) error {
-			if _, err := txStore.LockSecret(context.Background(), "project-1", first.ID); err != nil {
+			if _, err := lockSecretRow(txStore, first.ID); err != nil {
 				return err
 			}
 			close(locked)
 			<-release
-			_, err := txStore.LockSecret(context.Background(), "project-1", second.ID)
+			_, err := lockSecretRow(txStore, second.ID)
 			return err
 		})
 	}()
@@ -188,10 +188,10 @@ func TestPostgresACreatesBindingsLockTheirSecretsInIDOrder(t *testing.T) {
 	create := make(chan error, 1)
 	go func() {
 		create <- st.Transaction(ctx, func(txStore *store.Store, _ *gorm.DB) error {
-			return resourcesecrets.StoreSandboxBindingsTx(ctx, txStore, prepared)
+			return resourcesecrets.StoreSandboxBindingsTx(ctx, txStore, nil, prepared)
 		})
 	}()
-	waiting := waitForLockWaiter(t, admin, "FOR SHARE")
+	waiting := waitForLockWaiter(t, admin, "FOR NO KEY UPDATE")
 	close(release)
 	if err := <-writer; err != nil {
 		t.Fatalf("the writer holding the earlier secret: %v", err)

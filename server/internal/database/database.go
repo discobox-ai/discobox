@@ -18,6 +18,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/hostscope"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/server/internal/cluster"
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -92,7 +93,7 @@ func watchPools(pools *gormdb.Pools, stallDumpDir string) error {
 	if err := timeWriteTransactions(pools.Write, slowWriteTx, slowCommit, log.Printf, metrics); err != nil {
 		return err
 	}
-	watches := []func(*gorm.DB) error{metrics.watch}
+	watches := []func(*gorm.DB) error{metrics.watch, lockorder.Watch}
 	if stallDumpDir != "" {
 		dumps := newStallDumps(stallDumpDir)
 		watches = append(watches, dumps.watch)

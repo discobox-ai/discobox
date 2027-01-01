@@ -24,8 +24,8 @@ func (s *Service) ResetHarnessConfig(ctx context.Context, projectID, configID st
 	if _, err := s.store.GetHarnessConfig(ctx, projectID, configID); err != nil {
 		return nil, apperrors.NotFound(err, "harness config not found")
 	}
-	if err := s.store.Transaction(ctx, func(tx *store.Store, db *gorm.DB) error {
-		config, err := tx.GetHarnessConfig(ctx, projectID, configID)
+	if err := s.store.RestartingTransaction(ctx, func(tx *store.Store, db *gorm.DB) error {
+		config, err := lockHarnessConfig(ctx, tx, projectID, configID)
 		if err != nil {
 			return err
 		}

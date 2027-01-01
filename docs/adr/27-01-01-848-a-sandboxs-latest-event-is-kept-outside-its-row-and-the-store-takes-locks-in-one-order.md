@@ -1,11 +1,12 @@
 # 27-01-01-848 — A sandbox's latest event is kept outside its row, and the store takes locks in one order
 
-- **Status**: Proposed. It would amend
+- **Status**: Accepted. It amends
   [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
   §2, which keeps the number of a sandbox's latest event in
   `sandboxes.event_seq` and lets the event recorder lock sandboxes just before
   the commit.
 - **Date**: 2027-01-01
+- Accepted by merging #3122, 2027-01-01
 - **Issue**: [#3120](https://github.com/discobox-ai/discobox/issues/3120)
 - **Relates to**:
   [26-12-31-025](26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md),

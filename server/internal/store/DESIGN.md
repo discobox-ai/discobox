@@ -24,6 +24,7 @@ flowchart LR
     store --> db[(GORM write, read, and current-read handles)]
     store --> model[internal/model]
     store --> encryption[internal/encryption Keyring]
+    store -- "which rows a transaction holds" --> lockorder[internal/lockorder]
     encryption -- "data keys (EncryptionKeys)" --> store
     store -- "binding expiry mark (MarkAtTx)" --> reconcile[internal/reconcile]
 ```
@@ -71,6 +72,58 @@ statement does not need one — except a write of a sandbox column its events
 report (below), which commits with its event. Nothing is published on commit: a
 waiting caller re-reads the rows rather than being told
 ([ADR 0081](../../../docs/adr/0081-project-events-are-not-persisted-and-the-wait-polls.md)).
+
+Every transaction takes its row locks in one order, and `lockorder` checks
+each statement against it. [REVIEW.md](REVIEW.md#lock-order) states the order,
+the rules, and which call to start a transaction with.
+
+```mermaid
+flowchart TD
+    fn["fn: locks and writes, top of the order down"] --> flush["reconcile marks that fn put off, by type and ID"]
+    flush --> events["sandbox events: the counter, the event rows, sandbox_latest_events"]
+    events --> commit
+```
+
+`lockorder` learns of locks from GORM callbacks that `lockorder.Watch` installs
+on a write handle. `database.New` calls it. The store needs them in production,
+because it asks `lockorder` which rows a transaction holds (`held` and
+`settled` in `locks.go`). The answer decides whether a lock is taken again,
+whether an operation starts again, and whether `LockProject`,
+`DenySandboxOpenRequestsTx`, and `AttachSandboxHarnessConfig` answer that the
+row does not exist. On a write handle without the callbacks, those calls fail for
+rows that exist.
+
+A running server records the rows of an `INSERT` and of a `SELECT ... FOR`
+exactly. It reads the rows of an `UPDATE` or a `DELETE` from the statement
+alone, so that the record costs no query, and it may not know all of them. A
+test finds those rows by running the statement's conditions first. So a test
+can find a mistake in the order that a running server misses.
+
+`RestartingTransaction` runs its callback again when the sandboxes or the
+harness configs that it affects moved while it took its locks. After 5 attempts
+the caller gets a 503 and nothing is written.
+
+### While an older server shares the database
+
+A server below `model.ServerLevelLockOrder` finds a sandbox's latest event in
+`sandboxes.event_seq` alone, and its inserts lock a parent through the foreign
+key check alone. `SetOlderServers` tells the store whether one is live. The
+service calls it at the beginning of `InitializeDefaults` and then on each check
+of the servers' levels. `MergeSandboxReports` and `BackfillSandboxEvents` run
+earlier, in `database.Migrate`, before the server can know. They always write
+`event_seq`, as if an older server were live. While an older server is live, the
+store does three things
+([ADR 27-01-01-848](../../../docs/adr/27-01-01-848-a-sandboxs-latest-event-is-kept-outside-its-row-and-the-store-takes-locks-in-one-order.md) §6):
+
+- Every event's number is also written to `event_seq`, and each call brings
+  that column up to date for the sandboxes that are behind. The call never
+  lowers the column, because an older server may have just recorded a newer
+  event there.
+- The locks that keep new rows out of a project, a pool, or a harness config
+  are `FOR UPDATE`.
+- The latest event is the larger of the two numbers. The store reads it that
+  way whether or not an older server is live, because one may have written the
+  column last.
 
 ## Sandbox Events
 
@@ -134,30 +187,24 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   (`SecretHarnessOwners`, `rejectionShownOn`), and only on a sandbox whose
   desired state is present. A refusal aged out is cleared, and noted, by the
   secrets resource's expiry sweep (`ClearSecretRejectionsSeenBefore`).
-- A writer that notes a sandbox whose row it does not hold gets that row
-  locked by the event record at commit, after every row it already holds. One
-  that also holds another sandbox's row locks the noted ones with it, in ID
-  order, before writing: `DenySandboxOpenRequestsTx` and
-  `clearSandboxChildrenTx` lock the adoption requesters they note together
-  with the archived or purged sandbox.
+- A writer locks every sandbox that it notes, together with those that it
+  writes, before it writes any. Recording then takes no lock on a sandbox.
+  `DenySandboxOpenRequestsTx` and `clearSandboxChildrenTx` lock the adoption
+  requesters that they note together with the archived or purged sandbox.
 - Each snapshot carries the listing's creation time, primary source, origin,
   given name and description, and compact pool and harness references
   ([ADR 26-12-07-186](../../../docs/adr/26-12-07-186-sandbox-events-carry-a-listing-projection.md)).
-  On Postgres, inserts acquire key-share locks through their foreign keys.
-  Reference renames lock the reference row exclusively before finding and
-  locking associated boxes in ID order. A box changing an association
-  requests the same key-share lock without waiting, so it can fail with
-  a retryable conflict while holding a box the rename might need. SQLite
-  serializes writers.
-  A report that changes a sandbox holds its report row and the sandbox row,
-  and reads reference labels without locking them. A rename that follows such a report projects its
-  committed box state after acquiring that box lock.
+  A create, and a change of pool or harness config, lock the pool and the
+  harness configs `FOR SHARE` first. They wait for a rename, so the sandbox's
+  latest event has the new name. A report that changes a sandbox locks its report row and then the sandbox,
+  and reads the names without a lock. A rename that follows such a report waits for
+  the sandbox and then records it with the new name.
 - `Store.Transaction` records the batch just before the outermost transaction
   commits. Each noted sandbox is projected from the row as committed
   (`sandboxEventData`) and compared with its latest event, so a write that moved
   nothing reported — a restamp, a rolled-back savepoint — records
-  nothing. The noted rows are locked in one statement in ID order, their latest
-  events read in one, and their approvals and refusals in one query a table
+  nothing. Their latest
+  events are read in one statement, and their approvals and refusals in one query a table
   (`loadSandboxAttention`), whatever the batch's size. A sandbox noted only by
   `UpdateSandboxAgentStatus` (`sandboxStatusChanged`) takes its approvals and
   refusals from its latest event instead. A report that changes nothing the
@@ -173,6 +220,13 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   Its row lock is held to commit, which makes `Seq` order commit order on
   Postgres; it is taken last, after every other lock the transaction holds, so
   it cannot deadlock against a writer holding a sandbox row.
+- The number of a sandbox's latest event is its row in
+  `sandbox_latest_events`, which has no foreign key. Kept in the sandbox's own
+  row, it made a second write of that row, and PostgreSQL then locked the
+  sandbox's project, pool, and harness config to check its foreign keys. The
+  recorder alone writes the table, and deletes the row with the sandbox. An
+  older server's delete leaves the row, so a row counts only while its sandbox
+  exists, and the prune deletes the others.
 - Retention (`PruneSandboxEvents`) removes events older than its cutoff that
   are no sandbox's latest, and moves `PrunedThrough` past them in the same
   transaction. A stream reads the events after its cursor and then the
@@ -346,9 +400,10 @@ save silently replays a stale value.
   converged (#2734), is written by `SetSandboxStoppedBeforeRunTx` alone, and
   `UpdateSandbox` omits it. The reconcile retrying the create may hold a copy
   of the row read before the stop, and saving that copy would erase the stop.
-- A sandbox's `event_seq` is written by the event recorder alone, and
-  `UpdateSandbox` omits it (`sandboxEventSeqColumn`): a row saved back from a
-  copy read before an event would point it at an older one.
+- A sandbox's `event_seq` is for older servers (above). The event recorder and
+  `SetOlderServers` alone write it, and `UpdateSandbox` omits it
+  (`sandboxEventSeqColumn`): a row saved back from a copy read before an event
+  would point it at an older one.
 - Agent telemetry is written as narrow column updates, never a row `Save`.
   A sandbox's goes to its report tables (Sandbox Reports, below):
   `UpdateSandboxAgentStatus`, `UpdateSandboxResources`,
@@ -476,6 +531,14 @@ config service checks no name first either.
 when a sandbox's reports moved to their own tables during the transaction. The
 caller ends the transaction, calls `MoveReportedSandboxes`, and runs the whole
 transaction again.
+`errLocksMoved` is store-owned, and `LocksMoved` reports it. It means that the
+sandboxes or harness configs that an operation affects are no longer the ones it
+locked, and that the transaction wrote nothing. Only the operation that opened
+the transaction starts it again, with `RestartingTransaction`. Code inside the
+transaction returns the error as it is. After the last attempt the caller gets
+it as a 503. It is never a 409, which the console and the CLI read as another
+writer's answer
+([ADR 27-01-01-848](../../../docs/adr/27-01-01-848-a-sandboxs-latest-event-is-kept-outside-its-row-and-the-store-takes-locks-in-one-order.md) §3).
 
 Map database-specific not-found errors to `ErrNotFound` at the store boundary
 (`mapNotFound`). Use `ErrGenerationConflict` when a generation-guarded or
@@ -496,6 +559,9 @@ Keep files split by resource area:
 | `store.go` | `Store`, `New`, `WithKeyring`, handle resolution, error aliases. |
 | `encryption.go`, `encryption_keys.go` | `PrepareEncryption`, the startup rewrap and re-seal; `CheckSealed`, the read-only check that every sealed value opens; `EncryptionKeys`, the keyring's store of wrapped data keys. |
 | `transactions.go` | `Store.Transaction`. |
+| `locks.go`, `secret_locks.go` | The calls that take row locks in the store's order, and `RestartingTransaction`. |
+| `older_servers.go` | `SetOlderServers`: what the store does while a server from before the lock order shares the database. |
+| `lockrace/` | The test helper that races two operations on PostgreSQL at each lock they take, and the races of operations that span services. |
 | `id_lookup.go` | `firstByID`: exact or unique-prefix ID lookup. |
 | `projects.go`, `users.go` | Projects, members, per-user defaults, users, project user keys. |
 | `harness_configs.go` | Harness configs. |
@@ -595,22 +661,21 @@ mutation. Revisions fence concurrent personal edits during snapshot publication.
 
 Handoff locked reads live here (`LockHandoffSandboxes`,
 `LockHandoffDelegations`), while the secrets service decides authorization and
-route containment. Lock order is project, sandbox IDs, secret, binding IDs.
-Revocation locks each parent binding before discovering children, so an insert
-that wins the lock is included in deletion and every child is marked dirty.
-The service refreshes its clock after these potentially blocking reads.
+route containment. A handoff locks the secret before the delegation. Revocation
+locks the secret, and then each parent binding before it lists the children. An
+insert that wins the lock is therefore included in the deletion, and every child
+is marked dirty. The service refreshes its clock after these potentially
+blocking reads.
 
 ## Secret row locks
 
 Every writer that decides from a secret what it writes reads the row locked
-in its own transaction. A writer that changes what the secret allows takes it
-`FOR UPDATE` (`LockSecret`: a person's route or allow-raw edit, the harness
-writers; `LockHandoffDelegations`: a discobox's handoff); a person's binding
-write takes it `FOR SHARE` (`ShareBindingSecret`), so bindings written
-together do not queue, and an edit and a binding write each see the other
-(#1171). Lock order is the binding's target (sandbox or harness config)
-before its secret, as the handoff's sandboxes come before its secret; a
-transaction that locks several secrets locks them in ID order.
+in its own transaction. `LockSecrets` is for a write of the secret, such as a
+person's route or allow-raw edit, and locks it `FOR UPDATE`. `LockBindings` is
+for a write of bindings on one target, such as a person's binding, an approval,
+or a discobox's handoff, and locks the secret `FOR NO KEY UPDATE`. An edit and a
+binding write therefore run one after the other, and the second sees what the
+first wrote (#1171). Two bindings of one secret also wait for each other.
 
 ## End of provisioning
 
@@ -694,9 +759,9 @@ locks the sandbox.
 - **A state report locks the watermarks it covers**, in ID order, and reads the
   sandboxes without a lock. It locks only the sandboxes it would change, in ID
   order, reads them again, and decides again from that read.
-- **Lock order.** A transaction that needs a report row and the `sandboxes` row
-  locks the report row first. One that needs several report rows of a sandbox
-  uses `lockSandboxReportsTx`, which locks the tables in one fixed order.
+- **Lock order.** The report rows come before the `sandboxes` row in the order
+  that [REVIEW.md](REVIEW.md) states. A transaction that needs all of a
+  sandbox's report rows uses `lockSandboxReportsTx`.
 - **Reads.** `SandboxReports` loads the reports of any number of sandboxes in
   a fixed number of queries. Only code that serves a sandbox through the API
   loads them. Everything else reads `agent_facts`.

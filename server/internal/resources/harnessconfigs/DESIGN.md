@@ -370,8 +370,9 @@ flowchart LR
   CLI's own credential store. See
   [resolution](../secrets/DESIGN.md) and the
   [harness launchers](../../../../harness/DESIGN.md#a-sign-in-in-the-launcher).
-- **Locking.** A sign-in and a sign-out each lock the config's
-  row first with `store.LockHarnessConfig`, so they run one at a time. The
+- **Locking.** A sign-in and a sign-out each start with
+  `store.LockHarnessConfigs`, so they run one at a time. It locks the config,
+  the sandboxes that show a refusal of its secrets, and those secrets. The
   partial unique index `idx_secret_sign_in` allows one sign-in per config and
   provider.
 

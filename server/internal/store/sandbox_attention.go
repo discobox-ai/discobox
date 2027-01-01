@@ -235,13 +235,25 @@ func (s *Store) attentionChanged(sandboxIDs ...string) {
 	}
 }
 
-// noteRejectionsTx notes the sandboxes that show any of the refusals given:
-// every live sandbox on a harness config that owns the secret, or the
-// sandbox that last hit it. A writer calls it with the rows it is about to add or
-// remove, read before the write.
+// noteRejectionsTx notes the sandboxes that show any of the refusals given. A
+// writer calls it with the rows it is about to add or remove, once it holds
+// those sandboxes (lockSecrets).
 func (s *Store) noteRejectionsTx(tx *gorm.DB, rejections []model.SecretRejection) error {
+	_, shown, err := rejectionsShownOn(tx, rejections)
+	if err != nil {
+		return err
+	}
+	s.attentionChanged(shown...)
+	return nil
+}
+
+// rejectionsShownOn is the sandboxes that show any of the refusals given, and
+// the harness configs that own one's secret: every live sandbox on such a
+// harness config, or the sandbox that last hit a refusal no harness config
+// owns.
+func rejectionsShownOn(tx *gorm.DB, rejections []model.SecretRejection) (harnesses, shown []string, err error) {
 	if len(rejections) == 0 {
-		return nil
+		return nil, nil, nil
 	}
 	var projects []string
 	for _, rejection := range rejections {
@@ -251,9 +263,8 @@ func (s *Store) noteRejectionsTx(tx *gorm.DB, rejections []model.SecretRejection
 	}
 	owners, err := harnessSecretOwners(tx, projects)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	var harnesses []string
 	for _, rejection := range rejections {
 		if owned := owners[rejection.ProjectID][rejection.SecretID]; len(owned) > 0 {
 			for _, owner := range owned {
@@ -263,16 +274,17 @@ func (s *Store) noteRejectionsTx(tx *gorm.DB, rejections []model.SecretRejection
 			}
 			continue
 		}
-		s.attentionChanged(rejection.SandboxID)
+		if rejection.SandboxID != "" {
+			shown = append(shown, rejection.SandboxID)
+		}
 	}
 	if len(harnesses) == 0 {
-		return nil
+		return nil, shown, nil
 	}
 	var running []string
 	if err := tx.Model(&model.Sandbox{}).Where("project_id IN ? AND harness_config_id IN ? AND desired_state = ?", projects, harnesses, model.DesiredStatePresent).
 		Order("id ASC").Pluck("id", &running).Error; err != nil {
-		return err
+		return nil, nil, err
 	}
-	s.attentionChanged(running...)
-	return nil
+	return harnesses, append(shown, running...), nil
 }

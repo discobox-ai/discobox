@@ -72,8 +72,11 @@ func (s *Service) repinBuiltBeforeForRebuild(ctx context.Context, observed *mode
 		// reference, is all there is to do.
 		apply = func(sb *model.Sandbox) { sb.SetAgentPin(repin.Agent) }
 	}
-	err = s.store.Transaction(ctx, func(txStore *store.Store, tx *gorm.DB) error {
-		sb, err := txStore.GetSandbox(ctx, observed.ProjectID, observed.ID, store.SandboxForUpdate(), store.WithSandboxSkills())
+	err = s.store.RestartingTransaction(ctx, func(txStore *store.Store, tx *gorm.DB) error {
+		if err := txStore.LockSandbox(ctx, observed.ProjectID, observed.ID, repin.HarnessConfigID); err != nil {
+			return err
+		}
+		sb, err := txStore.GetSandbox(ctx, observed.ProjectID, observed.ID, store.WithSandboxSkills())
 		if err != nil {
 			return err
 		}

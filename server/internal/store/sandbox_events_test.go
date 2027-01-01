@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"net/url"
 	"reflect"
 	"strings"
@@ -1135,28 +1134,35 @@ func TestSandboxEventSerializesReferenceRenamesAndAssociations(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 
+	// What does not name the harness config does not wait for its rename.
 	heartbeatErr := s.UpdateSandboxAgentStatus(ctx, store.SandboxAgentStatusReport{ProjectID: project, SandboxID: box.ID, Status: model.RawJSON(`{}`), ObservedAt: time.Now()})
 	updateErr := s.UpdateSandbox(ctx, box)
 	createErr := s.CreateSandbox(ctx, &model.Sandbox{ID: "sandbox-2", ProjectID: project, PoolID: "pool-1", CreatedByUserID: "user-1", Name: "beta"})
-	box.HarnessConfigID = &config.ID
-	associationErr := s.UpdateSandbox(ctx, box)
-	box.HarnessConfigID = nil
-	box.PendingHarnessConfigID = &config.ID
-	pendingErr := s.UpdateSandbox(ctx, box)
-	close(finish)
-	if err := <-renamed; err != nil {
-		t.Fatal(err)
-	}
 	if heartbeatErr != nil || updateErr != nil || createErr != nil {
 		t.Fatalf("rename blocked unrelated sandbox writes: heartbeat=%v update=%v create=%v", heartbeatErr, updateErr, createErr)
 	}
-	for _, err := range []error{associationErr, pendingErr} {
-		var status interface{ StatusCode() int }
-		if !errors.As(err, &status) || status.StatusCode() != http.StatusConflict || errors.Is(err, store.ErrGenerationConflict) {
-			t.Fatalf("moving into the locked reference returned %v, want a retryable conflict", err)
+	// What joins it waits, and records the name the rename leaves.
+	joined := make(chan error, 2)
+	box.HarnessConfigID = &config.ID
+	go func() { joined <- s.UpdateSandbox(ctx, box) }()
+	waiting := &model.Sandbox{ID: "sandbox-3", ProjectID: project, PoolID: "pool-1", CreatedByUserID: "user-1", Name: "gamma", HarnessConfigID: &config.ID}
+	go func() { joined <- s.CreateSandbox(ctx, waiting) }()
+	waitForLockWaiters(ctx, t, admin, schema, 2, joined)
+	close(finish)
+	for _, done := range []chan error{renamed, joined, joined} {
+		if err := <-done; err != nil {
+			t.Fatal(err)
 		}
 	}
-	box.PendingHarnessConfigID = nil
+	for _, event := range sandboxEvents(t, s, 0) {
+		if data := eventData(t, event); data.HarnessConfig != nil && data.HarnessConfig.Name != "Renamed" {
+			t.Fatalf("a sandbox that joined the harness config recorded its old name: %s", event.Data)
+		}
+	}
+	box.HarnessConfigID = nil
+	if err := s.UpdateSandbox(ctx, box); err != nil {
+		t.Fatal(err)
+	}
 	box.HarnessConfigID = &config.ID
 	// Now let the association win, and start a second rename while it is
 	// still uncommitted. The rename waits on the harness row the association

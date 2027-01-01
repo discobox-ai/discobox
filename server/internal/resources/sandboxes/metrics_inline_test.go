@@ -236,7 +236,7 @@ func (w *waitingSandbox) save(change func(*model.Sandbox)) {
 
 func (w *waitingSandbox) intend(desiredState string, change func(*model.Sandbox)) {
 	w.t.Helper()
-	if _, err := w.service.recordSandboxIntent(w.ctx, "project-1", "sb-2", desiredState, true, change); err != nil {
+	if _, err := w.service.recordSandboxIntent(w.ctx, "project-1", "sb-2", desiredState, true, "", change); err != nil {
 		w.t.Fatal(err)
 	}
 }

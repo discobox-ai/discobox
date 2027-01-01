@@ -177,6 +177,9 @@ func (s *Service) ApplyConfiguredGatewaysTx(ctx context.Context, txStore *store.
 		projectIDs = append(projectIDs, projectID)
 	}
 	sort.Strings(projectIDs)
+	if err := txStore.LockProjects(ctx, projectIDs...); err != nil {
+		return err
+	}
 	for _, projectID := range projectIDs {
 		result, err := txStore.ConvergeConfiguredGateways(ctx, projectID, targets[projectID])
 		if err != nil {

@@ -58,7 +58,7 @@ func handOnRaw(t *testing.T, svc *resourcesecrets.Service, st *store.Store, g ra
 				if err := txStore.CreateSandbox(ctx, target); err != nil {
 					return err
 				}
-				return resourcesecrets.StoreSandboxBindingsTx(ctx, txStore, prepared)
+				return resourcesecrets.StoreSandboxBindingsTx(ctx, txStore, nil, prepared)
 			})
 		}
 		if err != nil {
