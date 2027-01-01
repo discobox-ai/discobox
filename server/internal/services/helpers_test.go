@@ -416,7 +416,7 @@ func TestSandboxToAPIReportsTheWakeTheServerHolds(t *testing.T) {
 	// And through the converter the API serves.
 	soon := time.Now().Add(2 * time.Minute)
 	sandbox.WakeAt = &soon
-	out, err := SandboxToAPI(context.Background(), sandbox, SandboxUpgradeBasis{})
+	out, err := SandboxToAPI(context.Background(), sandbox, model.SandboxReports{}, nil, SandboxUpgradeBasis{})
 	if err != nil {
 		t.Fatalf("SandboxToAPI: %v", err)
 	}
