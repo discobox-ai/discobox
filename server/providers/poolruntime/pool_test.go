@@ -271,6 +271,24 @@ func (p *testRuntimeProvider) AcquirePoolAgentClient(context.Context, *model.Poo
 	}, nil), nil
 }
 
+// expirePoolWaitAtAttempt holds the pool wait's clock still until the runtime
+// provider has been asked for the pool agent the given number of times, then
+// moves the clock to the wait's deadline. The number of attempts that fit in
+// the wait then does not depend on how fast the machine runs the test.
+func expirePoolWaitAtAttempt(t *testing.T, runtimeProvider *testRuntimeProvider, attempts int64) {
+	t.Helper()
+	oldNow, oldInterval := poolWaitNow, poolCapacityPollInterval
+	base := time.Now()
+	poolWaitNow = func() time.Time {
+		if runtimeProvider.acquireCalls.Load() < attempts {
+			return base
+		}
+		return base.Add(poolCapacityWaitTimeout)
+	}
+	poolCapacityPollInterval = time.Millisecond
+	t.Cleanup(func() { poolWaitNow, poolCapacityPollInterval = oldNow, oldInterval })
+}
+
 // AcquirePoolAgentChannelClient is refused: no test builds this runtime's
 // provider with a carrier hub, so nothing dials it a channel.
 func (p *testRuntimeProvider) AcquirePoolAgentChannelClient(context.Context, *model.Pool) (*transport.HTTPClientLease, error) {
@@ -536,14 +554,10 @@ func TestPoolProviderCreateWaitsForAPoolHostThatIsComingBack(t *testing.T) {
 // A host that never comes back fails with the driver's account of why, not
 // with the wait running out.
 func TestPoolProviderReportsWhyAPoolHostNeverCameBack(t *testing.T) {
-	oldTimeout, oldInterval := poolCapacityWaitTimeout, poolCapacityPollInterval
-	poolCapacityWaitTimeout = 20 * time.Millisecond
-	poolCapacityPollInterval = time.Millisecond
-	t.Cleanup(func() { poolCapacityWaitTimeout, poolCapacityPollInterval = oldTimeout, oldInterval })
-
 	notRunning := errors.New(`pool "pool-1" container is exited`)
 	runtimeProvider := newTestRuntimeProvider(t, "project-1", "pool-1")
 	runtimeProvider.unreachable = notRunning
+	expirePoolWaitAtAttempt(t, runtimeProvider, 2)
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
 	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil, nil)
 

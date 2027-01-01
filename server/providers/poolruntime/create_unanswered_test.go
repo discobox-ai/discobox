@@ -545,17 +545,13 @@ func TestPoolProviderCreateWaitsOutACreatedPoolsRecordedFailure(t *testing.T) {
 // runs out on a pool that never answered still says what the pool last
 // recorded, beside what the last attempt was refused with.
 func TestPoolProviderCreateOnACreatedPoolThatNeverAnswersSaysWhatItRecorded(t *testing.T) {
-	oldTimeout, oldInterval := poolCapacityWaitTimeout, poolCapacityPollInterval
-	poolCapacityWaitTimeout = 20 * time.Millisecond
-	poolCapacityPollInterval = time.Millisecond
-	t.Cleanup(func() { poolCapacityWaitTimeout, poolCapacityPollInterval = oldTimeout, oldInterval })
-
 	pool := hostingPool("pool-1")
 	message := "Cannot connect to the Docker daemon"
 	pool.ErrorMessage = &message
 	notRunning := errors.New(`pool "pool-1" container is exited`)
 	runtimeProvider := newTestRuntimeProvider(t, "project-1", "pool-1")
 	runtimeProvider.unreachable = notRunning
+	expirePoolWaitAtAttempt(t, runtimeProvider, 2)
 	manager := &fakePoolManager{pool: pool, schedulable: true}
 	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil, nil)
 
