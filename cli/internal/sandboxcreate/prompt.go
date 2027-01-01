@@ -21,6 +21,15 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sourceref"
 )
 
+// A prompt without a pool or a project default stops before creation. Keep
+// a failed listing distinct from an empty one so the console can offer the
+// right next step without parsing the command's error text.
+var (
+	ErrNoPools       = errors.New("this project has no pools")
+	ErrNoDefaultPool = errors.New("this project has no default pool")
+	ErrPoolsUnknown  = errors.New("this project has no default pool and its pools could not be listed")
+)
+
 // PromptOptions describes the client-side inputs used to create a sandbox for
 // a prompt. Frontends should populate this type and let this package normalize
 // and resolve the request consistently.

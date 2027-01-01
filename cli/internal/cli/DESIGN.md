@@ -263,6 +263,11 @@ default commands. A
 sandbox creating another can receive a 403 for the project read. Its create
 request leaves default resolution and any missing-default error to the server.
 
+When the project read succeeds and neither `--pool` nor a default places the
+box, `run` stops before creation. It lists pools only to tell the user whether
+to choose one or ask an admin to create one. A refused listing leaves that
+choice open.
+
 ## The sign-in a run offers
 
 `offerSignIn` (`harness_signin_offer.go`) runs after the harness is settled and

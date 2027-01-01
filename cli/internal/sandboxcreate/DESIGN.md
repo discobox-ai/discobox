@@ -31,8 +31,12 @@ sandbox create requests.
   or a home (ADR 0145 §5), so it is sent none. The frontend supplies the platform,
   read from the pool the create lands on — `--pool`'s, which the create then
   asks for (`PromptOptions.PoolID`), or the project's default pool, which is
-  where the server puts a create that names none (`App.newSandboxPlacement`). A
-  pool that has declared no platform is taken as Linux, which every pool from
+  where the server puts a create that names none (`App.newSandboxPlacement`).
+  If no pool is named and the project read shows there is no default, the
+  frontend stops before creation. It wraps `ErrNoPools` for an empty list,
+  `ErrNoDefaultPool` when there are pools to choose from, or `ErrPoolsUnknown`
+  when the list could not be read.
+  A pool that has declared no platform is taken as Linux, which every pool from
   before platforms is, and so is the default pool of a caller the server
   refuses the project's read (a discobox creating another, which reads pools
   but not its project; ADR 26-11-23-743). A caller refused the pool's read too

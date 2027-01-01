@@ -1745,8 +1745,9 @@ Beside it the run options carry a **Pool** row (`optPool`, `pools.go`), drawn
 only when there is more than one choice (`optionSet.shown`): the
 configured server's pools (`DataSource.Pools`), read at startup, on a change of
 server, on each Ctrl-O and whenever the Pools page reads them (The Pools page,
-above). The project's default pool leads, so an untouched
-row sends no `--pool`; anything else is `RunRequest.Pool`, the pool's name in
+above). The project's default pool leads. An untouched row names no pool.
+If the project read shows there is no default, that stops the create before
+it is sent. Choosing a pool sets `RunRequest.Pool`, the pool's name in
 the preview (its ID where two share a name). A choice survives a refresh, a
 pool `discobox run --pool` named stays on the row even when unlisted, and a
 change of server puts the row back on the default (`clearPools`). The create
@@ -1943,6 +1944,12 @@ there the message is laid into the box's bottom edge (`edgeMessage`), in the
 focused column's half of a split, so the terminals do not pay a row for it. A message has nothing to drop, so one too long for its room is
 cut out of the middle (`truncateMiddle`), because an error's start says what
 failed and its end says why.
+
+For a missing pool, `runFailed` gives the open console a short message of
+its own so the remedy fits. When there are pools to choose from, it points
+to the Pool row in Ctrl-O. When there are none or the list could not be read,
+it points a project admin to the Pools page (`PoolsKeyName`). A single-run
+window exits with the full error.
 
 **A message clears on the next key or click; an error does not time out.** A
 message that is neither an error nor a warning also goes after `statusHolds`. A
