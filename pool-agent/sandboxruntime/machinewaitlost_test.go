@@ -78,6 +78,29 @@ func TestAnAgentWaitThatLostItsProviderIsStalled(t *testing.T) {
 	}
 }
 
+// A wait that its caller's context ended says nothing of the agent, even after
+// a pass that asked it: it is not marked errAgentNeverUp, its outcome is
+// unknown, and it leaves the agent-unseen mark for the next start to wait on.
+// No caller in the product ends it (finishBoot runs it detached).
+func TestAMachineAgentWaitItsCallerEndedSaysNothingOfTheAgent(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	if _, err := f.runtime.CreateSandbox(t.Context(), machineCreate("sbx_1")); err != nil {
+		t.Fatal(err)
+	}
+	f.agents.stop("sbx-1")
+	f.runtime.agentReadyTimeout = 5 * time.Second
+	ctx, cancel := context.WithTimeout(t.Context(), 600*time.Millisecond)
+	defer cancel()
+	err := f.runtime.waitForSandboxAgent(ctx, "sbx_1")
+	if err == nil || errors.Is(err, errAgentNeverUp) {
+		t.Fatalf("waitForSandboxAgent = %v, want an error not marked errAgentNeverUp", err)
+	}
+	if !errors.Is(PowerOutcome(err), ErrStalled) {
+		t.Fatalf("PowerOutcome(%v) is not stalled", err)
+	}
+	wantAgentUnseen(t, f, true)
+}
+
 // A first start from a snapshot whose wait lost its provider says nothing of
 // the snapshot, which stays for the next create.
 func TestAnAgentWaitThatLostItsProviderKeepsTheSnapshot(t *testing.T) {
@@ -314,9 +337,9 @@ func TestTheRetryOfAStalledAgentWaitWaitsForTheAgent(t *testing.T) {
 // shortHealthChecks sets the bound of one health check for the test.
 func shortHealthChecks(t *testing.T, bound time.Duration) {
 	t.Helper()
-	saved := machineAgentHealthTimeout
-	machineAgentHealthTimeout = bound
-	t.Cleanup(func() { machineAgentHealthTimeout = saved })
+	saved := sandboxAgentHealthTimeout
+	sandboxAgentHealthTimeout = bound
+	t.Cleanup(func() { sandboxAgentHealthTimeout = saved })
 }
 
 // A health check that hangs does not say the agent never came up when the end

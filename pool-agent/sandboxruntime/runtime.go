@@ -3421,9 +3421,12 @@ func containerDialer(sandboxID string, inspect container.InspectResponse, port i
 // binding its port. Polling overhead never had more than ~120ms to give back.
 // Shortening this loop is not the lever; the boot is.
 //
-// The bound running out is errAgentNeverUp only while the daemon answers for
-// the container. A daemon that stopped answering leaves the agent unasked, and
-// its error is returned as it is, which PowerOutcome reads as stalled.
+// The bound running out is errAgentNeverUp only if the last pass asked the
+// agent while the daemon answered for the container. A daemon that stopped
+// answering leaves the agent unasked, and its error is returned as it is, which
+// PowerOutcome reads as stalled. An inspect or a health check that the end of
+// the wait cut does not count as a pass, so the pass before it decides. A wait
+// that its caller's context ended is not marked, and its outcome is unknown.
 func (r *DockerSandboxRuntime) waitForSandboxAgent(callerCtx context.Context, sandboxID string) error {
 	ctx, cancel := context.WithTimeout(callerCtx, r.agentReadyBound())
 	defer cancel()
@@ -3436,7 +3439,8 @@ func (r *DockerSandboxRuntime) waitForSandboxAgent(callerCtx context.Context, sa
 	}
 	containerID := containers.Items[0].ID
 	var lastErr error
-	// seen is whether the daemon answered for the container when last asked.
+	// seen is whether the last pass asked the agent while the daemon answered
+	// for the container.
 	seen := false
 	started := time.Now()
 	for {
@@ -3460,7 +3464,6 @@ func (r *DockerSandboxRuntime) waitForSandboxAgent(callerCtx context.Context, sa
 				lastErr = err
 			}
 		} else {
-			seen = true
 			sb := r.sandboxFromInspect(ctx, inspect.Container)
 			if err := sandboxAgentTerminalStateError(sb); err != nil {
 				return err
@@ -3474,12 +3477,18 @@ func (r *DockerSandboxRuntime) waitForSandboxAgent(callerCtx context.Context, sa
 				dial, dialErr = r.agentDialer(sandboxID, dial)
 			}
 			if dialErr != nil {
-				lastErr = dialErr
-			} else {
-				_, lastErr = sandboxAgentHealth(ctx, dial)
-				if lastErr == nil {
-					return nil
+				seen, lastErr = true, dialErr
+			} else if err := agentHealthForWait(ctx, dial); err == nil {
+				return nil
+			} else if ctx.Err() != nil {
+				// The end of the wait cut the check, so the agent was not
+				// heard, and the daemon may have gone while it ran: what the
+				// pass before it found stands.
+				if !seen {
+					lastErr = outcomeUnknown(fmt.Errorf("the wait ended during a health check of the sandbox agent: %w", err))
 				}
+			} else {
+				seen, lastErr = true, err
 			}
 		}
 		interval := sandboxAgentPollInterval
@@ -3488,7 +3497,10 @@ func (r *DockerSandboxRuntime) waitForSandboxAgent(callerCtx context.Context, sa
 		}
 		select {
 		case <-ctx.Done():
-			if seen && callerCtx.Err() == nil {
+			if callerCtx.Err() != nil {
+				return fmt.Errorf("wait for sandbox-agent: %w", outcomeUnknown(lastErr))
+			}
+			if seen {
 				return fmt.Errorf("wait for sandbox-agent: %w: %w", errAgentNeverUp, lastErr)
 			}
 			return fmt.Errorf("wait for sandbox-agent: %w", lastErr)
@@ -3503,6 +3515,22 @@ func (r *DockerSandboxRuntime) agentInspectBound() time.Duration {
 		return r.agentInspectTimeout
 	}
 	return sandboxAgentInspectTimeout
+}
+
+// sandboxAgentHealthTimeout bounds one health check of a boot's wait for its
+// sandbox agent, on either runtime. An agent that accepts a connection and then
+// goes silent, or a network that does, would otherwise hold the check to the
+// end of the wait, and the box would not be read again. It is longer than the
+// 56 s a starved agent was seen to take to answer (restateWaitingForAgent).
+var sandboxAgentHealthTimeout = 90 * time.Second
+
+// agentHealthForWait is one pass's health check in waitForSandboxAgent, under
+// its own bound (sandboxAgentHealthTimeout).
+func agentHealthForWait(ctx context.Context, dial *Dialer) error {
+	ctx, cancel := context.WithTimeout(ctx, sandboxAgentHealthTimeout)
+	defer cancel()
+	_, err := sandboxAgentHealth(ctx, dial)
+	return err
 }
 
 // sandboxAgentHealth asks the sandbox-agent's /healthz once, over dial, and

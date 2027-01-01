@@ -338,8 +338,9 @@ func (r *MachineSandboxRuntime) snapshotProven(sandboxID string) bool {
 }
 
 // agentUnseenName marks, in a sandbox's tree, that the last wait for its
-// machine's agent ended without asking it, because the provider did not answer
-// for the machine or refused to. The machine may read as running with no agent
+// machine's agent ended without knowing whether the agent came up: it did not
+// ask the agent, because the provider did not answer for the machine or refused
+// to, or its caller's context ended it. The machine may read as running with no agent
 // in it, so a create or a start that finds it running waits for its agent
 // before it answers (awaitUnseenAgent). waitForSandboxAgent writes the mark,
 // and removes it when a wait ends knowing whether the agent came up, so a box
@@ -2464,12 +2465,6 @@ func urlDialer(endpoint machine.Endpoint) (*Dialer, error) {
 // network to the machine's URL.
 const machineAgentPollInterval = 250 * time.Millisecond
 
-// machineAgentHealthTimeout bounds one health check of that wait. A network
-// that went silent would otherwise hold the check to the end of the wait, and
-// the provider would not be read again. It is longer than the 56 s a starved
-// agent was seen to take to answer (restateWaitingForAgent).
-var machineAgentHealthTimeout = 90 * time.Second
-
 // errAgentNeverUp is a box's agent that never answered: its machine stopped
 // first, or the wait ran out while the pool could still see the box (a
 // machine's provider, or a container's daemon, answered for it). PowerOutcome
@@ -2489,7 +2484,8 @@ var errAgentNeverUp = errors.New("the sandbox agent did not come up")
 // from asking, and PowerOutcome classifies it: a provider that did not answer
 // is stalled, and one that refused is failed (ADR 26-12-12-853 §1). Neither
 // blames a snapshot. A wait that its caller's context ended is not marked
-// either: it says nothing of the agent.
+// either, and its outcome is unknown whatever its last pass found: it says
+// nothing of the agent.
 func (r *MachineSandboxRuntime) waitForSandboxAgent(callerCtx context.Context, sandboxID string) error {
 	ctx, cancel := context.WithTimeout(callerCtx, r.agentReadyBound())
 	defer cancel()
@@ -2548,19 +2544,13 @@ func (r *MachineSandboxRuntime) waitForSandboxAgent(callerCtx context.Context, s
 			if err := fsdurable.WriteFile(r.agentUnseenPath(sandboxID), nil, 0o600); err != nil {
 				lastErr = errors.Join(lastErr, fmt.Errorf("mark that the agent was not asked: %w", err))
 			}
+			if callerCtx.Err() != nil {
+				lastErr = outcomeUnknown(lastErr)
+			}
 			return fmt.Errorf("wait for sandbox-agent: %w", lastErr)
 		case <-time.After(machineAgentPollInterval):
 		}
 	}
-}
-
-// agentHealthForWait is one pass's health check in waitForSandboxAgent, under
-// its own bound.
-func agentHealthForWait(ctx context.Context, dial *Dialer) error {
-	ctx, cancel := context.WithTimeout(ctx, machineAgentHealthTimeout)
-	defer cancel()
-	_, err := sandboxAgentHealth(ctx, dial)
-	return err
 }
 
 // readForAgentWait is one pass's read of the machine in waitForSandboxAgent.
