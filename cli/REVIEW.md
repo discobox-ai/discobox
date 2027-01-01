@@ -583,7 +583,9 @@ enforces the ones a tree walk can see. These are the ones it cannot:
 - **Before keeping a response field "for older CLIs", check that they could
   still read the response.** Response decoding is strict (ADR 0118), so a CLI
   generated before a field was added refuses the whole body over it, and the
-  kept field reaches no older CLI at all. Say what a kept field is really kept
+  kept field reaches no older CLI at all. `DESIGN.md` names the types that
+  skip a new field instead. Apart from `Pool`, they do so only in CLIs that
+  send `compact`. Say what a kept field is really kept
   for. Why: `displayName` was first kept for CLIs from before `name` and
   `activity` (#1462), which refuse those two fields before reading it.
 

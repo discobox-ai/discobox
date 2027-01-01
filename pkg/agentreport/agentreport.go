@@ -8,6 +8,10 @@
 // an older pool agent sends a status whole. A reduced report has the members
 // of a status, with the names and types they have there, so a reader of a
 // status reads a report.
+//
+// The CLI reduces a report that a server from before this package lists whole,
+// so that `ls --full` prints the same of it. It tells a whole report by its
+// ports, which every status has, so ports must stay out of what is reported.
 package agentreport
 
 import (

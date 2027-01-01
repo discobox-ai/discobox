@@ -192,7 +192,7 @@ func TestQuietListWritersPrintFullIDsOnly(t *testing.T) {
 		{
 			name: "sandboxes",
 			write: func(cmd *cobra.Command) error {
-				return app.writeSandboxes(cmd, []apimodel.Sandbox{{ID: "sandbox-full-id"}}, nil)
+				return app.writeSandboxes(cmd, []apimodel.Sandbox{{ID: "sandbox-full-id"}}, nil, false)
 			},
 			want: "sandbox-full-id\n",
 		},
@@ -1252,7 +1252,7 @@ func TestWriteSandboxesShowSourceColumn(t *testing.T) {
 		},
 	}
 
-	if err := app.writeSandboxes(cmd, sandboxes, nil); err != nil {
+	if err := app.writeSandboxes(cmd, sandboxes, nil, false); err != nil {
 		t.Fatalf("writeSandboxes: %v", err)
 	}
 	output := out.String()
@@ -1281,7 +1281,7 @@ func TestWriteSandboxesTableIncludesErrorMessage(t *testing.T) {
 			ErrorMessage: apiclientgen.NewOptString("worker-agent request failed: git clone failed"),
 			Generation:   1,
 		},
-	}}, nil)
+	}}, nil, false)
 	if err != nil {
 		t.Fatalf("writeSandboxes: %v", err)
 	}
@@ -1314,7 +1314,7 @@ func TestWriteSandboxesTableShowsEachDiscoboxsDisk(t *testing.T) {
 	if err := unmeasured.UnmarshalJSON([]byte(sandboxRuntime("sandbox-2", "beta", ""))); err != nil {
 		t.Fatalf("decode unmeasured: %v", err)
 	}
-	if err := app.writeSandboxes(cmd, []apimodel.Sandbox{measured, unmeasured}, nil); err != nil {
+	if err := app.writeSandboxes(cmd, []apimodel.Sandbox{measured, unmeasured}, nil, false); err != nil {
 		t.Fatalf("writeSandboxes: %v", err)
 	}
 
@@ -1361,7 +1361,7 @@ func TestWriteSandboxesTableShowsARepairAndWhatItAnswers(t *testing.T) {
 				Failure:    apiclientgen.NewOptString("create container: EOF"),
 			}),
 		},
-	}}, nil)
+	}}, nil, false)
 	if err != nil {
 		t.Fatalf("writeSandboxes: %v", err)
 	}
@@ -2924,7 +2924,7 @@ func TestWriteSandboxesTableNamesAFailedFeature(t *testing.T) {
 	sb.ID = "sandbox-1"
 	sb.Config = apimodel.SandboxConfig{Name: "alpha"}
 	sb.Runtime.DisplayState = apiclientgen.NewOptSandboxRuntimeDisplayState("running")
-	if err := app.writeSandboxes(cmd, []apimodel.Sandbox{sb}, nil); err != nil {
+	if err := app.writeSandboxes(cmd, []apimodel.Sandbox{sb}, nil, false); err != nil {
 		t.Fatalf("writeSandboxes: %v", err)
 	}
 	if want := "rust failed to provision"; !strings.Contains(out.String(), want) {

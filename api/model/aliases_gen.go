@@ -210,6 +210,7 @@ type SandboxAgentStatusToken = apigen.SandboxAgentStatusToken
 type SandboxAgentSummary = apigen.SandboxAgentSummary
 type SandboxAgentSummaryDiff = apigen.SandboxAgentSummaryDiff
 type SandboxAgentSummaryGit = apigen.SandboxAgentSummaryGit
+type SandboxAgentSummaryPrimary = apigen.SandboxAgentSummaryPrimary
 type SandboxAgentSummaryProgram = apigen.SandboxAgentSummaryProgram
 type SandboxAgentUninitializedSubmodule = apigen.SandboxAgentUninitializedSubmodule
 type SandboxArchive = apigen.SandboxArchive

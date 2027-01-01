@@ -1,9 +1,12 @@
 # 26-12-07-683 — Sandbox listings offer an agent status summary
 
-- **Status**: Accepted (§1 amended by
-  [26-12-31-025](26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md):
-  the report that the full view serves is a reduced one, and the rest is read
-  from the running sandbox)
+- **Status**: Accepted. Superseded in part by
+  [27-01-01-612](27-01-01-612-a-cli-asks-for-a-compact-sandbox-listing-and-an-older-cli-keeps-the-full-one.md):
+  JSON output prints references to the pool and harness config, and the summary in
+  place of the agent report (§2). The rest stands.
+  [26-12-31-025](26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md)
+  amends §1: the report that the full view serves is a reduced one, and the rest
+  is read from the running sandbox.
 - **Date**: 2026-12-07
   Accepted by the owner by merging #2162, 2026-12-08.
 - **Issue**: [#2161](https://github.com/discobox-ai/discobox/issues/2161)

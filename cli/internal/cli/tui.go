@@ -857,16 +857,15 @@ func (d *apiDataSource) readListing(ctx context.Context, focus string) ([]apimod
 
 // withFocusDetail is a whole listing with the focus's row replaced by its
 // detail, read with the single-sandbox GET. One read, of one box, whatever
-// the listing's size: a row nobody has focused keeps its summary. A row that
-// already carries its agent report, from a server older than summary
-// listings, needs no read. A read that fails keeps the summary row, which is
-// still a row to draw, and the next poll asks again.
+// the listing's size: a row nobody has focused keeps its summary. A read that
+// fails keeps the summary row, which is still a row to draw, and the next poll
+// asks again.
 func (d *apiDataSource) withFocusDetail(ctx context.Context, sandboxes []apimodel.Sandbox, focus string) []apimodel.Sandbox {
 	if focus == "" {
 		return sandboxes
 	}
 	i := slices.IndexFunc(sandboxes, func(sb apimodel.Sandbox) bool { return sb.ID == focus })
-	if i < 0 || sandboxes[i].Runtime.AgentStatus.IsSet() {
+	if i < 0 {
 		return sandboxes
 	}
 	sb, err := d.readSandbox(ctx, focus)
@@ -881,17 +880,12 @@ func (d *apiDataSource) withFocusDetail(ctx context.Context, sandboxes []apimode
 // listSandboxes is one whole listing of the project, each record taken as the
 // server's confirmation of what it says (CleanupConfirmedSources). It is a
 // summary listing: a row's agent report is the focus's to read
-// (withFocusDetail), and a server older than the view serves it anyway.
+// (withFocusDetail).
 func (d *apiDataSource) listSandboxes(ctx context.Context) ([]apimodel.Sandbox, error) {
-	res, err := d.client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: d.projectID, View: apiclientgen.NewOptListSandboxesView(apiclientgen.ListSandboxesViewSummary)})
+	sandboxes, err := listSandboxSummaries(ctx, d.client, d.projectID)
 	if err != nil {
 		return nil, err
 	}
-	body, err := expectResponse[apimodel.ListSandboxesBody](res)
-	if err != nil {
-		return nil, err
-	}
-	sandboxes := body.GetSandboxes()
 	for i := range sandboxes {
 		if err := sandboxcreate.CleanupConfirmedSources(ctx, d.app.serverURL, &sandboxes[i]); err != nil {
 			return nil, err

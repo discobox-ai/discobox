@@ -6,6 +6,8 @@
 // The server serves it for a summary listing, and the CLI derives it the same
 // way from a full row, so a row reads the same whichever view, or whichever
 // server's version, it came from.
+//
+// Compact makes a full row the one a compact listing has (ADR 27-01-01-612).
 package agentsummary
 
 import (

@@ -1,16 +1,23 @@
 # 27-01-01-612 — A CLI asks for a compact sandbox listing, and an older CLI keeps the full one
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2027-01-01
+  Accepted by merging #3097, 2027-01-01. Amended the same day in #3104, before
+  any release had it. The owner
+  [measured the listing](https://github.com/discobox-ai/discobox/pull/3104#issuecomment-8271329979)
+  on `dev:ha` and asked for a smaller row. A compact row now has a summary of the
+  agent report, whether an upgrade is available, and no token counts by model.
+  §6 has the measurements. [26-12-31-025](26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md)
+  merged before this decision did, so §2 no longer has to remove anything.
 - **Issue**: [#3096](https://github.com/discobox-ai/discobox/issues/3096),
   part of [#3026](https://github.com/discobox-ai/discobox/issues/3026)
 - **Supersedes in part**:
   [26-12-07-683](26-12-07-683-sandbox-listings-offer-an-agent-status-summary.md),
-  in two rules. §1 says that the full listing serves the existing response. It
-  now leaves out the agent report's process list. §2 says that JSON output keeps
-  the full listing. It now prints references to the pool and harness config. The
-  rest stands: the default view is `full`, `view=summary` keeps its current
-  fields, and the console, pickers, and name lookups still use `view=summary`.
+  in one rule. §2 says that JSON output keeps the full listing. It now prints
+  references to the pool and harness config, and the summary in place of the
+  agent report. The rest stands: the default view is `full`, `view=summary` keeps
+  its current fields, and the console, pickers, and name lookups still use
+  `view=summary`.
 - **Relates to**:
   [0118](0118-whoever-serves-an-api-is-strict-and-whoever-reads-it-is-tolerant.md)
   on strict response decoding, and
@@ -89,36 +96,49 @@ know. It rejects an unknown `view` value with HTTP 400.
 
 ## Decision
 
-### 1. A new `compact` parameter sends each pool and harness config once
+### 1. A new `compact` parameter asks for a smaller listing
 
 The project sandbox list gains an optional boolean query parameter, `compact`.
-With `compact=true`, the response has two new top-level arrays, `pools` and
-`harnessConfigs`. They hold each object that a listed box uses, once, in the form
-that the listing embeds today. Rows have no `pool` or `harnessConfig`. A reader
-finds them by the row's existing `poolId` and `config.harnessConfigId`.
+With `compact=true`, the response differs in four ways:
 
-`compact` does not change what `view` selects. `view=full` still sends the agent
-report, and `view=summary` still sends the summary. Filters, row order, row
-membership, and authorization do not change either.
+- **Each pool and harness config is sent once.** The response has two new
+  top-level arrays, `pools` and `harnessConfigs`. They hold each object that a
+  listed box uses, in the form that the listing embeds today. Rows have no `pool`
+  or `harnessConfig`. A reader finds them by the row's existing `poolId` and
+  `config.harnessConfigId`.
+- **`runtime.agentSummary` replaces `runtime.agentStatus` in the full view too.**
+  The summary has the fields that `view=summary` already sends. In the full view
+  it gains two fields, because the table prints them. `primary` has the ID, the
+  process status, and the start time of the newest primary terminal. `provision`
+  has the features of a running box that are not ready, each with its state,
+  error, and progress. It is absent when every feature is ready.
+- **`runtime.upgrade` has only `available`.**
+- **`usage` has no counts by model.** `usage.models` and `usage.task.models` are
+  absent. The totals stay.
+
+Filters, row order, row membership, and authorization do not change. A
+`view=summary` listing with `compact` has the same summary fields as today, so the
+console shows what it shows today.
 
 The server applies its existing redaction before it builds the arrays. A caller
 who gets a reduced pool or harness config in a row today gets the same reduced
 object in the arrays.
 
-Without `compact`, rows embed both objects as they do today, and the response has
-neither array.
+Without `compact`, rows embed both objects as they do today. The response has
+neither array, and the summary has neither new field.
 
-### 2. No listing carries the agent report's process list
+### 2. A listing without `compact` keeps the reduced agent report
 
-The server leaves `resources.processes` out of `runtime.agentStatus` in every
-listing, with or without `compact`. The rest of the report stays, including
-`sessions`, `sources`, `ports`, `provision`, `resources.processCount`, and the CPU
-and memory totals. The response for one box still has the process list.
+A listing without `compact` and with `view=full` still sends the agent report.
+This ADR first had the server leave the report's process list out of every
+listing. [26-12-31-025](26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md)
+§2 does more. The server now keeps, and sends in every response, only what it acts
+on and what a listing shows: the sessions, the Git state of the sources, the
+provisioning, and a few other facts. The process list, the ports, and the process
+counters are not in the report of any listing, or in the report of one box.
 
-This makes the listing smaller for every CLI that is already installed. Those
-CLIs still decode the response, and their tables and console do not change. Their
-JSON output loses the process list. Sending each pool and harness config once
-needs a CLI that sends `compact`.
+An older CLI decodes the reduced report. The changes in §1 need a CLI that sends
+`compact`.
 
 ### 3. A new CLI needs no probe for an older server
 
@@ -127,23 +147,25 @@ flag in §5. It sends the same `view` as today. An older server ignores `compact
 and answers with embedded objects.
 
 The CLI turns either response into the same rows before anything reads them. For
-an older server's response, it takes the pool and harness config from the row, and
-it removes the process list.
+an older server's response, it takes the pool and harness config from the row. It
+then reduces the row with the function that the server uses for §1, so the table
+and the JSON output are the same whichever server answered. With `--full`, it
+reduces an older server's report as 26-12-31-025 §2 does, for the same reason.
 
 ### 4. The listing's main types ignore unknown fields
 
-`ListSandboxesBody`, `Sandbox`, `SandboxRuntime`, and `HarnessConfig` stop setting
-`additionalProperties: false`, as `Pool` already does. A CLI built with this change
+`ListSandboxesBody`, `Sandbox`, `SandboxRuntime`, `SandboxAgentSummary`, and
+`HarnessConfig` stop setting `additionalProperties: false`, as `Pool` already does. A CLI built with this change
 skips a field that it does not know in those types. The first CLI that sends
 `compact` must include this change, so every CLI that asks for a compact listing
 accepts fields added to those types later.
 
-No request body uses any of the four types, so the server still rejects unknown
+No request body uses any of the five types, so the server still rejects unknown
 fields in requests. The other strict types in the listing stay strict. Some of
 them, such as `GitSource` and `EgressPolicy`, are also request types. ADR 0118,
 which is deferred, covers those.
 
-A field added to one of the four types must still stay out of the listing without
+A field added to one of the five types must still stay out of the listing without
 `compact`, and out of every other response that released CLIs read, for as long as
 those strict CLIs are supported.
 
@@ -156,19 +178,25 @@ already prints:
 - `pool` has `id` and `name`.
 - `harnessConfig` has `id`, `slug`, and `name`.
 
-The output has the same form whichever version of server answered. The top-level
-`pools` and `harnessConfigs` arrays are not printed.
+Each box has `runtime.agentSummary` in place of the agent report,
+`runtime.upgrade` has only `available`, and `usage` has no counts by model. The output has
+the same form whichever version of server answered. The top-level `pools` and
+`harnessConfigs` arrays are not printed.
 
 | A script that reads | Gets |
 | --- | --- |
-| `.id`, `.config`, `.meta`, `.runtime.agentStatus.sessions`, `.runtime.agentStatus.provision`, or any other field of the box not named below | The same value as today |
+| `.id`, `.config`, `.meta`, or any other field of the box not named below | The same value as today |
 | `.pool.id`, `.pool.name`, `.harnessConfig.id`, `.harnessConfig.slug`, or `.harnessConfig.name` | The same value as today |
 | Any other field of `.pool` or `.harnessConfig` | Nothing. `--full` has it. |
-| `.runtime.agentStatus.resources.processes` | Nothing, with or without `--full`. `discobox admin box get <box> -o json` has it for one box. |
+| `.runtime.agentStatus` or `.runtime.agentStatusObservedAt` | Nothing. `.runtime.agentSummary` has the summary, and `--full` has the report. |
+| Any field of `.runtime.upgrade` except `available` | Nothing. `--full` has it. |
+| `.usage.models` or `.usage.task.models` | Nothing. `--full` has it. |
 
-Both commands gain a `--full` flag, which prints today's JSON without the process
-list. With `--full`, the CLI requests `view=full` without `compact`. The release
-notes name the removed fields and the flag.
+Both commands gain a `--full` flag, which prints the whole objects. With `--full`,
+the CLI requests `view=full` without `compact`. The release notes are generated
+from PR titles, so the title of #3104 names the break and the flag. The help of
+both commands says what the output leaves out, and the table above is the full
+list.
 
 A person's script can also read the removed fields from
 `discobox admin pool ls -o json` and `discobox admin harness ls -o json`.
@@ -176,40 +204,62 @@ A person's script can also read the removed fields from
 A script that runs inside a box must use `--full` for the removed harness config
 fields, because the server refuses `discobox admin harness ls` to a box. `--full`
 gives the script the same fields that the listing gives it today, with the same
-redaction. This decision gives a box no new access. Such a script can read the
-process list only for a box that its own box leads, because the server refuses
-`discobox admin box get` for any other box.
+redaction. This decision gives a box no new access.
 
 `jq` prints `null` for a removed field instead of failing, so a script that reads
 one can go wrong without an error. The references keep the names that scripts
 most plausibly read, and `--full` is a one-word repair for the rest.
 
-### 6. Measurements that come before acceptance
+### 6. Measurements
 
-This design rests on the size of the output, which #3026 measured. The CPU cost is
-not explained. #3026 reports about 9 CPU-seconds per listing. The worker on #3026
-measured about 0.2 on SQLite with 382 generated boxes, and about 0.14 with #3033.
+This design rests on the size of the output and on the cost of the listing to the
+server. The ADR was accepted with three measurements still to come. They were taken
+on 2027-01-01, with #3033 applied.
 
-Before this ADR is accepted, the owner measures three things on the `dev:ha`
-server with #3033 applied:
+**The sizes on a real server.** The owner listed 448 boxes on 4 pools and 3 harness
+configs on `dev:ha`. The response was 23 MB, and the indented output was 38 MB. One
+row was 51.5 KB. Issue [#3109](https://github.com/discobox-ai/discobox/issues/3109)
+has the details.
 
-1. A CPU profile of the server while `discobox ls` runs.
-2. The size of each field and of the whole listing, all without indentation, so
-   that the field sizes can be compared with the total. `runtime.agentStatus` is measured
-   with and without the process list.
-3. The size of the output that §5 would print, with indentation. #3026's target of
-   3 MB is for this number, because its figure of 32 MB is the indented output.
+| Field | Share of a row |
+| --- | --- |
+| `pool` | 43% |
+| `runtime.agentStatus` | 26%, or 13.7 KB |
+| `harnessConfig` | 19% |
+| `runtime.upgrade` | 1.2% |
+| `usage.models` | 0.8% |
 
-The results can change the decision in three ways:
+`resources` is 47% of the agent report, `provision` is 26%, the sources are 13%,
+and `ports` is 2.4%.
 
-- **Most of the CPU time is in loading rows.** A smaller response would not fix
-  that time. The server would also need to avoid loading the stored agent report,
-  which is a storage decision.
-- **The output is over 3 MB because of what remains of `runtime.agentStatus`.**
-  This ADR would then choose which other parts of the report to leave out.
-- **The output is over 3 MB because of another field**, such as `config`. This ADR
-  would then have to leave out part of that field, or the owner would have to
-  change the target.
+**The result on generated boxes.** #3104 measured a separate `dev:ha` pair with 448
+generated boxes, 4 pools, and 3 harness configs, before and after this decision.
+Their row was 45.6 KB.
+
+| | Before | After |
+| --- | --- | --- |
+| Response to `discobox ls` | 20.7 MB | 0.58 MB |
+| One row of that response | 45.6 KB | 1.0 KB, without the two arrays |
+| The agent report in a row | 11.7 KB, or 4.9 KB without the process list | 0.14 KB, the summary |
+| `discobox ls -o json`, indented | 38.9 MB | 0.83 MB |
+| Server CPU for one `discobox ls` | 158 ms | 110 ms |
+
+#3026's target for the indented output is 3 MB.
+
+**Where the CPU time goes.** Both servers were profiled while `discobox ls` ran.
+After this decision, 70% of the samples are in decoding stored JSON, mostly the
+agent reports and the other columns that each row stores as JSON. Loading the rows
+takes 11%, and reducing them takes 9%. Encoding the response takes 1%, and it took
+20% before. A smaller response cannot remove the decoding. Issue
+[#3027](https://github.com/discobox-ai/discobox/issues/3027) moves the reports to
+their own tables. #3026 reports 9 CPU-seconds for each listing, and no measurement
+since has reproduced that number.
+
+**After the reports were reduced.** 26-12-31-025 merged before this decision, and it
+already removes the largest part of each agent report. On SQLite with 382 generated
+boxes, 3 pools, and 7 harness configs, this decision then takes the response from
+13.8 MB to 1.0 MB, the indented output from 27.9 MB to 1.2 MB, and the server's CPU
+time for one `discobox ls` from 72 ms to 43 ms.
 
 ## Alternatives rejected
 
@@ -225,17 +275,16 @@ The results can change the decision in three ways:
 - **Make the other `Pool` and `HarnessConfig` fields optional.** That change
   helps only CLIs built after it. It also weakens the contract of the pool and
   harness config routes, which always send those fields.
-- **Replace the agent report in compact rows with a larger summary.** The summary
-  would need new fields for the primary terminal and for provisioning, because the
-  table prints them. Scripts would lose `sessions`, `sources`, `ports`, and
-  `provision`. This repository's `verify-recipes` skill reads `provision` from
-  `discobox ls -o json`. The process list is the one part of the report that no
-  CLI code reads, and no measurement yet shows that removing it is not enough.
+- **Keep the agent report in compact rows, without its process list.** This ADR
+  first chose this, because scripts read `sessions`, `sources`, `ports`, and
+  `provision`. The owner's measurement showed that the report is 26% of the
+  listing, and that the process list is at most half of it. The rest would still
+  be the largest part of a compact row. Scripts that need the report use `--full`.
 - **Keep the listing's types strict, as ADR 0118 defers.** Every field added to the
   listing later would break the CLIs that send `compact`, and making the types
   tolerant later does not help CLIs already released.
 - **Make every response type tolerant now.** ADR 0118 does that with a second
-  generated package for each API. The listing needs only four types, and none of
+  generated package for each API. The listing needs only five types, and none of
   them is used in a request.
 - **Add a third `view` value.** An older server answers it with HTTP 400, so the
   CLI would have to retry against every older registered server.
@@ -249,8 +298,6 @@ The results can change the decision in three ways:
   and `ls -o json` would still print 32 MB.
 - **Split the listing into pages.** Pages bound one response but not the total.
   `discobox ls` prints every box, so it would fetch every page.
-- **Keep the process list in the full listing.** An installed CLI would then get
-  no smaller response until it is upgraded, although no CLI code reads the list.
 - **Let a box read harness configs**, so that its scripts could use
   `discobox admin harness ls`. That would give every box with API access a new
   permission, only to replace fields that `--full` already has.
@@ -264,10 +311,8 @@ The results can change the decision in three ways:
   many there are, not on how many boxes use them.
 - The server serves each view in two forms, with and without `compact`. The form
   without it stays for `--full` and for older CLIs.
-- A script that reads the process list from a listing must read each box
-  separately. A script inside a box can no longer read the process list of a box
-  that its own box does not lead.
-- When a newer server adds a field to one of the four types in §4, a CLI prints its
+- A script that reads the agent report from `discobox ls -o json` must add `--full`.
+- When a newer server adds a field to one of the five types in §4, a CLI prints its
   listing without that field. It no longer stops and tells the person to upgrade.
 - The server fills `HarnessConfig` by decoding JSON from its own stored type. Today
   that decoding fails when the stored type has a field that the schema lacks. After
@@ -278,5 +323,4 @@ The results can change the decision in three ways:
 
 - Where the CLI keeps the pool and harness config that belong to a row, and what it
   does with an ID that has no entry in the arrays.
-- Where the server removes the process list.
 - How the JSON output is built when rows come from several servers.

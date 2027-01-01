@@ -760,16 +760,12 @@ func (s *server) findSandbox(ctx context.Context, value string) (projectID, sand
 	if err != nil {
 		return "", "", nil, false, err
 	}
-	res, err := client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: projectID, View: apiclientgen.NewOptListSandboxesView(apiclientgen.ListSandboxesViewSummary)})
+	sandboxes, err := listSandboxSummaries(ctx, client, projectID)
 	if err != nil {
 		return "", "", nil, false, s.app.explainUndecodable(ctx, s.called(), err)
 	}
-	body, err := expectResponse[apimodel.ListSandboxesBody](res)
-	if err != nil {
-		return "", "", nil, false, err
-	}
-	ids := make([]string, 0, len(body.GetSandboxes()))
-	for _, sandbox := range body.GetSandboxes() {
+	ids := make([]string, 0, len(sandboxes))
+	for _, sandbox := range sandboxes {
 		ids = append(ids, sandbox.ID)
 	}
 	matches := matchSandboxIDs(value, ids)

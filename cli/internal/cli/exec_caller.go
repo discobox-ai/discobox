@@ -101,12 +101,9 @@ func (n *callerNames) resolve(ctx context.Context, callers []apimodel.SandboxExe
 	ctx, cancel := context.WithTimeout(ctx, callerNamesTimeout)
 	defer cancel()
 	if boxes {
-		res, err := n.client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: n.projectID, View: apiclientgen.NewOptListSandboxesView(apiclientgen.ListSandboxesViewSummary)})
-		if err == nil {
-			if body, err := expectResponse[apimodel.ListSandboxesBody](res); err == nil {
-				for _, box := range body.GetSandboxes() {
-					n.names[box.ID] = sandboxName(box)
-				}
+		if listed, err := listSandboxSummaries(ctx, n.client, n.projectID); err == nil {
+			for _, box := range listed {
+				n.names[box.ID] = sandboxName(box)
 			}
 		}
 	}

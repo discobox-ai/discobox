@@ -34,6 +34,12 @@
   own. Why: in the review of the save-back removal, a first draft sent the
   field on every rejection of a harness-owned secret, and an older console
   then showed an empty rejection list.
+- `ListSandboxesBody`, `Sandbox`, `SandboxRuntime`, `SandboxAgentSummary`, and
+  `HarnessConfig` have no `additionalProperties: false`, but the CLIs released before the `compact`
+  listing parameter still reject a field they do not know in those types (ADR
+  27-01-01-612 §4). Send a field added to one of them only in a listing with
+  `compact=true`, until those CLIs are no longer supported. Keep it out of every
+  other response that has the type, such as the GET of one sandbox.
 - A test that drives a streaming handler without a server (a recorder over
   `io.Pipe`, as under `testing/synctest`) gives back what the server did: the
   recorder hands bytes to the reader on `Flush`, and when the handler returns
@@ -232,9 +238,13 @@
 - A field added to a model served through `services.Convert` (a harness
   config, a secret) with a JSON name is added to its schema in
   `api/openapi/server.yaml` in the same change, or tagged `json:"-"`. Why:
-  the conversion decodes through the generated type, which refuses a field
-  the schema does not name, so the snapshot `imageUsageRoutes` made every
-  harness listing answer 500 until the schema named it.
+  the conversion decodes through the generated type. A strict type, such as a
+  secret's, rejects a field that its schema does not name, and the route answers
+  500. The harness config's field `imageUsageRoutes` did that to every harness
+  listing, when its type was still strict. `HarnessConfig` now drops the field
+  with no error, and `TestEveryServedHarnessConfigFieldIsInTheSchema` fails
+  instead. A new harness config field must also stay out of every response
+  without `compact=true`, as the note on those five types above says.
 - A server log line never carries a credential, a token, a request header, a
   DSN's password or a URL's query string. Log a URL's path, a DSN through
   `redactDSN`, and an ID rather than a secret's value. Why: with

@@ -108,7 +108,7 @@ func (a *App) newSandboxCommand() *cobra.Command {
 }
 
 func (a *App) newSandboxListCommand() *cobra.Command {
-	var snapshotBuilds bool
+	var snapshotBuilds, full bool
 	cmd := &cobra.Command{
 		Use:     "ls",
 		Aliases: []string{"list"},
@@ -119,8 +119,17 @@ With --snapshot-builds, also list each pool's running snapshot builds: the
 boxes a pool provisions for no discobox, so that a new discobox of the same
 plan starts from one. Each shows its pool, its key, whether it is queued or
 building, the box it runs in and what it is provisioning. Read a build's logs
-with "discobox admin pool snapshot logs".`,
+with "discobox admin pool snapshot logs".
+
+-o json names each discobox's pool by its ID and name, and its harness config
+by its ID, slug and name. It has a summary of what the discobox's agent last
+reported, runtime.agentSummary. runtime.upgrade says only whether an upgrade is
+available, and usage has no counts by model. --full prints all of these whole,
+with the report in runtime.agentStatus.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := a.checkFullFlag(full); err != nil {
+				return err
+			}
 			projectID, err := a.projectIDValue()
 			if err != nil {
 				return err
@@ -129,26 +138,25 @@ with "discobox admin pool snapshot logs".`,
 			if err != nil {
 				return err
 			}
-			bodyRes, err := client.ListSandboxes(cmd.Context(), apiclientgen.ListSandboxesParams{ProjectId: projectID})
-			if err != nil {
-				return err
-			}
-			body, err := expectResponse[apimodel.ListSandboxesBody](bodyRes)
+			sandboxes, err := a.listProjectSandboxes(cmd.Context(), client, projectID, sandboxFilter{full: full})
 			if err != nil {
 				return err
 			}
 			if !snapshotBuilds || a.quiet {
-				return a.writeSandboxes(cmd, body.GetSandboxes(), nil)
+				return a.writeSandboxes(cmd, sandboxes, nil, full)
 			}
 			builds, err := a.listSnapshotBuilds(cmd.Context(), client, projectID)
 			if err != nil {
 				return err
 			}
 			if a.output == "json" {
-				sandboxes := sortedByRecency(body.GetSandboxes(), func(sandbox apimodel.Sandbox) time.Time { return sandbox.CreatedAt })
-				return writeTerminalSafeJSON(cmd.OutOrStdout(), map[string]any{"sandboxes": sandboxes, "snapshotBuilds": builds})
+				rows, err := sandboxListRows(newestCreated(sandboxes), nil, full)
+				if err != nil {
+					return err
+				}
+				return writeTerminalSafeJSON(cmd.OutOrStdout(), map[string]any{"sandboxes": rows, "snapshotBuilds": builds})
 			}
-			if err := a.writeSandboxes(cmd, body.GetSandboxes(), nil); err != nil {
+			if err := a.writeSandboxes(cmd, sandboxes, nil, full); err != nil {
 				return err
 			}
 			fmt.Fprintln(cmd.OutOrStdout())
@@ -160,6 +168,7 @@ with "discobox admin pool snapshot logs".`,
 		},
 	}
 	a.addQuietFlag(cmd)
+	cmd.Flags().BoolVar(&full, "full", false, fullFlagUsage)
 	cmd.Flags().BoolVar(&snapshotBuilds, "snapshot-builds", false, "Also list each pool's running snapshot builds")
 	return cmd
 }

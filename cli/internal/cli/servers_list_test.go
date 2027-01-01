@@ -2305,7 +2305,7 @@ func TestLsSaysTheCLIIsOlderWhenAServerAnswersWithAnUnknownField(t *testing.T) {
 			_, _ = w.Write([]byte(`{"status":"ok","version":"v99.0.0"}`))
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/sandboxes"):
 			w.Header().Set("Content-Type", "application/json")
-			row := strings.Replace(listedSandboxJSON(sandboxB, "2026-01-01T00:00:00Z"), `"generation":1,`, `"generation":1,"addedLater":{"x":1},`, 1)
+			row := strings.Replace(listedSandboxJSON(sandboxB, "2026-01-01T00:00:00Z"), `"config":{`, `"config":{"addedLater":{"x":1},`, 1)
 			_, _ = w.Write([]byte(`{"sandboxes":[` + row + `]}`))
 		default:
 			beta.ServeHTTP(w, r)
@@ -2334,7 +2334,9 @@ func TestLsSaysTheCLIIsOlderWhenAServerAnswersWithAnUnknownField(t *testing.T) {
 }
 
 // newerServerForTest is a server at version whose listing carries a field this
-// CLI does not declare, as a server newer than the CLI's sends.
+// CLI does not declare, as a server newer than the CLI's sends. The field is
+// in a discobox's config, whose type rejects unknown fields. The listing's own
+// types skip them.
 func newerServerForTest(t *testing.T, name, version string, sandboxIDs ...string) *httptest.Server {
 	t.Helper()
 	inner := fakeServerHandler(name, sandboxIDs...)
@@ -2347,7 +2349,7 @@ func newerServerForTest(t *testing.T, name, version string, sandboxIDs ...string
 			w.Header().Set("Content-Type", "application/json")
 			rows := make([]string, 0, len(sandboxIDs))
 			for _, id := range sandboxIDs {
-				rows = append(rows, strings.Replace(listedSandboxJSON(id, "2026-01-01T00:00:00Z"), `"generation":1,`, `"generation":1,"addedLater":{"x":1},`, 1))
+				rows = append(rows, strings.Replace(listedSandboxJSON(id, "2026-01-01T00:00:00Z"), `"config":{`, `"config":{"addedLater":{"x":1},`, 1))
 			}
 			_, _ = w.Write([]byte(`{"sandboxes":[` + strings.Join(rows, ",") + `]}`))
 		default:

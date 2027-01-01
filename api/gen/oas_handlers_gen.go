@@ -17880,6 +17880,10 @@ func (s *Server) handleListSandboxesRequest(args [1]string, argsEscaped bool, w 
 					Name: "view",
 					In:   "query",
 				}: params.View,
+				{
+					Name: "compact",
+					In:   "query",
+				}: params.Compact,
 			},
 			Raw: r,
 		}

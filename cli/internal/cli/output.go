@@ -101,22 +101,15 @@ func (a *App) writeSandbox(cmd *cobra.Command, sandbox *apimodel.Sandbox) error 
 // DISK is what each holds on its pool's disk (sandboxDiskColumn), and TOKENS
 // and TASK the model tokens its pool's proxy counted, in all and since its
 // latest send (sandboxTokensColumn).
-func (a *App) writeSandboxes(cmd *cobra.Command, sandboxes []apimodel.Sandbox, serverOf map[string]string) error {
-	sandboxes = sortedByRecency(sandboxes, func(sandbox apimodel.Sandbox) time.Time { return sandbox.CreatedAt })
+func (a *App) writeSandboxes(cmd *cobra.Command, sandboxes []apimodel.Sandbox, serverOf map[string]string, full bool) error {
+	sandboxes = newestCreated(sandboxes)
 	if a.quiet {
 		return writeResourceIDs(cmd.OutOrStdout(), sandboxes, func(sandbox apimodel.Sandbox) string { return sandbox.ID })
 	}
 	if a.output == "json" {
-		if serverOf == nil {
-			return writeTerminalSafeJSON(cmd.OutOrStdout(), map[string]any{"sandboxes": sandboxes})
-		}
-		rows := make([]json.RawMessage, 0, len(sandboxes))
-		for _, sandbox := range sandboxes {
-			row, err := withServerField(sandbox, serverOf[sandbox.ID])
-			if err != nil {
-				return err
-			}
-			rows = append(rows, row)
+		rows, err := sandboxListRows(sandboxes, serverOf, full)
+		if err != nil {
+			return err
 		}
 		return writeTerminalSafeJSON(cmd.OutOrStdout(), map[string]any{"sandboxes": rows})
 	}
@@ -186,29 +179,6 @@ func sandboxDiskColumn(sandbox apimodel.Sandbox) string {
 		return "-"
 	}
 	return formatBytes(storage.TotalBytes)
-}
-
-// withServerField is sandbox's JSON with the server it is on added in front of
-// its own fields. It marshals through a pointer: the generated types encode
-// themselves only from one, and a value falls back to reflection that cannot
-// encode an unset optional field.
-func withServerField(sandbox apimodel.Sandbox, server string) (json.RawMessage, error) {
-	data, err := json.Marshal(&sandbox)
-	if err != nil {
-		return nil, err
-	}
-	name, err := json.Marshal(server)
-	if err != nil {
-		return nil, err
-	}
-	out := append([]byte(`{"server":`), name...)
-	if body := bytes.TrimSpace(data[1:]); len(body) > 1 {
-		out = append(out, ',')
-		out = append(out, body...)
-	} else {
-		out = append(out, '}')
-	}
-	return out, nil
 }
 
 // sandboxTags is the sandbox's tags as it last reported them (ADR 0136): what
@@ -461,7 +431,7 @@ func sandboxOOMKillSentence(sandbox apimodel.Sandbox) string {
 		sentence = "out of memory: killed " + command
 	}
 	if terminal := kill.TerminalId.Or(""); terminal != "" {
-		if primary, ok := sandboxPrimarySession(sandbox); ok && primary.TerminalID == terminal {
+		if primary, ok := sandboxPrimaryTerminal(sandbox); ok && primary.TerminalId.Or("") == terminal {
 			sentence += " in the primary terminal"
 		} else {
 			sentence += " in terminal " + terminalSafe(terminal)

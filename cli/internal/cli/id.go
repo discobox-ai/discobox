@@ -116,16 +116,12 @@ func (a *App) resolveSandboxID(ctx context.Context, client *apiclientgen.Client,
 	if err != nil || !isResolvableShortID(id) {
 		return id, err
 	}
-	res, err := client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: projectID, View: apiclientgen.NewOptListSandboxesView(apiclientgen.ListSandboxesViewSummary)})
+	sandboxes, err := listSandboxSummaries(ctx, client, projectID)
 	if err != nil {
 		return "", err
 	}
-	body, err := expectResponse[apimodel.ListSandboxesBody](res)
-	if err != nil {
-		return "", err
-	}
-	ids := make([]string, 0, len(body.GetSandboxes()))
-	for _, sandbox := range body.GetSandboxes() {
+	ids := make([]string, 0, len(sandboxes))
+	for _, sandbox := range sandboxes {
 		ids = append(ids, sandbox.ID)
 	}
 	return resolveShortID(id, "discobox ID", ids)

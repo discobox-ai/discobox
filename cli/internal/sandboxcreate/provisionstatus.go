@@ -116,15 +116,22 @@ func ProvisionStatus(sandbox *apimodel.Sandbox) Step {
 
 // RecordedProvision is the provisioning a discobox's agent last reported
 // (`runtime.agentStatus.provision`, its provision.json, ADR 26-10-16-423 §6),
-// and false when it reported none. It is the one reader of that record:
-// every string in it was written by the box, and is escaped where printed.
+// and false when it reported none. In a compact listing's row it is what is
+// unfinished of it (`runtime.agentSummary.provision`), and false once every
+// feature is ready. It is the one reader of that record: every string in it
+// was written by the box, and is escaped where printed.
 func RecordedProvision(runtime apimodel.SandboxRuntime) (provisionspec.Status, bool) {
-	agent, ok := runtime.AgentStatus.Get()
-	if !ok {
-		return provisionspec.Status{}, false
+	var raw []byte
+	if agent, ok := runtime.AgentStatus.Get(); ok {
+		raw = agent["provision"]
+	} else if left, ok := runtime.AgentSummary.Value.Provision.Get(); ok {
+		encoded, err := json.Marshal(left)
+		if err != nil {
+			return provisionspec.Status{}, false
+		}
+		raw = encoded
 	}
-	raw, ok := agent["provision"]
-	if !ok {
+	if len(raw) == 0 {
 		return provisionspec.Status{}, false
 	}
 	var status provisionspec.Status

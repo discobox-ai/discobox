@@ -736,12 +736,23 @@ is an error rather than a lost convenience.
     `withFocusDetail` replaces the focus's row with its `GetSandbox`, the one
     read beside it, polling or seeding a followed copy: the box somebody is
     reading keeps its ports, program text and provisioning text, and
-    no read fans out across the rows. A row that already carries its report
-    (a server older than the view ignores it) is not read again, and a focus
-    read that fails keeps the summary row. Pickers, name and ID lookups,
+    no read fans out across the rows. A focus read that fails keeps the
+    summary row. Pickers, name and ID lookups,
     completion, `ssh-config` and pool resources list with the summary too
-    (`sandboxFilter.view`); `discobox ls` and `admin box ls` list in full,
-    for their tables and JSON.
+    (`sandboxFilter.view`). `discobox ls` and `admin box ls` ask for the full
+    view, whose compact rows add the primary terminal and the unfinished
+    provisioning to the summary.
+  - **Every command reads a listing through one function**, `listSandboxes` in
+    `internal/cli/sandbox_listing.go`
+    ([ADR 27-01-01-612](../docs/adr/27-01-01-612-a-cli-asks-for-a-compact-sandbox-listing-and-an-older-cli-keeps-the-full-one.md)).
+    It asks for `compact=true`, where the server sends each pool and harness
+    config once, and puts both back in the rows that name them. Rows on one
+    pool share what its value points to, so no code may change a row's pool or
+    harness config in place. A server from before `compact` ignores the
+    parameter, so `listSandboxes` reduces that server's rows itself with the
+    function that a newer server uses (`agentsummary.Compact`). No caller needs
+    to know which server answered, and no caller but `ls --full` gets a row with
+    an agent report.
   - **The primary is a server like the others here**
     ([ADR 0122](../docs/adr/0122-a-window-that-polls-lists-the-servers-that-answer.md),
     which supersedes ADR 0116 §4's "the primary not answering fails the
@@ -756,7 +767,9 @@ is an error rather than a lost convenience.
 - **A server newer than the CLI answered; it is not a server that did not.**
   Response decoding stays strict
   ([ADR 0118](../docs/adr/0118-whoever-serves-an-api-is-strict-and-whoever-reads-it-is-tolerant.md),
-  whose tolerant readers are deferred), so a field or enum value added since
+  whose tolerant readers are deferred), except that a field added to `Pool`,
+  `HarnessConfig`, `Sandbox`, `SandboxRuntime`, `SandboxAgentSummary`, or
+  `ListSandboxesBody` is skipped. Any other field or enum value added since
   this CLI was built fails the read: ogen's `DecodeBodyError`, or a
   `validate.Error` from a body that decoded. `explainUndecodable` then asks
   that server's `/healthz`, and makes the failure a `newerServer` when the
@@ -1869,11 +1882,12 @@ ended its turn is posted by its sandbox agent as blocked with that tag as its
 kind (`blocked:blocked`, `blocked:needs-input`, ADR 26-12-04-064). `ls` and
 the console's list read it as posted; the console's stream path, which can be
 newer than the poll, repeats the join from the listed tags (see
-`internal/tui/DESIGN.md`), the one place this client makes it. It is read from the agent status the listing already carries
-(`runtime.agentStatus.sessions[].programStatus`) through a local struct, for the
-reason the server's display name is: the payload is whatever the box's agent
-sent. A summary row carries only the state and kind (`summaryProgramStatus`,
-held to the states and kinds this client knows), and no text. It is none for a discobox that is not running, whose row keeps the last
+`internal/tui/DESIGN.md`), the one place this client makes it. A listed row has the state and the kind, and no text, in
+`runtime.agentSummary.program`. `summaryProgramStatus` reads them, and keeps only
+the states and kinds that this client knows. The single-box read has the
+agent report, so its program status also has text. That status is read from
+`runtime.agentStatus.sessions[].programStatus` through a local struct, because
+the payload is whatever the box's agent sent. It is none for a discobox that is not running, whose row keeps the last
 status it posted, and a state this client does not know reads as none. The
 program's text is made displayable before it is kept: no control characters,
 bidirectional overrides or invisible formatting. `get` shows AGENT too. On
@@ -1883,9 +1897,10 @@ Linux a harness that ends is reported by the primary runner (ADR 26-12-01-895):
 
 A running discobox whose primary terminal has ended shows how instead
 (`sandboxPrimaryEnded`, ADR 26-12-01-242 §4): its exec status as posted
-(`exited`, `failed`, `lost`; the newest primary session,
-`sandboxPrimarySession`), or `oom-killed` when `runtime.oomKill` names that
-terminal and is no older than its run. The last kill is said by
+(`exited`, `failed`, or `lost`), or `oom-killed` when `runtime.oomKill` names that
+terminal and is no older than its run. `sandboxPrimaryTerminal` finds the newest
+primary terminal. It reads `runtime.agentSummary.primary` in a row of
+`discobox ls`, and the report's sessions in a single box. The last kill is said by
 `sandboxOOMKillSentence`: its command, its terminal, and whether the memory
 that ran out was the box's own or what it shares with other boxes. It comes
 after anything a person can act on in discobox, in one order owned by
@@ -1897,9 +1912,12 @@ the image-gone dialog reads as the reason a box cannot start. The command is
 the box's, escaped for the terminal; `discobox events` prints the kill's
 count and quoted command (`oom-kills=`, `oom-killed=`).
 
-The same status carries the box's provisioning (`runtime.agentStatus.provision`,
-its `provision.json`, ADR 26-10-16-423 §6), read the same way
-(`sandboxProvisioning`; a summary row says only `provisionFailed`) into one line: the features still provisioning, or the
+The agent also reports the box's provisioning, its `provision.json` (ADR
+26-10-16-423 §6). A single box has the state of every feature in `runtime.agentStatus.provision`, as
+the server keeps it (`agentreport.Reduce`).
+A row of `discobox ls` has the features that are not ready in
+`runtime.agentSummary.provision`. A `view=summary` row, which the console lists,
+has only `provisionFailed`. `sandboxProvisioning` turns them into one line: the features still provisioning, or the
 ones that failed, and nothing once all are ready. A single feature in progress
 also says how far its step has got, rendered as the wait for a box renders it
 ([`sandboxcreate`](internal/sandboxcreate/DESIGN.md), `ProgressText`). When the agent has a retry
@@ -3127,6 +3145,16 @@ console leaves them out until `A`, so a failed archive, displayed `error`,
 stays listed; `--archived` lists them too, in every output
 ([ADR 26-12-01-697](../docs/adr/26-12-01-697-ls-leaves-out-archived-discoboxes-unless-asked.md)).
 That is `ls`'s alone: the shared listing (`listProjectSandboxes`) keeps them.
+
+The JSON of `discobox ls` and `discobox admin box ls` has a reference in place
+of each discobox's pool (`id` and `name`) and harness config (`id`, `slug`, and
+`name`), as `discobox events` has (`sandboxListRow`). It has
+`runtime.agentSummary` in place of the agent report, `runtime.agentStatus`,
+`runtime.upgrade` has only `available`, and `usage` has no counts by model.
+`--full` prints all of them whole. It asks the server for the listing without
+`compact`, and it is an error without `-o json`. An older server sends the agent
+report as the agent posted it, so `listSandboxes` reduces that report to what a
+server keeps now (`agentreport.Reduce`).
 
 The commands that take a discobox by name or offer a pick — the pickers
 behind `attach`, `push`, `proxy` and `tools`, `exec`, `cp`, and `rm`,

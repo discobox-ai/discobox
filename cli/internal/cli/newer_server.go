@@ -16,7 +16,8 @@ import (
 // newerServer is a server that answered with something this CLI could not
 // read because the server is newer than the CLI. Response decoding is strict
 // on purpose (ADR 0118): a field added since this CLI was built fails the
-// decode rather than being dropped. That is a server that answered, and the
+// decode rather than being dropped, except in the few types cli/DESIGN.md names
+// (ADR 27-01-01-612 §4). That is a server that answered, and the
 // one thing that fixes it is upgrading the CLI, so it is said as that rather
 // than as a server that did not answer.
 type newerServer struct {

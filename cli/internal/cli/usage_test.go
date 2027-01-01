@@ -60,7 +60,7 @@ func TestWriteSandboxesTableShowsEachDiscoboxsTokens(t *testing.T) {
 	if err := without.UnmarshalJSON([]byte(sandboxRuntime("sandbox-2", "beta", ""))); err != nil {
 		t.Fatalf("decode uncounted: %v", err)
 	}
-	if err := app.writeSandboxes(cmd, []apimodel.Sandbox{withUsage, without}, nil); err != nil {
+	if err := app.writeSandboxes(cmd, []apimodel.Sandbox{withUsage, without}, nil, false); err != nil {
 		t.Fatalf("writeSandboxes: %v", err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")

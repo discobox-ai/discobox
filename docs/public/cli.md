@@ -1127,6 +1127,12 @@ boxes a pool provisions for no discobox, so that a new discobox of the same
 plan starts from one. Each shows its pool, its key, whether it is queued or
 building, the box it runs in and what it is provisioning. Read a build's logs
 with "discobox admin pool snapshot logs".
+
+-o json names each discobox's pool by its ID and name, and its harness config
+by its ID, slug and name. It has a summary of what the discobox's agent last
+reported, runtime.agentSummary. runtime.upgrade says only whether an upgrade is
+available, and usage has no counts by model. --full prints all of these whole,
+with the report in runtime.agentStatus.
 ~~~~
 
 ```text
@@ -1139,6 +1145,7 @@ Aliases: list.
 | --- | --- | --- | --- |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --full | bool | false | With -o json, print each discobox's whole pool, harness config, and agent report Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
@@ -5923,6 +5930,12 @@ server that sends nothing for 10 seconds is left out, with a note on stderr.
 One that is still sending its list is waited for, for up to 3 minutes in all.
 The primary has no time limit, and the command fails if it cannot be
 listed. With --on, the command fails if the server it names cannot be listed.
+
+-o json names each discobox's pool by its ID and name, and its harness config
+by its ID, slug and name. It has a summary of what the discobox's agent last
+reported, runtime.agentSummary. runtime.upgrade says only whether an upgrade is
+available, and usage has no counts by model. --full prints all of these whole,
+with the report in runtime.agentStatus.
 ~~~~
 
 ```text
@@ -5940,6 +5953,7 @@ Examples:
   discobox ls --on beta --tag wip --tag ticket=ENG-12
   discobox ls --archived
   discobox ls -o json
+  discobox ls -o json --full
 ```
 
 | Flag | Type | Default | Description |
@@ -5947,6 +5961,7 @@ Examples:
 | --archived | bool | false | Also list the archived discoboxes, which are kept until they are purged Value when passed without an argument: true. |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --full | bool | false | With -o json, print each discobox's whole pool, harness config, and agent report Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --on | string |  | Only list the discoboxes on this server, by its name in the SERVER column |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
