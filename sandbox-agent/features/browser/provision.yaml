@@ -86,6 +86,8 @@ steps:
     file: {path: /etc/chromium.d/discobox-sandbox, source: chromium.d/discobox-sandbox}
   - name: flags-first-run
     file: {path: /etc/chromium.d/discobox-first-run, source: chromium.d/discobox-first-run}
+  - name: flags-password-store
+    file: {path: /etc/chromium.d/discobox-password-store, source: chromium.d/discobox-password-store}
   # Browser sign-in is turned off by machine policy: it could not work here,
   # since neither build has Google API keys, so there is no sync to sign in
   # to. Debian's Chromium reads policy under /etc/chromium, Chrome for Testing
