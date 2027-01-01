@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"maps"
@@ -83,17 +84,30 @@ type SandboxPowerOperationReport struct {
 // Reports are observations, never intent: this writes RuntimeState and the
 // report watermark, and touches neither DesiredState, Generation, State, nor
 // ErrorMessage. It is the only writer of the runtime axis, and the only place
-// that writes those columns at all (ADR 0034 §2). It is also the only writer of the
-// power operation records the batch carries (applySandboxPowerOperations),
-// which are written apart from the runtime state.
+// that writes those columns at all (ADR 0034 §2). It is also the only writer of
+// the power operation records the batch carries (takePowerOperation), which it
+// judges apart from the runtime state.
 //
 // Two things earn a look. A state that actually changed is the obvious one. The
 // other is a sandbox a complete sync omitted: its container is gone, which is a
 // different fact from "stopped" even though both record the same state, and it
 // is the only signal that existence reconciliation has work to do. Returning it
 // only when the state string changed would leave a sandbox that was already
-// stopped when its container was reaped invisible forever — reachable in
+// stopped when its container was reaped invisible forever: reachable in
 // listings, and 404 to everything that tried to use it.
+//
+// The batch locks the watermark of each sandbox it covers, in ID order, and
+// that lock orders two batches about one sandbox. Without it both would read
+// the same watermark, and the older report could be accepted over the newer.
+// The batch then reads the sandboxes without a lock and finds those it would
+// change. It locks only those, in ID order, reads them again, and decides again
+// from what it reads (ADR 26-12-31-025 §4). A complete report that changes
+// nothing therefore neither writes nor locks a sandboxes row.
+//
+// A sandbox whose reports have not moved has no watermark row
+// (sandbox_reports_move.go). Its row is locked and its old watermark columns
+// written every time. The call answers ErrSandboxReportsMoved when a sandbox's
+// reports move during it, and the caller must then start its transaction again.
 func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxStateReportBatch) ([]SandboxObservation, error) {
 	var changed []SandboxObservation
 	err := s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
@@ -102,166 +116,341 @@ func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxState
 		if err != nil {
 			return err
 		}
-		reported := make(map[string]SandboxStateReport, len(batch.Reports))
-		for _, report := range batch.Reports {
-			reported[report.SandboxID] = report
-		}
-		unread := make(map[string]struct{}, len(batch.Unread))
-		for _, sandboxID := range batch.Unread {
-			unread[sandboxID] = struct{}{}
-		}
-		operations := make(map[string]*model.SandboxPowerOperation, len(batch.PowerOperations))
-		for _, report := range batch.PowerOperations {
-			operations[report.SandboxID] = report.Operation
-		}
-
-		hosted, err := listSandboxesForStateReport(ctx, tx, pool.ProjectID, batch, reported, operations)
+		index := indexStateReports(batch)
+		ids, err := sandboxIDsForStateReport(tx, pool.ProjectID, batch)
 		if err != nil {
 			return err
 		}
-		written := make(map[string]struct{}, len(hosted))
-		for i := range hosted {
-			sandbox := &hosted[i]
-			// An archived sandbox has no container by intent, so every complete
-			// sync omits it — the same signal a lost container sends. Left to the
-			// logic below it would be recorded as `stopped` and handed to the
-			// reconciler as drift to repair, which would rebuild the container the
-			// archive just removed and put the sandbox beyond its retention
-			// policy. Archived sandboxes are simply not the runtime's to report
-			// on (ADR 0022 §5).
-			//
-			// What a complete sync that omits one does say is that nothing is
-			// running for it, so its last observation is put down: the runtime
-			// state reads unobserved, as before any pool reported, and not as
-			// whatever it was before the archive. That is what an unarchive
-			// starts from until the pool reports again, rather than a `running`
-			// from days ago (ADR 26-10-29-316). It is not drift: nothing is
-			// handed to the reconciler.
-			_, held := unread[sandbox.ID]
-			if sandbox.DesiredState == model.DesiredStateArchived {
-				// A power operation record goes with the observation, so an
-				// unarchive does not bring an old stall back (ADR 26-12-12-853
-				// §5): this put-down is the only thing that clears an
-				// archived box's record.
-				if _, still := reported[sandbox.ID]; batch.Complete && !still && !held && (sandbox.RuntimeState != "" || sandbox.PowerOperation != nil) && acceptSandboxStateReport(sandbox, batch) {
-					columns := []string{"runtime_state", "runtime_state_changed_at", "agent_unreachable", "agent_probe_at"}
-					if sandbox.RuntimeState == model.SandboxRuntimeStateRunning {
-						sandbox.AgentStatusEarlierRun = true
-						columns = append(columns, "agent_status_earlier_run")
-					}
-					if sandbox.PowerOperation != nil && acceptPowerOperationReport(sandbox, batch) {
-						sandbox.PowerOperation = nil
-						stampPowerOperationReport(sandbox, batch)
-						columns = append(columns, sandboxPowerOperationColumns...)
-					}
-					sandbox.SetRuntimeState("")
-					sandbox.AgentUnreachable = nil
-					sandbox.AgentProbeAt = &batch.ReportedAt
-					if err := tx.Model(&model.Sandbox{}).
-						Where("id = ?", sandbox.ID).
-						Select(columns).
-						Updates(sandbox).Error; err != nil {
-						return err
-					}
-					txStore.sandboxChanged(sandbox.ID)
-				}
+		watermarks, err := lockStateWatermarks(tx, ids)
+		if err != nil {
+			return err
+		}
+		sandboxes, err := sandboxesForStateReport(tx, ids, false)
+		if err != nil {
+			return err
+		}
+		decisions := make(map[string]stateReportDecision, len(sandboxes))
+		var lock, unmoved []string
+		for i := range sandboxes {
+			id := sandboxes[i].ID
+			watermark, moved := watermarks[id]
+			if !moved {
+				lock, unmoved = append(lock, id), append(unmoved, id)
 				continue
 			}
-			report, ok := reported[sandbox.ID]
-			missing := false
-			if !ok {
-				// A sandbox the pool holds and could not read is not
-				// omitted: its last observation stands, watermark and all.
-				if !batch.Complete || held {
-					continue
-				}
-				missing = true
-				// A complete sync that omits a sandbox is reporting that its
-				// container is gone. That is a fact about the container, not
-				// about whether the sandbox should exist: existence
-				// reconciliation rebuilds it if it is still wanted, and it
-				// stays stopped until something uses it (ADR 0017 §13).
-				//
-				// `stopped` rather than unobserved is deliberate: a container
-				// that is gone is certainly not running, and reverting to
-				// unobserved would report the sandbox as starting.
-				report = SandboxStateReport{SandboxID: sandbox.ID, State: model.SandboxRuntimeStateStopped}
-			}
-			if !acceptSandboxStateReport(sandbox, batch) {
+			decision := index.decide(sandboxes[i], watermark)
+			if len(decision.columns) > 0 {
+				lock = append(lock, id)
 				continue
 			}
-			previous := sandbox.RuntimeState
-			wasLive := model.SandboxIsLive(sandbox)
-			sandbox.SetRuntimeState(report.State)
-
-			reportedAt := batch.ReportedAt
-			sandbox.StateReportedAt = &reportedAt
-			sandbox.StateReportBoot = batch.BootID
-			sandbox.StateReportSeq = batch.Sequence
-			columns := []string{"runtime_state", "runtime_state_changed_at", "state_reported_at", "state_report_boot", "state_report_seq"}
-			if report.StartedFrom != nil {
-				sandbox.StartedFrom = report.StartedFrom
-				columns = append(columns, "started_from")
+			decisions[id] = decision
+		}
+		locked, err := sandboxesForStateReport(tx, lock, true)
+		if err != nil {
+			return err
+		}
+		if err := requireUnmovedTx(tx, unmoved); err != nil {
+			return err
+		}
+		old, err := oldStateWatermarks(tx, unmoved)
+		if err != nil {
+			return err
+		}
+		for i := range locked {
+			id := locked[i].ID
+			watermark, moved := watermarks[id]
+			if !moved {
+				watermark = old[id]
 			}
-			if sandbox.PinRefresh != model.SandboxPinsUpgradeDue && sandbox.DesiredState == model.DesiredStatePresent &&
-				sandbox.State == model.SandboxStateReady && wasLive && sandbox.RuntimeState == model.SandboxRuntimeStateStopped {
-				sandbox.PinRefresh = model.SandboxPinsUpgradeDue
-				columns = append(columns, "pin_refresh")
-			}
-			if previous != sandbox.RuntimeState {
-				sandbox.AgentUnreachable = nil
-				sandbox.AgentProbeAt = &reportedAt
-				columns = append(columns, "agent_unreachable", "agent_probe_at")
-				// The status sampled while it ran is now an earlier run's: it
-				// asks for no power-down until the next run reports one (ADR
-				// 26-12-09-943 §3).
-				if previous == model.SandboxRuntimeStateRunning {
-					sandbox.AgentStatusEarlierRun = true
-					columns = append(columns, "agent_status_earlier_run")
+			decision := index.decide(locked[i], watermark)
+			decisions[id] = decision
+			if len(decision.columns) > 0 {
+				if err := tx.Model(&model.Sandbox{}).Where("id = ?", id).
+					Select(decision.columns).Updates(&decision.sandbox).Error; err != nil {
+					return err
 				}
 			}
-			// A sandbox seen coming up again is no longer down from the
-			// power-down it asked for: cleared on the transition alone, since
-			// the power-down is recorded while the row still reads running,
-			// and a restamp of that running is not the sandbox coming back.
-			if sandbox.PowerDown != nil && previous != sandbox.RuntimeState &&
-				(sandbox.RuntimeState == model.SandboxRuntimeStateStarting || sandbox.RuntimeState == model.SandboxRuntimeStateRunning) {
-				sandbox.PowerDown = nil
-				columns = append(columns, "power_down")
-			}
-			if poolRestartOver(sandbox, previous, batch.ReportedAt) {
-				sandbox.PoolRestart = nil
-				columns = append(slices.Clip(columns), sandboxPoolRestartColumn)
-			}
-			// The batch's power operation record rides on this write, so a
-			// row the state pass writes is written once.
-			if takePowerOperation(sandbox, batch, operations) {
-				columns = append(slices.Clip(columns), sandboxPowerOperationColumns...)
-			}
-			written[sandbox.ID] = struct{}{}
-			if err := tx.Model(&model.Sandbox{}).
-				Where("id = ?", sandbox.ID).
-				Select(columns).
-				Updates(sandbox).Error; err != nil {
-				return err
+			if !moved {
+				if err := decision.stampOldColumns(tx); err != nil {
+					return err
+				}
 			}
 			// Every row written is handed to the event record, which compares
 			// it with the sandbox's latest event (ADR 26-10-29-316 §2), rather
-			// than judging the change here: a write is announced exactly when
-			// the row and the event disagree, however they came to, and the
-			// restamp a complete sync makes of an unchanged sandbox still
-			// records nothing.
-			txStore.sandboxChanged(sandbox.ID)
-			if missing || previous != sandbox.RuntimeState {
-				changed = append(changed, SandboxObservation{Sandbox: *sandbox, RuntimeMissing: missing})
+			// than judging the change here.
+			if len(decision.columns) > 0 || (!moved && (decision.state || decision.power)) {
+				txStore.sandboxChanged(id)
 			}
 		}
-		return applySandboxPowerOperations(tx, txStore, batch, hosted, operations, written)
+		for _, id := range ids {
+			if decision, ok := decisions[id]; ok && decision.observed {
+				changed = append(changed, SandboxObservation{Sandbox: decision.sandbox, RuntimeMissing: decision.missing})
+			}
+		}
+		return stampStateWatermarks(tx, batch, watermarks, decisions)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return changed, nil
+}
+
+// stateReportIndex is a batch with its lists keyed by sandbox.
+type stateReportIndex struct {
+	batch      SandboxStateReportBatch
+	reported   map[string]SandboxStateReport
+	unread     map[string]struct{}
+	operations map[string]*model.SandboxPowerOperation
+}
+
+func indexStateReports(batch SandboxStateReportBatch) stateReportIndex {
+	index := stateReportIndex{
+		batch:      batch,
+		reported:   make(map[string]SandboxStateReport, len(batch.Reports)),
+		unread:     make(map[string]struct{}, len(batch.Unread)),
+		operations: make(map[string]*model.SandboxPowerOperation, len(batch.PowerOperations)),
+	}
+	for _, report := range batch.Reports {
+		index.reported[report.SandboxID] = report
+	}
+	for _, sandboxID := range batch.Unread {
+		index.unread[sandboxID] = struct{}{}
+	}
+	for _, report := range batch.PowerOperations {
+		index.operations[report.SandboxID] = report.Operation
+	}
+	return index
+}
+
+// stateReportDecision is what a batch does with one sandbox.
+type stateReportDecision struct {
+	// sandbox is the sandbox as the batch leaves it, and watermark its
+	// watermark.
+	sandbox   model.Sandbox
+	watermark model.SandboxStateWatermark
+	// columns are the columns of the sandboxes row whose value changes.
+	columns []string
+	// state and power say which half of the watermark the batch stamps. Every
+	// accepted report stamps it, whether or not it changed anything, so a
+	// delayed one cannot undo what a later batch left as it was.
+	state, power bool
+	// observed is that the caller should look at the sandbox, and missing that
+	// a complete sync omitted it.
+	observed, missing bool
+}
+
+// decide is what the batch does with a sandbox as it was read. It writes
+// nothing, so that it can run first on a row that is not locked.
+func (index stateReportIndex) decide(sandbox model.Sandbox, watermark model.SandboxStateWatermark) stateReportDecision {
+	if sandbox.DesiredState == model.DesiredStateArchived {
+		return index.decideArchived(sandbox, watermark)
+	}
+	batch := index.batch
+	d := stateReportDecision{sandbox: sandbox, watermark: watermark}
+	report, ok := index.reported[sandbox.ID]
+	_, held := index.unread[sandbox.ID]
+	// A sandbox the pool holds and could not read is not omitted: its last
+	// observation stands, watermark and all.
+	accepted := ok || (batch.Complete && !held)
+	if !ok {
+		// A complete sync that omits a sandbox is reporting that its
+		// container is gone. That is a fact about the container, not
+		// about whether the sandbox should exist: existence
+		// reconciliation rebuilds it if it is still wanted, and it
+		// stays stopped until something uses it (ADR 0017 §13).
+		//
+		// `stopped` rather than unobserved is deliberate: a container
+		// that is gone is certainly not running, and reverting to
+		// unobserved would report the sandbox as starting.
+		report = SandboxStateReport{SandboxID: sandbox.ID, State: model.SandboxRuntimeStateStopped}
+	}
+	pinsDue := false
+	if accepted && acceptSandboxStateReport(&watermark, batch) {
+		pinsDue = d.takeState(report, batch.ReportedAt)
+		d.missing = !ok
+		d.observed = d.missing || sandbox.RuntimeState != d.sandbox.RuntimeState
+		d.stampState(batch)
+	}
+	// The caller acts on a marker this report set, not on one that was there.
+	if !pinsDue {
+		d.sandbox.PinRefresh = ""
+	}
+	d.takePowerOperation(batch, index.operations)
+	return d
+}
+
+// decideArchived is decide for an archived sandbox. It has no container by
+// intent, so every complete sync omits it, which is the same signal a lost
+// container sends. Left to decide it would be recorded as `stopped` and handed
+// to the reconciler as drift to repair, which would rebuild the container the
+// archive just removed and put the sandbox beyond its retention policy.
+// Archived sandboxes are simply not the runtime's to report on (ADR 0022 §5).
+//
+// What a complete sync that omits one does say is that nothing is running for
+// it, so its last observation is put down: the runtime state reads unobserved,
+// as before any pool reported, and not as whatever it was before the archive.
+// That is what an unarchive starts from until the pool reports again, rather
+// than a `running` from days ago (ADR 26-10-29-316). It is not drift: nothing
+// is handed to the reconciler.
+func (index stateReportIndex) decideArchived(sandbox model.Sandbox, watermark model.SandboxStateWatermark) stateReportDecision {
+	batch := index.batch
+	d := stateReportDecision{sandbox: sandbox, watermark: watermark}
+	_, still := index.reported[sandbox.ID]
+	_, held := index.unread[sandbox.ID]
+	if !batch.Complete || still || held || (sandbox.RuntimeState == "" && sandbox.PowerOperation == nil) || !acceptSandboxStateReport(&watermark, batch) {
+		return d
+	}
+	d.columns = []string{"runtime_state", "runtime_state_changed_at", "agent_unreachable", "agent_probe_at"}
+	if sandbox.RuntimeState == model.SandboxRuntimeStateRunning {
+		d.sandbox.AgentStatusEarlierRun = true
+		d.columns = append(d.columns, "agent_status_earlier_run")
+	}
+	// A power operation record goes with the observation, so an unarchive does
+	// not bring an old stall back (ADR 26-12-12-853 §5): this put-down is the
+	// only thing that clears an archived box's record.
+	if sandbox.PowerOperation != nil && acceptPowerOperationReport(&watermark, batch) {
+		d.sandbox.PowerOperation = nil
+		d.columns = append(d.columns, "power_operation")
+		d.stampPower(batch)
+	}
+	d.sandbox.SetRuntimeState("")
+	d.sandbox.AgentUnreachable = nil
+	d.sandbox.AgentProbeAt = &batch.ReportedAt
+	return d
+}
+
+// takeState sets an accepted runtime state on the sandbox, with what follows
+// from it, and reports whether the sandbox's pins are due an upgrade because of
+// it: a healthy sandbox came to a stop.
+func (d *stateReportDecision) takeState(report SandboxStateReport, reportedAt time.Time) (pinsDue bool) {
+	sandbox := &d.sandbox
+	previous := sandbox.RuntimeState
+	wasLive := model.SandboxIsLive(sandbox)
+	sandbox.SetRuntimeState(report.State)
+	moved := previous != sandbox.RuntimeState
+	if report.StartedFrom != nil && !bytes.Equal(report.StartedFrom, sandbox.StartedFrom) {
+		sandbox.StartedFrom = report.StartedFrom
+		d.columns = append(d.columns, "started_from")
+	}
+	if sandbox.DesiredState == model.DesiredStatePresent && sandbox.State == model.SandboxStateReady &&
+		wasLive && sandbox.RuntimeState == model.SandboxRuntimeStateStopped {
+		pinsDue = true
+		if sandbox.PinRefresh != model.SandboxPinsUpgradeDue {
+			sandbox.PinRefresh = model.SandboxPinsUpgradeDue
+			d.columns = append(d.columns, "pin_refresh")
+		}
+	}
+	if moved {
+		sandbox.AgentUnreachable = nil
+		sandbox.AgentProbeAt = &reportedAt
+		d.columns = append(d.columns, "runtime_state", "runtime_state_changed_at", "agent_unreachable", "agent_probe_at")
+		// The status sampled while it ran is now an earlier run's: it
+		// asks for no power-down until the next run reports one (ADR
+		// 26-12-09-943 §3).
+		if previous == model.SandboxRuntimeStateRunning {
+			sandbox.AgentStatusEarlierRun = true
+			d.columns = append(d.columns, "agent_status_earlier_run")
+		}
+	}
+	// A sandbox seen coming up again is no longer down from the
+	// power-down it asked for: cleared on the transition alone, since
+	// the power-down is recorded while the row still reads running,
+	// and a report that repeats running is not the sandbox coming back.
+	if sandbox.PowerDown != nil && moved &&
+		(sandbox.RuntimeState == model.SandboxRuntimeStateStarting || sandbox.RuntimeState == model.SandboxRuntimeStateRunning) {
+		sandbox.PowerDown = nil
+		d.columns = append(d.columns, "power_down")
+	}
+	if poolRestartOver(sandbox, previous, reportedAt) {
+		sandbox.PoolRestart = nil
+		d.columns = append(d.columns, sandboxPoolRestartColumn)
+	}
+	return pinsDue
+}
+
+// takePowerOperation sets the batch's power operation record on a sandbox the
+// batch covers (ADR 26-12-12-853 §5). A complete sync covers every sandbox of
+// the pool, and clears the record of one it omits. A delta covers the sandboxes
+// its list names. A record is the agent's, not an observation of the machine,
+// so it changes no runtime state and hands nothing to the reconciler.
+func (d *stateReportDecision) takePowerOperation(batch SandboxStateReportBatch, operations map[string]*model.SandboxPowerOperation) {
+	next, named := operations[d.sandbox.ID]
+	if (!batch.Complete && !named) || !acceptPowerOperationReport(&d.watermark, batch) {
+		return
+	}
+	if !sameJSON(d.sandbox.PowerOperation, next) {
+		d.sandbox.PowerOperation = next
+		d.columns = append(d.columns, "power_operation")
+	}
+	d.stampPower(batch)
+}
+
+func (d *stateReportDecision) stampState(batch SandboxStateReportBatch) {
+	d.state = true
+	reportedAt := batch.ReportedAt
+	d.watermark.ReportedAt, d.watermark.ReportBoot, d.watermark.ReportSeq = &reportedAt, batch.BootID, batch.Sequence
+}
+
+func (d *stateReportDecision) stampPower(batch SandboxStateReportBatch) {
+	d.power = true
+	reportedAt := batch.ReportedAt
+	d.watermark.PowerOperationAt, d.watermark.PowerOperationBoot, d.watermark.PowerOperationReportSeq = &reportedAt, batch.BootID, batch.Sequence
+}
+
+// stampOldColumns writes the watermark of a sandbox whose reports have not
+// moved.
+func (d *stateReportDecision) stampOldColumns(tx *gorm.DB) error {
+	columns := map[string]any{}
+	if d.state {
+		columns["state_reported_at"], columns["state_report_boot"], columns["state_report_seq"] = d.watermark.ReportedAt, d.watermark.ReportBoot, d.watermark.ReportSeq
+	}
+	if d.power {
+		columns["power_operation_reported_at"], columns["power_operation_report_boot"], columns["power_operation_report_seq"] = d.watermark.PowerOperationAt, d.watermark.PowerOperationBoot, d.watermark.PowerOperationReportSeq
+	}
+	if len(columns) == 0 {
+		return nil
+	}
+	return tx.Model(&model.SandboxReportColumns{}).Where("id = ?", d.sandbox.ID).UpdateColumns(columns).Error
+}
+
+// The columns of sandbox_state_watermarks that an accepted state report stamps,
+// and those that an accepted power operation report does.
+var (
+	stateWatermarkColumns = []string{"reported_at", "report_boot", "report_seq"}
+	powerWatermarkColumns = []string{"power_operation_reported_at", "power_operation_report_boot", "power_operation_report_seq"}
+)
+
+// stampStateWatermarks writes the watermarks of the sandboxes that have moved.
+// A batch stamps the same values on all of them, so it takes one statement for
+// each set of columns rather than one for each sandbox.
+func stampStateWatermarks(tx *gorm.DB, batch SandboxStateReportBatch, watermarks map[string]model.SandboxStateWatermark, decisions map[string]stateReportDecision) error {
+	type half struct{ state, power bool }
+	stamped := map[half][]string{}
+	for id, decision := range decisions {
+		if _, moved := watermarks[id]; moved && (decision.state || decision.power) {
+			key := half{decision.state, decision.power}
+			stamped[key] = append(stamped[key], id)
+		}
+	}
+	for key, ids := range stamped {
+		values := stateReportDecision{}
+		var columns []string
+		if key.state {
+			values.stampState(batch)
+			columns = append(columns, stateWatermarkColumns...)
+		}
+		if key.power {
+			values.stampPower(batch)
+			columns = append(columns, powerWatermarkColumns...)
+		}
+		for chunk := range slices.Chunk(ids, reportPage) {
+			if err := tx.Model(&model.SandboxStateWatermark{}).Where("sandbox_id IN ?", chunk).
+				Select(columns).Updates(&values.watermark).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // poolRestartOver reports whether a state report ends the pool restart a
@@ -279,81 +468,6 @@ func poolRestartOver(sandbox *model.Sandbox, previous string, reportedAt time.Ti
 	return previous != sandbox.RuntimeState || !reportedAt.Before(sandbox.PoolRestart.At)
 }
 
-// sandboxPowerOperationColumns are a sandbox's power operation and its report
-// watermark, which only ApplySandboxStateReports writes.
-var sandboxPowerOperationColumns = []string{"power_operation", "power_operation_report_boot", "power_operation_report_seq", "power_operation_reported_at"}
-
-// applySandboxPowerOperations records the batch's power operation records
-// (ADR 26-12-12-853 §5) on the rows the batch covers that the state pass did
-// not write (written): that pass's write carries the record of a row it
-// writes (takePowerOperation). It writes the record and its own watermark
-// and nothing else: a record is the agent's, not an observation of the
-// machine, so it changes no runtime state, settles nothing, and hands
-// nothing to the reconciler. An archived sandbox is skipped, as the state
-// pass skips it: only that pass's put-down clears its record.
-//
-// Each row written is noted for the event record, which reports the
-// record's kind, outcome and message alone: a change of step makes no event.
-func applySandboxPowerOperations(tx *gorm.DB, txStore *Store, batch SandboxStateReportBatch, hosted []model.Sandbox, operations map[string]*model.SandboxPowerOperation, written map[string]struct{}) error {
-	for i := range hosted {
-		sandbox := &hosted[i]
-		if _, done := written[sandbox.ID]; done || sandbox.DesiredState == model.DesiredStateArchived {
-			continue
-		}
-		if !takePowerOperation(sandbox, batch, operations) {
-			continue
-		}
-		if err := tx.Model(&model.Sandbox{}).
-			Where("id = ?", sandbox.ID).
-			Select(sandboxPowerOperationColumns).
-			Updates(sandbox).Error; err != nil {
-			return err
-		}
-		txStore.sandboxChanged(sandbox.ID)
-	}
-	return nil
-}
-
-// takePowerOperation sets the batch's power operation record on a sandbox
-// the batch covers, and stamps its watermark, reporting whether it did, so
-// the caller writes sandboxPowerOperationColumns: a complete sync covers
-// every sandbox of the pool, and clears the record of one it omits; a delta
-// covers the sandboxes its list names. A covered row is stamped whether or
-// not its record changed, as every accepted report stamps the runtime
-// state's watermark, so a delayed delta cannot bring back a record a later
-// batch dropped or left as it was.
-func takePowerOperation(sandbox *model.Sandbox, batch SandboxStateReportBatch, operations map[string]*model.SandboxPowerOperation) bool {
-	next, named := operations[sandbox.ID]
-	if !batch.Complete && !named {
-		return false
-	}
-	if !acceptPowerOperationReport(sandbox, batch) {
-		return false
-	}
-	sandbox.PowerOperation = next
-	stampPowerOperationReport(sandbox, batch)
-	return true
-}
-
-// acceptPowerOperationReport is acceptSandboxStateReport's rule for the power
-// operation's own watermark: sequence within one boot, time across boots.
-func acceptPowerOperationReport(sandbox *model.Sandbox, batch SandboxStateReportBatch) bool {
-	if sandbox.PowerOperationReportBoot == batch.BootID {
-		return batch.Sequence > sandbox.PowerOperationReportSeq
-	}
-	if sandbox.PowerOperationReportedAt == nil {
-		return true
-	}
-	return !batch.ReportedAt.Before(*sandbox.PowerOperationReportedAt)
-}
-
-func stampPowerOperationReport(sandbox *model.Sandbox, batch SandboxStateReportBatch) {
-	reportedAt := batch.ReportedAt
-	sandbox.PowerOperationReportedAt = &reportedAt
-	sandbox.PowerOperationReportBoot = batch.BootID
-	sandbox.PowerOperationReportSeq = batch.Sequence
-}
-
 // acceptSandboxStateReport rejects a report older than the one already
 // recorded, so a delayed transition delta cannot overwrite a newer complete
 // sync (ADR 0017 §10).
@@ -361,54 +475,111 @@ func stampPowerOperationReport(sandbox *model.Sandbox, batch SandboxStateReportB
 // Within one agent boot the sequence is authoritative. Across boots it means
 // nothing — a restarted agent counts from zero again — so the report timestamp
 // decides, and an agent that has just booted is reporting what it can see now.
-func acceptSandboxStateReport(sandbox *model.Sandbox, batch SandboxStateReportBatch) bool {
-	if sandbox.StateReportBoot == batch.BootID {
-		return batch.Sequence > sandbox.StateReportSeq
+func acceptSandboxStateReport(watermark *model.SandboxStateWatermark, batch SandboxStateReportBatch) bool {
+	if watermark.ReportBoot == batch.BootID {
+		return batch.Sequence > watermark.ReportSeq
 	}
-	if sandbox.StateReportedAt == nil {
+	if watermark.ReportedAt == nil {
 		return true
 	}
-	return !batch.ReportedAt.Before(*sandbox.StateReportedAt)
+	return !batch.ReportedAt.Before(*watermark.ReportedAt)
 }
 
-// listSandboxesForStateReport locks the pool rows a batch can act on.
-//
-// What the batch decides from these rows has to be what it writes over: the
-// report watermark it accepts a report against (acceptSandboxStateReport) and
-// the state it calls the previous one, which decides what goes back to the
-// reconciler and what the event record is given. Read without a lock, two
-// batches for one pool in flight together both read the row as it was before
-// either: an older report is accepted over a newer one and puts its state and
-// sequence back, and a box that came back up reads as unchanged, so its
-// sentinels and proxy policy are never delivered again. Locked, the second
-// batch waits and reads what the first wrote. The rows are locked in ID order,
-// so two batches take them in the same order, and before the event counter,
-// which every transaction takes last (sandbox_events.go). SQLite has one
-// writer and takes no row lock.
-func listSandboxesForStateReport(ctx context.Context, tx *gorm.DB, projectID string, batch SandboxStateReportBatch, reported map[string]SandboxStateReport, operations map[string]*model.SandboxPowerOperation) ([]model.Sandbox, error) {
-	query := tx.WithContext(ctx).
-		Clauses(clause.Locking{Strength: "UPDATE"}).
-		Select(append([]string{"id", "project_id", "desired_state", "state", "runtime_state", "runtime_state_changed_at",
-			"state_reported_at", "state_report_boot", "state_report_seq", "power_down", sandboxPoolRestartColumn}, sandboxPowerOperationColumns...)).
-		Where("project_id = ? AND pool_id = ?", projectID, batch.PoolID).
-		Order("id")
-	var sandboxes []model.Sandbox
+// acceptPowerOperationReport is acceptSandboxStateReport's rule for the power
+// operation's own watermark: sequence within one boot, time across boots. It is
+// apart from the runtime state's because a delta can carry either list alone.
+func acceptPowerOperationReport(watermark *model.SandboxStateWatermark, batch SandboxStateReportBatch) bool {
+	if watermark.PowerOperationBoot == batch.BootID {
+		return batch.Sequence > watermark.PowerOperationReportSeq
+	}
+	if watermark.PowerOperationAt == nil {
+		return true
+	}
+	return !batch.ReportedAt.Before(*watermark.PowerOperationAt)
+}
+
+// namedIDs are the sandboxes either of a batch's lists names, in ID order.
+func (batch SandboxStateReportBatch) namedIDs() []string {
+	named := make(map[string]struct{}, len(batch.Reports)+len(batch.PowerOperations))
+	for _, report := range batch.Reports {
+		named[report.SandboxID] = struct{}{}
+	}
+	for _, report := range batch.PowerOperations {
+		named[report.SandboxID] = struct{}{}
+	}
+	return slices.Sorted(maps.Keys(named))
+}
+
+// sandboxIDsForStateReport is the sandboxes of the pool that a batch can act
+// on, in ID order: all of them for a complete sync, and for a delta those that
+// either of its lists names. Chunking keeps large reports below the databases'
+// bind parameter limits.
+func sandboxIDsForStateReport(tx *gorm.DB, projectID string, batch SandboxStateReportBatch) ([]string, error) {
+	hosted := tx.Model(&model.Sandbox{}).Where("project_id = ? AND pool_id = ?", projectID, batch.PoolID).Order("id")
+	var ids []string
 	if batch.Complete {
-		err := query.Find(&sandboxes).Error
-		return sandboxes, err
+		err := hosted.Pluck("id", &ids).Error
+		return ids, err
 	}
-	// A delta's rows are the sandboxes either of its lists names, read and
-	// locked together, in ID order even across chunks. Chunking keeps large
-	// reports below the databases' bind parameter limits.
-	named := make(map[string]struct{}, len(reported)+len(operations))
-	for id := range reported {
-		named[id] = struct{}{}
+	for chunk := range slices.Chunk(batch.namedIDs(), reportPage) {
+		var found []string
+		if err := hosted.Session(&gorm.Session{}).Where("id IN ?", chunk).Pluck("id", &found).Error; err != nil {
+			return nil, err
+		}
+		ids = append(ids, found...)
 	}
-	for id := range operations {
-		named[id] = struct{}{}
+	return ids, nil
+}
+
+// lockStateWatermarks locks the watermarks of the sandboxes given, which are in
+// ID order, so that two batches take them in the same order.
+func lockStateWatermarks(tx *gorm.DB, ids []string) (map[string]model.SandboxStateWatermark, error) {
+	out := make(map[string]model.SandboxStateWatermark, len(ids))
+	for chunk := range slices.Chunk(ids, reportPage) {
+		var rows []model.SandboxStateWatermark
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("sandbox_id IN ?", chunk).
+			Order("sandbox_id").Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			out[row.SandboxID] = row
+		}
 	}
-	ids := slices.Sorted(maps.Keys(named))
-	for chunk := range slices.Chunk(ids, 500) {
+	return out, nil
+}
+
+// oldStateWatermarks reads the watermarks of sandboxes whose reports have not
+// moved.
+func oldStateWatermarks(tx *gorm.DB, ids []string) (map[string]model.SandboxStateWatermark, error) {
+	out := make(map[string]model.SandboxStateWatermark, len(ids))
+	for chunk := range slices.Chunk(ids, reportPage) {
+		var rows []model.SandboxReportColumns
+		if err := tx.Select("id", "state_reported_at", "state_report_boot", "state_report_seq",
+			"power_operation_reported_at", "power_operation_report_boot", "power_operation_report_seq").
+			Where("id IN ?", chunk).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			out[row.ID] = row.Watermark()
+		}
+	}
+	return out, nil
+}
+
+// sandboxesForStateReport reads what a batch decides from, of the sandboxes
+// given, in the ID order they are given in. With lock it locks them, and the
+// batch may write them: what it writes over a row has to be decided from that
+// row locked. The event counter comes after them, as the last lock of every
+// transaction (sandbox_events.go).
+func sandboxesForStateReport(tx *gorm.DB, ids []string, lock bool) ([]model.Sandbox, error) {
+	query := tx.Select("id", "project_id", "desired_state", "state", "runtime_state", "runtime_state_changed_at",
+		"agent_probe_at", "agent_unreachable", "agent_status_earlier_run", "started_from", "pin_refresh", "power_down",
+		"power_operation", sandboxPoolRestartColumn).Order("id")
+	if lock {
+		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	var sandboxes []model.Sandbox
+	for chunk := range slices.Chunk(ids, reportPage) {
 		var rows []model.Sandbox
 		if err := query.Session(&gorm.Session{}).Where("id IN ?", chunk).Find(&rows).Error; err != nil {
 			return nil, err
@@ -441,7 +612,7 @@ func (s *Store) ApplySandboxProgressReports(ctx context.Context, poolID string, 
 		return nil
 	}
 	// Written in sandbox ID order, the order a state report locks a pool's
-	// sandboxes in (listSandboxesForStateReport): two transactions that lock several
+	// sandboxes in (sandboxesForStateReport): two transactions that lock several
 	// of one pool's rows in different orders deadlock, and Postgres fails one.
 	ordered := slices.SortedFunc(slices.Values(reports), func(a, b SandboxProgressReport) int {
 		return strings.Compare(a.SandboxID, b.SandboxID)

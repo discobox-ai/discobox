@@ -265,8 +265,9 @@
   waits for the background purge only on `sandbox purge did not complete; it
   will be retried in the background`. Change it there in the same change, or
   keep that text as the message's start (`purgePending`).
-- Read a program's reported status off `agent_status` only for a running
-  sandbox. A stopped sandbox's row keeps the last report its agent posted and
+- Read a program's reported status off the stored agent status or
+  `agent_facts` only for a running sandbox. A stopped sandbox keeps the last
+  report its agent posted, which
   is never rewritten, so a msg or state read from it describes nothing that is
   happening; `activity` is absent when the box is not running, as
   the CLI's `sandboxProgramStatus` drops the whole status.

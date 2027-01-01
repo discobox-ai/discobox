@@ -14,9 +14,9 @@ import (
 
 	"github.com/discobox-ai/x/gormdb"
 
-	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/proxy/egress"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
+	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/encryption"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
@@ -315,7 +315,19 @@ func (s *Store) ListSandboxes(ctx context.Context, projectID, sourceRoot string,
 	err = query.
 		Order("created_at ASC, id ASC").
 		Find(&sandboxes).Error
-	return sandboxes, err
+	if err != nil {
+		return nil, err
+	}
+	return sandboxes, loadUnmovedFacts(read, pointersTo(sandboxes)...)
+}
+
+// pointersTo is a pointer to each element of rows, in place.
+func pointersTo[T any](rows []T) []*T {
+	out := make([]*T, len(rows))
+	for i := range rows {
+		out[i] = &rows[i]
+	}
+	return out
 }
 
 func (s *Store) CreateSandbox(ctx context.Context, sandbox *model.Sandbox) error {
@@ -344,6 +356,17 @@ func (s *Store) CreateSandbox(ctx context.Context, sandbox *model.Sandbox) error
 				return err
 			}
 		}
+		// While an older server is live, a new sandbox's reports go in the old
+		// columns, where that server reads them, and it has no report rows
+		// (ADR 26-12-31-025 §5).
+		older, err := cluster.OlderServersLive(tx, model.ServerLevelSandboxReports)
+		if err != nil {
+			return err
+		}
+		if !older {
+			persisted.AgentFacts = &model.SandboxAgentFacts{}
+			sandbox.AgentFacts = persisted.AgentFacts
+		}
 		// The insert checks the project and reference foreign keys. On
 		// Postgres those checks already hold key-share locks until commit.
 		if err := tx.Omit(clause.Associations).Create(persisted).Error; err != nil {
@@ -351,6 +374,15 @@ func (s *Store) CreateSandbox(ctx context.Context, sandbox *model.Sandbox) error
 				return ErrSandboxNameTaken
 			}
 			return err
+		}
+		if !older {
+			if err := insertSandboxReportsTx(tx, model.SandboxReports{
+				Agent:     model.SandboxAgentReport{SandboxID: persisted.ID},
+				Resources: model.SandboxResourceReport{SandboxID: persisted.ID},
+				State:     model.SandboxStateWatermark{SandboxID: persisted.ID},
+			}); err != nil {
+				return err
+			}
 		}
 		if len(persisted.Skills) > 0 {
 			if err := tx.Create(&model.SandboxSkills{SandboxID: persisted.ID, Skills: persisted.Skills}).Error; err != nil {
@@ -409,7 +441,8 @@ func (s *Store) GetSandboxByID(ctx context.Context, sandboxID string) (*model.Sa
 	if err != nil {
 		return nil, err
 	}
-	return firstByID[model.Sandbox](read, "id", sandboxID)
+	sandbox, err := firstByID[model.Sandbox](read, "id", sandboxID)
+	return withUnmovedFacts(read, sandbox, err)
 }
 
 func (s *Store) GetSandbox(ctx context.Context, projectID, sandboxID string, options ...SandboxGetOption) (*model.Sandbox, error) {
@@ -447,7 +480,7 @@ func (s *Store) GetSandbox(ctx context.Context, projectID, sandboxID string, opt
 		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
 	sandbox, err := firstByID[model.Sandbox](query, "id", sandboxID)
-	if err != nil {
+	if sandbox, err = withUnmovedFacts(read, sandbox, err); err != nil {
 		return nil, err
 	}
 	if opts.generation != nil && sandbox.Generation != *opts.generation {
@@ -478,8 +511,8 @@ func (s *Store) SandboxCreator(ctx context.Context, projectID, sandboxID string)
 }
 
 // SandboxPowerStatus is the part of a sandbox that says which power-down it
-// asks for: its runtime state, the agent status last stored, and whether that
-// status is an earlier run's. No other field of the returned sandbox is set. A
+// asks for: its runtime state, the facts of the agent's last status, and whether
+// that status is an earlier run's. No other field of the returned sandbox is set. A
 // pool reports each unreachable agent on every status poll, and each report
 // reads this, so it leaves out GetSandbox's preloads and the rest of the row.
 func (s *Store) SandboxPowerStatus(ctx context.Context, projectID, sandboxID string) (*model.Sandbox, error) {
@@ -488,11 +521,11 @@ func (s *Store) SandboxPowerStatus(ctx context.Context, projectID, sandboxID str
 		return nil, err
 	}
 	var sandbox model.Sandbox
-	if err := read.Select("runtime_state", "agent_status", "agent_status_earlier_run").
+	if err := read.Select("id", "runtime_state", "agent_facts", "agent_status_earlier_run").
 		Where("project_id = ? AND id = ?", projectID, sandboxID).Take(&sandbox).Error; err != nil {
 		return nil, mapNotFound(err)
 	}
-	return &sandbox, nil
+	return withUnmovedFacts(read, &sandbox, nil)
 }
 
 // FindSandboxByIDPrefix resolves a sandbox ID or ID-prefix across all
@@ -510,7 +543,8 @@ func (s *Store) FindSandboxByIDPrefix(ctx context.Context, idOrPrefix string) (*
 		Preload("Pool").
 		Preload("Pool.ProviderInstance").
 		Preload("HarnessConfig", withBoundSecrets)
-	return firstByID[model.Sandbox](query, "id", idOrPrefix)
+	sandbox, err := firstByID[model.Sandbox](query, "id", idOrPrefix)
+	return withUnmovedFacts(read, sandbox, err)
 }
 
 // observedSandboxColumns belong to the runtime report paths (ADR 0034 §2).
@@ -528,31 +562,24 @@ func (s *Store) FindSandboxByIDPrefix(ctx context.Context, idOrPrefix string) (*
 var observedSandboxColumns = []string{
 	"runtime_state",
 	"runtime_state_changed_at",
-	"state_reported_at",
-	"state_report_boot",
-	"state_report_seq",
 	// Provisioning progress is observed on the same channel by the same agent
 	// and written only by its report path (ADR 0039), so it belongs to the same
 	// rule: a slow load-modify-save elsewhere must not replay a stale pull
 	// percentage over a newer one.
 	"provision_progress",
 	"provision_progress_at",
-	// Resource accounting is observed on its own channel by the same agent and
-	// written only by its report path (ADR 0071, resource accounting), so it belongs to the same
-	// rule: a slow load-modify-save elsewhere must not replay a stale CPU rate
-	// over a newer one.
-	"resources",
-	"resources_observed_at",
+	// What the server acts on of the agent's status, written only when a
+	// status, a meta edit, or the move to the report tables changes it
+	// (sandbox_reports.go). A copy loaded before the sandbox's reports moved
+	// holds facts that were never stored, and must not be written.
+	"agent_facts",
 	// What the box was made from rides the state reports (ADR 26-11-17-316
 	// §5), and is written only by their path.
 	"started_from",
-	// So does the power operation the pool reports on the box, and its own
-	// watermark (ADR 26-12-12-853 §5): a slow load-modify-save must not
-	// write an older record or watermark back.
+	// So does the power operation the pool reports on the box
+	// (ADR 26-12-12-853 §5): a slow load-modify-save must not write an older
+	// record back.
 	"power_operation",
-	"power_operation_report_boot",
-	"power_operation_report_seq",
-	"power_operation_reported_at",
 }
 
 // sandboxMetaColumns are the control plane's copy of the sandbox's meta
@@ -913,69 +940,6 @@ func (s *Store) CountSandboxesByState(ctx context.Context) ([]SandboxStateCount,
 	return counts, err
 }
 
-// UpdateSandboxAgentStatus writes the agent payload or reachability observation, pushed
-// periodically by the hosting pool-agent (ADR 0030). It deliberately does not
-// go through UpdateSandbox/WithGeneration: this is telemetry, not part of the
-// desired/observed generation contract, so gating it on generation would make
-// a benign polling write spuriously fail against unrelated concurrent
-// desired-state reconciliation, and a whole-row Save from a stale in-memory
-// struct would risk clobbering a column written concurrently by that same
-// reconciliation. UpdateColumns rather than Updates, so it does not stamp
-// updated_at either: this is a heartbeat on every running sandbox every poll
-// interval, and nothing about it is a change to the resource.
-// lastActiveAt, when non-nil, is the newest client access the report carried
-// (an attach, a keystroke, or a client attached at observation); it only ever
-// moves last_active_at forward, so a late or re-delivered report cannot walk
-// real activity back.
-//
-// The program status and the last out-of-memory kill in it are what a sandbox
-// event reports of them (ADR 26-12-01-242 §3), so the write is recorded like
-// any other (ADR 26-10-29-316 §2): almost every report leaves those as they
-// were, and records nothing.
-func (s *Store) UpdateSandboxAgentStatus(ctx context.Context, projectID, sandboxID string, status model.RawJSON, observedAt time.Time, lastActiveAt *time.Time, poolID string, probeAt time.Time, unreachable string) error {
-	columns := map[string]any{"agent_unreachable": nil}
-	if !probeAt.IsZero() {
-		columns["agent_probe_at"] = probeAt
-	}
-	if unreachable != "" {
-		columns["agent_unreachable"] = unreachable
-	} else {
-		columns["agent_status"] = status
-		columns["agent_status_observed_at"] = observedAt
-		columns["agent_status_earlier_run"] = false
-		if lastActiveAt != nil {
-			columns["last_active_at"] = gorm.Expr(
-				"CASE WHEN last_active_at IS NULL OR last_active_at < ? THEN ? ELSE last_active_at END",
-				*lastActiveAt, *lastActiveAt)
-		}
-	}
-	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
-		query := tx.Model(&model.Sandbox{}).Where("project_id = ? AND id = ?", projectID, sandboxID)
-		if poolID != "" {
-			query = query.Where("pool_id = ?", poolID)
-		}
-		if !probeAt.IsZero() {
-			query = query.Where("(agent_probe_at IS NULL OR agent_probe_at <= ?)", probeAt)
-		}
-		if unreachable != "" {
-			query = query.Where("runtime_state = ?", model.SandboxRuntimeStateRunning)
-		}
-		result := query.UpdateColumns(columns)
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected == 0 {
-			return ErrNotFound
-		}
-		if unreachable != "" {
-			txStore.sandboxChanged(sandboxID)
-		} else {
-			txStore.sandboxStatusChanged(sandboxID)
-		}
-		return nil
-	})
-}
-
 // RecordSandboxTeardownError records why the current archive or repair is
 // still pending. A newer generation already supersedes this report.
 func (s *Store) RecordSandboxTeardownError(ctx context.Context, sandbox *model.Sandbox, generation int64, message string) error {
@@ -1095,93 +1059,6 @@ func (s *Store) ClearSandboxStall(ctx context.Context, sandbox *model.Sandbox, g
 	})
 }
 
-// UpdateSandboxMeta records the name, description and tags a sandbox reported
-// holding at observedAt, on the sandbox's own clock (ADR 0136). It writes only
-// when observedAt is newer than what is recorded, because two paths report
-// them — the periodic status and the answer to a meta write — and a poll that
-// read the file before a write must not undo that write by arriving after it.
-// A report that loses that race is not an error: something newer is already
-// recorded.
-//
-// Like UpdateSandboxAgentStatus it is an observation, so it neither goes
-// through the generation contract nor stamps updated_at.
-func (s *Store) UpdateSandboxMeta(ctx context.Context, projectID, sandboxID string, meta sandboxmeta.Meta, observedAt time.Time) error {
-	tags := meta.Tags
-	if tags == nil {
-		tags = map[string]string{}
-	}
-	// Encoded here rather than left to the field's serializer, which a
-	// column-map update does not apply.
-	encoded, err := json.Marshal(tags)
-	if err != nil {
-		return err
-	}
-	var name, description any
-	if meta.Name != "" {
-		name = meta.Name
-	}
-	if meta.Description != "" {
-		description = meta.Description
-	}
-	observedAt = observedAt.UTC()
-	// The tags and the name are an event's (ADR 26-11-01-560 §2, ADR
-	// 26-12-01-572 §2): a write that changes either records one, and the
-	// batch's comparison makes a report that changes nothing record nothing.
-	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
-		result := tx.Model(&model.Sandbox{}).
-			Where("project_id = ? AND id = ?", projectID, sandboxID).
-			Where("meta_observed_at IS NULL OR meta_observed_at < ?", observedAt).
-			UpdateColumns(map[string]any{
-				"meta_name":        name,
-				"description":      description,
-				"tags":             string(encoded),
-				"meta_observed_at": observedAt,
-			})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected > 0 {
-			txStore.sandboxChanged(sandboxID)
-		}
-		return nil
-	})
-}
-
-// UpdateSandboxResources writes only the two resource columns, pushed
-// periodically by the hosting pool agent (ADR 0071, resource accounting).
-//
-// Like UpdateSandboxAgentStatus above it deliberately bypasses
-// UpdateSandbox/WithGeneration: this is telemetry, not part of the
-// desired/observed generation contract, so gating it on generation would make
-// a routine report fail against unrelated concurrent reconciliation, and a
-// whole-row Save from a stale struct would risk clobbering a column that
-// reconciliation is writing at the same moment.
-//
-// It deliberately does not touch last_active_at. Resource consumption is not
-// evidence that a person touched the sandbox — a build or a runaway test loop
-// burns CPU with nobody watching — and letting it move that column would keep
-// an abandoned sandbox looking active for as long as something was spinning
-// inside it.
-func (s *Store) UpdateSandboxResources(ctx context.Context, projectID, sandboxID string, resources model.RawJSON, observedAt time.Time) error {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return err
-	}
-	result := write.WithContext(ctx).Model(&model.Sandbox{}).
-		Where("project_id = ? AND id = ?", projectID, sandboxID).
-		UpdateColumns(map[string]any{
-			"resources":             resources,
-			"resources_observed_at": observedAt.UTC(),
-		})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
 func (s *Store) DeleteSandbox(ctx context.Context, projectID, sandboxID string, options ...SandboxGetOption) error {
 	var opts sandboxGetOptions
 	for _, option := range options {
@@ -1190,8 +1067,15 @@ func (s *Store) DeleteSandbox(ctx context.Context, projectID, sandboxID string, 
 		}
 	}
 
-	return s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
+	// The ID whose report rows are locked. sandboxID may be a prefix of it.
+	lockedID := sandboxID
+	remove := func(txStore *Store, tx *gorm.DB) error {
 		if err := lockProject(tx, projectID); err != nil {
+			return err
+		}
+		// The report rows before any sandbox, as every report locks them.
+		reportsLocked, err := lockSandboxReportsTx(tx, lockedID)
+		if err != nil {
 			return err
 		}
 		if err := txStore.clearSandboxChildrenTx(tx, projectID, sandboxID); err != nil {
@@ -1209,6 +1093,15 @@ func (s *Store) DeleteSandbox(ctx context.Context, projectID, sandboxID string, 
 			if opts.generation != nil && errors.Is(err, ErrNotFound) {
 				return ErrGenerationConflict
 			}
+			return err
+		}
+		if !reportsLocked {
+			lockedID = sandbox.ID
+			if err := requireUnmovedTx(tx, []string{sandbox.ID}); err != nil {
+				return err
+			}
+		}
+		if err := loadUnmovedFacts(tx, sandbox); err != nil {
 			return err
 		}
 		deleted, err := DeleteSecretBindingsForTargetTx(tx, projectID, model.SecretBindingTargetSandbox, sandbox.ID)
@@ -1255,9 +1148,19 @@ func (s *Store) DeleteSandbox(ctx context.Context, projectID, sandboxID string, 
 		if err := txStore.DenySandboxOpenRequestsTx(tx, projectID, sandbox.ID); err != nil {
 			return err
 		}
+		if err := deleteSandboxReportsTx(tx, sandbox.ID); err != nil {
+			return err
+		}
 		txStore.sandboxDeleted(sandbox)
 		return tx.Delete(sandbox).Error
-	})
+	}
+	var err error
+	for range reportAttempts {
+		if err = s.Transaction(ctx, remove); !errors.Is(err, ErrSandboxReportsMoved) {
+			return err
+		}
+	}
+	return err
 }
 
 // DenySandboxOpenRequestsTx closes as denied by system every request waiting on
@@ -1406,7 +1309,7 @@ func (s *Store) GetSandboxByName(ctx context.Context, projectID, name string) (*
 	if len(rows) == 0 {
 		return nil, ErrNotFound
 	}
-	return &rows[0], nil
+	return withUnmovedFacts(read, &rows[0], nil)
 }
 
 // SandboxNameTaken reports whether a sandbox already holds name in the project.

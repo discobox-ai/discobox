@@ -28,7 +28,14 @@ func splitSecretRequestParts(db *gorm.DB) error {
 	// The moves read routes and binding_id, which are dropped before purpose:
 	// a start that finds purpose but not them was stopped mid-drop, after
 	// the moves had committed, and only has the drops to finish.
-	moved := !migrator.HasColumn("secret_requests", "routes") || !migrator.HasColumn("secret_requests", "binding_id")
+	moved := false
+	for _, column := range []string{"routes", "binding_id"} {
+		held, err := hasColumn(db, "secret_requests", column)
+		if err != nil {
+			return err
+		}
+		moved = moved || !held
+	}
 	err := db.Transaction(func(tx *gorm.DB) error {
 		if moved {
 			return nil
@@ -50,7 +57,7 @@ func splitSecretRequestParts(db *gorm.DB) error {
 	}
 	// purpose last: it is what marks the step as not yet finished.
 	for _, column := range []string{"routes", "binding_id", "purpose"} {
-		if err := dropRetiredColumn(db, "secret_requests", "secret_requests", column); err != nil {
+		if err := dropRetiredColumn(db, "secret_requests", column); err != nil {
 			return err
 		}
 	}

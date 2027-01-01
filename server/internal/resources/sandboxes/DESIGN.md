@@ -1012,9 +1012,8 @@ reads as not yet reported until its pool reports it (ADR 26-10-29-316).
 
 The rule is enforced in the store, not by convention: `Store.UpdateSandbox`
 omits `observedSandboxColumns` from every write. Those are the runtime state,
-its anchor, the report watermark, provisioning progress, resource
-accounting, and what the box was made from (`started_from`, ADR 26-11-17-316
-§5). Without that rule, any caller that loads a sandbox, performs a slow
+its anchor, provisioning progress, and what the box was made from
+(`started_from`, ADR 26-11-17-316 §5). Without that rule, any caller that loads a sandbox, performs a slow
 operation, and saves it back replays a stale observation. A reconcile saving
 across a slow `provider.Create`, for example, would push a sandbox observed
 `running` back to its pre-create value until the next 60s complete sync.
@@ -1420,7 +1419,7 @@ events` and `discobox ls` call a box the same thing
 `sandboxmeta.Activity`; 075 §3): the msg the primary terminal's program last
 reported over OSC 7501. A harness reports one while it works or waits on a
 person, none while idle. It is sent only while the sandbox is running: a
-stopped one's row keeps the last report, which describes nothing happening. It
+stopped one keeps its last report, which describes nothing happening. It
 is never part of `name`, so a name copied from a listing keeps resolving while
 the program works. Title and msg are both read from the newest primary session
 (`programstatus.PrimaryTitleAndMsg`).
@@ -1435,7 +1434,7 @@ repository reads it; the console's adoption card names its boxes by `ListedName`
 too.
 
 It reads the name from the `meta_name` column and the title and msg out of the
-newest primary session in the last agent-status report already on the row
+newest primary session in the last stored agent status
 (ADR 0030) — nothing is woken to name a listing — and it is display only. `config.name` is left untouched beside it: it
 is the handle the sandbox was created with, and `UpdateSandbox` still edits it.
 A rename is not that edit. It is a meta write (below) that names `name`.

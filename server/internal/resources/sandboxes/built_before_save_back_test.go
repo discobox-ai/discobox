@@ -128,13 +128,14 @@ func TestABoxBuiltBeforeSaveBackRemovalIsWarnedOfASignIn(t *testing.T) {
 	box := eligibleSandbox(t, st, config.ID, codexBundle, codexBundleV1, running)
 	box.HarnessConfig = config
 
+	var report model.SandboxAgentReport
 	warning := func(sb *model.Sandbox) string {
 		t.Helper()
 		basis, err := svc.UpgradeBasis(ctx, "project-1")
 		if err != nil {
 			t.Fatal(err)
 		}
-		return services.SandboxSignInWarning(sb, basis)
+		return services.SandboxSignInWarning(sb, report, basis)
 	}
 	if got := warning(box); got != "" {
 		t.Fatalf("warning with no sign-in = %q", got)
@@ -148,8 +149,11 @@ func TestABoxBuiltBeforeSaveBackRemovalIsWarnedOfASignIn(t *testing.T) {
 		t.Fatal("no warning while every condition holds")
 	}
 
-	honors := *box
-	honors.AgentStatus = model.RawJSON(`{"signIns":true}`)
+	report.Status = model.RawJSON(`{"signIns":true}`)
+	if got := warning(box); got != "" {
+		t.Fatalf("warning of an agent that honors sign-ins = %q", got)
+	}
+	report.Status = nil
 	noFiles := *box
 	noFiles.HarnessConfig = &model.HarnessConfig{ID: config.ID, Name: config.Name, Credentials: &harnesscred.Declaration{}}
 	pinnedHere := *box
@@ -157,10 +161,9 @@ func TestABoxBuiltBeforeSaveBackRemovalIsWarnedOfASignIn(t *testing.T) {
 	stopped := *box
 	stopped.RuntimeState = model.SandboxRuntimeStateStopped
 	for name, sb := range map[string]*model.Sandbox{
-		"an agent that honors sign-ins": &honors,
-		"no credential files":           &noFiles,
-		"a box this release pinned":     &pinnedHere,
-		"a box that is not running":     &stopped,
+		"no credential files":       &noFiles,
+		"a box this release pinned": &pinnedHere,
+		"a box that is not running": &stopped,
 	} {
 		if got := warning(sb); got != "" {
 			t.Errorf("%s: warning = %q", name, got)
@@ -589,7 +592,7 @@ func TestARestartKeepsTheAgentOfABoxBuiltBeforeSaveBackRemoval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if warning := services.SandboxSignInWarning(got, basis); !strings.Contains(warning, "stop the discobox and start it again") {
+	if warning := services.SandboxSignInWarning(got, model.SandboxAgentReport{}, basis); !strings.Contains(warning, "stop the discobox and start it again") {
 		t.Fatalf("warning = %q, want the stop and start it needs", warning)
 	}
 }

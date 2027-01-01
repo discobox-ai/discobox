@@ -66,5 +66,5 @@ func moveSandboxSkillsToTable(db *gorm.DB) error {
 			return fmt.Errorf("record the skill names of sandbox %s: %w", row.ID, err)
 		}
 	}
-	return dropRetiredColumn(db, "sandboxes", "sandboxes", "skills")
+	return dropRetiredColumn(db, "sandboxes", "skills")
 }

@@ -89,7 +89,11 @@ func (s *Service) UpdateSandboxMeta(ctx context.Context, projectID, sandboxID st
 	if err := meta.Validate(); err != nil {
 		return nil, apperrors.NewStatusError(http.StatusBadGateway, fmt.Sprintf("the sandbox reported invalid meta: %v", err))
 	}
-	if err := s.store.UpdateSandboxMeta(ctx, sandboxModel.ProjectID, sandboxModel.ID, meta, written.ObservedAt); err != nil {
+	observedAt, ok := model.ReportedTime(written.ObservedAt)
+	if !ok {
+		return nil, apperrors.NewStatusError(http.StatusBadGateway, "the sandbox answered a meta change with a time that cannot be used")
+	}
+	if err := s.store.UpdateSandboxMeta(ctx, sandboxModel.ProjectID, sandboxModel.ID, meta, observedAt); err != nil {
 		return nil, err
 	}
 	return s.GetSandbox(ctx, projectID, sandboxID)

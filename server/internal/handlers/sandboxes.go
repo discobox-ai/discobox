@@ -30,7 +30,11 @@ func (h *Handler) ListSandboxes(ctx context.Context, params serverapi.ListSandbo
 	for i := range sandboxes {
 		ids[i] = sandboxes[i].ID
 	}
-	converted, err := services.SandboxesToAPI(ctx, sandboxes, h.modelUsage(ctx, params.ProjectId, ids...), h.upgradeBasis(ctx, params.ProjectId))
+	reports, err := h.services.Sandboxes.ListSandboxReports(ctx, ids...)
+	if err != nil {
+		return apiError(err), nil
+	}
+	converted, err := services.SandboxesToAPI(ctx, sandboxes, reports, h.modelUsage(ctx, params.ProjectId, ids...), h.upgradeBasis(ctx, params.ProjectId))
 	if err != nil {
 		return nil, err
 	}
@@ -42,9 +46,20 @@ func (h *Handler) ListSandboxes(ctx context.Context, params serverapi.ListSandbo
 	return &apimodel.ListSandboxesBody{Sandboxes: converted}, nil
 }
 
-// sandboxToAPI is one sandbox as its routes answer it.
+// sandboxToAPI is one sandbox as the routes that change it answer it. A lookup
+// of its reports that fails is logged, and the sandbox is served without them:
+// the route has already carried out what the request asked for, and must not
+// answer that it failed.
 func (h *Handler) sandboxToAPI(ctx context.Context, projectID string, sandbox *model.Sandbox) (serverapi.Sandbox, error) {
-	return services.SandboxToAPI(ctx, sandbox, h.modelUsage(ctx, projectID, sandbox.ID)[sandbox.ID], h.upgradeBasis(ctx, projectID))
+	reports, err := h.services.Sandboxes.SandboxReports(ctx, sandbox.ID)
+	if err != nil && ctx.Err() == nil {
+		slog.WarnContext(ctx, "load the sandbox's reports", "projectId", projectID, "sandboxId", sandbox.ID, "error", err)
+	}
+	return h.reportedSandboxToAPI(ctx, projectID, sandbox, reports)
+}
+
+func (h *Handler) reportedSandboxToAPI(ctx context.Context, projectID string, sandbox *model.Sandbox, reports model.SandboxReports) (serverapi.Sandbox, error) {
+	return services.SandboxToAPI(ctx, sandbox, reports, h.modelUsage(ctx, projectID, sandbox.ID)[sandbox.ID], h.upgradeBasis(ctx, projectID))
 }
 
 // modelUsage is the stored model usage of the sandboxes named, by sandbox ID.
@@ -101,7 +116,11 @@ func (h *Handler) GetSandbox(ctx context.Context, params serverapi.GetSandboxPar
 	if err != nil {
 		return apiError(err), nil
 	}
-	body, err := h.sandboxToAPI(ctx, params.ProjectId, sandbox)
+	reports, err := h.services.Sandboxes.SandboxReports(ctx, sandbox.ID)
+	if err != nil {
+		return apiError(err), nil
+	}
+	body, err := h.reportedSandboxToAPI(ctx, params.ProjectId, sandbox, reports)
 	if err != nil {
 		return nil, err
 	}

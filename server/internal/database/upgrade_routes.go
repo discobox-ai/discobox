@@ -502,7 +502,9 @@ func upgradeRouteTable(db *gorm.DB, table routeTable) error {
 	var clauses []string
 	var args []any
 	for _, column := range table.columns {
-		if !migrator.HasColumn(table.table, column.column) {
+		if held, err := hasColumn(db, table.table, column.column); err != nil {
+			return err
+		} else if !held {
 			continue
 		}
 		stamp, err := routeColumnStamp(column)

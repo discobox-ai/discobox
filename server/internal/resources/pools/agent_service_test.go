@@ -265,13 +265,20 @@ func TestReportSandboxAgentStatusWritesOwnedSandbox(t *testing.T) {
 		t.Fatalf("report status: %v", err)
 	}
 
-	got, err := svc.store.GetSandbox(ctx, "project-1", "sandbox-a")
+	got := reportsOf(t, svc, "sandbox-a").Agent
+	if got.ObservedAt == nil || !got.ObservedAt.Equal(observedAt) {
+		t.Fatalf("agentStatusObservedAt = %v, want %v", got.ObservedAt, observedAt)
+	}
+}
+
+// reportsOf is what the store holds of the last reports about a sandbox.
+func reportsOf(t *testing.T, svc *Service, sandboxID string) model.SandboxReports {
+	t.Helper()
+	reports, err := svc.store.SandboxReports(context.Background(), sandboxID)
 	if err != nil {
-		t.Fatalf("get sandbox: %v", err)
+		t.Fatalf("read reports: %v", err)
 	}
-	if got.AgentStatusObservedAt == nil || !got.AgentStatusObservedAt.Equal(observedAt) {
-		t.Fatalf("agentStatusObservedAt = %v, want %v", got.AgentStatusObservedAt, observedAt)
-	}
+	return reports[sandboxID]
 }
 
 // A pool's report that a running sandbox's agent is unreachable tells the
@@ -285,9 +292,12 @@ func TestAnUnreachableReportHandsOnTheSandbox(t *testing.T) {
 	ctx := auth.WithPrincipal(context.Background(), auth.Principal{Type: auth.PrincipalTypePool, PoolID: "pool-a"})
 	stored := `{"autostop":{"sleep":{"request":"agent"}}}`
 	if err := svc.store.Transaction(ctx, func(_ *store.Store, tx *gorm.DB) error {
-		return tx.Model(&model.Sandbox{}).Where("id = ?", "sandbox-a").Updates(map[string]any{
-			"runtime_state": model.SandboxRuntimeStateRunning, "agent_status": stored,
-		}).Error
+		return tx.Model(&model.Sandbox{}).Where("id = ?", "sandbox-a").Update("runtime_state", model.SandboxRuntimeStateRunning).Error
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.store.UpdateSandboxAgentStatus(ctx, store.SandboxAgentStatusReport{
+		ProjectID: "project-1", SandboxID: "sandbox-a", Status: model.RawJSON(stored), ObservedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -307,8 +317,74 @@ func TestAnUnreachableReportHandsOnTheSandbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(sb.AgentStatus) != stored || sb.RuntimeState != model.SandboxRuntimeStateRunning {
-		t.Fatalf("status = %s, runtime state = %s, want both as they stood before the report", sb.AgentStatus, sb.RuntimeState)
+	if string(reportsOf(t, svc, "sandbox-a").Agent.Status) != stored || sb.RuntimeState != model.SandboxRuntimeStateRunning {
+		t.Fatalf("status = %s, runtime state = %s, want both as they stood before the report", reportsOf(t, svc, "sandbox-a").Agent.Status, sb.RuntimeState)
+	}
+}
+
+// A time that a sandbox's status carries can decode and then not encode. It is
+// left out, and neither the rest of that status nor the other sandboxes of the
+// report are lost with it.
+func TestReportSandboxAgentStatusSurvivesATimeThatDoesNotEncode(t *testing.T) {
+	for _, at := range []string{"9999-12-31T23:59:59-01:00", "0000-01-01T00:00:00+01:00"} {
+		t.Run(at, func(t *testing.T) {
+			svc, _ := newAgentServiceTestFixture(t)
+			if err := svc.store.CreateSandbox(t.Context(), &model.Sandbox{
+				ID: "sandbox-c", ProjectID: "project-1", PoolID: "pool-a", CreatedByUserID: "user-1", Name: "sandbox-c",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			ctx := auth.WithPrincipal(context.Background(), auth.Principal{Type: auth.PrincipalTypePool, PoolID: "pool-a"})
+			observedAt := time.Now().UTC().Truncate(time.Second)
+			entry := func(id string, status serverapi.SandboxAgentStatusEntryStatus) serverapi.SandboxAgentStatusEntry {
+				return serverapi.SandboxAgentStatusEntry{SandboxId: id, Status: serverapi.NewOptSandboxAgentStatusEntryStatus(status), ObservedAt: observedAt}
+			}
+			err := svc.ReportSandboxAgentStatus(ctx, "pool-a", time.Time{}, services.ReportSandboxAgentStatusBody{
+				Sandboxes: []serverapi.SandboxAgentStatusEntry{
+					entry("sandbox-a", serverapi.SandboxAgentStatusEntryStatus{
+						"autostop": jx.Raw(`{"idle":true,"wakeAt":"` + at + `"}`),
+						"oomKills": jx.Raw(`{"count":1,"last":{"at":"` + at + `"}}`),
+						"sessions": jx.Raw(`[{"lastAccessedAt":"` + at + `"}]`),
+					}),
+					entry("sandbox-c", serverapi.SandboxAgentStatusEntryStatus{"sessions": jx.Raw("[]")}),
+				},
+			})
+			if err != nil {
+				t.Fatalf("report status: %v", err)
+			}
+			for _, id := range []string{"sandbox-a", "sandbox-c"} {
+				if got := reportsOf(t, svc, id).Agent; got.ObservedAt == nil || got.LastActiveAt != nil {
+					t.Fatalf("%s: observed at %v, last active at %v, want it recorded with no access", id, got.ObservedAt, got.LastActiveAt)
+				}
+			}
+			box, err := svc.store.GetSandbox(ctx, "project-1", "sandbox-a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if facts := box.AgentFacts; facts == nil || facts.PowerDown != model.SandboxPowerDownIdle || facts.WakeAt != nil || facts.OOMKill != nil {
+				t.Fatalf("facts = %+v, want the power-down without the times", facts)
+			}
+		})
+	}
+}
+
+// The same time in a resource report is replaced by the report's own.
+func TestReportPoolResourcesSurvivesATimeThatDoesNotEncode(t *testing.T) {
+	svc, _ := newAgentServiceTestFixture(t)
+	ctx := auth.WithPrincipal(context.Background(), auth.Principal{Type: auth.PrincipalTypePool, PoolID: "pool-a"})
+	sent, err := time.Parse(time.RFC3339, "9999-12-31T23:59:59-01:00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportedAt := time.Now().UTC().Truncate(time.Second)
+	if err := svc.ReportPoolResources(ctx, "pool-a", services.ReportPoolResourcesBody{
+		Report:    serverapi.PoolResourceReport{ReportedAt: reportedAt},
+		Sandboxes: []serverapi.SandboxResourceConsumption{{SandboxId: "sandbox-a", ObservedAt: serverapi.NewOptDateTime(sent)}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := reportsOf(t, svc, "sandbox-a").Resources.ObservedAt; got == nil || !got.Equal(reportedAt) {
+		t.Fatalf("observed at %v, want the report's own time %v", got, reportedAt)
 	}
 }
 
@@ -332,12 +408,9 @@ func TestReportSandboxAgentStatusSkipsSandboxOutsidePool(t *testing.T) {
 		t.Fatalf("report status: %v", err)
 	}
 
-	got, err := svc.store.GetSandbox(ctx, "project-1", "sandbox-b")
-	if err != nil {
-		t.Fatalf("get sandbox: %v", err)
-	}
-	if got.AgentStatusObservedAt != nil {
-		t.Fatalf("agentStatusObservedAt = %v, want nil (pool-a must not write onto pool-b's sandbox)", got.AgentStatusObservedAt)
+	got := reportsOf(t, svc, "sandbox-b").Agent
+	if got.ObservedAt != nil {
+		t.Fatalf("agentStatusObservedAt = %v, want nil (pool-a must not write onto pool-b's sandbox)", got.ObservedAt)
 	}
 }
 
@@ -352,16 +425,12 @@ func TestAPoolsListOfSandboxesIsCheckedWithOneQuery(t *testing.T) {
 
 	// reported is which sandboxes hold what a handler writes, by the column
 	// it dates the write with.
-	reported := func(observedAt func(*model.Sandbox) *time.Time) func(*testing.T, *Service) []string {
+	reported := func(observedAt func(model.SandboxReports) *time.Time) func(*testing.T, *Service) []string {
 		return func(t *testing.T, svc *Service) []string {
 			t.Helper()
 			var written []string
 			for _, id := range []string{"sandbox-a", "sandbox-a2", "sandbox-b"} {
-				sb, err := svc.store.GetSandbox(context.Background(), "project-1", id)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if observedAt(sb) != nil {
+				if observedAt(reportsOf(t, svc, id)) != nil {
 					written = append(written, id)
 				}
 			}
@@ -396,7 +465,7 @@ func TestAPoolsListOfSandboxesIsCheckedWithOneQuery(t *testing.T) {
 				}
 				return nil, svc.ReportSandboxAgentStatus(ctx, "pool-a", time.Time{}, body)
 			},
-			written: reported(func(sb *model.Sandbox) *time.Time { return sb.AgentStatusObservedAt }),
+			written: reported(func(reports model.SandboxReports) *time.Time { return reports.Agent.ObservedAt }),
 		},
 		"inventories": {call: func(ctx context.Context, svc *Service) ([]string, error) {
 			var body services.ReportSandboxInventoriesBody
@@ -417,7 +486,7 @@ func TestAPoolsListOfSandboxesIsCheckedWithOneQuery(t *testing.T) {
 				}
 				return nil, svc.ReportPoolResources(ctx, "pool-a", body)
 			},
-			written: reported(func(sb *model.Sandbox) *time.Time { return sb.ResourcesObservedAt }),
+			written: reported(func(reports model.SandboxReports) *time.Time { return reports.Resources.ObservedAt }),
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -528,12 +597,13 @@ func TestReportPoolResourcesSplitsAcrossPoolAndSandboxRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get sandbox: %v", err)
 	}
-	if sandbox.ResourcesObservedAt == nil || !sandbox.ResourcesObservedAt.Equal(observedAt) {
+	resources := reportsOf(t, svc, "sandbox-a").Resources
+	if resources.ObservedAt == nil || !resources.ObservedAt.Equal(observedAt) {
 		t.Fatalf("resourcesObservedAt = %v, want the sandbox's own observation %v",
-			sandbox.ResourcesObservedAt, observedAt)
+			resources.ObservedAt, observedAt)
 	}
-	if !strings.Contains(string(sandbox.Resources), `"vcpus":3.71`) {
-		t.Errorf("sandbox resources missing its rate: %s", sandbox.Resources)
+	if !strings.Contains(string(resources.Resources), `"vcpus":3.71`) {
+		t.Errorf("sandbox resources missing its rate: %s", resources.Resources)
 	}
 	// Resource consumption is not evidence a person touched the sandbox: a
 	// build burns CPU with nobody watching.
@@ -651,9 +721,9 @@ func TestReportedResourcesSurviveTheAPIProjection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get sandbox: %v", err)
 	}
-	apiSandbox, err := services.SandboxToAPI(context.Background(), sandboxModel, nil, services.SandboxUpgradeBasis{})
+	apiSandbox, err := services.SandboxToAPI(context.Background(), sandboxModel, reportsOf(t, svc, "sandbox-a"), nil, services.SandboxUpgradeBasis{})
 	if err != nil {
-		t.Fatalf("project sandbox through the API schema: %v\nstored: %s", err, sandboxModel.Resources)
+		t.Fatalf("project sandbox through the API schema: %v\nstored: %s", err, reportsOf(t, svc, "sandbox-a").Resources.Resources)
 	}
 	consumption, ok := decodeOpaqueForTest[serverapi.SandboxResourceConsumption](t, apiSandbox.Runtime.Resources)
 	if !ok {
@@ -740,18 +810,11 @@ func TestReportPoolResourcesSkipsSandboxOutsidePool(t *testing.T) {
 		t.Fatalf("report resources: %v", err)
 	}
 
-	foreign, err := svc.store.GetSandbox(ctx, "project-1", "sandbox-b")
-	if err != nil {
-		t.Fatalf("get sandbox-b: %v", err)
+	foreign := reportsOf(t, svc, "sandbox-b").Resources
+	if foreign.ObservedAt != nil {
+		t.Errorf("pool-a wrote resources onto pool-b's sandbox: %v", foreign.ObservedAt)
 	}
-	if foreign.ResourcesObservedAt != nil {
-		t.Errorf("pool-a wrote resources onto pool-b's sandbox: %v", foreign.ResourcesObservedAt)
-	}
-	owned, err := svc.store.GetSandbox(ctx, "project-1", "sandbox-a")
-	if err != nil {
-		t.Fatalf("get sandbox-a: %v", err)
-	}
-	if owned.ResourcesObservedAt == nil {
+	if reportsOf(t, svc, "sandbox-a").Resources.ObservedAt == nil {
 		t.Error("the owned sandbox was skipped along with the foreign one")
 	}
 }
@@ -774,12 +837,9 @@ func TestReportPoolResourcesDatesCounterlessSandboxByReportTime(t *testing.T) {
 		t.Fatalf("report resources: %v", err)
 	}
 
-	sandbox, err := svc.store.GetSandbox(ctx, "project-1", "sandbox-a")
-	if err != nil {
-		t.Fatalf("get sandbox: %v", err)
-	}
-	if sandbox.ResourcesObservedAt == nil || !sandbox.ResourcesObservedAt.Equal(reportedAt) {
-		t.Fatalf("resourcesObservedAt = %v, want the report time %v", sandbox.ResourcesObservedAt, reportedAt)
+	resources := reportsOf(t, svc, "sandbox-a").Resources
+	if resources.ObservedAt == nil || !resources.ObservedAt.Equal(reportedAt) {
+		t.Fatalf("resourcesObservedAt = %v, want the report time %v", resources.ObservedAt, reportedAt)
 	}
 }
 

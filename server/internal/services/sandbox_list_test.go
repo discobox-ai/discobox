@@ -49,7 +49,7 @@ func TestAListedSandboxReadsAsItDoesAlone(t *testing.T) {
 		"viewer":       auth.WithPrincipal(context.Background(), auth.Principal{Type: auth.PrincipalTypePerson, UserID: model.PersonUserPrefix + "a:b", ProjectRole: model.ProjectRoleView}),
 	} {
 		t.Run(name, func(t *testing.T) {
-			listed, err := SandboxesToAPI(ctx, sandboxes, nil, SandboxUpgradeBasis{})
+			listed, err := SandboxesToAPI(ctx, sandboxes, nil, nil, SandboxUpgradeBasis{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -57,7 +57,7 @@ func TestAListedSandboxReadsAsItDoesAlone(t *testing.T) {
 				t.Fatalf("listed %d sandboxes, want %d", len(listed), len(sandboxes))
 			}
 			for i := range sandboxes {
-				alone, err := SandboxToAPI(ctx, &sandboxes[i], nil, SandboxUpgradeBasis{})
+				alone, err := SandboxToAPI(ctx, &sandboxes[i], model.SandboxReports{}, nil, SandboxUpgradeBasis{})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -73,7 +73,7 @@ func TestAListedSandboxReadsAsItDoesAlone(t *testing.T) {
 // them: the rows hold the same converted maps, which two conversions never do.
 func TestAListingConvertsASharedPoolAndHarnessConfigOnce(t *testing.T) {
 	config := &model.HarnessConfig{ID: "hc-1", Slug: "codex", Name: "Codex", Env: map[string]string{"NAME": "value"}}
-	listed, err := SandboxesToAPI(t.Context(), sandboxesOn(3, secretPool(), config), nil, SandboxUpgradeBasis{})
+	listed, err := SandboxesToAPI(t.Context(), sandboxesOn(3, secretPool(), config), nil, nil, SandboxUpgradeBasis{})
 	if err != nil {
 		t.Fatal(err)
 	}

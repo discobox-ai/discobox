@@ -12,7 +12,6 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"github.com/discobox-ai/discobox/pkg/programstatus"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
@@ -156,13 +155,13 @@ func (s *Store) sandboxDeleted(sandbox *model.Sandbox) {
 }
 
 // sandboxEventColumns are what an event is projected from.
-// The handle, the meta name and the agent status are what Sandbox.ListedName
+// The handle, the meta name and the agent facts are what Sandbox.ListedName
 // reads; the generations and the error are what Sandbox.DisplayState reads
 // besides the two axes. The teardown error, the stall and the power
 // operation are what Sandbox.RuntimeMessage reads besides them. The harness config is used to match refusals.
 // Sandbox.LastOOMKill reads the memory size for a box limit.
 var sandboxEventColumns = []string{
-	"id", "project_id", "name", "meta_name", "desired_state", "state", "runtime_state", "agent_status", "tags", "created_by_sandbox_id", "parent_sandbox_id", sandboxProtectedColumn,
+	"id", "project_id", "name", "meta_name", "desired_state", "state", "runtime_state", "agent_facts", "tags", "created_by_sandbox_id", "parent_sandbox_id", sandboxProtectedColumn,
 	"generation", "observed_generation", "repair_generation", "error_message", "agent_unreachable", "teardown_error", "teardown_error_generation", "stall_generation", "stalled_since", "stall_error", "power_operation", "event_seq", "power_down", "harness_config_id", sandboxPoolRestartColumn, "size_memory_bytes",
 	"created_at", "pool_id", "source", "description", "origin_key", "origin",
 }
@@ -281,16 +280,26 @@ func (b *sandboxEventBatch) record(tx *gorm.DB) error {
 // again: a start must not hold every sandbox row against the heartbeats of
 // the servers sharing the database.
 func BackfillSandboxEvents(db *gorm.DB) error {
+	return correctSandboxEvents(db, db)
+}
+
+// correctSandboxEvents is BackfillSandboxEvents with its comparison read on
+// read, which must see every committed write. SettleSandboxReports runs it
+// every minute, so on SQLite it must not read on the one write connection.
+func correctSandboxEvents(read, write *gorm.DB) error {
 	var sandboxes []model.Sandbox
-	if err := db.Model(&model.Sandbox{}).Scopes(withSandboxEventReferences).Select(sandboxEventColumns).
+	if err := read.Model(&model.Sandbox{}).Scopes(withSandboxEventReferences).Select(sandboxEventColumns).
 		Order("created_at ASC").Order("id ASC").Find(&sandboxes).Error; err != nil {
 		return err
 	}
-	stale, err := staleSandboxEvents(db, sandboxes)
+	if err := loadUnmovedFacts(read, pointersTo(sandboxes)...); err != nil {
+		return err
+	}
+	stale, err := staleSandboxEvents(read, sandboxes)
 	if err != nil || len(stale) == 0 {
 		return err
 	}
-	return db.Transaction(func(tx *gorm.DB) error {
+	return write.Transaction(func(tx *gorm.DB) error {
 		batch := sandboxEventBatch{backfill: true}
 		for _, sandboxID := range stale {
 			batch.touch(sandboxID, false)
@@ -316,11 +325,7 @@ func staleSandboxEvents(db *gorm.DB, sandboxes []model.Sandbox) ([]string, error
 		if err != nil {
 			return nil, err
 		}
-		rows := make([]*model.Sandbox, len(chunk))
-		for i := range chunk {
-			rows[i] = &chunk[i]
-		}
-		attention, err := loadSandboxAttention(db, rows)
+		attention, err := loadSandboxAttention(db, pointersTo(chunk))
 		if err != nil {
 			return nil, err
 		}
@@ -346,6 +351,9 @@ func lockSandboxesForEvents(tx *gorm.DB, sandboxIDs []string) (map[string]*model
 		if err := tx.Model(&model.Sandbox{}).Clauses(clause.Locking{Strength: "UPDATE"}).
 			Scopes(withSandboxEventReferences).Select(sandboxEventColumns).Where("id IN ?", ids[start:min(start+attentionPage, len(ids))]).
 			Order("id ASC").Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		if err := loadUnmovedFacts(tx, pointersTo(rows)...); err != nil {
 			return nil, err
 		}
 		for i := range rows {
@@ -511,33 +519,11 @@ func sandboxEventData(sandbox *model.Sandbox, at time.Time, attention sandboxAtt
 	if sandbox.RuntimeState == model.SandboxRuntimeStateRunning && data.DisplayState != "degraded" {
 		// A stopped sandbox keeps the last status it posted, and says nothing
 		// about now.
-		data.Program = primaryProgramStatus(sandbox.AgentStatus)
+		if facts := sandbox.AgentFacts; facts != nil {
+			data.Program = facts.Program
+		}
 	}
 	return data
-}
-
-// primaryProgramStatus is the program status of the primary session, by the
-// rule `discobox ls` reads it by (programstatus.PrimaryPosted). A kind is
-// reported only of a blocked program, as the contract says.
-func primaryProgramStatus(status []byte) *model.SandboxEventProgram {
-	if len(status) == 0 {
-		return nil
-	}
-	var document struct {
-		Sessions json.RawMessage `json:"sessions"`
-	}
-	if json.Unmarshal(status, &document) != nil || len(document.Sessions) == 0 {
-		return nil
-	}
-	posted, ok := programstatus.PrimaryPosted(document.Sessions)
-	if !ok {
-		return nil
-	}
-	program := &model.SandboxEventProgram{State: string(posted.State), App: posted.App}
-	if posted.State == programstatus.Blocked {
-		program.Kind = string(posted.Kind)
-	}
-	return program
 }
 
 // eventLogRead is the handle a stream reads the event log and its position

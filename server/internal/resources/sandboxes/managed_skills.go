@@ -25,11 +25,16 @@ func (s *Service) GetSandboxSkills(ctx context.Context, projectID, sandboxID str
 	if err != nil {
 		return current, apperrors.NotFound(err, "sandbox not found")
 	}
+	reports, err := s.store.WithPrimaryRead().SandboxReports(ctx, box.ID)
+	if err != nil {
+		return current, err
+	}
+	reported := reports[box.ID].Agent.Status
 	var status struct {
 		Installed *([]string) `json:"installedSkillNames"`
 		Revision  *int64      `json:"managedSkillsRevision"`
 	}
-	_ = json.Unmarshal(box.AgentStatus, &status)
+	_ = json.Unmarshal(reported, &status)
 	names := box.SkillNames
 	if status.Installed != nil {
 		names = *status.Installed
@@ -46,7 +51,7 @@ func (s *Service) GetSandboxSkills(ctx context.Context, projectID, sandboxID str
 		}
 	}
 	switch {
-	case current.Desired.Revision > 0 && len(box.AgentStatus) > 0 && status.Revision == nil:
+	case current.Desired.Revision > 0 && len(reported) > 0 && status.Revision == nil:
 		current.Application = "unsupported"
 	case current.Desired.Revision <= current.Applied:
 		current.Application = "applied"

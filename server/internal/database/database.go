@@ -247,6 +247,12 @@ func (db *DB) Migrate(ctx context.Context) error {
 	if err := write.AutoMigrate(model.AllModels()...); err != nil {
 		return err
 	}
+	if err := keepSandboxReportColumns(write); err != nil {
+		return err
+	}
+	if err := clearUnusableReportTimes(write); err != nil {
+		return err
+	}
 
 	if err := migrateProjectRoles(write); err != nil {
 		return err
@@ -395,6 +401,10 @@ func (db *DB) Migrate(ctx context.Context) error {
 	if err := markRuntimeEnvHolders(write); err != nil {
 		return err
 	}
+	// Before the events are compared, which reads the facts this computes.
+	if err := store.MergeSandboxReports(write); err != nil {
+		return err
+	}
 	// Last but one, so the state each sandbox's first event reports is what
 	// the steps above left.
 	if err := store.BackfillSandboxEvents(write); err != nil {
@@ -455,7 +465,7 @@ func dropHarnessImageColumns(db *gorm.DB) error {
 		}
 	}
 	for _, column := range []string{"image", "image_digest", "image_kind", "platforms"} {
-		if err := dropRetiredColumn(db, &model.HarnessConfig{}, "harness_configs", column); err != nil {
+		if err := dropRetiredColumn(db, "harness_configs", column); err != nil {
 			return fmt.Errorf("drop harness_configs.%s: %w", column, err)
 		}
 	}
@@ -946,7 +956,7 @@ func moveSecretHostsToLists(db *gorm.DB) error {
 				return err
 			}
 		}
-		if err := dropRetiredColumn(db, retired.model, retired.table, "host"); err != nil {
+		if err := dropRetiredColumn(db, retired.table, "host"); err != nil {
 			return err
 		}
 	}
@@ -1135,7 +1145,7 @@ func dropJobQueueArtifacts(db *gorm.DB) error {
 // projects table is referenced by most of the schema, so the foreign-key pragma
 // comes off around it.
 func dropLegacyProjectSlug(db *gorm.DB) error {
-	return dropRetiredColumn(db, &model.Project{}, "projects", "slug")
+	return dropRetiredColumn(db, "projects", "slug")
 }
 
 // dropSandboxResourceRequestColumns removes the retired per-sandbox
@@ -1145,7 +1155,7 @@ func dropLegacyProjectSlug(db *gorm.DB) error {
 // the pool's own size and are untouched.
 func dropSandboxResourceRequestColumns(db *gorm.DB) error {
 	for _, column := range []string{"cpu_vcpus", "memory_bytes", "storage_bytes"} {
-		if err := dropRetiredColumn(db, &model.Sandbox{}, "sandboxes", column); err != nil {
+		if err := dropRetiredColumn(db, "sandboxes", column); err != nil {
 			return err
 		}
 	}
@@ -1192,7 +1202,7 @@ func dropSandboxAccessIssuerKeys(db *gorm.DB) error {
 // a keyring to open it with. The conversion reads only the type and the
 // value, never the recipe, so the column goes first.
 func dropExchangeRecipeColumn(db *gorm.DB) error {
-	return dropRetiredColumn(db, &model.Secret{}, "secrets", "exchange_recipe")
+	return dropRetiredColumn(db, "secrets", "exchange_recipe")
 }
 
 // dropRetiredColumn removes a column that is no longer part of a model.
@@ -1208,10 +1218,10 @@ func dropExchangeRecipeColumn(db *gorm.DB) error {
 // dropJobQueueArtifacts documents: SQLite implements the drop by rebuilding the
 // table, which trips references from other tables. Pragmas are per-connection,
 // so the rebuild is pinned to one connection.
-func dropRetiredColumn(db *gorm.DB, model any, table, column string) error {
+func dropRetiredColumn(db *gorm.DB, table, column string) error {
 	drop := func(tx *gorm.DB) error {
-		if !tx.Migrator().HasColumn(model, column) {
-			return nil
+		if held, err := hasColumn(tx, table, column); err != nil || !held {
+			return err
 		}
 		if tx.Name() == "sqlite" {
 			// SQLite's ALTER TABLE DROP COLUMN refuses a column that is still
@@ -1236,6 +1246,19 @@ func dropRetiredColumn(db *gorm.DB, model any, table, column string) error {
 		defer tx.Exec("PRAGMA foreign_keys = ON")
 		return drop(tx)
 	})
+}
+
+// hasColumn reports whether a table has a column of exactly that name. GORM's
+// HasColumn looks for the name in SQLite's stored CREATE TABLE text, and takes
+// size_cpu_vcpus for cpu_vcpus once an ALTER TABLE on Turso has rewritten that
+// text without quotes.
+func hasColumn(db *gorm.DB, table, column string) (bool, error) {
+	if db.Name() != "sqlite" {
+		return db.Migrator().HasColumn(table, column), nil
+	}
+	var held int64
+	err := db.Raw("SELECT count(*) FROM pragma_table_info(?) WHERE name = ?", table, column).Scan(&held).Error
+	return held > 0, err
 }
 
 // dropIndexesCoveringColumn drops every SQLite index that references column,
@@ -1396,7 +1419,7 @@ func renameSandboxEgressReconcile(db *gorm.DB) error {
 // preserving pool identities, desired state, and all runtime data.
 func dropPoolImageStaging(db *gorm.DB) error {
 	for _, column := range []string{"images_staged", "image_stage", "image_staged_at"} {
-		if err := dropRetiredColumn(db, &model.Pool{}, "pools", column); err != nil {
+		if err := dropRetiredColumn(db, "pools", column); err != nil {
 			return err
 		}
 	}

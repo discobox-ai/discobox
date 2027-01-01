@@ -121,7 +121,12 @@ func (s *Service) RegisterJobs(concurrency JobConcurrency) error {
 		return err
 	}
 	// Applies the sandbox events' retention (ADR 26-10-29-316 §4).
-	return s.engine.Register(SandboxEventPruneResourceType, &sandboxEventPruneReconciler{store: s.store, now: time.Now})
+	if err := s.engine.Register(SandboxEventPruneResourceType, &sandboxEventPruneReconciler{store: s.store, now: time.Now}); err != nil {
+		return err
+	}
+	// Moves and merges the sandboxes' reports and corrects their events
+	// (ADR 26-12-31-025 §5).
+	return s.engine.Register(SandboxReportsResourceType, &sandboxReportsReconciler{store: s.store})
 }
 
 // SetArchiveRetention records the server-wide default retention for archived
@@ -679,6 +684,19 @@ func (s *Service) GetSandbox(ctx context.Context, projectID, sandboxID string) (
 // SandboxModelUsage reads the usage totals the pools' reports write.
 func (s *Service) SandboxModelUsage(ctx context.Context, sandboxIDs ...string) (map[string]model.RawJSON, error) {
 	return s.store.SandboxModelUsageTotals(ctx, sandboxIDs...)
+}
+
+// SandboxReports reads on the handle GetSandbox reads the sandbox on. A replica
+// that lags could hold a report from before the sandbox's facts, and the answer
+// would show a failure without the reason the report gives.
+func (s *Service) SandboxReports(ctx context.Context, sandboxID string) (model.SandboxReports, error) {
+	reports, err := s.store.OnCurrentRead().SandboxReports(ctx, sandboxID)
+	return reports[sandboxID], err
+}
+
+// ListSandboxReports reads on the handle ListSandboxes reads the sandboxes on.
+func (s *Service) ListSandboxReports(ctx context.Context, sandboxIDs ...string) (map[string]model.SandboxReports, error) {
+	return s.store.SandboxReports(ctx, sandboxIDs...)
 }
 
 // AcquireSandboxHTTPClient leases an HTTP client onto the sandbox for the

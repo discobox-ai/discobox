@@ -40,6 +40,7 @@ type routerTestServices struct {
 	providers      map[string]model.SandboxProviderInstance
 	pools          map[string]model.Pool
 	sandboxes      map[string]model.Sandbox
+	reports        map[string]model.SandboxReports
 	sandboxLease   *services.HTTPClientLease
 	sandboxScopes  []string
 	sandboxUses    []services.SandboxUse
@@ -184,6 +185,18 @@ func (s *routerTestServices) UpgradeBasis(context.Context, string) (services.San
 
 func (s *routerTestServices) SandboxModelUsage(context.Context, ...string) (map[string]model.RawJSON, error) {
 	return nil, nil
+}
+
+func (s *routerTestServices) SandboxReports(_ context.Context, sandboxID string) (model.SandboxReports, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reports[sandboxID], nil
+}
+
+func (s *routerTestServices) ListSandboxReports(context.Context, ...string) (map[string]model.SandboxReports, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reports, nil
 }
 
 func (s *routerTestServices) ListSandboxes(_ context.Context, projectID, sourceRoot string, _ []string, _ []sandboxmeta.Selector, _ string) ([]model.Sandbox, error) {

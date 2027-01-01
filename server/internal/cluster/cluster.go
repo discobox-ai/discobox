@@ -304,6 +304,25 @@ func (m *Member) MembersBelow(ctx context.Context, level int) ([]string, error) 
 	return m.liveMembers(m.db.WithContext(ctx).Where("level < ?", level))
 }
 
+// OlderServersLive reports whether a server whose level is under level is live
+// on the database. It is MembersBelow for code that has a transaction and no
+// Member, such as a store method that must use the old or the new place of a
+// row. Only Postgres is shared by several servers, so on any other database
+// the answer is no, without a query.
+func OlderServersLive(db *gorm.DB, level int) (bool, error) {
+	if db.Name() != "postgres" {
+		return false, nil
+	}
+	var live int64
+	err := db.Session(&gorm.Session{NewDB: true}).Model(&leaseRow{}).
+		Where("name LIKE ? AND level < ? AND expires_at >= ?", memberPrefix+"%", level, time.Now().UTC()).
+		Count(&live).Error
+	if err != nil {
+		return false, fmt.Errorf("look for older live servers: %w", err)
+	}
+	return live > 0, nil
+}
+
 func (m *Member) liveMembers(db *gorm.DB) ([]string, error) {
 	var rows []leaseRow
 	err := db.

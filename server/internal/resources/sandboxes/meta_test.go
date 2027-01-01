@@ -17,6 +17,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/server/internal/auth"
+	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/transport"
 )
@@ -124,7 +125,7 @@ func TestUpdateSandboxMetaRenamesTheSandbox(t *testing.T) {
 	if sb.MetaName == nil || *sb.MetaName != "Daily GH Check In" {
 		t.Fatalf("recorded name = %v, want the one the sandbox holds", sb.MetaName)
 	}
-	if got := sb.DisplayName(); got != "Daily GH Check In" {
+	if got := sb.DisplayName(model.SandboxAgentReport{}); got != "Daily GH Check In" {
 		t.Fatalf("display name = %q, want the name it was given", got)
 	}
 	if len(sb.Tags) != 0 {

@@ -28,17 +28,19 @@ func TestSandboxListedNameIsTheDisplayNameWithoutTheMsg(t *testing.T) {
 		{label: "unreadable status", handle: "kind_hawking", status: `{"sessions":"no"}`, running: true, want: "kind_hawking", wantShow: "kind_hawking"},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
-			sandbox := &Sandbox{ID: "sbx_1", Name: tc.handle, MetaName: tc.meta, AgentStatus: []byte(tc.status)}
+			sandbox := &Sandbox{ID: "sbx_1", Name: tc.handle, MetaName: tc.meta}
+			report := SandboxAgentReport{Status: []byte(tc.status)}
+			sandbox.AgentFacts = SandboxAgentFactsOf(report.Status, sandbox.GivenName() != "")
 			if tc.running {
 				sandbox.RuntimeState = SandboxRuntimeStateRunning
 			}
 			if got := sandbox.ListedName(); got != tc.want {
 				t.Errorf("ListedName() = %q, want %q", got, tc.want)
 			}
-			if got := sandbox.DisplayName(); got != tc.wantShow {
+			if got := sandbox.DisplayName(report); got != tc.wantShow {
 				t.Errorf("DisplayName() = %q, want %q", got, tc.wantShow)
 			}
-			if got := sandbox.Activity(); got != tc.activity {
+			if got := sandbox.Activity(report); got != tc.activity {
 				t.Errorf("Activity() = %q, want %q", got, tc.activity)
 			}
 		})

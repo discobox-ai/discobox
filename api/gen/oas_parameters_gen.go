@@ -15581,7 +15581,8 @@ type ListSandboxesParams struct {
 	// Only list sandboxes led by this sandbox ID.
 	Parent OptString `json:",omitempty,omitzero"`
 	// How much of each sandbox's agent report to serve. full (the default) serves
-	// runtime.agentStatus as the sandbox's agent reported it. summary serves the same
+	// runtime.agentStatus as the sandbox's agent reported it, without the raw counters
+	// of its processes. summary serves the same
 	// sandboxes, in the same order, with runtime.agentStatus and
 	// runtime.agentStatusObservedAt left out and runtime.agentSummary in their place;
 	// the single-sandbox GET serves the full report.

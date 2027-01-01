@@ -28,6 +28,9 @@ func (s *Store) MutateSandboxSkills(
 		if err != nil {
 			return mapNotFound(err)
 		}
+		if err := loadUnmovedFacts(tx, &sandbox); err != nil {
+			return err
+		}
 		if err := authorize(txStore); err != nil {
 			return err
 		}
@@ -139,6 +142,9 @@ func (s *Store) ObserveSandboxSkills(ctx context.Context, projectID, poolID, san
 			return nil
 		}
 		if err != nil {
+			return err
+		}
+		if err := loadUnmovedFacts(tx, &sandbox); err != nil {
 			return err
 		}
 		var current model.SandboxManagedSkills

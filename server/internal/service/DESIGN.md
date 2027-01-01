@@ -134,6 +134,7 @@ reconcilers the service needs. `NewApp` then applies the setters, calls
    database, and a last pass after the last such server leaves. Then it starts the engine, whose reconciles resolve
    providers, and marks every pool for a reconcile, so each settles once in
    this run whether or not the release moved; the upgrade watch goes on it.
+   It also marks `sandboxReports`, whose every pass arms the next.
    The mark (`SchedulePoolStartupPass`) cuts a failure backoff carried over
    from the last run, keeping the failure count (ADR 26-12-08-903); the
    release-move mark of every pool stays drift.

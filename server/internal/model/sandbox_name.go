@@ -1,10 +1,8 @@
 package model
 
 import (
-	"encoding/json"
 	"strings"
 
-	"github.com/discobox-ai/discobox/pkg/programstatus"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 )
 
@@ -17,8 +15,7 @@ import (
 // person or the agent chose to call the box, which outranks what the harness
 // happened to write.
 func (s *Sandbox) ListedName() string {
-	title, _ := s.primaryTerminalTitleAndMsg()
-	return sandboxmeta.Name(s.GivenName(), title, s.handleOrID())
+	return sandboxmeta.Name(s.GivenName(), s.terminalTitle(), s.handleOrID())
 }
 
 // DisplayName is the API's displayName: ListedName followed by Activity
@@ -26,9 +23,8 @@ func (s *Sandbox) ListedName() string {
 // It is kept in the API for readers of that joined form (ADR 26-11-19-075
 // §5). No discobox CLI reads it: one from before the name and the activity
 // were separate fields decodes strictly and refuses those two first.
-func (s *Sandbox) DisplayName() string {
-	title, _ := s.primaryTerminalTitleAndMsg()
-	return sandboxmeta.Title(s.GivenName(), title, s.handleOrID(), s.runningMsg())
+func (s *Sandbox) DisplayName(report SandboxAgentReport) string {
+	return sandboxmeta.Title(s.GivenName(), s.terminalTitle(), s.handleOrID(), s.runningMsg(report))
 }
 
 // Activity is what the sandbox's program is doing now: the msg its primary
@@ -36,19 +32,17 @@ func (s *Sandbox) DisplayName() string {
 // (sandboxmeta.Activity; ADR 26-11-19-075 §3). It is empty unless the sandbox
 // is running and its program has one, and it is served beside ListedName,
 // never in it, so the name holds still while the program works.
-func (s *Sandbox) Activity() string {
-	return sandboxmeta.Activity(s.runningMsg())
+func (s *Sandbox) Activity(report SandboxAgentReport) string {
+	return sandboxmeta.Activity(s.runningMsg(report))
 }
 
 // runningMsg is the msg the primary terminal's program last reported, while
-// the sandbox runs. A stopped sandbox's row keeps the last status its agent
-// posted, and nothing is doing what that msg says in a box that is off.
-func (s *Sandbox) runningMsg() string {
+// the sandbox runs. A stopped sandbox keeps the last status its agent posted, and nothing is doing what that msg says in a box that is off.
+func (s *Sandbox) runningMsg(report SandboxAgentReport) string {
 	if s.RuntimeState != SandboxRuntimeStateRunning {
 		return ""
 	}
-	_, msg := s.primaryTerminalTitleAndMsg()
-	return msg
+	return report.Activity()
 }
 
 // GivenName is the name the sandbox's meta holds, as the row last recorded
@@ -69,26 +63,11 @@ func (s *Sandbox) handleOrID() string {
 	return s.ID
 }
 
-// primaryTerminalTitleAndMsg is what the sandbox's primary terminal last said
-// of itself (programstatus.PrimaryTitleAndMsg), as sandbox-agent reported it
-// with the rest of its status (ADR 0030, ADR 26-10-16-424) — already on the
-// sandbox row, so naming a sandbox wakes nothing.
-func (s *Sandbox) primaryTerminalTitleAndMsg() (title, msg string) {
-	if len(s.AgentStatus) == 0 {
-		return "", ""
+// terminalTitle is the window title the sandbox's primary terminal last set,
+// kept on the row while nobody has named the sandbox.
+func (s *Sandbox) terminalTitle() string {
+	if s.AgentFacts == nil {
+		return ""
 	}
-	// Decoded through a local struct rather than the generated schema type:
-	// the column is whatever sandbox-agent last wrote, and rows written by an
-	// older or newer agent carry fields this server does not know. The
-	// generated type forbids those (additionalProperties: false), so decoding
-	// through it would fail the whole payload over a field nothing here reads
-	// — and a stopped sandbox's row is never rewritten, so that loss would be
-	// permanent.
-	var status struct {
-		Sessions json.RawMessage `json:"sessions"`
-	}
-	if err := json.Unmarshal(s.AgentStatus, &status); err != nil {
-		return "", ""
-	}
-	return programstatus.PrimaryTitleAndMsg(status.Sessions)
+	return s.AgentFacts.Title
 }

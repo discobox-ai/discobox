@@ -9,21 +9,23 @@ import (
 
 // titledSandbox builds a running sandbox named "generated-name" whose agent
 // status carries the given sessions payload, empty for no report at all.
-func titledSandbox(sessions string) *model.Sandbox {
+func titledSandbox(sessions string) (*model.Sandbox, model.SandboxReports) {
 	sandbox := &model.Sandbox{ID: "sbx_abc12345000000p3", ProjectID: "p1", CreatedByUserID: "u1", Name: "generated-name", RuntimeState: model.SandboxRuntimeStateRunning}
+	var reports model.SandboxReports
 	if sessions != "" {
-		sandbox.AgentStatus = []byte(`{"sources":[],"observedAt":"2026-08-12T00:00:00Z","sessions":` + sessions + `}`)
+		reports.Agent.Status = []byte(`{"sources":[],"observedAt":"2026-08-12T00:00:00Z","sessions":` + sessions + `}`)
+		sandbox.AgentFacts = model.SandboxAgentFactsOf(reports.Agent.Status, false)
 	}
-	return sandbox
+	return sandbox, reports
 }
 
 // The listing serves the name the sandbox was given as its displayName and
 // its meta name, and leaves its handle in config.name.
 func TestSandboxToAPIServesTheMetaName(t *testing.T) {
-	sandbox := titledSandbox(`[{"terminalId":"exc_1","primary":true,"title":"Commit files","attacherCount":0,"execStatus":"running"}]`)
+	sandbox, reports := titledSandbox(`[{"terminalId":"exc_1","primary":true,"title":"Commit files","attacherCount":0,"execStatus":"running"}]`)
 	name := "  Daily GH Check In "
 	sandbox.MetaName = &name
-	out, err := SandboxToAPI(context.Background(), sandbox, nil, SandboxUpgradeBasis{})
+	out, err := SandboxToAPI(context.Background(), sandbox, reports, nil, SandboxUpgradeBasis{})
 	if err != nil {
 		t.Fatalf("SandboxToAPI: %v", err)
 	}
@@ -39,8 +41,8 @@ func TestSandboxToAPIServesTheMetaName(t *testing.T) {
 }
 
 func TestSandboxToAPIIncludesCalculatedDisplayName(t *testing.T) {
-	sandbox := titledSandbox(`[{"terminalId":"exc_1","primary":true,"title":"fix the reaper","state":"running","attacherCount":0,"execStatus":"running"}]`)
-	out, err := SandboxToAPI(context.Background(), sandbox, nil, SandboxUpgradeBasis{})
+	sandbox, reports := titledSandbox(`[{"terminalId":"exc_1","primary":true,"title":"fix the reaper","state":"running","attacherCount":0,"execStatus":"running"}]`)
+	out, err := SandboxToAPI(context.Background(), sandbox, reports, nil, SandboxUpgradeBasis{})
 	if err != nil {
 		t.Fatalf("SandboxToAPI: %v", err)
 	}
@@ -57,8 +59,8 @@ func TestSandboxToAPIIncludesCalculatedDisplayName(t *testing.T) {
 // running" is its OSC 7501 msg, never part of the name. displayName keeps
 // the joined form for its readers.
 func TestSandboxNameOmitsBackgroundShellStatus(t *testing.T) {
-	sandbox := titledSandbox(`[{"terminalId":"exc_1","primary":true,"title":"Fix the parser: keep all entries","programStatus":{"app":"claude-code","state":"working","msg":"1 shell still running"},"attacherCount":0,"execStatus":"running"}]`)
-	out, err := SandboxToAPI(context.Background(), sandbox, nil, SandboxUpgradeBasis{})
+	sandbox, reports := titledSandbox(`[{"terminalId":"exc_1","primary":true,"title":"Fix the parser: keep all entries","programStatus":{"app":"claude-code","state":"working","msg":"1 shell still running"},"attacherCount":0,"execStatus":"running"}]`)
+	out, err := SandboxToAPI(context.Background(), sandbox, reports, nil, SandboxUpgradeBasis{})
 	if err != nil {
 		t.Fatalf("SandboxToAPI: %v", err)
 	}
@@ -74,7 +76,7 @@ func TestSandboxNameOmitsBackgroundShellStatus(t *testing.T) {
 
 	// A stopped box is doing nothing: no activity, and the same name.
 	sandbox.RuntimeState = model.SandboxRuntimeStateStopped
-	out, err = SandboxToAPI(context.Background(), sandbox, nil, SandboxUpgradeBasis{})
+	out, err = SandboxToAPI(context.Background(), sandbox, reports, nil, SandboxUpgradeBasis{})
 	if err != nil {
 		t.Fatalf("SandboxToAPI: %v", err)
 	}
