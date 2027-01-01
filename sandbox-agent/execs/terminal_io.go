@@ -92,6 +92,8 @@ func (m *Manager) liveSocket(ctx context.Context, id string) (string, error) {
 		switch {
 		case exec.Status == StatusLost:
 			return "", ErrExecLost
+		case relaunchPending(exec):
+			return "", ErrNotUp
 		case exec.Status.Ended():
 			return "", ErrSessionGone
 		}
