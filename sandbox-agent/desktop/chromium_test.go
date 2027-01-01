@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -20,6 +21,11 @@ func TestChromiumForcesTheScaleOnlyOnTheDesktop(t *testing.T) {
 	hook, err := filepath.Abs("../features/browser/chromium.d/discobox-scale")
 	if err != nil {
 		t.Fatalf("resolve hook: %v", err)
+	}
+	// Go does not see the files that sh opens. Reading the hook here makes Go
+	// run this test again after an edit to it.
+	if _, err := os.ReadFile(hook); err != nil {
+		t.Fatal(err)
 	}
 	home := t.TempDir()
 	if _, err := WriteScaleEnv(filepath.Join(home, ScaleEnvDir), 2); err != nil {

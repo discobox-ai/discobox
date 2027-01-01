@@ -28,7 +28,7 @@ func runHarnessPrompt(t *testing.T, prompt *string, args ...string) (string, str
 		}
 		env = append(env, "DISCOBOX_PROMPT_FILE="+file)
 	}
-	cmd := exec.CommandContext(t.Context(), "sh", append([]string{filepath.Join(features, "core", "harness-prompt")}, args...)...) //nolint:gosec // G204: the script under test, with the test's own arguments.
+	cmd := exec.CommandContext(t.Context(), "sh", append([]string{script(t, "core/harness-prompt")}, args...)...) //nolint:gosec // G204: the script under test, with the test's own arguments.
 	cmd.Env = env
 	out, err := cmd.Output()
 	status := 0
@@ -91,7 +91,7 @@ func TestHarnessPromptWithNoPromptPrintsNothing(t *testing.T) {
 // than start the harness without its task.
 func TestHarnessPromptFailsOnAMissingFile(t *testing.T) {
 	prompt := "a prompt"
-	cmd := exec.CommandContext(t.Context(), "sh", filepath.Join(features, "core", "harness-prompt")) //nolint:gosec // G204: the script under test.
+	cmd := exec.CommandContext(t.Context(), "sh", script(t, "core/harness-prompt")) //nolint:gosec // G204: the script under test.
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "DISCOBOX_PROMPT_FILE=" + filepath.Join(t.TempDir(), "gone")}
 	if err := cmd.Run(); err == nil {
 		t.Fatal("a missing prompt file printed nothing and succeeded")

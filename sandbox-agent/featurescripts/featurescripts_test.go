@@ -588,10 +588,16 @@ INSTALL
 	}
 }
 
+// script returns the absolute path of a feature's script. It reads the file so
+// that Go runs the tests again after an edit to it. Go does not see the files
+// that a shell opens.
 func script(t *testing.T, name string) string {
 	t.Helper()
 	abs, err := filepath.Abs(filepath.Join(features, filepath.FromSlash(name)))
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(abs); err != nil {
 		t.Fatal(err)
 	}
 	return abs

@@ -30,9 +30,10 @@ const scriptPath = "../features/node/agent-store"
 // what would be its data volume) and a store directory (what would be the pool
 // cache, shared by every box in a test that makes more than one).
 type box struct {
-	t     *testing.T
-	home  string
-	store string
+	t      *testing.T
+	script string
+	home   string
+	store  string
 	// npmLog records the arguments of every npm invocation the script made, so
 	// a test can prove the registry was not asked rather than only that nothing
 	// was downloaded.
@@ -55,6 +56,7 @@ const (
 // store with any box built from the same store path.
 func newBox(t *testing.T, store, imageVersion string) *box {
 	t.Helper()
+	script := absScript(t)
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skipf("no POSIX shell to run the store script with: %v", err)
 	}
@@ -63,7 +65,7 @@ func newBox(t *testing.T, store, imageVersion string) *box {
 			t.Skipf("%s is not available: %v", tool, err)
 		}
 	}
-	b := &box{t: t, home: t.TempDir(), store: store}
+	b := &box{t: t, script: script, home: t.TempDir(), store: store}
 	b.binDir = filepath.Join(t.TempDir(), "bin")
 	b.npmLog = filepath.Join(b.binDir, "npm.log")
 	b.imgDir = filepath.Join(t.TempDir(), "node_modules")
@@ -153,7 +155,7 @@ func (b *box) breakInstall() {
 func (b *box) run(args ...string) string {
 	b.t.Helper()
 	//nolint:gosec // The command is the image's own script and arguments this test wrote.
-	cmd := exec.CommandContext(b.t.Context(), "sh", append([]string{absScript(b.t)}, args...)...)
+	cmd := exec.CommandContext(b.t.Context(), "sh", append([]string{b.script}, args...)...)
 	cmd.Env = b.env()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -178,7 +180,7 @@ func (b *box) env() []string {
 func (b *box) runFailing(args ...string) string {
 	b.t.Helper()
 	//nolint:gosec // The command is the image's own script and arguments this test wrote.
-	cmd := exec.CommandContext(b.t.Context(), "sh", append([]string{absScript(b.t)}, args...)...)
+	cmd := exec.CommandContext(b.t.Context(), "sh", append([]string{b.script}, args...)...)
 	cmd.Env = b.env()
 	out, err := cmd.CombinedOutput()
 	if err == nil {
@@ -246,10 +248,16 @@ func seedVersion(t *testing.T, store, version string) {
 	writeFile(t, filepath.Join(store, slug, version, "bin", agentBin), "#!/bin/sh\n", 0o755)
 }
 
+// absScript returns the absolute path of the agent-store script. It reads the
+// file so that Go runs the tests again after an edit to it. Go does not see the
+// files that sh opens.
 func absScript(t *testing.T) string {
 	t.Helper()
 	abs, err := filepath.Abs(scriptPath)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(abs); err != nil {
 		t.Fatal(err)
 	}
 	return abs
