@@ -600,7 +600,9 @@ Global review expectations:
 - A test that matches paths the `os` package returned or logged converts them
   with `filepath.ToSlash` first. On Windows, `filepath.Glob` returns
   backslashes, and the test log records each path as it was passed, so a
-  pattern written with `/` matches nothing there (#2855 review).
+  pattern written with `/` matches nothing there (#2855 review). The same
+  applies to a path the code under test built with `filepath.Join`: build the
+  expected value from the same path, or with `filepath.Join` (#3112 review).
 
 - A watcher build deadline stops the whole process tree before cleanup and
   retry. Docker starts buildx as a child, and builder setup is go → task →

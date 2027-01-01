@@ -260,9 +260,9 @@ func TestOnlyTheFirstServerListensOnIroh(t *testing.T) {
 		iroh bool
 		want string
 	}{
-		{first, true, "unix:///ha/server-1/server.sock,iroh://"},
-		{second, true, "unix:///ha/server-2/server.sock"},
-		{first, false, "unix:///ha/server-1/server.sock"},
+		{first, true, "unix://" + first.socket + ",iroh://"},
+		{second, true, "unix://" + second.socket},
+		{first, false, "unix://" + first.socket},
 	} {
 		if got := listen(c.s, c.iroh); got != c.want {
 			t.Errorf("listen(%s, %t) = %q, want %q", c.s.name(), c.iroh, got, c.want)
