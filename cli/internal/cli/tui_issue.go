@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/discobox-ai/discobox/cli/internal/github"
+	"github.com/discobox-ai/discobox/cli/internal/termsafe"
 	"github.com/discobox-ai/discobox/cli/internal/tui"
 )
 
@@ -191,7 +192,7 @@ func tuiRef(in github.Ref) tui.IssueRef {
 // and an escape once drawn. The tab neutralizes those where it renders
 // (tui's markdownSource).
 func pageBlock(body string) string {
-	return escapeNonPrinting(dropBreakHints(strings.ReplaceAll(body, "\r\n", "\n")), func(r rune) bool {
+	return termsafe.Escape(dropBreakHints(strings.ReplaceAll(body, "\r\n", "\n")), func(r rune) bool {
 		return isLayoutRune(r) || isJoiner(r)
 	})
 }
@@ -213,7 +214,7 @@ func codeBlock(patch string) string {
 // not the same text without them, and so are a page's other spaces. Everything else invisible — the controls,
 // ESC, the bidirectional overrides and marks — is still escaped.
 func pageSafe(value string) string {
-	return escapeNonPrinting(dropBreakHints(value), isJoiner)
+	return termsafe.Escape(dropBreakHints(value), isJoiner)
 }
 
 // dropBreakHints removes the zero-width space, the soft hyphen, the word

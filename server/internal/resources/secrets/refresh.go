@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 
 	apigen "github.com/discobox-ai/discobox/api/gen"
+	"github.com/discobox-ai/discobox/pkg/visibletext"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/model"
@@ -123,7 +124,9 @@ func (l secretLifetime) apply(sec *model.Secret, hasValue bool) error {
 }
 
 // normalizeRefreshCommand checks a refresh command: an argument vector, run
-// without a shell, that a person will read before it runs. Empty removes it.
+// without a shell, that a person will read before it runs. So it may hold no
+// hidden character (visibletext.Hidden). Only a write is checked: a command
+// stored before this rule keeps working. Empty removes it.
 func normalizeRefreshCommand(command []string) ([]string, error) {
 	if len(command) == 0 {
 		return nil, nil
@@ -137,8 +140,9 @@ func normalizeRefreshCommand(command []string) ([]string, error) {
 	}
 	size := 0
 	for _, arg := range command {
-		if strings.ContainsRune(arg, 0) {
-			return nil, apperrors.NewStatusError(http.StatusBadRequest, "a refresh command argument cannot contain a NUL byte")
+		if visibletext.FirstHidden(arg) >= 0 {
+			return nil, apperrors.NewStatusError(http.StatusBadRequest,
+				"a refresh command argument holds a control or invisible character, such as a line break; put a script in a file and name the file")
 		}
 		size += len(arg)
 	}

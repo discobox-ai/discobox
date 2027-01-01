@@ -152,7 +152,7 @@ func refreshAsk(req CredentialRequest, secret Secret, now time.Time) []section {
 	if len(secret.RefreshCommand) > 0 {
 		sections = append(sections, section{
 			label: "would run",
-			lines: []line{{text: refreshcmd.Join(secret.RefreshCommand), tone: toneAccent}},
+			lines: []line{{text: refreshcmd.Display(secret.RefreshCommand), tone: toneAccent}},
 		})
 	}
 	return sections
@@ -174,7 +174,7 @@ func (m *Model) renew(req CredentialRequest, name string, renewal Renewal, auto 
 	if !auto {
 		what := "sending the new value…"
 		if len(renewal.Command) > 0 {
-			what = "running " + refreshcmd.Join(renewal.Command) + "…"
+			what = "running " + refreshcmd.Display(renewal.Command) + "…"
 		}
 		m.dialog = statusDialog("Refresh request", what)
 	}

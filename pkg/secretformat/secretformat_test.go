@@ -302,6 +302,9 @@ func TestParseChosenRefusesWhatWouldMintBadSentinels(t *testing.T) {
 		{"fixed-token", "every sentinel would be the same"},
 		{"ghp_{digits:4}", "random bits"},
 		{"{hex:9999}", "more than 4096"},
+		{"x\x1b[2K{alnum:36}", "the character at 2 is a control or invisible character"},
+		{"x\x9b{alnum:36}", "control or invisible character"},
+		{"x{al\u202enum:36}", "control or invisible character"},
 	} {
 		_, err := ParseChosen(tc.format)
 		if (err == nil) != (tc.err == "") || err != nil && !strings.Contains(err.Error(), tc.err) {

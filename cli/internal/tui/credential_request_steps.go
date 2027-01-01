@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/discobox-ai/discobox/cli/internal/lifetime"
 	"github.com/discobox-ai/discobox/cli/internal/refreshcmd"
+	"github.com/discobox-ai/discobox/cli/internal/termsafe"
 	"github.com/discobox-ai/discobox/pkg/agentcreds"
 	"github.com/discobox-ai/discobox/pkg/bindingplan"
 	"github.com/discobox-ai/discobox/pkg/secretformat"
@@ -193,9 +194,9 @@ func (m *Model) enterNewCredential(req CredentialRequest, secrets []Secret, held
 	sentinel.show = func(f *form) string {
 		switch {
 		case chosen != "":
-			return chosen
+			return termsafe.EscapeHidden(chosen)
 		case auto(f) != "":
-			return auto(f)
+			return termsafe.EscapeHidden(auto(f))
 		case f.chosen("source") == "command":
 			return "read from the command's output"
 		}
@@ -229,18 +230,23 @@ func (m *Model) enterNewCredential(req CredentialRequest, secrets []Secret, held
 		}
 		text := strings.TrimSpace(f.value("command"))
 		words, err := refreshcmd.Split(text)
-		if err != nil || len(words) == 0 {
+		if err != nil {
+			f.cursor, f.err = 3, err.Error()
+			f.focus()
+			return nil
+		}
+		if len(words) == 0 {
 			f.cursor, f.err = 3, "say which command prints it before its format can be read"
 			f.focus()
 			return nil
 		}
-		wait := statusDialog("Credential request", "running "+refreshcmd.Join(words)+" to read its format…")
+		wait := statusDialog("Credential request", "running "+refreshcmd.Display(words)+" to read its format…")
 		wait.onCancel = backToForm
 		m.dialog = wait
 		ctx := m.ctx
 		then := func(out string, err error) tea.Cmd {
 			if err != nil {
-				m.dialog = errorDialog("Credential request", refreshcmd.Join(words)+" failed: "+err.Error()+"\n\nNothing was stored.")
+				m.dialog = errorDialog("Credential request", refreshcmd.Display(words)+" failed: "+err.Error()+"\n\nNothing was stored.")
 				m.dialog.onCancel = backToForm
 				return nil
 			}
@@ -285,8 +291,12 @@ func (m *Model) enterNewCredential(req CredentialRequest, secrets []Secret, held
 		}
 		if f.chosen("source") == "command" {
 			words, err := refreshcmd.Split(f.value("command"))
-			if err != nil || len(words) == 0 {
-				f.cursor, f.err = 3, "the command is words, with quotes around one that holds a space"
+			if err != nil {
+				f.cursor, f.err = 3, err.Error()
+				return nil
+			}
+			if len(words) == 0 {
+				f.cursor, f.err = 3, "say which command prints it, such as gh auth token"
 				return nil
 			}
 			// Output already read for its format is the first value; the
@@ -973,7 +983,7 @@ func (m *Model) sendAnswer(req CredentialRequest, ans requestAnswer) tea.Cmd {
 	if ans.fresh {
 		status = "storing " + ans.credential + "…"
 		if ans.command != nil && strings.TrimSpace(ans.value) == "" {
-			status = "running " + refreshcmd.Join(ans.command) + "…"
+			status = "running " + refreshcmd.Display(ans.command) + "…"
 		}
 	}
 	m.dialog = statusDialog("Credential request", status)

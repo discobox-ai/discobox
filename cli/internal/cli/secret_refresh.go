@@ -64,7 +64,7 @@ value.`,
 			case run && cmd.Flags().Changed("value"):
 				return fmt.Errorf("--run and --value are two answers; give one")
 			case !run && !cmd.Flags().Changed("value") && len(command) > 0:
-				return fmt.Errorf("secret %s is renewed with `%s`; pass --run to run it here, or give the value with --value", secretID, refreshcmd.Join(command))
+				return fmt.Errorf("secret %s is renewed with `%s`; pass --run to run it here, or give the value with --value", secretID, refreshcmd.Display(command))
 			case !run && !cmd.Flags().Changed("value"):
 				return fmt.Errorf("secret %s has no refresh command; give the value with --value", secretID)
 			}
@@ -80,7 +80,7 @@ value.`,
 				if len(command) == 0 {
 					return fmt.Errorf("secret %s has no refresh command; give the value with --value", secretID)
 				}
-				fmt.Fprintf(cmd.ErrOrStderr(), "running %s\n", refreshcmd.Join(command))
+				fmt.Fprintf(cmd.ErrOrStderr(), "running %s\n", refreshcmd.Display(command))
 				produced, err := refreshcmd.Run(cmd.Context(), command)
 				if err != nil {
 					return err
