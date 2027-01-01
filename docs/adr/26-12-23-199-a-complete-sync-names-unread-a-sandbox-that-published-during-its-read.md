@@ -1,10 +1,11 @@
 # 26-12-23-199 — A complete sync names unread a sandbox that published during its read or is being created
 
-- **Status**: Proposed. Supersedes in part
+- **Status**: Accepted. Supersedes in part
   [26-12-05-569](26-12-05-569-a-complete-sync-names-the-sandboxes-it-holds-and-could-not-read.md):
   §1's definition of `unread`, and §3's rules for a sandbox named there for
   either of the two reasons added here. The rest of 26-12-05-569 stands.
 - **Date**: 2026-12-23
+  Accepted by merging #2867, 2027-01-01
 - **Issue**: [#2816](https://github.com/discobox-ai/discobox/issues/2816)
 
 ## Context

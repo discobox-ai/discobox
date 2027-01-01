@@ -1,6 +1,8 @@
 # 26-12-05-569 — A complete sync names the sandboxes it holds and could not read
 
-- **Status**: Accepted with #2095
+- **Status**: Accepted with #2095. §1's definition of `unread` is superseded
+  in part by [26-12-23-199](26-12-23-199-a-complete-sync-names-unread-a-sandbox-that-published-during-its-read.md),
+  and so are §3's rules for a sandbox named there for a reason that ADR adds.
 - **Date**: 2026-12-05
 - **Issue**: [#2089](https://github.com/discobox-ai/discobox/issues/2089)
 - **Narrows**: [0017](0017-resource-state-is-desired-and-observed-with-no-operations.md)
