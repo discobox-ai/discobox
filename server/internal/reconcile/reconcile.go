@@ -17,6 +17,8 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 )
 
 // Reconciler converges one resource. Implementations read desired and observed
@@ -393,6 +395,12 @@ func MarkAtTx(ctx context.Context, tx *gorm.DB, resourceType, id string, at time
 
 // writeMark is the one implementation of a mark. overrideBackoff says whether
 // it may pull a row forward out of a failure backoff; see MarkDirtyDrift.
+//
+// In one of the store's transactions the mark is put off until the
+// transaction has taken its other locks (lockorder.Tx.Defer): a mark locks its
+// row, and two transactions that mark the same resources at different points
+// would wait for each other. The marks are written just before the commit, by
+// resource type and ID, so none can be read back earlier in the transaction.
 func writeMark(ctx context.Context, tx *gorm.DB, resourceType, id string, at time.Time, overrideBackoff bool) error {
 	if resourceType == "" || id == "" {
 		return fmt.Errorf("reconcile: resource type and id are required")
@@ -408,14 +416,24 @@ func writeMark(ctx context.Context, tx *gorm.DB, resourceType, id string, at tim
 		NotBefore:    at,
 		MarkedAt:     now,
 	}
+	if locks := lockorder.Of(tx); locks != nil {
+		locks.Defer(lockorder.Key(resourceType, id), func(tx *gorm.DB) error {
+			return upsertMark(ctx, tx, row, overrideBackoff)
+		})
+		return nil
+	}
+	return upsertMark(ctx, tx, row, overrideBackoff)
+}
+
+func upsertMark(ctx context.Context, tx *gorm.DB, row dirtyRow, overrideBackoff bool) error {
 	return tx.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "resource_type"}, {Name: "resource_id"}},
 		DoUpdates: clause.Assignments(map[string]any{
 			"seq":       gorm.Expr("reconcile_dirty.seq + 1"),
-			"marked_at": now,
+			"marked_at": row.MarkedAt,
 			// Pull forward, never push back. `excluded` works on SQLite and Postgres.
 			"not_before": gorm.Expr(pullForwardExpr(overrideBackoff)),
-			"updated_at": now,
+			"updated_at": row.MarkedAt,
 		}),
 	}).Create(&row).Error
 }

@@ -980,7 +980,16 @@ func (s *Service) UpdateSandbox(ctx context.Context, projectID, sandboxID string
 		sandbox.DiscoboxAPI = discoboxAPI
 	}
 
-	if err := s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+	wanted := *sandbox
+	if err := s.store.RestartingTransaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+		*sandbox = wanted
+		var joining []string
+		if change != nil && change.Manifest.HarnessConfigID != nil {
+			joining = append(joining, *change.Manifest.HarnessConfigID)
+		}
+		if err := txStore.LockSandbox(ctx, projectID, sandbox.ID, joining...); err != nil {
+			return err
+		}
 		if change == nil {
 			if err := txStore.UpdateSandbox(ctx, sandbox, store.WithGeneration(sandbox.Generation)); err != nil {
 				return err
@@ -1066,7 +1075,7 @@ func (s *Service) UpdateSandbox(ctx context.Context, projectID, sandboxID string
 // since recorded over the delete it would take it back (recordSandboxIntent).
 // It answers with no purge time, since the purge is already under way.
 func (s *Service) DeleteSandbox(ctx context.Context, projectID, sandboxID string) (services.SandboxArchive, error) {
-	recorded, err := s.recordSandboxIntent(ctx, projectID, sandboxID, model.DesiredStateArchived, false)
+	recorded, err := s.recordSandboxIntent(ctx, projectID, sandboxID, model.DesiredStateArchived, false, "")
 	if err != nil && !errors.Is(err, errSandboxBeingDeleted) {
 		return services.SandboxArchive{}, apperrors.NotFound(err, "sandbox not found")
 	}
@@ -1090,7 +1099,7 @@ func (s *Service) UnarchiveSandbox(ctx context.Context, projectID, sandboxID str
 	if sandbox.DesiredState != model.DesiredStateArchived {
 		return apperrors.NewStatusError(http.StatusConflict, "sandbox is not archived")
 	}
-	if _, err := s.recordSandboxIntent(ctx, projectID, sandboxID, model.DesiredStatePresent, false); err != nil {
+	if _, err := s.recordSandboxIntent(ctx, projectID, sandboxID, model.DesiredStatePresent, false, ""); err != nil {
 		return apperrors.NotFound(err, "sandbox not found")
 	}
 	return nil
@@ -1110,7 +1119,7 @@ func (s *Service) UnarchiveSandbox(ctx context.Context, projectID, sandboxID str
 // A 202 would have been a promise the server could not keep and could not later
 // verify: the row it would check against is the thing being deleted.
 func (s *Service) PurgeSandbox(ctx context.Context, projectID, sandboxID string) error {
-	if _, err := s.recordSandboxIntent(ctx, projectID, sandboxID, model.DesiredStateDeleted, false); err != nil {
+	if _, err := s.recordSandboxIntent(ctx, projectID, sandboxID, model.DesiredStateDeleted, false, ""); err != nil {
 		return apperrors.NotFound(err, "sandbox not found")
 	}
 	// The Result is discarded rather than honored: a delete converges to the row
@@ -1236,7 +1245,7 @@ func (s *Service) RepairSandbox(ctx context.Context, projectID, sandboxID string
 	if err := refuseOlderAgentRebuild(sandbox, repin); err != nil {
 		return nil, err
 	}
-	admitted, err := s.recordSandboxIntent(ctx, projectID, sandboxID, model.DesiredStatePresent, true, func(sb *model.Sandbox) {
+	admitted, err := s.recordSandboxIntent(ctx, projectID, sandboxID, model.DesiredStatePresent, true, repin.HarnessConfigID, func(sb *model.Sandbox) {
 		sb.RepairGeneration = sb.Generation
 		repin.apply(sb)
 	})
@@ -1640,7 +1649,7 @@ func (s *Service) UpgradeSandbox(ctx context.Context, projectID, sandboxID strin
 	// The re-pin is the whole instruction: a changed pin changes the spec
 	// fingerprint, and the pool host rebuilds any container that does not
 	// match it (ADR 0017 §5). There is no restart counter to bump.
-	sandbox, err := s.recordSandboxIntent(ctx, projectID, sandboxID, model.DesiredStatePresent, false, repin.applyUpgrade)
+	sandbox, err := s.recordSandboxIntent(ctx, projectID, sandboxID, model.DesiredStatePresent, false, repin.HarnessConfigID, repin.applyUpgrade)
 	if err != nil {
 		return nil, apperrors.NotFound(err, "sandbox not found")
 	}
@@ -1764,7 +1773,7 @@ func (s *Service) PinUndeliveredSandboxes(ctx context.Context) error {
 		if sb.DesiredState == model.DesiredStateArchived {
 			_, err = s.updateSandboxMetadata(ctx, sb.ProjectID, sb.ID, pin)
 		} else {
-			_, err = s.recordSandboxIntent(ctx, sb.ProjectID, sb.ID, model.DesiredStatePresent, false, pin)
+			_, err = s.recordSandboxIntent(ctx, sb.ProjectID, sb.ID, model.DesiredStatePresent, false, repin.HarnessConfigID, pin)
 		}
 		if err != nil {
 			slog.WarnContext(ctx, "skip pinning a sandbox from before bundles; cannot record it",
@@ -2058,7 +2067,7 @@ func (s *Service) CompleteSandboxSourcePush(ctx context.Context, projectID, sand
 	if existing.SourceDeliveredAt != nil {
 		return existing, nil
 	}
-	return s.recordSandboxIntent(ctx, projectID, sandboxID, model.DesiredStatePresent, false, func(sb *model.Sandbox) {
+	return s.recordSandboxIntent(ctx, projectID, sandboxID, model.DesiredStatePresent, false, "", func(sb *model.Sandbox) {
 		if sb.SourceDeliveries == nil {
 			sb.SourceDeliveries = map[string]sourcecache.Delivery{}
 		}

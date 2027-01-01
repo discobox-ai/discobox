@@ -36,8 +36,8 @@ func TestPurgeSandboxSucceedsWhenTheEngineRemovesTheRowFirst(t *testing.T) {
 }
 
 // removeOnFirstReadAfterCommit deletes the sandbox's row just before the first
-// read of it made outside a transaction — the earliest moment after an intent
-// commits that the engine's reconcile could have finished. It makes the
+// read of it made outside a transaction once its delete intent has committed,
+// the earliest moment that the engine's reconcile could have finished. It makes the
 // interleaving certain instead of depending on how busy the machine is.
 func removeOnFirstReadAfterCommit(ctx context.Context, t *testing.T, db *database.DB, st *store.Store, sandbox *model.Sandbox) {
 	t.Helper()
@@ -48,6 +48,11 @@ func removeOnFirstReadAfterCommit(ctx context.Context, t *testing.T, db *databas
 			return
 		}
 		if _, inTransaction := tx.Statement.ConnPool.(gorm.TxCommitter); inTransaction {
+			return
+		}
+		// On the connection itself, so that this read does not call back.
+		var desired string
+		if err := tx.Statement.ConnPool.QueryRowContext(ctx, "SELECT desired_state FROM sandboxes WHERE id = '"+sandbox.ID+"'").Scan(&desired); err != nil || desired != model.DesiredStateDeleted {
 			return
 		}
 		if !armed.CompareAndSwap(true, false) {
@@ -84,7 +89,7 @@ func TestNoIntentTakesBackASandboxBeingDeleted(t *testing.T) {
 	if _, err := svc.DeleteSandbox(ctx, sandbox.ProjectID, sandbox.ID); err != nil {
 		t.Fatalf("archive of a sandbox being deleted = %v, want it accepted", err)
 	}
-	_, err := svc.recordSandboxIntent(ctx, sandbox.ProjectID, sandbox.ID, model.DesiredStatePresent, false)
+	_, err := svc.recordSandboxIntent(ctx, sandbox.ProjectID, sandbox.ID, model.DesiredStatePresent, false, "")
 	var status interface{ StatusCode() int }
 	if !errors.As(err, &status) || status.StatusCode() != http.StatusConflict {
 		t.Fatalf("present over a sandbox being deleted = %v, want 409", err)
@@ -95,6 +100,55 @@ func TestNoIntentTakesBackASandboxBeingDeleted(t *testing.T) {
 	}
 	if stored.DesiredState != model.DesiredStateDeleted || stored.Generation != sandbox.Generation {
 		t.Fatalf("desired state = %s at generation %d, want the delete left as it was at %d", stored.DesiredState, stored.Generation, sandbox.Generation)
+	}
+}
+
+// The API takes a unique prefix of a sandbox's ID. An intent recorded by one
+// marks the sandbox's own ID dirty.
+func TestAnIntentTakesAUniquePrefixOfTheID(t *testing.T) {
+	ctx, svc, st, db := createIntentFixture(t)
+	sandbox := &model.Sandbox{ID: "sb-first", ProjectID: "project-1", CreatedByUserID: "user-1", Name: "first", PoolID: "pool-1"}
+	if err := st.CreateSandbox(ctx, sandbox); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.DeleteSandbox(ctx, "project-1", "sb-fi"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.UnarchiveSandbox(ctx, "project-1", "sb-fi"); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := st.GetSandbox(ctx, "project-1", "sb-first")
+	if err != nil || stored.DesiredState != model.DesiredStatePresent || stored.Generation != sandbox.Generation+2 {
+		t.Fatalf("sandbox = %+v, %v; want it present after two intents", stored, err)
+	}
+	var marked []string
+	if err := db.Write.Table("reconcile_dirty").Where("resource_type = ?", SandboxResourceType).Pluck("resource_id", &marked).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(marked) != 1 || marked[0] != SandboxDirtyID("project-1", "sb-first") {
+		t.Fatalf("marked %q, want the sandbox's own ID alone", marked)
+	}
+}
+
+// A sandbox can be archived as soon as it is created, when the read replica
+// does not have it yet.
+func TestAnIntentDoesNotWaitForTheReadReplica(t *testing.T) {
+	ctx, svc, _, db := createIntentFixture(t)
+	replica, err := database.New(database.Config{DSN: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = replica.Close() })
+	if err := replica.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	svc.store = store.New(db.Write, replica.Read, store.WithCurrentRead(db.Write))
+	sandbox := &model.Sandbox{ID: "sb-1", ProjectID: "project-1", CreatedByUserID: "user-1", Name: "sb-1", PoolID: "pool-1"}
+	if err := svc.store.CreateSandbox(ctx, sandbox); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.DeleteSandbox(ctx, "project-1", "sb-1"); err != nil {
+		t.Fatalf("archive = %v, want it accepted", err)
 	}
 }
 

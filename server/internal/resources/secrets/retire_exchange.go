@@ -67,11 +67,12 @@ func (s *Service) retireExchangeSecret(ctx context.Context, read *model.Secret) 
 	value, unreadable := exchangeKey(ctx, s.store, read)
 	converted := false
 	var sec *model.Secret
-	if err := s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+	if err := s.store.RestartingTransaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+		converted, sec = false, nil
 		// Read again in the transaction, and converted from that read: a
 		// second server may have converted it already, and what is written
 		// back is the row as it stands now.
-		current, err := txStore.GetSecret(ctx, read.ProjectID, read.ID)
+		current, err := lockSecret(ctx, txStore, read.ProjectID, read.ID)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil
 		}
@@ -92,13 +93,13 @@ func (s *Service) retireExchangeSecret(ctx context.Context, read *model.Secret) 
 			value, unreadable = exchangeKey(ctx, txStore, current)
 		}
 		current.EncryptedValue = value
-		if err := txStore.UpdateSecret(ctx, current); err != nil {
-			return err
-		}
 		if rawRevoked {
 			if err := s.deleteRawBindingsTx(ctx, txStore, txDB, current); err != nil {
 				return err
 			}
+		}
+		if err := txStore.UpdateSecret(ctx, current); err != nil {
+			return err
 		}
 		converted, sec = true, current
 		if s.holders != nil {

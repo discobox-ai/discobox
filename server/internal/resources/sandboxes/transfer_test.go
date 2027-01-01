@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
@@ -952,7 +954,10 @@ func TestExportAndImportCarryAnSSHIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := materializeSandboxSecrets(ctx, st, sb); err != nil {
+	if err := st.Transaction(ctx, func(txStore *store.Store, _ *gorm.DB) error {
+		_, err := materializeSandboxSecrets(ctx, txStore, sb)
+		return err
+	}); err != nil {
 		t.Fatalf("materialize: %v", err)
 	}
 	rows, err := st.ListSandboxSecrets(ctx, "project-1", "sb-1")

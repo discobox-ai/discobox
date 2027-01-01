@@ -19,6 +19,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/config"
 	"github.com/discobox-ai/discobox/server/internal/devbundles"
 	"github.com/discobox-ai/discobox/server/internal/harnessdefs"
+	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
 	"github.com/discobox-ai/discobox/server/internal/resources/assets"
 	"github.com/discobox-ai/discobox/server/internal/resources/gateways"
@@ -449,7 +450,9 @@ func (s *Service) moveSavedHarnessData(ctx context.Context) {
 }
 
 // watchServerLevels checks, at start and then regularly, that every server
-// sharing the database can hold signed-in people to their roles.
+// sharing the database can hold signed-in people to their roles, and whether
+// one is from before the store's lock order (checkOlderServers, whose first
+// check is InitializeDefaults').
 func (s *Service) watchServerLevels(ctx context.Context) {
 	s.oidc.CheckServers(ctx)
 	s.stopWatchingLevels = runUntilStopped(context.WithoutCancel(ctx), func(ctx context.Context) {
@@ -461,9 +464,23 @@ func (s *Service) watchServerLevels(ctx context.Context) {
 				return
 			case <-ticker.C:
 				s.oidc.CheckServers(ctx)
+				if err := s.checkOlderServers(ctx); err != nil {
+					slog.WarnContext(ctx, "check for servers from before the store's lock order", "error", err)
+				}
 			}
 		}
 	})
+}
+
+// checkOlderServers tells the store whether a server from before its lock
+// order shares the database (store.SetOlderServers). When the servers cannot
+// be listed, the store keeps what the last check told it.
+func (s *Service) checkOlderServers(ctx context.Context) error {
+	older, err := s.options.Cluster.MembersBelow(ctx, model.ServerLevelLockOrder)
+	if err != nil {
+		return err
+	}
+	return s.store.SetOlderServers(ctx, len(older) > 0)
 }
 
 // Stop shuts down the reconcile engine, waiting for in-flight reconciles, then

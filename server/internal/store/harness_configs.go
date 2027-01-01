@@ -9,10 +9,10 @@ import (
 	"strings"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/discobox-ai/x/gormdb"
 
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
@@ -85,6 +85,10 @@ func (s *Store) ListEveryHarnessConfig(ctx context.Context) ([]model.HarnessConf
 // ErrGenerationConflict, and nothing is written.
 func (s *Store) UpdateHarnessConfigSavedData(ctx context.Context, config *model.HarnessConfig) error {
 	return s.Transaction(ctx, func(tx *Store, db *gorm.DB) error {
+		// It writes the row twice, so its project is held first.
+		if err := holdProject(db, config.ProjectID); err != nil {
+			return err
+		}
 		if err := tx.UpdateHarnessConfig(ctx, config); err != nil {
 			return err
 		}
@@ -117,14 +121,10 @@ func (s *Store) ListHarnessConfigs(ctx context.Context, projectID string) ([]mod
 
 // HarnessConfigsTransaction serializes bundle publication, relationship writes and
 // deletion within a project. Take this lock before reading a parent's snapshot.
+// It starts fn again as RestartingTransaction does.
 func (s *Store) HarnessConfigsTransaction(ctx context.Context, projectID string, fn func(*Store, *gorm.DB) error) error {
-	return s.Transaction(ctx, func(tx *Store, db *gorm.DB) error {
-		// Harness operations serialize with each other but may hold harness
-		// rows a sandbox insert references. Leave the insert's project FK
-		// check compatible, even if it already holds a harness key-share.
-		var project model.Project
-		if err := db.Select("id").Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).
-			Take(&project, "id = ?", projectID).Error; err != nil {
+	return s.RestartingTransaction(ctx, func(tx *Store, db *gorm.DB) error {
+		if err := lockProject(db, projectID); err != nil {
 			return err
 		}
 		return fn(tx, db)
@@ -162,22 +162,6 @@ func (s *Store) GetHarnessConfig(ctx context.Context, projectID, configID string
 		return nil, err
 	}
 	return firstByID[model.HarnessConfig](read.Scopes(withBoundSecrets).Where("project_id = ?", projectID), "id", configID)
-}
-
-// LockHarnessConfig takes the config's row FOR UPDATE in the caller's
-// transaction. Every write that judges the config's sign-ins takes it first,
-// so a sign-in and a sign-out on one config run one at a time (ADR
-// 26-12-15-359 §2).
-func (s *Store) LockHarnessConfig(ctx context.Context, projectID, configID string) error {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return err
-	}
-	var locked model.HarnessConfig
-	if err := write.Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ? AND id = ?", projectID, configID).First(&locked).Error; err != nil {
-		return mapNotFound(err)
-	}
-	return nil
 }
 
 // GetHarnessConfigByID looks a harness config up by ID alone, for reconcilers
@@ -235,17 +219,25 @@ func (s *Store) GetHarnessConfigBySelector(ctx context.Context, projectID, selec
 func (s *Store) UpdateHarnessConfig(ctx context.Context, config *model.HarnessConfig) error {
 	previousRevision := config.Revision
 	err := s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		// Locked before its sandboxes, and they before it is written: a
+		// sandbox joins a harness config by a lock that waits for this one.
+		lock := locking(txStore.parentStrength())
+		if held(tx, "harness_configs", config.ID, lockorder.NoKeyUpdate) {
+			lock = locking(lockorder.NoKeyUpdate)
+		}
+		if err := holdProject(tx, config.ProjectID); err != nil {
+			return err
+		}
 		var previous model.HarnessConfig
-		result := tx.Select("name", "slug", "bundle").Where("id = ? AND project_id = ? AND revision = ?", config.ID, config.ProjectID, previousRevision).Find(&previous)
+		result := tx.Select("id", "name", "slug", "bundle").Clauses(lock).Where("id = ? AND project_id = ? AND revision = ?", config.ID, config.ProjectID, previousRevision).Find(&previous)
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected != 1 {
 			return ErrGenerationConflict
 		}
-		referenceChanged := previous.Name != config.Name || previous.Slug != config.Slug
-		if referenceChanged {
-			if err := lockSandboxReference(tx, &model.HarnessConfig{}, config.ID, "UPDATE", ""); err != nil {
+		if previous.Name != config.Name || previous.Slug != config.Slug {
+			if err := txStore.sandboxReferenceRenamed(tx, config.ProjectID, "harness_config_id", config.ID); err != nil {
 				return err
 			}
 		}
@@ -266,9 +258,6 @@ func (s *Store) UpdateHarnessConfig(ctx context.Context, config *model.HarnessCo
 		if result.RowsAffected != 1 {
 			return ErrGenerationConflict
 		}
-		if referenceChanged {
-			return txStore.sandboxReferenceChanged(tx, config.ProjectID, "harness_config_id", config.ID)
-		}
 		return nil
 	})
 	if err != nil {
@@ -283,11 +272,44 @@ func (s *Store) UpdateHarnessConfig(ctx context.Context, config *model.HarnessCo
 // bindings it took with it: the config's own, and those other discoboxes were
 // handed on under its delegate bindings, whose holders it marks.
 func (s *Store) DeleteHarnessConfig(ctx context.Context, projectID, configID string, onBindingsDeleted BindingsDeletedFunc) error {
-	return s.HarnessConfigsTransaction(ctx, projectID, func(txStore *Store, tx *gorm.DB) error {
-		// Locked before its bindings are deleted, as DeleteSandbox does.
-		config, err := firstByID[model.HarnessConfig](tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ?", projectID), "id", configID)
+	return s.RestartingTransaction(ctx, func(txStore *Store, tx *gorm.DB) error {
+		if err := lockProject(tx, projectID); err != nil {
+			return err
+		}
+		if err := tx.Model(&model.Project{}).
+			Where("id = ? AND default_harness_config_id = ?", projectID, configID).
+			Update("default_harness_config_id", "").Error; err != nil {
+			return err
+		}
+		config, err := firstByID[model.HarnessConfig](tx.Where("project_id = ?", projectID), "id", configID)
 		if err != nil {
 			return err
+		}
+		configID = config.ID
+		// Its sign-ins go with it (ADR 26-12-15-359 §2), and every binding
+		// of them, which the callback marks the holders of. The sandboxes it is
+		// attached to are written too.
+		attached, err := attachedSandboxes(tx, projectID, configID)
+		if err != nil {
+			return err
+		}
+		sandboxIDs := make([]string, len(attached))
+		for i, sandbox := range attached {
+			sandboxIDs[i] = sandbox.ID
+		}
+		if err := lockHarnessConfigs(tx, projectID, lockorder.Update, []string{configID}, sandboxIDs); err != nil {
+			return err
+		}
+		if config, err = firstByID[model.HarnessConfig](tx.Where("project_id = ?", projectID), "id", configID); err != nil {
+			return err
+		}
+		if attached, err = attachedSandboxes(tx, projectID, configID); err != nil {
+			return err
+		}
+		for _, sandbox := range attached {
+			if !settled(tx, "sandboxes", sandbox.ID, lockorder.NoKeyUpdate) {
+				return errLocksMoved
+			}
 		}
 		var children []model.HarnessConfig
 		if err := tx.Where("project_id = ? AND extends_id = ?", projectID, configID).Order("slug").Find(&children).Error; err != nil {
@@ -300,11 +322,6 @@ func (s *Store) DeleteHarnessConfig(ctx context.Context, projectID, configID str
 			}
 			return fmt.Errorf("%w: harness config has dependent variants: %s", ErrInUse, strings.Join(names, ", "))
 		}
-		if err := tx.Model(&model.Project{}).
-			Where("id = ? AND default_harness_config_id = ?", projectID, configID).
-			Update("default_harness_config_id", "").Error; err != nil {
-			return err
-		}
 		// A live sandbox still using the config blocks deletion with a clear error.
 		var liveRefs int64
 		if err := tx.Model(&model.Sandbox{}).Where("harness_config_id = ? OR pending_harness_config_id = ?", configID, configID).Count(&liveRefs).Error; err != nil {
@@ -313,13 +330,11 @@ func (s *Store) DeleteHarnessConfig(ctx context.Context, projectID, configID str
 		if liveRefs > 0 {
 			return fmt.Errorf("%w: harness config is in use by a sandbox", ErrInUse)
 		}
-		deleted, err := DeleteSecretBindingsForTargetTx(tx, projectID, model.SecretBindingTargetHarnessConfig, config.ID)
+		signIns, err := txStore.ListSignIns(ctx, projectID, config.ID)
 		if err != nil {
 			return err
 		}
-		// Its sign-ins go with it (ADR 26-12-15-359 §2), and every binding
-		// of them, which the callback marks the holders of.
-		signIns, err := txStore.ListSignIns(ctx, projectID, config.ID)
+		deleted, err := DeleteSecretBindingsForTargetTx(tx, projectID, model.SecretBindingTargetHarnessConfig, config.ID)
 		if err != nil {
 			return err
 		}
@@ -329,6 +344,8 @@ func (s *Store) DeleteHarnessConfig(ctx context.Context, projectID, configID str
 				return err
 			}
 			deleted = append(deleted, bindings...)
+		}
+		for _, signIn := range signIns {
 			if err := txStore.DeleteSecret(ctx, projectID, signIn.ID); err != nil {
 				return err
 			}
@@ -348,13 +365,21 @@ func (s *Store) DeleteHarnessConfig(ctx context.Context, projectID, configID str
 	})
 }
 
-// detachHarnessConfigTx removes a harness config from every sandbox it was
-// attached to.
-func detachHarnessConfigTx(tx *gorm.DB, projectID, configID string) error {
+// attachedSandboxes is the sandboxes a harness config is attached to.
+func attachedSandboxes(tx *gorm.DB, projectID, configID string) ([]model.Sandbox, error) {
 	var sandboxes []model.Sandbox
-	if err := tx.Select("id", "project_id", sandboxAttachedHarnessColumn).
+	err := tx.Select("id", "project_id", sandboxAttachedHarnessColumn).
 		Where("project_id = ? AND "+sandboxAttachedHarnessColumn+" LIKE ?", projectID, `%"`+configID+`"%`).
-		Find(&sandboxes).Error; err != nil {
+		Order("id ASC").Find(&sandboxes).Error
+	return sandboxes, err
+}
+
+// detachHarnessConfigTx removes a harness config from every sandbox it was
+// attached to. The caller holds the harness config for update, so none is
+// attached meanwhile, and holds the sandboxes.
+func detachHarnessConfigTx(tx *gorm.DB, projectID, configID string) error {
+	sandboxes, err := attachedSandboxes(tx, projectID, configID)
+	if err != nil {
 		return err
 	}
 	for i := range sandboxes {

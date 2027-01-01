@@ -257,7 +257,9 @@ flowchart TD
   for, so the default provider's install can never fail a start on a name
   the file holds; the install takes the next free name instead
   ([service DESIGN](../../service/DESIGN.md#default-data)). Create and update lock the project row before the provider
-  row, as the apply does, so the two cannot deadlock on Postgres. A copy made
+  row, in the [store's lock order](../../store/REVIEW.md#lock-order). The apply
+  locks every project it writes, and then their providers, before it changes
+  the first. A copy made
   for a new project is API-managed.
 
 ## Defaults for new projects

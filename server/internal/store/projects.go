@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
@@ -41,13 +42,14 @@ func (s *Store) ensureProjectKey(ctx context.Context, write *gorm.DB, project *m
 }
 
 // UpsertProject saves the project's row, all but its egress level, which only
-// SetProjectEgress writes (see egressColumn).
+// SetProjectEgress writes (see egressColumn), and none of the rows that belong
+// to it.
 func (s *Store) UpsertProject(ctx context.Context, project *model.Project) error {
 	write, err := s.getWrite(ctx)
 	if err != nil {
 		return err
 	}
-	return write.Omit(egressColumn).Save(project).Error
+	return write.Omit(egressColumn, clause.Associations).Save(project).Error
 }
 
 func (s *Store) CreateProjectIfNotExists(ctx context.Context, project *model.Project) (*model.Project, error) {
@@ -206,15 +208,10 @@ func (s *Store) SetDefaultProjectForUser(ctx context.Context, userID, projectID 
 			Pluck("id", &current).Error; err != nil {
 			return err
 		}
-		ids := append(append([]string{projectID}, current...), alsoLock...)
-		slices.Sort(ids)
-		for _, id := range slices.Compact(ids) {
-			// Find rather than First: a project the file names that does
-			// not exist is skipped by the apply, and is nothing to lock.
-			var rows []model.Project
-			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).Find(&rows).Error; err != nil {
-				return err
-			}
+		// A project the file names that does not exist is skipped by the
+		// apply, and is nothing to lock.
+		if err := lockIDs(tx, &model.Project{}, txStore.parentStrength(), slices.Concat([]string{projectID}, current, alsoLock)...); err != nil {
+			return err
 		}
 		if err := tx.Model(&model.Project{}).
 			Where("default_project = ? AND id IN (?)", true,
@@ -243,7 +240,7 @@ func (s *Store) DeleteProject(ctx context.Context, projectID string) error {
 	return s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
 		// Hold the project row on PostgreSQL so a concurrent foreign-key
 		// reference cannot arrive between the checks and the delete.
-		project, err := firstByID[model.Project](tx.Clauses(clause.Locking{Strength: "UPDATE"}), "id", projectID)
+		project, err := firstByID[model.Project](tx.Clauses(locking(lockorder.Update)), "id", projectID)
 		if err != nil {
 			return err
 		}
@@ -269,29 +266,44 @@ func (s *Store) DeleteProject(ctx context.Context, projectID string) error {
 				return fmt.Errorf("project has %s: %w", blocker.name, ErrInUse)
 			}
 		}
+		// In the lock order, each table's rows in ID order. A project's
+		// members have no ID of their own, and their other writers hold the
+		// project.
+		lockorder.Of(tx).AnyOrder("project_members")
+		if err := tx.Where("project_id = ?", projectID).Delete(&model.ProjectMember{}).Error; err != nil {
+			return err
+		}
+		for _, scoped := range []any{
+			&model.ProjectGateway{},
+			&model.ProjectSkillsSource{},
+			&model.SSHKey{},
+			&model.SandboxProviderInstance{},
+			&model.HarnessConfig{},
+		} {
+			if err := deleteMatching(tx, scoped, "project_id = ?", projectID); err != nil {
+				return err
+			}
+		}
 		// Secret ciphertext is nulled before the rows are deleted, matching
 		// DeleteSecret.
+		if err := lockMatching(tx, &model.Secret{}, lockorder.Update, "project_id = ?", projectID); err != nil {
+			return err
+		}
 		if err := tx.Model(&model.Secret{}).Where("project_id = ?", projectID).
 			Update("encrypted_value", nil).Error; err != nil {
 			return err
 		}
 		for _, scoped := range []any{
-			&model.HarnessConfig{},
+			&model.Secret{},
 			&model.SecretBinding{},
 			&model.SecretBindingEvent{},
-			&model.SecretRequest{},
-			&model.AdoptionRequest{},
-			&model.APIAccessRequest{},
-			&model.SecretRefreshRequest{},
 			&model.SecretPlanObservation{},
-			&model.Secret{},
-			&model.SandboxProviderInstance{},
-			&model.ProjectSkillsSource{},
-			&model.ProjectGateway{},
-			&model.ProjectMember{},
-			&model.SSHKey{},
+			&model.SecretRequest{},
+			&model.SecretRefreshRequest{},
+			&model.APIAccessRequest{},
+			&model.AdoptionRequest{},
 		} {
-			if err := tx.Where("project_id = ?", projectID).Delete(scoped).Error; err != nil {
+			if err := deleteMatching(tx, scoped, "project_id = ?", projectID); err != nil {
 				return err
 			}
 		}

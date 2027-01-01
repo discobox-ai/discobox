@@ -97,12 +97,16 @@ func (s *Service) extendConfig(ctx context.Context, cfg *model.HarnessConfig, pa
 		splitFileOverrides(cfg, bundleFiles(metadata))
 	}
 	previous := configPins(cfg)
+	// Taken here, because the transaction may run its callback again.
+	beforeHosts, beforeUsage := cfg.ImageEgressHosts, cfg.ImageUsageRoutes
 	err := s.store.HarnessConfigsTransaction(ctx, cfg.ProjectID, func(tx *store.Store, db *gorm.DB) error {
 		parent, err := variantParent(ctx, tx, cfg.ProjectID, cfg.ID, parentID)
 		if err != nil {
 			return err
 		}
-		beforeHosts, beforeUsage := cfg.ImageEgressHosts, cfg.ImageUsageRoutes
+		if err := tx.LockHarnessConfigs(ctx, cfg.ProjectID, cfg.ID); err != nil {
+			return err
+		}
 		cfg.ExtendsID = &parent.ID
 		cfg.InheritBundle(parent)
 		return s.writeSnapshot(ctx, tx, db, cfg, beforeHosts, beforeUsage)
@@ -114,7 +118,8 @@ func (s *Service) extendConfig(ctx context.Context, cfg *model.HarnessConfig, pa
 	return s.store.GetHarnessConfig(ctx, cfg.ProjectID, cfg.ID)
 }
 
-// writeSnapshot saves a config's bundle snapshot, and marks its discoboxes'
+// writeSnapshot saves a config's bundle snapshot, in a transaction that has
+// locked every config it saves one of (store.LockHarnessConfigs), and marks its discoboxes'
 // proxy policy for delivery when what the bundle declares of it changed: its
 // egress hosts, or its usage routes (ADR 26-12-01-953 §3).
 func (s *Service) writeSnapshot(ctx context.Context, tx *store.Store, db *gorm.DB, cfg *model.HarnessConfig, previousHosts []string, previousUsage []modelusage.Route) error {
@@ -138,6 +143,23 @@ func (s *Service) publishSnapshot(ctx context.Context, cfg *model.HarnessConfig)
 	}
 	var moved []movedConfig
 	err := s.store.HarnessConfigsTransaction(ctx, cfg.ProjectID, func(tx *store.Store, db *gorm.DB) error {
+		moved = nil
+		// The project's lock keeps the configs and which extends which as they
+		// are. The config and its children are written in this transaction, so
+		// they are locked together.
+		configs, err := tx.ListHarnessConfigs(ctx, cfg.ProjectID)
+		if err != nil {
+			return err
+		}
+		locks := []string{cfg.ID}
+		for i := range configs {
+			if configs[i].ExtendsID != nil && *configs[i].ExtendsID == cfg.ID {
+				locks = append(locks, configs[i].ID)
+			}
+		}
+		if err := tx.LockHarnessConfigs(ctx, cfg.ProjectID, locks...); err != nil {
+			return err
+		}
 		current, err := tx.GetHarnessConfig(ctx, cfg.ProjectID, cfg.ID)
 		if err != nil {
 			return err
@@ -152,8 +174,8 @@ func (s *Service) publishSnapshot(ctx context.Context, cfg *model.HarnessConfig)
 			}
 			moved = append(moved, movedConfig{*cfg, configPins(current)})
 		}
-		configs, err := tx.ListHarnessConfigs(ctx, cfg.ProjectID)
-		if err != nil {
+		// Read again, now that they are locked.
+		if configs, err = tx.ListHarnessConfigs(ctx, cfg.ProjectID); err != nil {
 			return err
 		}
 		for i := range configs {

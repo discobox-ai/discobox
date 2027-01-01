@@ -8,10 +8,10 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/discobox-ai/discobox/pkg/agentreport"
 	"github.com/discobox-ai/discobox/server/internal/cluster"
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
@@ -242,7 +242,7 @@ func retiredDocumentColumns() map[string]any {
 // its facts are computed with.
 func lockReportColumnsTx(tx *gorm.DB, sandboxID string) (*model.Sandbox, *model.SandboxReportColumns, error) {
 	var sandbox model.Sandbox
-	if err := tx.Select(sandboxFactColumns).Clauses(clause.Locking{Strength: "UPDATE"}).
+	if err := tx.Select(sandboxFactColumns).Clauses(locking(lockorder.NoKeyUpdate)).
 		Where("id = ?", sandboxID).Take(&sandbox).Error; err != nil {
 		return nil, nil, mapNotFound(err)
 	}
@@ -342,6 +342,9 @@ func sandboxReportTimesAfter(db *gorm.DB, after string) ([]sandboxReportTimes, e
 // live.
 func MergeSandboxReports(db *gorm.DB) error {
 	s := New(db, db)
+	// As in BackfillSandboxEvents: the events that it records must reach an
+	// older server.
+	s.older.Store(true)
 	return eachSandboxReportTimes(db, func(times sandboxReportTimes) error {
 		if !times.Moved || !times.mustMerge(false) {
 			return nil
@@ -481,7 +484,7 @@ func (s *Store) SettleSandboxReports(ctx context.Context) error {
 		return err
 	}), s.deleteOrphanSandboxReports(ctx)}
 	if !older {
-		errs = append(errs, correctSandboxEvents(read, write), s.dropSandboxInventories(ctx))
+		errs = append(errs, s.correctSandboxEvents(ctx, read), s.dropSandboxInventories(ctx))
 	}
 	return errors.Join(errs...)
 }

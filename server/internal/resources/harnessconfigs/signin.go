@@ -168,7 +168,7 @@ func (s *Service) signIn(ctx context.Context, projectID, configID string, input 
 	if hasOAuth == hasKey {
 		return nil, apperrors.NewStatusError(http.StatusBadRequest, "a sign-in carries either a key or the tokens an OAuth login returned")
 	}
-	err = s.store.Transaction(ctx, func(tx *store.Store, db *gorm.DB) error {
+	err = s.store.RestartingTransaction(ctx, func(tx *store.Store, db *gorm.DB) error {
 		cfg, err := lockHarnessConfig(ctx, tx, projectID, configID)
 		if err != nil {
 			return err
@@ -219,10 +219,7 @@ func (s *Service) signIn(ctx context.Context, projectID, configID string, input 
 			other := &signIns[i]
 			envs := signInVariables(cfg, bindings, other)
 			if other.SignInProvider == provider.ID {
-				// Locked, as its routes are replaced and judge what they strand.
-				if secret, err = tx.LockSecret(ctx, projectID, other.ID); err != nil {
-					return err
-				}
+				secret = other
 				// Bound again at the provider's variable alone: a binding a
 				// bundle's rename left at the old one is removed.
 				if err := s.unbindSignInElsewhereTx(ctx, tx, db, cfg, secret, envs, provider.EnvName); err != nil {
@@ -317,7 +314,7 @@ func (s *Service) signOut(ctx context.Context, projectID, configID, providerID s
 	if _, err := s.store.GetHarnessConfig(ctx, projectID, configID); err != nil {
 		return nil, apperrors.NotFound(err, "harness config not found")
 	}
-	err := s.store.Transaction(ctx, func(tx *store.Store, db *gorm.DB) error {
+	err := s.store.RestartingTransaction(ctx, func(tx *store.Store, db *gorm.DB) error {
 		cfg, err := lockHarnessConfig(ctx, tx, projectID, configID)
 		if err != nil {
 			return err
@@ -378,11 +375,12 @@ func (s *Service) unbindSignInElsewhereTx(ctx context.Context, tx *store.Store, 
 	return nil
 }
 
-// lockHarnessConfig reads the config, with its bound secrets, after taking
-// its row FOR UPDATE in the caller's transaction (store.LockHarnessConfig).
+// lockHarnessConfig locks the config with its sign-ins and bound secrets in
+// the caller's transaction (store.LockHarnessConfigs), which
+// store.RestartingTransaction opens, and reads it.
 func lockHarnessConfig(ctx context.Context, tx *store.Store, projectID, configID string) (*model.HarnessConfig, error) {
-	if err := tx.LockHarnessConfig(ctx, projectID, configID); err != nil {
-		return nil, apperrors.NotFound(err, "harness config not found")
+	if err := tx.LockHarnessConfigs(ctx, projectID, configID); err != nil {
+		return nil, err
 	}
 	cfg, err := tx.GetHarnessConfig(ctx, projectID, configID)
 	if err != nil {

@@ -6,13 +6,13 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/pkg/agentcreds"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretformat"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
@@ -96,11 +96,9 @@ func (s *Store) GetSandboxSecretBySentinel(ctx context.Context, sandboxID, senti
 
 // DeleteSandboxSecrets removes all secret assignments for a sandbox.
 func (s *Store) DeleteSandboxSecrets(ctx context.Context, sandboxID string) error {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return err
-	}
-	return write.Where("sandbox_id = ?", sandboxID).Delete(&model.SandboxSecret{}).Error
+	return s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
+		return deleteMatching(tx, &model.SandboxSecret{}, "sandbox_id = ?", sandboxID)
+	})
 }
 
 // UpdateSandboxSecret persists a changed assignment. Rebinding is the only
@@ -134,13 +132,18 @@ func (s *Store) UpdateSandboxSecret(ctx context.Context, assignment *model.Sandb
 // another binding, or no longer raw is ErrNotFound, and nothing may be handed
 // out. A revision already recorded writes nothing.
 //
-// The binding's row is written in the same transaction, unchanged, so the
-// event is ordered against every other change to the binding as theirs are
+// The binding's row is locked in the same transaction, so the event is
+// ordered against every other change to the binding as theirs are
 // (recordBindingEventTx).
 func (s *Store) RecordRawDelivery(ctx context.Context, assignment *model.SandboxSecret, bindingID string, revision int64) error {
-	return s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
+	return s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
+		// The binding before the row it delivers to, and its secret before
+		// both, as every writer of a binding has it.
+		if _, err := txStore.LockSecretBinding(ctx, assignment.ProjectID, bindingID); err != nil {
+			return err
+		}
 		var row model.SandboxSecret
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", assignment.ID).First(&row).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+		if err := tx.Clauses(locking(lockorder.NoKeyUpdate)).Where("id = ?", assignment.ID).First(&row).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrNotFound
 		} else if err != nil {
 			return err
@@ -160,9 +163,6 @@ func (s *Store) RecordRawDelivery(ctx context.Context, assignment *model.Sandbox
 		if err := tx.Model(&model.SandboxSecret{}).Where("id = ?", row.ID).Update("raw_delivered_revision", revision).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&model.SecretBinding{}).Where("id = ?", binding.ID).UpdateColumn("id", gorm.Expr("id")).Error; err != nil {
-			return err
-		}
 		return recordBindingEventTx(tx, &binding, model.SecretBindingEventDelivered,
 			BindingChange{Actor: model.SecretBindingActorSystem, Cause: row.SandboxID})
 	})
@@ -172,8 +172,8 @@ func (s *Store) RecordRawDelivery(ctx context.Context, assignment *model.Sandbox
 // inside DeleteSecret's transaction: an assignment whose secret is gone is a
 // sentinel the proxy still swaps on but can never resolve, which reaches the
 // harness as an unexplained 401 rather than a missing credential.
-func (s *Store) deleteSandboxSecretsBySecret(tx *gorm.DB, secretID string) error {
-	return tx.Where("secret_id = ?", secretID).Delete(&model.SandboxSecret{}).Error
+func deleteSandboxSecretsBySecret(tx *gorm.DB, secretID string) error {
+	return deleteMatching(tx, &model.SandboxSecret{}, "secret_id = ?", secretID)
 }
 
 // ListSandboxIDsForHarnessConfig returns the non-archived sandboxes running a

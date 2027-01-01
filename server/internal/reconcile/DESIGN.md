@@ -54,6 +54,13 @@ MarkDirtyDrift(ctx, "pool", id)            // drift mark: never cuts a failure b
 MarkDirtyDriftTx(ctx, tx, "pool", id)      // MarkDirtyDrift in the caller's transaction
 ```
 
+A mark made in a `store.Transaction` is written just before the commit, after
+the transaction has taken its other locks, and the marks of one transaction are
+written in order of type and then ID. Two transactions that mark the same rows
+therefore cannot deadlock, and a writer may mark at any point
+([store lock order](../store/REVIEW.md#lock-order)). A mark that fails fails the
+transaction at its commit, not at the call.
+
 `reconcile.MarkTx(ctx, tx, type, id)` is `MarkDirtyTx` for a writer with no
 engine — a database upgrade, which runs before one exists — and
 `reconcile.MarkAtTx` its timed form, for a writer below the engine arming a

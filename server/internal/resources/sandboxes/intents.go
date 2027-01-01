@@ -41,7 +41,16 @@ func (s *Service) createSandboxIntent(ctx context.Context, sandbox *model.Sandbo
 		return nil, errors.New("reconcile engine is required")
 	}
 	var created *model.Sandbox
-	if err := s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+	wanted := *sandbox
+	if err := s.store.RestartingTransaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+		*sandbox = wanted
+		// A discobox that gives the new one credentials locks the project as
+		// every handoff does, which comes before the create's own locks.
+		if prepared.Grantor != "" {
+			if err := txStore.LockProject(ctx, sandbox.ProjectID); err != nil {
+				return err
+			}
+		}
 		sandbox.IncrementGeneration()
 		sandbox.RecordIntent(model.DesiredStatePresent)
 		if err := txStore.CreateSandbox(ctx, sandbox); err != nil {
@@ -59,16 +68,11 @@ func (s *Service) createSandboxIntent(ctx context.Context, sandbox *model.Sandbo
 				return err
 			}
 		}
-		for _, binding := range own {
-			if err := txStore.CreateSecretBinding(ctx, binding, store.BindingChange{Actor: binding.CreatedBy}); err != nil {
-				return err
-			}
-		}
 		// The bindings a create gives the new discobox, stored with it or not
 		// at all (ADR 0140 §4) — and, given by a discobox, only while the
 		// delegate bindings they are handed on under still cover it (ADR
 		// 26-10-27-880 §3).
-		if err := resourcesecrets.StoreSandboxBindingsTx(ctx, txStore, prepared); err != nil {
+		if err := resourcesecrets.StoreSandboxBindingsTx(ctx, txStore, own, prepared); err != nil {
 			return err
 		}
 		if _, err := materializeSandboxSecrets(ctx, txStore, sandbox); err != nil {
@@ -100,8 +104,18 @@ var errSandboxBeingDeleted = errors.New("sandbox is being deleted")
 // recordSandboxIntent records intent on an existing sandbox (generation bump +
 // desired state) and marks it dirty, atomically. A spec edit passes the desired
 // state it already has: the generation is what versions the whole spec, so a
-// re-pin or a source change is the same kind of intent as a delete.
-func (s *Service) recordSandboxIntent(ctx context.Context, projectID, sandboxID, desiredState string, supersedeStart bool, mutate ...func(*model.Sandbox)) (*model.Sandbox, error) {
+// re-pin or a source change is the same kind of intent as a delete. joins is
+// the harness config that mutate gives the sandbox, or empty when it keeps its
+// own: it is locked before the sandbox is. sandboxID may be a unique prefix of
+// the ID, as for GetSandbox.
+func (s *Service) recordSandboxIntent(ctx context.Context, projectID, sandboxID, desiredState string, supersedeStart bool, joins string, mutate ...func(*model.Sandbox)) (*model.Sandbox, error) {
+	// The locks and the marks below name the sandbox by its full ID. A read
+	// replica may not have a sandbox that was just created.
+	named, err := s.store.GetSandbox(ctx, projectID, sandboxID, store.SandboxFromCurrentRead())
+	if err != nil {
+		return nil, err
+	}
+	sandboxID = named.ID
 	lock := s.powerLock(projectID, sandboxID)
 	if err := lock.Acquire(ctx, 1); err != nil {
 		return nil, err
@@ -111,7 +125,7 @@ func (s *Service) recordSandboxIntent(ctx context.Context, projectID, sandboxID,
 		return nil, errors.New("reconcile engine is required")
 	}
 	var recorded *model.Sandbox
-	if err := s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+	if err := s.store.RestartingTransaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
 		// An archive or a delete removes the runtime, so the agent that asked
 		// a person for something is gone: its open requests close with the
 		// intent rather than wait for an answer nothing reads. First: it locks
@@ -121,6 +135,8 @@ func (s *Service) recordSandboxIntent(ctx context.Context, projectID, sandboxID,
 			if err := txStore.DenySandboxOpenRequestsTx(txDB, projectID, sandboxID); err != nil {
 				return err
 			}
+		} else if err := txStore.LockSandbox(ctx, projectID, sandboxID, joins); err != nil {
+			return err
 		}
 		sandbox, err := txStore.GetSandbox(ctx, projectID, sandboxID)
 		if err != nil {

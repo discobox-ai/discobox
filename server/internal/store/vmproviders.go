@@ -78,11 +78,11 @@ func (s *Store) MigrateVMProviders(ctx context.Context, lookupEnv func(string) (
 	}
 	for _, row := range rows {
 		if err := s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
-			var provider model.SandboxProviderInstance
-			if err := tx.Where("project_id = ? AND id = ? AND type = ?", row.ProjectID, row.ID, retiredVMProviderType).First(&provider).Error; err != nil {
+			provider, err := txStore.LockSandboxProviderInstance(ctx, row.ProjectID, row.ID)
+			if err != nil || provider.Type != retiredVMProviderType {
 				return err
 			}
-			return txStore.migrateVMProvider(ctx, tx, &provider, lookupEnv)
+			return txStore.migrateVMProvider(ctx, tx, provider, lookupEnv)
 		}); err != nil {
 			slog.ErrorContext(ctx, "vm provider was not upgraded to its driver's type", "project", row.ProjectID, "provider", row.ID, "error", err)
 		}

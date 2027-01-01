@@ -293,10 +293,10 @@ func (s *Service) RefreshSecret(ctx context.Context, projectID, secretID string,
 	}
 	requestID := strings.TrimSpace(input.RequestId.Or(""))
 
-	err := s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
-		sec, err := txStore.GetSecret(ctx, projectID, secretID)
+	err := s.store.RestartingTransaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+		sec, err := lockSecret(ctx, txStore, projectID, secretID)
 		if err != nil {
-			return apperrors.NotFound(err, "secret not found")
+			return err
 		}
 		if err := refuseSignIn(sec, "its value"); err != nil {
 			return err

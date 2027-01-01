@@ -319,14 +319,33 @@ func (s *Service) GetSecret(ctx context.Context, projectID, secretID string) (*m
 	return sec, nil
 }
 
+// lockSecret locks a secret that a transaction is about to write, with the
+// harness configs and discoboxes the write affects (store.LockSecrets), and
+// reads it. It is the first thing the transaction does, and
+// store.RestartingTransaction opens it.
+func lockSecret(ctx context.Context, txStore *store.Store, projectID, secretID string) (*model.Secret, error) {
+	found, err := txStore.GetSecret(ctx, projectID, secretID)
+	if err != nil {
+		return nil, apperrors.NotFound(err, "secret not found")
+	}
+	if err := txStore.LockSecrets(ctx, projectID, store.SecretLocks{SecretIDs: []string{found.ID}}); err != nil {
+		return nil, err
+	}
+	sec, err := txStore.GetSecret(ctx, projectID, found.ID)
+	if err != nil {
+		return nil, apperrors.NotFound(err, "secret not found")
+	}
+	return sec, nil
+}
+
 func (s *Service) UpdateSecret(ctx context.Context, projectID, secretID string, input services.UpdateSecretBody) (*model.Secret, error) {
 	// Read locked, in the write's transaction: the routes it replaces decide
 	// whether the edit strands a binding, and a harness writer's constraint
 	// committed in between would otherwise be both misjudged and written over.
-	if err := s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
-		sec, err := txStore.LockSecret(ctx, projectID, secretID)
+	if err := s.store.RestartingTransaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+		sec, err := lockSecret(ctx, txStore, projectID, secretID)
 		if err != nil {
-			return apperrors.NotFound(err, "secret not found")
+			return err
 		}
 		// A binding limit, a lifetime or a refresh command would end or
 		// stall a sign-in that only signing in again or out may change.
@@ -434,21 +453,23 @@ func (s *Service) UpdateSecret(ctx context.Context, projectID, secretID string, 
 		// same transaction: each is sent the routes as written and the value's new
 		// generation, which drops the value its pool holds (#1022), and one that
 		// cannot be reached now is retried.
-		generation := sec.ValueGeneration()
-		if err := txStore.UpdateSecret(ctx, sec); err != nil {
-			return secretCollision(err, sec)
-		}
-		valueReplaced := sec.ValueGeneration() != generation
 		if routesChanged {
 			if err := refuseStrandingBindingsTx(ctx, txStore, &prior, sec); err != nil {
 				return err
 			}
 		}
+		// The bindings come before what the store's write of the secret
+		// answers and retracts, in the lock order.
 		if rawRevoked {
 			if err := s.deleteRawBindingsTx(ctx, txStore, txDB, sec); err != nil {
 				return err
 			}
 		}
+		generation := sec.ValueGeneration()
+		if err := txStore.UpdateSecret(ctx, sec); err != nil {
+			return secretCollision(err, sec)
+		}
+		valueReplaced := sec.ValueGeneration() != generation
 		if (routesChanged || valueReplaced) && s.holders != nil {
 			return s.holders.MarkSecretHoldersDirtyTx(ctx, txStore, txDB, projectID, sec.ID)
 		}
@@ -493,7 +514,7 @@ func refuseSignInBinding(binding *model.SecretBinding, sec *model.Secret) error 
 // new routes allow nowhere, which the proxy would refuse on every use while it
 // stood reported as granted (#1105). Whoever edits is there to read why, so
 // the edit is refused, naming each binding, rather than made. Read in the
-// edit's transaction, after the secret's row is written, so a discobox's
+// edit's transaction, which has locked the secret's row, so a discobox's
 // handoff (which locks that row) is either seen or sees the new routes.
 func refuseStrandingBindingsTx(ctx context.Context, txStore *store.Store, prior, sec *model.Secret) error {
 	stranded, err := txStore.StrandedPlaceBindings(ctx, prior, sec, time.Now().UTC())
@@ -568,7 +589,10 @@ func (s *Service) DeleteSecret(ctx context.Context, projectID, secretID string) 
 	if err := refuseSignIn(sec, "it"); err != nil {
 		return err
 	}
-	return s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+	return s.store.RestartingTransaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+		if _, err := lockSecret(ctx, txStore, projectID, sec.ID); err != nil {
+			return err
+		}
 		if s.holders != nil {
 			if err := s.holders.MarkSecretHoldersDirtyTx(ctx, txStore, txDB, projectID, sec.ID); err != nil {
 				return err
@@ -844,19 +868,17 @@ func (s *Service) commitApproval(ctx context.Context, a *approvalWrite) error {
 				return err
 			}
 		}
-		// A person's approval reads the secret FOR SHARE, after the sandbox
-		// that asked, so a route edit or allow-raw taken away serializes with
-		// it (#1171); a discobox's locks it FOR UPDATE in fitDelegation, and
-		// takes no share first that two approvals would then both upgrade.
+		// The sandbox that asked is locked first, and then the secret with
+		// those of the bindings the approval may replace, so an archive, a
+		// route edit or allow-raw taken away comes wholly before or after it
+		// (#1171, #3117).
 		var secret *model.Secret
 		if a.use != nil || a.delegate != nil {
-			var err error
-			if a.approverID == "" {
-				secret, err = txStore.ShareBindingSecret(ctx, projectID, a.secret.ID, model.SecretBindingTargetSandbox, req.SandboxID)
-			} else {
-				secret, err = txStore.GetSecret(ctx, projectID, a.secret.ID)
+			if err := txStore.LockBindings(ctx, projectID, model.SecretBindingTargetSandbox, req.SandboxID, a.secret.ID); err != nil {
+				return apperrors.NotFound(err, "secret not found")
 			}
-			if err != nil {
+			var err error
+			if secret, err = txStore.GetSecret(ctx, projectID, a.secret.ID); err != nil {
 				return apperrors.NotFound(err, "secret not found")
 			}
 		}

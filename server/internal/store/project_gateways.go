@@ -8,9 +8,9 @@ import (
 	"fmt"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/discobox-ai/discobox/proxy/gateway"
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
@@ -53,17 +53,13 @@ func (s *Store) GetProjectGateway(ctx context.Context, projectID, name string) (
 
 // PutProjectGateway creates the gateway through the API, or replaces the one
 // of its name in place, keeping its ID, creator, and creation time. It holds
-// the project's row for update first, so two puts at once take turns, and a
+// the project's row first, so two puts at once take turns, and a
 // put takes turns with the configuration file's (ConvergeConfiguredGateways):
 // on a database with more than one writer the second sees the first's match,
 // and the unique index alone would answer it with an index violation rather
 // than the conflict.
 func (s *Store) PutProjectGateway(ctx context.Context, gw *model.ProjectGateway) error {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return err
-	}
-	return write.Transaction(func(tx *gorm.DB) error {
+	return s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
 		if err := lockProject(tx, gw.ProjectID); err != nil {
 			return err
 		}
@@ -142,11 +138,9 @@ type GatewayConvergence struct {
 // rewritten, so a startup that changes nothing changes no row.
 func (s *Store) ConvergeConfiguredGateways(ctx context.Context, projectID string, routes []gateway.Route) (GatewayConvergence, error) {
 	var out GatewayConvergence
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return out, err
-	}
-	err = write.Transaction(func(tx *gorm.DB) error {
+	err := s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
+		// A gateway's other writer holds the project, or deletes one row.
+		lockorder.Of(tx).AnyOrder("project_gateways")
 		if err := lockProject(tx, projectID); err != nil {
 			return err
 		}
@@ -228,13 +222,6 @@ func (s *Store) ListProjectsToConverge(ctx context.Context) ([]string, error) {
 		Where("managed_by = ? OR request_headers LIKE ?", model.GatewayManagedByConfig, `%"env":%`).
 		Distinct().Order("project_id").Pluck("project_id", &out).Error
 	return out, err
-}
-
-// lockProject holds a project's row for update, which is what serializes
-// changes to its gateways.
-func lockProject(tx *gorm.DB, projectID string) error {
-	var project model.Project
-	return tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&project, "id = ?", projectID).Error
 }
 
 // sameRoute reports whether a stored gateway is already route. The headers

@@ -727,7 +727,10 @@ func (r *SandboxReconciler) softDelete(ctx context.Context, sandbox *model.Sandb
 //
 // within, when not nil, runs first in the same transaction.
 func (r *SandboxReconciler) updateAfterCreate(ctx context.Context, sandbox *model.Sandbox, generation int64, within func(*store.Store, *gorm.DB) error) error {
-	if err := r.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+	if err := r.store.RestartingTransaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+		if err := txStore.LockSandbox(ctx, sandbox.ProjectID, sandbox.ID); err != nil {
+			return err
+		}
 		if within != nil {
 			if err := within(txStore, txDB); err != nil {
 				return err

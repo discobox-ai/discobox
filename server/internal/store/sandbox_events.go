@@ -3,16 +3,14 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"maps"
-	"net/http"
 	"slices"
 	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"github.com/discobox-ai/discobox/server/internal/apperrors"
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
@@ -23,11 +21,16 @@ import (
 // sandboxEventBatch, and the batch is recorded just before the outermost
 // transaction commits.
 //
-// Recording last is what keeps the counter from deadlocking: its row lock
-// (allocateSandboxEventSeqs) is held to commit, and a transaction that took it
-// and then waited on a sandbox row could meet one holding that row and
-// waiting on the counter. Taken last, the counter is never held while
-// anything else is waited for.
+// The writer has locked every sandbox it notes by then (REVIEW.md, "Lock
+// Order"), so recording reads rows that are already its own. The counter's row
+// lock (allocateSandboxEventSeqs) is held to commit and is the only lock
+// recording waits for. Taken last, it is never held while anything else is
+// waited for.
+//
+// The number of a sandbox's latest event is in sandbox_latest_events, not in
+// the sandbox's row: a second write of that row in one transaction has
+// PostgreSQL check its foreign keys again, which locks its project, its pool
+// and its harness config (ADR 27-01-01-848 §1).
 //
 // The batch is compared with the committed row, not with what the writer
 // meant to write, so noting a sandbox that did not change — a heartbeat, a
@@ -63,6 +66,15 @@ func (b *sandboxEventBatch) touch(sandboxID string, statusOnly bool) {
 	b.touched = append(b.touched, sandboxID)
 }
 
+func (b *sandboxEventBatch) clone() sandboxEventBatch {
+	c := *b
+	c.touched = slices.Clone(b.touched)
+	c.seen = maps.Clone(b.seen)
+	c.deleted = slices.Clone(b.deleted)
+	c.skillChanges = slices.Clone(b.skillChanges)
+	return c
+}
+
 // inSandboxTx runs fn in the transaction the store is bound to, or in a new
 // one, so that the sandbox writes it makes are recorded with it.
 func (s *Store) inSandboxTx(ctx context.Context, fn func(txStore *Store, tx *gorm.DB) error) error {
@@ -84,52 +96,16 @@ func (s *Store) sandboxStatusChanged(sandboxID string) {
 	s.sandboxEvents.touch(sandboxID, true)
 }
 
-// A reference rename locks its row exclusively before looking for boxes.
-// The foreign keys protect new boxes with key-share locks. A reassociation
-// already holds an existing box row, so take its destination locks without
-// waiting, to avoid a cycle with a rename's fan-out. Ordinary reports take
-// neither lock.
-func lockSandboxAssociations(tx *gorm.DB, previous, next *model.Sandbox) error {
-	if tx.Name() != "postgres" {
-		return nil // SQLite serializes writers.
-	}
-	if next.PoolID != "" && (previous.PoolID != next.PoolID) {
-		if err := lockSandboxReference(tx, &model.Pool{}, next.PoolID, "KEY SHARE", "NOWAIT"); err != nil {
-			return err
-		}
-	}
-	for _, ids := range [][2]*string{
-		{previous.HarnessConfigID, next.HarnessConfigID},
-		{previous.PendingHarnessConfigID, next.PendingHarnessConfigID},
-	} {
-		before, after := ids[0], ids[1]
-		if after != nil && (before == nil || *before != *after) {
-			if err := lockSandboxReference(tx, &model.HarnessConfig{}, *after, "KEY SHARE", "NOWAIT"); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func lockSandboxReference(tx *gorm.DB, resource any, id, strength, options string) error {
+// sandboxReferenceRenamed locks and notes the sandboxes of a pool or a harness
+// config that is about to be renamed. The caller holds that row, so no
+// sandbox can join it, and has not written the name yet: the name is in a
+// unique index, so writing it waits for the foreign key checks of every
+// sandbox that is on the row (ADR 27-01-01-848 §4).
+func (s *Store) sandboxReferenceRenamed(tx *gorm.DB, projectID, column, id string) error {
 	var ids []string
-	err := tx.Model(resource).Clauses(clause.Locking{Strength: strength, Options: options}).
-		Where("id = ?", id).Pluck("id", &ids).Error
-	var pgError interface{ SQLState() string }
-	if errors.As(err, &pgError) && pgError.SQLState() == "55P03" {
-		return apperrors.NewStatusError(http.StatusConflict, "sandbox pool or harness is being updated; retry the operation")
-	}
-	return err
-}
-
-func (s *Store) sandboxReferenceChanged(tx *gorm.DB, projectID, column, id string) error {
-	var ids []string
-	// Callers can mark reconcile jobs dirty after this write. Take the
-	// affected sandbox locks first, like state reports that mark those jobs.
-	if err := tx.Model(&model.Sandbox{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+	if err := tx.Model(&model.Sandbox{}).Clauses(locking(lockorder.NoKeyUpdate)).
 		Where("project_id = ? AND "+column+" = ?", projectID, id).
-		Order("id").Pluck("id", &ids).Error; err != nil {
+		Order("id ASC").Pluck("id", &ids).Error; err != nil {
 		return err
 	}
 	for _, id := range ids {
@@ -171,19 +147,33 @@ type pendingSandboxEvent struct {
 	data      model.SandboxEventData
 }
 
-// record appends an event for every sandbox whose state differs from its
-// latest event, and one for every sandbox deleted.
-func (b *sandboxEventBatch) record(tx *gorm.DB) error {
+// recordSandboxEvents appends an event for every sandbox the transaction noted
+// whose state differs from its latest event, and one for every sandbox it
+// deleted.
+func (s *Store) recordSandboxEvents(tx *gorm.DB) error {
+	b := s.sandboxEvents
 	if len(b.touched) == 0 && len(b.deleted) == 0 && len(b.skillChanges) == 0 {
 		return nil
 	}
 	now := time.Now().UTC()
-	// Locked before the counter is, so that the counter is the last lock
-	// taken even by a caller that did not write the rows itself (the
-	// backfill, a refusal shown on every sandbox of a harness); a row this
-	// transaction wrote is already its own. In ID order, so two batches
-	// noting the same sandboxes take them in one order.
-	sandboxes, err := lockSandboxesForEvents(tx, b.touched)
+	slices.Sort(b.touched)
+	var unlocked []string
+	for _, sandboxID := range b.touched {
+		if !settled(tx, "sandboxes", sandboxID, lockorder.NoKeyUpdate) {
+			s.locks.Mistake("sandbox " + sandboxID + " is noted for an event and is not locked: lock it with the sandboxes the transaction writes")
+			unlocked = append(unlocked, sandboxID)
+		}
+	}
+	if err := s.locks.Err(); err != nil {
+		return err
+	}
+	// A running server takes the missing locks here, as every recording did
+	// before the order was checked. The event is right, and the transaction
+	// may deadlock.
+	if err := lockIDs(tx, &model.Sandbox{}, lockorder.NoKeyUpdate, unlocked...); err != nil {
+		return err
+	}
+	sandboxes, err := sandboxesForEvents(tx, b.touched)
 	if err != nil {
 		return err
 	}
@@ -202,7 +192,6 @@ func (b *sandboxEventBatch) record(tx *gorm.DB) error {
 		return err
 	}
 	var pending []pendingSandboxEvent
-	slices.Sort(b.touched)
 	for _, sandboxID := range b.touched {
 		sandbox, ok := sandboxes[sandboxID]
 		if !ok {
@@ -251,16 +240,47 @@ func (b *sandboxEventBatch) record(tx *gorm.DB) error {
 		return err
 	}
 	seq := head - int64(len(pending))
+	var latest []model.SandboxLatestEvent
 	for _, event := range pending {
 		seq++
 		if err := insertSandboxEvent(tx, seq, event.eventType, event.data); err != nil {
 			return err
 		}
-		if event.eventType == model.SandboxEventDeleted || event.data.SkillChange != nil {
+		if event.data.SkillChange != nil {
 			continue
 		}
-		if err := tx.Model(&model.Sandbox{}).Where("id = ?", event.data.SandboxID).
-			UpdateColumn("event_seq", seq).Error; err != nil {
+		if event.eventType == model.SandboxEventDeleted {
+			if err := tx.Where("sandbox_id = ?", event.data.SandboxID).Delete(&model.SandboxLatestEvent{}).Error; err != nil {
+				return err
+			}
+			continue
+		}
+		latest = append(latest, model.SandboxLatestEvent{SandboxID: event.data.SandboxID, Seq: seq})
+	}
+	return s.writeLatestSandboxEvents(tx, latest)
+}
+
+// writeLatestSandboxEvents records the latest event of each sandbox given.
+// While an older server shares the database, and in the backfill at start, it is
+// written to the sandboxes row as well, the only place that an older server
+// reads it (ADR 27-01-01-848 §6).
+func (s *Store) writeLatestSandboxEvents(tx *gorm.DB, latest []model.SandboxLatestEvent) error {
+	for page := range slices.Chunk(latest, attentionPage) {
+		if err := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "sandbox_id"}},
+			DoUpdates: clause.AssignmentColumns([]string{"seq"}),
+		}).Create(&page).Error; err != nil {
+			return err
+		}
+	}
+	if !s.older.Load() {
+		return nil
+	}
+	for _, event := range latest {
+		// The second write of the row checks its foreign keys, which the lock
+		// order forbids here and an older server's own writes do as well.
+		if err := lockorder.Uncontended(tx).Model(&model.Sandbox{}).Where("id = ?", event.SandboxID).
+			UpdateColumn("event_seq", event.Seq).Error; err != nil {
 			return err
 		}
 	}
@@ -276,17 +296,21 @@ func (b *sandboxEventBatch) record(tx *gorm.DB) error {
 // it writes nothing.
 //
 // The comparison is read without locks, and only the sandboxes it finds out
-// of date are noted on the batch, whose recording locks each and compares
-// again: a start must not hold every sandbox row against the heartbeats of
-// the servers sharing the database.
+// of date are locked, in ID order, and compared again: a start must not hold
+// every sandbox row against the heartbeats of the servers sharing the
+// database.
 func BackfillSandboxEvents(db *gorm.DB) error {
-	return correctSandboxEvents(db, db)
+	s := New(db, db)
+	// The server has not joined the others yet, so it cannot know whether an
+	// older one is live. The column is written as if one were.
+	s.older.Store(true)
+	return s.correctSandboxEvents(db.Statement.Context, db)
 }
 
 // correctSandboxEvents is BackfillSandboxEvents with its comparison read on
 // read, which must see every committed write. SettleSandboxReports runs it
 // every minute, so on SQLite it must not read on the one write connection.
-func correctSandboxEvents(read, write *gorm.DB) error {
+func (s *Store) correctSandboxEvents(ctx context.Context, read *gorm.DB) error {
 	var sandboxes []model.Sandbox
 	if err := read.Model(&model.Sandbox{}).Scopes(withSandboxEventReferences).Select(sandboxEventColumns).
 		Order("created_at ASC").Order("id ASC").Find(&sandboxes).Error; err != nil {
@@ -299,12 +323,15 @@ func correctSandboxEvents(read, write *gorm.DB) error {
 	if err != nil || len(stale) == 0 {
 		return err
 	}
-	return write.Transaction(func(tx *gorm.DB) error {
-		batch := sandboxEventBatch{backfill: true}
-		for _, sandboxID := range stale {
-			batch.touch(sandboxID, false)
+	return s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
+		txStore.sandboxEvents.backfill = true
+		if err := lockIDs(tx, &model.Sandbox{}, lockorder.NoKeyUpdate, stale...); err != nil {
+			return err
 		}
-		return batch.record(tx)
+		for _, sandboxID := range stale {
+			txStore.sandboxChanged(sandboxID)
+		}
+		return nil
 	})
 }
 
@@ -315,6 +342,13 @@ func staleSandboxEvents(db *gorm.DB, sandboxes []model.Sandbox) ([]string, error
 	const page = 500
 	for start := 0; start < len(sandboxes); start += page {
 		chunk := sandboxes[start:min(start+page, len(sandboxes))]
+		rows := make([]*model.Sandbox, len(chunk))
+		for i := range chunk {
+			rows[i] = &chunk[i]
+		}
+		if err := loadLatestEventSeqs(db, rows); err != nil {
+			return nil, err
+		}
 		seqs := make([]int64, 0, len(chunk))
 		for _, sandbox := range chunk {
 			if sandbox.EventSeq != 0 {
@@ -325,7 +359,7 @@ func staleSandboxEvents(db *gorm.DB, sandboxes []model.Sandbox) ([]string, error
 		if err != nil {
 			return nil, err
 		}
-		attention, err := loadSandboxAttention(db, pointersTo(chunk))
+		attention, err := loadSandboxAttention(db, rows)
 		if err != nil {
 			return nil, err
 		}
@@ -340,27 +374,54 @@ func staleSandboxEvents(db *gorm.DB, sandboxes []model.Sandbox) ([]string, error
 	return stale, nil
 }
 
-// lockSandboxesForEvents reads and locks the rows of the sandboxes given, in
-// ID order, keyed by ID. A sandbox gone since it was noted is absent.
-func lockSandboxesForEvents(tx *gorm.DB, sandboxIDs []string) (map[string]*model.Sandbox, error) {
-	ids := slices.Clone(sandboxIDs)
-	slices.Sort(ids)
-	out := make(map[string]*model.Sandbox, len(ids))
-	for start := 0; start < len(ids); start += attentionPage {
-		var rows []model.Sandbox
-		if err := tx.Model(&model.Sandbox{}).Clauses(clause.Locking{Strength: "UPDATE"}).
-			Scopes(withSandboxEventReferences).Select(sandboxEventColumns).Where("id IN ?", ids[start:min(start+attentionPage, len(ids))]).
-			Order("id ASC").Find(&rows).Error; err != nil {
+// sandboxesForEvents reads the rows of the sandboxes given, which the
+// transaction holds, keyed by ID. A sandbox gone since it was noted is absent.
+func sandboxesForEvents(tx *gorm.DB, sandboxIDs []string) (map[string]*model.Sandbox, error) {
+	out := make(map[string]*model.Sandbox, len(sandboxIDs))
+	for page := range slices.Chunk(sandboxIDs, attentionPage) {
+		var rows []*model.Sandbox
+		if err := tx.Model(&model.Sandbox{}).
+			Scopes(withSandboxEventReferences).Select(sandboxEventColumns).Where("id IN ?", page).
+			Find(&rows).Error; err != nil {
 			return nil, err
 		}
-		if err := loadUnmovedFacts(tx, pointersTo(rows)...); err != nil {
+		if err := loadUnmovedFacts(tx, rows...); err != nil {
 			return nil, err
 		}
-		for i := range rows {
-			out[rows[i].ID] = &rows[i]
+		if err := loadLatestEventSeqs(tx, rows); err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			out[row.ID] = row
 		}
 	}
 	return out, nil
+}
+
+// loadLatestEventSeqs sets EventSeq on a page of sandboxes, read with that
+// column, to the number of each one's latest event: the larger of the column,
+// which an older server writes, and sandbox_latest_events. Numbers only grow,
+// so the larger is the newer, whichever server wrote it.
+func loadLatestEventSeqs(db *gorm.DB, sandboxes []*model.Sandbox) error {
+	if len(sandboxes) == 0 {
+		return nil
+	}
+	ids := make([]string, len(sandboxes))
+	for i, sandbox := range sandboxes {
+		ids[i] = sandbox.ID
+	}
+	var latest []model.SandboxLatestEvent
+	if err := db.Where("sandbox_id IN ?", ids).Find(&latest).Error; err != nil {
+		return err
+	}
+	seqs := make(map[string]int64, len(latest))
+	for _, event := range latest {
+		seqs[event.SandboxID] = event.Seq
+	}
+	for _, sandbox := range sandboxes {
+		sandbox.EventSeq = max(sandbox.EventSeq, seqs[sandbox.ID])
+	}
+	return nil
 }
 
 // latestSandboxEvents reads the latest event of each sandbox given that has
@@ -589,30 +650,57 @@ func (s *Store) ListLatestSandboxEvents(ctx context.Context, projectID string, d
 	}
 	var events []model.SandboxEvent
 	err = read.Where("project_id = ? AND (seq IN (?) OR (type = ? AND seq > ?))", projectID,
-		read.Model(&model.Sandbox{}).Select("event_seq").Where("project_id = ?", projectID),
+		// From the sandboxes, so that the row an older server's delete left in
+		// sandbox_latest_events does not replay a sandbox that is gone.
+		read.Model(&model.Sandbox{}).
+			Select("CASE WHEN COALESCE(latest.seq, 0) > sandboxes.event_seq THEN latest.seq ELSE sandboxes.event_seq END").
+			Joins("LEFT JOIN sandbox_latest_events latest ON latest.sandbox_id = sandboxes.id").
+			Where("sandboxes.project_id = ?", projectID),
 		model.SandboxEventDeleted, deletedAfter).
 		Order("seq ASC").Find(&events).Error
 	return events, err
 }
 
+// notLatestEvent matches the events that are no sandbox's latest. An event is
+// one when a live sandbox's row in sandbox_latest_events names it, or its
+// event_seq column does, and the other of the two names no newer one.
+func notLatestEvent(db *gorm.DB) *gorm.DB {
+	return db.Where("NOT EXISTS (?) AND NOT EXISTS (?)",
+		db.Model(&model.SandboxLatestEvent{}).Select("1").
+			Joins("JOIN sandboxes ON sandboxes.id = sandbox_latest_events.sandbox_id").
+			Where("sandbox_latest_events.seq = sandbox_events.seq AND sandboxes.event_seq <= sandbox_latest_events.seq"),
+		db.Model(&model.Sandbox{}).Select("1").
+			Where("sandboxes.event_seq = sandbox_events.seq AND NOT EXISTS (?)",
+				db.Model(&model.SandboxLatestEvent{}).Select("1").
+					Where("sandbox_latest_events.sandbox_id = sandboxes.id AND sandbox_latest_events.seq > sandboxes.event_seq")))
+}
+
 // PruneSandboxEvents removes every event older than before that is not a
 // sandbox's latest, and moves the watermark past the highest it removed
 // (ADR 26-10-29-316 §4). It returns how many it removed.
+//
+// It deletes before it locks the counter, so that no transaction that records
+// an event waits for the delete. No other transaction locks the rows it
+// deletes: the recorder only adds events, it does not write the
+// sandbox_latest_events row of a sandbox that is gone, and one prune runs at a
+// time (ADR 27-01-01-848 §2).
 func (s *Store) PruneSandboxEvents(ctx context.Context, before time.Time) (int64, error) {
 	var removed int64
 	err := s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
-		prunable := tx.Model(&model.SandboxEvent{}).
-			Where("at < ? AND NOT EXISTS (?)", before,
-				tx.Model(&model.Sandbox{}).Select("1").Where("sandboxes.event_seq = sandbox_events.seq"))
+		if err := lockorder.Uncontended(tx).
+			Where("NOT EXISTS (?)", tx.Model(&model.Sandbox{}).Select("1").Where("sandboxes.id = sandbox_latest_events.sandbox_id")).
+			Delete(&model.SandboxLatestEvent{}).Error; err != nil {
+			return err
+		}
 		var highest *int64
-		if err := prunable.Select("MAX(seq)").Scan(&highest).Error; err != nil {
+		if err := tx.Model(&model.SandboxEvent{}).Where("at < ?", before).Where(notLatestEvent(tx)).
+			Select("MAX(seq)").Scan(&highest).Error; err != nil {
 			return err
 		}
 		if highest == nil {
 			return nil
 		}
-		result := tx.Where("seq <= ? AND at < ? AND NOT EXISTS (?)", *highest, before,
-			tx.Model(&model.Sandbox{}).Select("1").Where("sandboxes.event_seq = sandbox_events.seq")).
+		result := lockorder.Uncontended(tx).Where("seq <= ? AND at < ?", *highest, before).Where(notLatestEvent(tx)).
 			Delete(&model.SandboxEvent{})
 		if result.Error != nil {
 			return result.Error
@@ -655,8 +743,7 @@ func (s *Store) OldestPrunableSandboxEvent(ctx context.Context) (*time.Time, err
 		return nil, err
 	}
 	var events []model.SandboxEvent
-	err = read.Select("at").
-		Where("NOT EXISTS (?)", read.Model(&model.Sandbox{}).Select("1").Where("sandboxes.event_seq = sandbox_events.seq")).
+	err = read.Select("at").Where(notLatestEvent(read)).
 		Order("at ASC").Limit(1).Find(&events).Error
 	if err != nil || len(events) == 0 {
 		return nil, err

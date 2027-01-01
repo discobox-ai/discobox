@@ -119,7 +119,14 @@ func (r *SandboxReconciler) applyHarnessChange(ctx context.Context, sb *model.Sa
 		sb.ObservedGeneration = sb.Generation
 		return reconcile.Result{Failure: failure}, r.update(ctx, sb, sb.Generation)
 	}
-	err = r.store.Transaction(ctx, func(st *store.Store, db *gorm.DB) error {
+	err = r.store.RestartingTransaction(ctx, func(st *store.Store, db *gorm.DB) error {
+		var joins []string
+		if proposal.Manifest.HarnessConfigID != nil {
+			joins = append(joins, *proposal.Manifest.HarnessConfigID)
+		}
+		if err := st.LockSandbox(ctx, sb.ProjectID, sb.ID, joins...); err != nil {
+			return err
+		}
 		current, err := st.GetSandbox(ctx, sb.ProjectID, sb.ID, store.WithSandboxSkills())
 		if err != nil {
 			return err

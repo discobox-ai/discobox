@@ -49,6 +49,12 @@ func (s *Service) InitializeDefaults(ctx context.Context, userID string, options
 			option(&opts)
 		}
 	}
+	// Before the writes below. Only database.Migrate writes earlier, and it
+	// allows for an older server itself (store.BackfillSandboxEvents and
+	// store.MergeSandboxReports).
+	if err := s.checkOlderServers(ctx); err != nil {
+		return nil, err
+	}
 	now := time.Now().UTC()
 	if err := s.store.UpsertUser(ctx, &model.User{
 		ID:        userID,

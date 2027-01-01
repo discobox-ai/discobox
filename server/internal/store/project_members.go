@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
@@ -138,7 +139,7 @@ func (s *Store) RemoveProjectMember(ctx context.Context, projectID, userID strin
 // lockProjectRow holds the project's row for the rest of the transaction on
 // PostgreSQL; SQLite has one writer at a time.
 func lockProjectRow(tx *gorm.DB, projectID string) (*model.Project, error) {
-	return firstByID[model.Project](tx.Clauses(clause.Locking{Strength: "UPDATE"}), "id", projectID)
+	return firstByID[model.Project](tx.Clauses(locking(lockorder.NoKeyUpdate)), "id", projectID)
 }
 
 // keepsAnAdmin refuses when userID is the project's only project_admin.

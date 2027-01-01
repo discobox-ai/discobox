@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // checkAdoptionTx holds the adoption rules. A filer or approver calls it
@@ -22,7 +22,7 @@ func checkAdoptionTx(tx *gorm.DB, projectID, requesterID, childID string, lockRo
 	conflict := func(message string) error { return apperrors.NewStatusError(http.StatusConflict, message) }
 	query := tx
 	if lockRows {
-		query = tx.Clauses(clause.Locking{Strength: "UPDATE"})
+		query = tx.Clauses(locking(lockorder.NoKeyUpdate))
 	}
 	var targets []model.Sandbox
 	if err := query.Where("project_id = ? AND id IN ?", projectID, []string{requesterID, childID}).Order("id ASC").Find(&targets).Error; err != nil {
@@ -180,7 +180,9 @@ func (s *Store) decideAdoptionRequest(ctx context.Context, projectID, requestID,
 		if err := lockProject(tx, projectID); err != nil {
 			return err
 		}
-		req, err := firstByID[model.AdoptionRequest](tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ?", projectID), "id", requestID)
+		// Under the project lock nobody else writes the request, so it is read
+		// for the sandboxes it names, which are locked before it is.
+		req, err := firstByID[model.AdoptionRequest](tx.Where("project_id = ?", projectID), "id", requestID)
 		if err != nil {
 			return err
 		}
@@ -199,6 +201,9 @@ func (s *Store) decideAdoptionRequest(ctx context.Context, projectID, requestID,
 			txStore.sandboxChanged(child.ID)
 			req.Status = model.SecretRequestStatusApproved
 		} else {
+			if err := lockSandboxes(tx, projectID, lockorder.NoKeyUpdate, req.RequesterSandboxID); err != nil {
+				return err
+			}
 			req.Status = model.SecretRequestStatusDenied
 		}
 		now := time.Now().UTC()
@@ -222,7 +227,7 @@ func (s *Store) ReleaseSandbox(ctx context.Context, projectID, sandboxID, parent
 		if err := lockProject(tx, projectID); err != nil {
 			return err
 		}
-		child, err := firstByID[model.Sandbox](tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ?", projectID), "id", sandboxID)
+		child, err := firstByID[model.Sandbox](tx.Clauses(locking(lockorder.NoKeyUpdate)).Where("project_id = ?", projectID), "id", sandboxID)
 		if err != nil {
 			return err
 		}
@@ -247,10 +252,9 @@ func (s *Store) clearSandboxChildrenTx(tx *gorm.DB, projectID, parentID string) 
 	}
 	var children []model.Sandbox
 	// Lock children, the purged sandbox and the sandboxes asking to adopt it
-	// together in the global row order: closing those asks notes their
-	// requesters (DenySandboxOpenRequestsTx), whose rows the event record
-	// locks at commit, after this one.
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ? AND (parent_sandbox_id = ? OR id = ? OR id IN ?)", projectID, parentID, parentID, adopters).Order("id ASC").Find(&children).Error; err != nil {
+	// together, in ID order: closing those asks notes their requesters
+	// (closeSandboxRequestsTx).
+	if err := tx.Clauses(locking(lockorder.Update)).Where("project_id = ? AND (parent_sandbox_id = ? OR id = ? OR id IN ?)", projectID, parentID, parentID, adopters).Order("id ASC").Find(&children).Error; err != nil {
 		return err
 	}
 	for _, child := range children {
@@ -286,6 +290,11 @@ func (s *Store) denySandboxAdoptionRequestsTx(tx *gorm.DB, projectID, sandboxID 
 			projectID, sandboxID, sandboxID, model.SecretRequestStatusPending)
 	var requesters []string
 	if err := open.Session(&gorm.Session{}).Order("requester_sandbox_id ASC").Distinct().Pluck("requester_sandbox_id", &requesters).Error; err != nil {
+		return err
+	}
+	if err := lockMatching(tx, &model.AdoptionRequest{}, lockorder.NoKeyUpdate,
+		"project_id = ? AND (requester_sandbox_id = ? OR child_sandbox_id = ?) AND status = ?",
+		projectID, sandboxID, sandboxID, model.SecretRequestStatusPending); err != nil {
 		return err
 	}
 	if err := open.Updates(map[string]any{

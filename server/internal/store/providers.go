@@ -10,9 +10,9 @@ import (
 	"strings"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/discobox-ai/discobox/server/internal/encryption"
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
@@ -113,17 +113,33 @@ func (s *Store) ConfigManagedProviderNamed(ctx context.Context, projectID, name,
 	return count > 0, err
 }
 
-// LockProject holds a project's row for update, in the transaction this
-// store was handed. A writer of a project's provider instances takes it
-// before it locks any of them: it is what the configuration file's apply
-// holds while it decides from them (ADR 26-12-21-261 §3), and taken after a
-// provider's row it would deadlock with that apply on Postgres.
+// LockProject locks a project's row in the transaction this store was handed.
+// A writer of a project's provider instances takes it before it locks any of
+// them: it is what the configuration file's apply holds while it decides from
+// them (ADR 26-12-21-261 §3).
 func (s *Store) LockProject(ctx context.Context, projectID string) error {
 	write, err := s.getWrite(ctx)
 	if err != nil {
 		return err
 	}
-	return lockProject(write, projectID)
+	if err := lockIDs(write, &model.Project{}, s.parentStrength(), projectID); err != nil {
+		return err
+	}
+	if !held(write, "projects", projectID, lockorder.NoKeyUpdate) {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+// LockProjects locks several projects, as LockProject does, in ID order. A
+// transaction that changes what several projects hold calls it before it
+// changes any. An ID that names no project is skipped.
+func (s *Store) LockProjects(ctx context.Context, projectIDs ...string) error {
+	write, err := s.getWrite(ctx)
+	if err != nil {
+		return err
+	}
+	return lockIDs(write, &model.Project{}, s.parentStrength(), projectIDs...)
 }
 
 func (s *Store) GetSandboxProviderInstance(ctx context.Context, projectID, providerID string) (*model.SandboxProviderInstance, error) {
@@ -134,7 +150,7 @@ func (s *Store) GetSandboxProviderInstance(ctx context.Context, projectID, provi
 	return firstByID[model.SandboxProviderInstance](read.Where("project_id = ?", projectID), "id", providerID)
 }
 
-// LockSandboxProviderInstance reads a provider instance locked for update, for
+// LockSandboxProviderInstance reads a provider instance with its row locked, for
 // a transaction that decides from the row what it writes over it: an update
 // keeps the sealed fields it reads, and two updates that each read them
 // unlocked could write a replaced key back (store/REVIEW.md). Call it on the
@@ -144,20 +160,36 @@ func (s *Store) LockSandboxProviderInstance(ctx context.Context, projectID, prov
 	if err != nil {
 		return nil, err
 	}
-	return firstByID[model.SandboxProviderInstance](write.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ?", projectID), "id", providerID)
+	if err := holdProject(write, projectID); err != nil {
+		return nil, err
+	}
+	return firstByID[model.SandboxProviderInstance](write.Clauses(locking(lockorder.NoKeyUpdate)).Where("project_id = ?", projectID), "id", providerID)
+}
+
+// LockProjectProviders locks projects and then every provider instance of
+// theirs, each in ID order, for a transaction that writes the providers of
+// several projects one project after the other (the server configuration
+// file's).
+func (s *Store) LockProjectProviders(ctx context.Context, projectIDs ...string) error {
+	if err := s.LockProjects(ctx, projectIDs...); err != nil {
+		return err
+	}
+	write, err := s.getWrite(ctx)
+	if err != nil {
+		return err
+	}
+	return lockMatching(write, &model.SandboxProviderInstance{}, lockorder.Update, "project_id IN ?", projectIDs)
 }
 
 // UpdateSandboxProviderInstance writes provider, sealing its EncryptedConfig
 // when it holds the secret fields in the clear, and advances its revision.
 func (s *Store) UpdateSandboxProviderInstance(ctx context.Context, provider *model.SandboxProviderInstance) error {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return err
-	}
 	if err := s.sealProviderSecrets(ctx, provider); err != nil {
 		return err
 	}
-	return saveSandboxProviderInstance(write, provider)
+	return s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
+		return saveSandboxProviderInstance(tx, provider)
+	})
 }
 
 // SetSandboxProviderConfigConflict records why the configuration file's
@@ -180,21 +212,22 @@ func (s *Store) SetSandboxProviderConfigConflict(ctx context.Context, projectID,
 // the servers sharing a database poll (ListSandboxProviderInstanceVersions),
 // so it advances in the statement rather than from the copy the caller read,
 // and a concurrent writer's advance is never written back over (store
-// DESIGN, "Conditional Writes"). The save and the advance are one
-// transaction, a savepoint in the caller's when it has one, so a row is never
-// left changed at its old revision.
-func saveSandboxProviderInstance(db *gorm.DB, provider *model.SandboxProviderInstance) error {
-	return db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Omit("revision").Save(provider).Error; err != nil {
-			return err
-		}
-		scope := tx.Model(&model.SandboxProviderInstance{}).Where("project_id = ? AND id = ?", provider.ProjectID, provider.ID)
-		if err := scope.UpdateColumn("revision", gorm.Expr("revision + 1")).Error; err != nil {
-			return err
-		}
-		return tx.Model(&model.SandboxProviderInstance{}).Select("revision").Where("project_id = ? AND id = ?", provider.ProjectID, provider.ID).
-			Scan(&provider.Revision).Error
-	})
+// DESIGN, "Conditional Writes"). The two writes of the row are the caller's
+// transaction, so a row is never left changed at its old revision, and its
+// project is held before the first.
+func saveSandboxProviderInstance(tx *gorm.DB, provider *model.SandboxProviderInstance) error {
+	if err := holdProject(tx, provider.ProjectID); err != nil {
+		return err
+	}
+	if err := tx.Omit("revision").Save(provider).Error; err != nil {
+		return err
+	}
+	if err := tx.Model(&model.SandboxProviderInstance{}).Where("project_id = ? AND id = ?", provider.ProjectID, provider.ID).
+		UpdateColumn("revision", gorm.Expr("revision + 1")).Error; err != nil {
+		return err
+	}
+	return tx.Model(&model.SandboxProviderInstance{}).Select("revision").Where("project_id = ? AND id = ?", provider.ProjectID, provider.ID).
+		Scan(&provider.Revision).Error
 }
 
 // DeleteSandboxProviderInstance deletes an instance that managedBy manages
@@ -326,11 +359,11 @@ func (s *Store) SealProviderCredentials(ctx context.Context, lookupEnv func(stri
 	}
 	for _, row := range ids {
 		if err := s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
-			var provider model.SandboxProviderInstance
-			if err := tx.Where("project_id = ? AND id = ?", row.ProjectID, row.ID).First(&provider).Error; err != nil {
+			provider, err := txStore.LockSandboxProviderInstance(ctx, row.ProjectID, row.ID)
+			if err != nil {
 				return err
 			}
-			return txStore.sealProviderCredentials(ctx, tx, &provider, lookupEnv)
+			return txStore.sealProviderCredentials(ctx, tx, provider, lookupEnv)
 		}); err != nil {
 			// One instance's row does not stop the server, as one that
 			// does not resolve does not: what is left in the clear fails

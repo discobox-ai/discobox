@@ -421,6 +421,10 @@ func (s *Service) SandboxAgentUnreachableReported(ctx context.Context, projectID
 func (s *Service) cancelSandboxWake(ctx context.Context, projectID, sandboxID string, instruction sandboxInstruction, expected *int64) (*model.Sandbox, error) {
 	var admitted *model.Sandbox
 	err := s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+		// Written more than once below.
+		if _, err := txStore.GetSandbox(ctx, projectID, sandboxID, store.SandboxForUpdate()); err != nil {
+			return err
+		}
 		moved, err := txStore.CancelSandboxWakeTx(ctx, txDB, projectID, sandboxID, expected)
 		if err != nil {
 			return err

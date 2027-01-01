@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // CreateAPIAccessRequest shares the project lock with creation, purge and parent changes.
@@ -20,7 +20,7 @@ func (s *Store) CreateAPIAccessRequest(ctx context.Context, req *model.APIAccess
 		if err := lockProject(tx, req.ProjectID); err != nil {
 			return err
 		}
-		box, err := firstByID[model.Sandbox](tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ?", req.ProjectID), "id", req.RequesterSandboxID)
+		box, err := firstByID[model.Sandbox](tx.Clauses(locking(lockorder.NoKeyUpdate)).Where("project_id = ?", req.ProjectID), "id", req.RequesterSandboxID)
 		if err != nil {
 			return err
 		}
@@ -89,8 +89,13 @@ func (s *Store) decideAPIAccessRequest(ctx context.Context, projectID, requestID
 		if err := lockProject(tx, projectID); err != nil {
 			return err
 		}
-		req, err := firstByID[model.APIAccessRequest](tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ?", projectID), "id", requestID)
+		// Under the project lock nobody else writes the request, so it is read
+		// for the sandbox it names, which is locked before it is.
+		req, err := firstByID[model.APIAccessRequest](tx.Where("project_id = ?", projectID), "id", requestID)
 		if err != nil {
+			return err
+		}
+		if err := lockSandboxes(tx, projectID, lockorder.NoKeyUpdate, req.RequesterSandboxID); err != nil {
 			return err
 		}
 		if req.Status != model.SecretRequestStatusPending {
@@ -98,7 +103,7 @@ func (s *Store) decideAPIAccessRequest(ctx context.Context, projectID, requestID
 		}
 		req.Status = model.SecretRequestStatusDenied
 		if approve {
-			box, err := firstByID[model.Sandbox](tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ?", projectID), "id", req.RequesterSandboxID)
+			box, err := firstByID[model.Sandbox](tx.Where("project_id = ?", projectID), "id", req.RequesterSandboxID)
 			if err != nil {
 				return err
 			}
@@ -128,6 +133,10 @@ func (s *Store) decideAPIAccessRequest(ctx context.Context, projectID, requestID
 // denied by system (DenySandboxOpenRequestsTx). The record stays, as every
 // decided one does.
 func denySandboxAPIAccessRequestsTx(tx *gorm.DB, projectID, sandboxID string) error {
+	if err := lockMatching(tx, &model.APIAccessRequest{}, lockorder.NoKeyUpdate,
+		"project_id = ? AND requester_sandbox_id = ? AND status = ?", projectID, sandboxID, model.SecretRequestStatusPending); err != nil {
+		return err
+	}
 	return tx.Model(&model.APIAccessRequest{}).
 		Where("project_id = ? AND requester_sandbox_id = ? AND status = ?",
 			projectID, sandboxID, model.SecretRequestStatusPending).

@@ -4,11 +4,13 @@ package store
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 
 	"gorm.io/gorm"
 
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/encryption"
+	"github.com/discobox-ai/discobox/server/internal/lockorder"
 )
 
 var (
@@ -40,6 +42,12 @@ type Store struct {
 	// sandboxEvents is set on a store bound to a transaction: the sandboxes
 	// it changed, whose events it records before it commits.
 	sandboxEvents *sandboxEventBatch
+	// locks is set with it: the row locks the transaction has taken.
+	locks *lockorder.Tx
+
+	// older is whether a server from before sandbox_latest_events shares the
+	// database (SetOlderServers). Every copy of the store shares it.
+	older *atomic.Bool
 }
 
 type Option func(*Store)
@@ -74,7 +82,7 @@ func New(write, read *gorm.DB, options ...Option) *Store {
 	if read == nil {
 		read = write
 	}
-	s := &Store{write: write, read: read}
+	s := &Store{write: write, read: read, older: &atomic.Bool{}}
 	for _, option := range options {
 		if option != nil {
 			option(s)
@@ -137,6 +145,7 @@ func (s *Store) withTx(write, read *gorm.DB) *Store {
 		txWrite: write,
 		txRead:  read,
 		keyring: s.keyring,
+		older:   s.older,
 	}
 }
 

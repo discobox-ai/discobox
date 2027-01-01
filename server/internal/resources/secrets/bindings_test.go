@@ -177,7 +177,7 @@ func TestACreatesBindingsAreHeldToTheirDelegation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := st.Transaction(ctx, func(txStore *store.Store, _ *gorm.DB) error {
-		return resourcesecrets.StoreSandboxBindingsTx(ctx, txStore, prepared)
+		return resourcesecrets.StoreSandboxBindingsTx(ctx, txStore, nil, prepared)
 	}); !isStatus(err, http.StatusForbidden) {
 		t.Fatalf("store after the delegation went = %v, want 403", err)
 	}
