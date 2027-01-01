@@ -187,8 +187,8 @@ says so. The tests' boxes start from the snapshot and have their tools within
 seconds. On a pool without a snapshot, each new box downloads all of them, which
 can take minutes. A `task dev` pool builds its snapshot after its first box.
 Until then the `provision` tests are slow and can fail, because they wait two
-minutes for a box's tools. Run them once `discobox admin pool ls -o json` lists
-the snapshot under `held`.
+minutes for a box's tools. Run them once `discobox admin pool get` lists the
+snapshot as `held`.
 
 ## The upgrade test
 
