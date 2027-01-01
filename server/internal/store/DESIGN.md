@@ -283,15 +283,25 @@ save silently replays a stale value.
   epoch, so a generation it converges keeps a stall a newer server recorded.
   Readers go through `model.Sandbox.CurrentStall`, which needs no writer to
   have cleared them.
-- A sandbox's model tokens (`model_usage`, `sandboxModelUsageColumn`) are
-  written only by `RecordSandboxModelUsage`, summed from the
-  `sandbox_model_usages` rows it writes in the same transaction, and
-  `UpdateSandbox` omits them. They are not an observed column: a state
-  report writes those back from the row it loaded, which would put an older
-  sum back. It locks the sandbox row before it writes a usage row, as
-  `DeleteSandbox` does before it deletes them, so a report racing the delete
-  leaves no rows behind and the two take their locks in one order. A report
-  that leaves no series and no task clears `model_usage`.
+- A sandbox's model tokens are stored in `sandbox_model_usage_totals`, one
+  narrow row per sandbox, which holds the document the API serves. Only
+  `RecordSandboxModelUsage` writes it. The document is the sum of the
+  sandbox's `sandbox_model_usages` rows, with the task the pool last reported.
+  Every report writes the total, because the total holds the time of the
+  latest report. A report writes a `sandbox_model_usages` row only when its
+  counts moved. A report that leaves no series and no task writes a total with neither,
+  which the API serves as no usage.
+- A usage report never writes the `sandboxes` row. It locks the sandbox's
+  total, which puts the reports of one sandbox in order. The sandbox's first
+  usage has no total to lock, so that report locks the `sandboxes` row and
+  then inserts the total. `DeleteSandbox` locks the sandbox, deletes the
+  total, and then deletes the rows it sums. A report that races the delete
+  therefore leaves no rows behind and cannot deadlock with it. A report that
+  counts nothing, for a sandbox with no usage, takes no lock.
+- `model.Sandbox` does not hold the usage. `services.SandboxToAPI` takes it as
+  an argument, so a new route that serves a sandbox does not compile until it
+  passes one. A listing reads the usage of all its sandboxes with one query
+  (`SandboxModelUsageTotals`).
 - The egress level of a sandbox, a project, and a harness config
   (`egressColumn`, ADR 26-10-01-032) is written by create and by its own
   setter alone — `SetSandboxEgress`, `SetProjectEgress`,

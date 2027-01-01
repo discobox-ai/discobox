@@ -46,12 +46,23 @@ func sandboxUsage(t *testing.T, svc *Service, sandboxID string) (modelusage.Usag
 		t.Fatalf("get sandbox: %v", err)
 	}
 	var usage modelusage.Usage
-	if len(sandbox.ModelUsage) > 0 {
-		if err := json.Unmarshal(sandbox.ModelUsage, &usage); err != nil {
-			t.Fatalf("decode usage %s: %v", sandbox.ModelUsage, err)
+	if stored := storedUsage(t, svc, sandboxID); len(stored) > 0 {
+		if err := json.Unmarshal(stored, &usage); err != nil {
+			t.Fatalf("decode usage %s: %v", stored, err)
 		}
 	}
 	return usage, sandbox
+}
+
+// storedUsage is the usage document the store holds for a sandbox, empty when
+// it has none.
+func storedUsage(t *testing.T, svc *Service, sandboxID string) model.RawJSON {
+	t.Helper()
+	totals, err := svc.store.SandboxModelUsageTotals(context.Background(), sandboxID)
+	if err != nil {
+		t.Fatalf("read usage: %v", err)
+	}
+	return totals[sandboxID]
 }
 
 // A sandbox's total is the latest running total of each series its pools
@@ -114,8 +125,8 @@ func TestReportedModelUsageIsTheHostingPoolsOnly(t *testing.T) {
 		usageEntry("sandbox-b", "series-1", serverapi.ModelTokenCounts{Model: "m", Requests: 1, InputTokens: 1}),
 		serverapi.SandboxResourceConsumption{SandboxId: "sandbox-a"})
 	for _, id := range []string{"sandbox-a", "sandbox-b"} {
-		if _, sandbox := sandboxUsage(t, svc, id); len(sandbox.ModelUsage) != 0 {
-			t.Fatalf("%s usage = %s, want none", id, sandbox.ModelUsage)
+		if stored := storedUsage(t, svc, id); len(stored) != 0 {
+			t.Fatalf("%s usage = %s, want none", id, stored)
 		}
 	}
 }
@@ -177,9 +188,10 @@ func TestReportedTaskAndPlans(t *testing.T) {
 
 	// The plan is the account's, on its secret: the sandbox's usage names its
 	// login, the delivered secret alone, and carries no windows.
-	usage, sandbox := sandboxUsage(t, svc, "sandbox-a")
-	if strings.Contains(string(sandbox.ModelUsage), "windows") || len(usage.PlanSecretIDs) != 1 || usage.PlanSecretIDs[0] != "secret-1" {
-		t.Fatalf("the sandbox's usage = %s, want its login named and no windows", sandbox.ModelUsage)
+	usage, _ = sandboxUsage(t, svc, "sandbox-a")
+	stored := storedUsage(t, svc, "sandbox-a")
+	if strings.Contains(string(stored), "windows") || len(usage.PlanSecretIDs) != 1 || usage.PlanSecretIDs[0] != "secret-1" {
+		t.Fatalf("the sandbox's usage = %s, want its login named and no windows", stored)
 	}
 
 	// The tokens go with their sandbox, and the plan with its secret.
@@ -195,6 +207,9 @@ func TestReportedTaskAndPlans(t *testing.T) {
 	}); err != nil || left != 0 {
 		t.Fatalf("model usage rows left = %d, %v", left, err)
 	}
+	if stored := storedUsage(t, svc, "sandbox-a"); stored != nil {
+		t.Fatalf("usage left after the sandbox's delete = %s", stored)
+	}
 	if plan, _ = svc.store.SecretPlan(ctx, "project-1", "secret-1"); plan != nil {
 		t.Fatalf("plan after its secret's delete = %+v", plan)
 	}
@@ -205,7 +220,7 @@ func TestReportedModelUsageSurvivesTheAPIProjection(t *testing.T) {
 	svc, _ := newAgentServiceTestFixture(t)
 	reportUsage(t, svc, "pool-a", time.Now().UTC(), usageEntry("sandbox-a", "series-1", serverapi.ModelTokenCounts{Model: "m", Requests: 1, InputTokens: 3}))
 	_, sandbox := sandboxUsage(t, svc, "sandbox-a")
-	got, err := services.SandboxToAPI(context.Background(), sandbox, services.SandboxUpgradeBasis{})
+	got, err := services.SandboxToAPI(context.Background(), sandbox, storedUsage(t, svc, "sandbox-a"), services.SandboxUpgradeBasis{})
 	if err != nil {
 		t.Fatalf("SandboxToAPI: %v", err)
 	}
@@ -228,8 +243,7 @@ func TestAStoredUsageOfAnOlderShapeStillServes(t *testing.T) {
 	reportUsage(t, svc, "pool-a", time.Now().UTC(), usageEntry("sandbox-a", "series-1", serverapi.ModelTokenCounts{Model: "m", Requests: 1, InputTokens: 3}))
 	_, sandbox := sandboxUsage(t, svc, "sandbox-a")
 
-	sandbox.ModelUsage = model.RawJSON(`{"models":[{"model":"m","requests":1}]}`)
-	got, err := services.SandboxToAPI(context.Background(), sandbox, services.SandboxUpgradeBasis{})
+	got, err := services.SandboxToAPI(context.Background(), sandbox, model.RawJSON(`{"models":[{"model":"m","requests":1}]}`), services.SandboxUpgradeBasis{})
 	if err != nil {
 		t.Fatalf("SandboxToAPI of an older document: %v", err)
 	}
@@ -237,8 +251,7 @@ func TestAStoredUsageOfAnOlderShapeStillServes(t *testing.T) {
 		t.Fatalf("usage = %+v (set %v), want the older document served whole", usage, ok)
 	}
 
-	sandbox.ModelUsage = model.RawJSON(`["not an object"]`)
-	got, err = services.SandboxToAPI(context.Background(), sandbox, services.SandboxUpgradeBasis{})
+	got, err = services.SandboxToAPI(context.Background(), sandbox, model.RawJSON(`["not an object"]`), services.SandboxUpgradeBasis{})
 	if err != nil {
 		t.Fatalf("SandboxToAPI of an unreadable document: %v", err)
 	}
@@ -253,12 +266,17 @@ func TestReportedModelUsageClearsWhenItsSeriesEmpties(t *testing.T) {
 	svc, _ := newAgentServiceTestFixture(t)
 	at := time.Now().UTC().Truncate(time.Second)
 	reportUsage(t, svc, "pool-a", at, usageEntry("sandbox-a", "series-1", serverapi.ModelTokenCounts{Model: "m", Requests: 1, InputTokens: 3}))
-	if _, sandbox := sandboxUsage(t, svc, "sandbox-a"); len(sandbox.ModelUsage) == 0 {
+	if stored := storedUsage(t, svc, "sandbox-a"); len(stored) == 0 {
 		t.Fatal("no usage after the first report")
 	}
 	reportUsage(t, svc, "pool-a", at.Add(30*time.Second), usageEntry("sandbox-a", "series-1"))
-	if _, sandbox := sandboxUsage(t, svc, "sandbox-a"); len(sandbox.ModelUsage) != 0 {
-		t.Fatalf("usage after its only series emptied = %s, want none", sandbox.ModelUsage)
+	_, sandbox := sandboxUsage(t, svc, "sandbox-a")
+	got, err := services.SandboxToAPI(context.Background(), sandbox, storedUsage(t, svc, "sandbox-a"), services.SandboxUpgradeBasis{})
+	if err != nil {
+		t.Fatalf("SandboxToAPI: %v", err)
+	}
+	if usage, ok := got.Usage.Get(); ok {
+		t.Fatalf("usage served after its only series emptied = %+v, want none", usage)
 	}
 }
 

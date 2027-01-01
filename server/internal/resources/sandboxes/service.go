@@ -676,6 +676,11 @@ func (s *Service) GetSandbox(ctx context.Context, projectID, sandboxID string) (
 	return sandbox, nil
 }
 
+// SandboxModelUsage reads the usage totals the pools' reports write.
+func (s *Service) SandboxModelUsage(ctx context.Context, sandboxIDs ...string) (map[string]model.RawJSON, error) {
+	return s.store.SandboxModelUsageTotals(ctx, sandboxIDs...)
+}
+
 // AcquireSandboxHTTPClient leases an HTTP client onto the sandbox for the
 // caller's scopes. It is the choke point every route into a sandbox goes
 // through, and use is what the route is for (ADR 26-10-12-711 §1).

@@ -28,6 +28,10 @@ func (s basisSandboxService) UpgradeBasis(ctx context.Context, _ string) (svcapi
 	return svcapi.SandboxUpgradeBasis{}, s.basis(ctx)
 }
 
+func (s basisSandboxService) SandboxModelUsage(context.Context, ...string) (map[string]model.RawJSON, error) {
+	return nil, nil
+}
+
 // listLog lists sandboxes under ctx and returns what the handler logged.
 func listLog(ctx context.Context, t *testing.T, basis func(context.Context) error) string {
 	t.Helper()

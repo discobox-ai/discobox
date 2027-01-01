@@ -223,7 +223,7 @@
   them alike, and the peer re-check once moved to the current-read store
   after the fact (e622cc89f).
 - A document the server stores whole and serves under a typed schema
-  (`Sandbox.usage`, from `sandboxes.model_usage`) is decoded into its current
+  (`Sandbox.usage`, from `sandbox_model_usage_totals`) is decoded into its current
   Go type and encoded again as it is served (`servedModelUsage`), and one that
   cannot be decoded is served as absent. Why: the API conversion decodes every
   field through the generated type, so a stored row missing a field a later

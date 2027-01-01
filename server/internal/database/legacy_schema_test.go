@@ -295,6 +295,46 @@ func TestMigrateSavedLoginFromAReleaseWithBindings(t *testing.T) {
 	}
 }
 
+// A database v0.21.0-rc.2 made, the first release with model usage in the
+// sandboxes row, migrates to usage totals, and a second start changes nothing.
+func TestMigrateMovesModelUsageFromAReleaseSchema(t *testing.T) {
+	db, err := New(Config{DSN: filepath.Join(t.TempDir(), "legacy.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	schema, err := os.ReadFile(filepath.Join("testdata", "releases", "v0.21.0-rc.2.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const usage = `{"models":[{"model":"m","requests":1}],"reportedAt":"2026-12-31T10:00:00Z"}`
+	for _, statement := range []string{
+		string(schema),
+		`INSERT INTO users (id, email, provider, subject) VALUES ('usr_1', 'a@example.com', 'local', 'a')`,
+		`INSERT INTO projects (id, owner_user_id, name) VALUES ('prj_1', 'usr_1', 'default')`,
+		`INSERT INTO sandbox_provider_instances (id, project_id, type, name) VALUES ('pi_1', 'prj_1', 'docker', 'docker')`,
+		`INSERT INTO pools (id, project_id, name, provider_instance_id) VALUES ('pool_1', 'prj_1', 'default', 'pi_1')`,
+		`INSERT INTO sandboxes (id, project_id, created_by_user_id, pool_id, name, model_usage) VALUES
+			('sbx_used', 'prj_1', 'usr_1', 'pool_1', 'used', '` + usage + `'), ('sbx_unused', 'prj_1', 'usr_1', 'pool_1', 'unused', NULL)`,
+	} {
+		if err := db.Write.Exec(statement).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for pass := range 2 {
+		if err := db.Migrate(context.Background()); err != nil {
+			t.Fatalf("migrate, start %d: %v", pass+1, err)
+		}
+		var totals []model.SandboxModelUsageTotal
+		if err := db.Write.Find(&totals).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(totals) != 1 || totals[0].SandboxID != "sbx_used" || string(totals[0].Usage) != usage {
+			t.Fatalf("model usage totals after start %d = %+v", pass+1, totals)
+		}
+	}
+}
+
 // A database v0.20.0 made, the last release with blocked routes, migrates to
 // allow-only routes (ADR 26-12-08-015): a list holding a blocked route, a
 // rebound event's replaced binding and a pending request asking for one are

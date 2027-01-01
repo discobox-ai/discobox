@@ -221,6 +221,10 @@ type SandboxService interface {
 	// UpgradeBasis is what the API mappers report a sandbox's available
 	// upgrade against, so they give the answer an upgrade applies.
 	UpgradeBasis(ctx context.Context, projectID string) (SandboxUpgradeBasis, error)
+	// SandboxModelUsage is the stored model usage of the sandboxes named, by
+	// sandbox ID, for the API mappers. One with no usage has no entry. The
+	// caller has already read the sandboxes, so it checks no access.
+	SandboxModelUsage(ctx context.Context, sandboxIDs ...string) (map[string]model.RawJSON, error)
 	// ListSandboxes filters on the sandboxes' recorded tags as well as where
 	// they came from; no selectors lists them whatever their tags.
 	ListSandboxes(ctx context.Context, projectID, sourceRoot string, originKeys []string, tags []sandboxmeta.Selector, parent string) ([]model.Sandbox, error)

@@ -618,19 +618,13 @@ const sandboxPoolRestartColumn = "pool_restart"
 // read before an event would point it at an older one.
 const sandboxEventSeqColumn = "event_seq"
 
-// sandboxModelUsageColumn is the sandbox's model tokens, which
-// RecordSandboxModelUsage alone writes, summed from the rows it writes in the
-// same transaction. It is not an observed column: a state report writes those
-// back from the row it loaded, which would put an older sum back.
-const sandboxModelUsageColumn = "model_usage"
-
 // sandboxDeleteErrorColumns are the last failed removal of a sandbox being
 // deleted, which RecordSandboxDeleteError alone writes (ADR 26-12-05-146 §1):
 // the reconcile that failed holds a copy of the row read before it wrote them.
 var sandboxDeleteErrorColumns = []string{"delete_error", "delete_error_at"}
 
 // sandboxOmittedColumns is what UpdateSandbox never writes.
-var sandboxOmittedColumns = append(append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxStallColumns...), sandboxDiscoboxAPIColumn, sandboxProtectedColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, sandboxModelUsageColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create", "provisioning_ended", "pin_refresh", "agent_probe_at", "agent_unreachable", "agent_status_earlier_run", "teardown_error", "teardown_error_generation", "pool_wait_since", "pool_wait_generation", clause.Associations)
+var sandboxOmittedColumns = append(append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxStallColumns...), sandboxDiscoboxAPIColumn, sandboxProtectedColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create", "provisioning_ended", "pin_refresh", "agent_probe_at", "agent_unreachable", "agent_status_earlier_run", "teardown_error", "teardown_error_generation", "pool_wait_since", "pool_wait_generation", clause.Associations)
 
 // RecordSandboxDeleteError records why an attempt to remove a sandbox being
 // deleted failed, and when (ADR 26-12-05-146 §1). It is outside the
@@ -1248,6 +1242,11 @@ func (s *Store) DeleteSandbox(ctx context.Context, projectID, sandboxID string, 
 			return err
 		}
 		if err := tx.Where("sandbox_id = ?", sandbox.ID).Delete(&model.SandboxManagedSkills{}).Error; err != nil {
+			return err
+		}
+		// The total before the rows it sums: a usage report holds the total's
+		// row while it writes the others (RecordSandboxModelUsage).
+		if err := tx.Where("sandbox_id = ?", sandbox.ID).Delete(&model.SandboxModelUsageTotal{}).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("sandbox_id = ?", sandbox.ID).Delete(&model.SandboxModelUsage{}).Error; err != nil {

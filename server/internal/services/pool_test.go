@@ -143,7 +143,7 @@ func TestPoolAPISendsADiscoboxOnlyWhatPlacementNeeds(t *testing.T) {
 // itself is.
 func TestSandboxAPISendsADiscoboxItsPoolNarrowed(t *testing.T) {
 	sandboxCtx := auth.WithPrincipal(context.Background(), auth.Principal{Type: auth.PrincipalTypeSandbox, SandboxID: "sbx-1", ProjectID: "proj-1"})
-	out, err := SandboxToAPI(sandboxCtx, &model.Sandbox{ID: "sbx-2", ProjectID: "proj-1", CreatedByUserID: "user-1", PoolID: "pool-1", Pool: secretPool()}, SandboxUpgradeBasis{})
+	out, err := SandboxToAPI(sandboxCtx, &model.Sandbox{ID: "sbx-2", ProjectID: "proj-1", CreatedByUserID: "user-1", PoolID: "pool-1", Pool: secretPool()}, nil, SandboxUpgradeBasis{})
 	if err != nil {
 		t.Fatal(err)
 	}

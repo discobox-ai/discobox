@@ -23,7 +23,7 @@ func TestSandboxToAPIServesTheMetaName(t *testing.T) {
 	sandbox := titledSandbox(`[{"terminalId":"exc_1","primary":true,"title":"Commit files","attacherCount":0,"execStatus":"running"}]`)
 	name := "  Daily GH Check In "
 	sandbox.MetaName = &name
-	out, err := SandboxToAPI(context.Background(), sandbox, SandboxUpgradeBasis{})
+	out, err := SandboxToAPI(context.Background(), sandbox, nil, SandboxUpgradeBasis{})
 	if err != nil {
 		t.Fatalf("SandboxToAPI: %v", err)
 	}
@@ -40,7 +40,7 @@ func TestSandboxToAPIServesTheMetaName(t *testing.T) {
 
 func TestSandboxToAPIIncludesCalculatedDisplayName(t *testing.T) {
 	sandbox := titledSandbox(`[{"terminalId":"exc_1","primary":true,"title":"fix the reaper","state":"running","attacherCount":0,"execStatus":"running"}]`)
-	out, err := SandboxToAPI(context.Background(), sandbox, SandboxUpgradeBasis{})
+	out, err := SandboxToAPI(context.Background(), sandbox, nil, SandboxUpgradeBasis{})
 	if err != nil {
 		t.Fatalf("SandboxToAPI: %v", err)
 	}
@@ -58,7 +58,7 @@ func TestSandboxToAPIIncludesCalculatedDisplayName(t *testing.T) {
 // the joined form for its readers.
 func TestSandboxNameOmitsBackgroundShellStatus(t *testing.T) {
 	sandbox := titledSandbox(`[{"terminalId":"exc_1","primary":true,"title":"Fix the parser: keep all entries","programStatus":{"app":"claude-code","state":"working","msg":"1 shell still running"},"attacherCount":0,"execStatus":"running"}]`)
-	out, err := SandboxToAPI(context.Background(), sandbox, SandboxUpgradeBasis{})
+	out, err := SandboxToAPI(context.Background(), sandbox, nil, SandboxUpgradeBasis{})
 	if err != nil {
 		t.Fatalf("SandboxToAPI: %v", err)
 	}
@@ -74,7 +74,7 @@ func TestSandboxNameOmitsBackgroundShellStatus(t *testing.T) {
 
 	// A stopped box is doing nothing: no activity, and the same name.
 	sandbox.RuntimeState = model.SandboxRuntimeStateStopped
-	out, err = SandboxToAPI(context.Background(), sandbox, SandboxUpgradeBasis{})
+	out, err = SandboxToAPI(context.Background(), sandbox, nil, SandboxUpgradeBasis{})
 	if err != nil {
 		t.Fatalf("SandboxToAPI: %v", err)
 	}

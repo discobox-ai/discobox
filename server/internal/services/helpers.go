@@ -326,7 +326,7 @@ func SandboxGitFromModel(sandbox *model.Sandbox) *serverapi.SandboxGitIdentity {
 	return git
 }
 
-func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, basis SandboxUpgradeBasis) (serverapi.Sandbox, error) {
+func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, usage model.RawJSON, basis SandboxUpgradeBasis) (serverapi.Sandbox, error) {
 	if sandbox == nil {
 		return serverapi.Sandbox{}, nil
 	}
@@ -424,8 +424,8 @@ func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, basis SandboxUpgr
 	if sandbox.MetaObservedAt != nil {
 		result.MetaObservedAt = serverapi.NewOptDateTime(*sandbox.MetaObservedAt)
 	}
-	if usage, ok := servedModelUsage(sandbox.ModelUsage); ok {
-		converted, err := Convert[serverapi.OptSandboxModelUsage](usage)
+	if served, ok := servedModelUsage(usage); ok {
+		converted, err := Convert[serverapi.OptSandboxModelUsage](served)
 		if err != nil {
 			return result, fmt.Errorf("sandbox usage: %w", err)
 		}
@@ -867,10 +867,12 @@ func SandboxUpgrade(sandbox *model.Sandbox, basis SandboxUpgradeBasis) map[strin
 	return upgrade
 }
 
-func SandboxesToAPI(ctx context.Context, sandboxes []model.Sandbox, basis SandboxUpgradeBasis) ([]serverapi.Sandbox, error) {
+// SandboxesToAPI is SandboxToAPI over a listing, with each sandbox's stored
+// model usage by its ID.
+func SandboxesToAPI(ctx context.Context, sandboxes []model.Sandbox, usage map[string]model.RawJSON, basis SandboxUpgradeBasis) ([]serverapi.Sandbox, error) {
 	out := make([]serverapi.Sandbox, 0, len(sandboxes))
 	for i := range sandboxes {
-		converted, err := SandboxToAPI(ctx, &sandboxes[i], basis)
+		converted, err := SandboxToAPI(ctx, &sandboxes[i], usage[sandboxes[i].ID], basis)
 		if err != nil {
 			return nil, err
 		}
@@ -1123,13 +1125,18 @@ func DenialMessage(raw string) (string, error) {
 // stored under an older shape is served with every field the schema now
 // requires rather than failing the read of the sandbox carrying it (the
 // failure ADR 26-12-01-953 §5 keeps the field open against). One that cannot
-// be decoded at all is served as absent, as a pool that never reported.
+// be decoded at all is served as absent, as a pool that never reported. So is
+// one that counts nothing: absent is what tells "no count reported" from a
+// count of zero.
 func servedModelUsage(stored model.RawJSON) (modelusage.Usage, bool) {
 	if len(stored) == 0 {
 		return modelusage.Usage{}, false
 	}
 	var usage modelusage.Usage
 	if err := json.Unmarshal(stored, &usage); err != nil {
+		return modelusage.Usage{}, false
+	}
+	if len(usage.Models) == 0 && usage.Task == nil {
 		return modelusage.Usage{}, false
 	}
 	if usage.Models == nil {

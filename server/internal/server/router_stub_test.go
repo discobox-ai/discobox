@@ -182,6 +182,10 @@ func (s *routerTestServices) UpgradeBasis(context.Context, string) (services.San
 	return services.SandboxUpgradeBasis{}, nil
 }
 
+func (s *routerTestServices) SandboxModelUsage(context.Context, ...string) (map[string]model.RawJSON, error) {
+	return nil, nil
+}
+
 func (s *routerTestServices) ListSandboxes(_ context.Context, projectID, sourceRoot string, _ []string, _ []sandboxmeta.Selector, _ string) ([]model.Sandbox, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

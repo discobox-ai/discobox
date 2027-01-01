@@ -1916,12 +1916,6 @@ type Sandbox struct {
 	// ticks on its own schedule.
 	Resources           RawJSON    `gorm:"column:resources;type:text" json:"resources,omitempty" doc:"Latest CPU, memory and disk consumption for this sandbox, computed by the hosting pool agent"`
 	ResourcesObservedAt *time.Time `gorm:"column:resources_observed_at" json:"resourcesObservedAt,omitempty" doc:"When Resources was observed" format:"date-time"`
-	// ModelUsage is the sandbox's model tokens as the API serves them
-	// (modelusage.Usage): its SandboxModelUsage rows summed over their
-	// series, and the task its pool last reported (ADR 26-12-01-953 §5). It
-	// is kept on the row, summed when a report writes it, so a listing reads
-	// it without a query per sandbox. Only RecordSandboxModelUsage writes it.
-	ModelUsage RawJSON `gorm:"column:model_usage;type:text" json:"modelUsage,omitempty" doc:"The sandbox's model tokens, as its pools' proxies counted them"`
 	// StartedFrom is what the sandbox's current container or machine was made
 	// from — one of its pool's snapshots, by key, or the sandbox base image —
 	// as the pool reported it on the state channel, stored in the API's
@@ -3177,6 +3171,20 @@ type SandboxModelUsage struct {
 	ReportedAt       time.Time `gorm:"column:reported_at;not null" json:"reportedAt"`
 }
 
+// SandboxModelUsageTotal is one sandbox's model tokens as the API serves them:
+// its SandboxModelUsage rows summed over their series, the task its pool last
+// reported, and the time of that report (ADR 26-12-01-953 §5). Every report
+// writes it, so it is a narrow row of its own and not a column of the wide
+// sandboxes row. A sandbox that never had a usage has no row, and one whose
+// usage emptied has a row with no model and no task. Locking the row puts one
+// sandbox's reports in order (Store.RecordSandboxModelUsage). It is deleted
+// with its sandbox.
+type SandboxModelUsageTotal struct {
+	SandboxID string `gorm:"primaryKey;column:sandbox_id;type:text" json:"sandboxId"`
+	// Usage is a modelusage.Usage.
+	Usage RawJSON `gorm:"column:usage;not null;type:text" json:"usage"`
+}
+
 // SecretPlanObservation is the newest subscription plan windows a response
 // that spent the secret reported, across every pool (ADR 26-12-01-953 §8).
 // The windows are the account's, shared by every sandbox signed in with it,
@@ -3338,6 +3346,7 @@ func AllModels() []any {
 		&SandboxSkillRevision{},
 		&SandboxSourceReset{},
 		&SandboxModelUsage{},
+		&SandboxModelUsageTotal{},
 		&SecretPlanObservation{},
 		&SandboxSuspendReceipt{},
 		&SSHKey{},
