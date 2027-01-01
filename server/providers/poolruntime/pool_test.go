@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/execcaller"
@@ -764,29 +765,33 @@ func TestSchedulablePoolKeepsWaitingWhileTheDriverReportsProgress(t *testing.T) 
 	manager := &fakePoolManager{pool: pool, schedulable: false}
 	provider := New(newTestRuntimeProvider(t, "project-1", "pool-1"), sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil, nil)
 
-	// The driver keeps stamping progress, the way an image pull does, and
-	// becomes schedulable well past the plain capacity budget.
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for range 20 {
-			time.Sleep(5 * time.Millisecond)
-			stamp := time.Now().UTC()
+	// synctest's clock moves only once every goroutine in the test is waiting, so
+	// a busy machine cannot let the deadline pass between two progress reports.
+	synctest.Test(t, func(t *testing.T) {
+		// The driver keeps stamping progress, the way an image pull does, and
+		// becomes schedulable well past the plain capacity budget.
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for range 20 {
+				time.Sleep(5 * time.Millisecond)
+				stamp := time.Now().UTC()
+				manager.mu.Lock()
+				manager.pool.ProvisionProgressAt = &stamp
+				manager.mu.Unlock()
+			}
 			manager.mu.Lock()
-			manager.pool.ProvisionProgressAt = &stamp
+			manager.pool.Ready, manager.pool.Schedulable = true, true
+			manager.schedulable = true
 			manager.mu.Unlock()
-		}
-		manager.mu.Lock()
-		manager.pool.Ready, manager.pool.Schedulable = true, true
-		manager.schedulable = true
-		manager.mu.Unlock()
-	}()
-	defer func() { <-done }()
+		}()
+		defer func() { <-done }()
 
-	sb := &model.Sandbox{ProjectID: "project-1", PoolID: "pool-1"}
-	if _, err := provider.schedulablePool(context.Background(), sb, &poolWaitBudget{}); err != nil {
-		t.Fatalf("gave up on a pool that was reporting progress throughout: %v", err)
-	}
+		sb := &model.Sandbox{ProjectID: "project-1", PoolID: "pool-1"}
+		if _, err := provider.schedulablePool(context.Background(), sb, &poolWaitBudget{}); err != nil {
+			t.Fatalf("gave up on a pool that was reporting progress throughout: %v", err)
+		}
+	})
 }
 
 // A progress stamp is never cleared, so one left by an earlier provision is
