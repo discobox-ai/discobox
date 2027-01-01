@@ -1080,10 +1080,26 @@ identity, #2232), local-VM providers (#2237), and a project's Rex endpoint,
 whose clients and tickets are one server's (#2487). A peer revoked through a server
 that does not run iroh is re-checked only on the iroh server's 15-second
 pass, not at once (ADR 26-12-10-585 §2: `PeerRevoked` reaches this process's
-gate only). Until then an HA deployment listens on iroh from one server
-at most. `go tool task dev:ha` runs the servers behind the local socket,
-the first also on iroh, and restarts them one at a time
-(`internal/cmd/discobox-dev-ha` at the repository root).
+gate only).
+
+The servers share one iroh identity, so at most one of them may listen on
+iroh. `go tool task dev:ha` (`internal/cmd/discobox-dev-ha` at the repository
+root) runs the servers behind the local socket and restarts them one at a
+time. Its first server also listens on iroh, unless `DISCOBOX_DEV_IROH=0`.
+
+A deployment with iroh on one of its servers has these limits (#2232):
+
+- Iroh clients are cut off while that server restarts.
+- A box gets `DISCOBOX_ADDRESS` only when the iroh server builds its
+  container. A box that another server builds has no address
+  ([sandboxes](internal/resources/sandboxes/DESIGN.md)).
+- `GET /api/server/peer` reports `irohListener` only when the iroh server
+  answers it.
+- The other servers refuse to start when the database holds a people OIDC
+  issuer, and when `authRequired` is set with no workload OIDC issuer
+  (`checkTrustWithoutIroh`), because each server checks only its own `listen`.
+  Such a deployment can't have a people issuer, and needs a workload issuer
+  before it sets `authRequired`.
 
 A rolling upgrade holds between releases that both lease. The first upgrade
 onto the release that brought leases, and a rollback from it, stop every
