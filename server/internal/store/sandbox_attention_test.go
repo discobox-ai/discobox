@@ -119,7 +119,7 @@ func TestSandboxEventsCarryPendingApprovals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", "sandbox-1", status, time.Now(), nil, "", time.Time{}, ""); err != nil {
+	if err := s.UpdateSandboxAgentStatus(ctx, store.SandboxAgentStatusReport{ProjectID: "project-1", SandboxID: "sandbox-1", Status: status, ObservedAt: time.Now()}); err != nil {
 		t.Fatalf("agent status: %v", err)
 	}
 	expect("after a heartbeat", "apiAccess:aa-1", "trust:ht-1", "refresh:rf-1", "credential:sr-1")

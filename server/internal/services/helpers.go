@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -371,11 +372,11 @@ func (c sharedConversions) harnessConfig(ctx context.Context, config *model.Harn
 	return converted, nil
 }
 
-func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, usage model.RawJSON, basis SandboxUpgradeBasis) (serverapi.Sandbox, error) {
-	return sandboxToAPI(ctx, sandbox, usage, basis, newSharedConversions())
+func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, reports model.SandboxReports, usage model.RawJSON, basis SandboxUpgradeBasis) (serverapi.Sandbox, error) {
+	return sandboxToAPI(ctx, sandbox, reports, usage, basis, newSharedConversions())
 }
 
-func sandboxToAPI(ctx context.Context, sandbox *model.Sandbox, usage model.RawJSON, basis SandboxUpgradeBasis, shared sharedConversions) (serverapi.Sandbox, error) {
+func sandboxToAPI(ctx context.Context, sandbox *model.Sandbox, reports model.SandboxReports, usage model.RawJSON, basis SandboxUpgradeBasis, shared sharedConversions) (serverapi.Sandbox, error) {
 	if sandbox == nil {
 		return serverapi.Sandbox{}, nil
 	}
@@ -383,7 +384,7 @@ func sandboxToAPI(ctx context.Context, sandbox *model.Sandbox, usage model.RawJS
 	if err != nil {
 		return serverapi.Sandbox{}, err
 	}
-	runtime, err := sandboxRuntimeToAPI(sandbox, basis)
+	runtime, err := sandboxRuntimeToAPI(sandbox, reports, basis)
 	if err != nil {
 		return serverapi.Sandbox{}, err
 	}
@@ -392,13 +393,13 @@ func sandboxToAPI(ctx context.Context, sandbox *model.Sandbox, usage model.RawJS
 		ProjectId:       sandbox.ProjectID,
 		CreatedByUserId: sandbox.CreatedByUserID,
 		Name:            serverapi.NewOptString(sandbox.ListedName()),
-		DisplayName:     sandbox.DisplayName(),
+		DisplayName:     sandbox.DisplayName(reports.Agent),
 		CreatedAt:       sandbox.CreatedAt,
 		UpdatedAt:       sandbox.UpdatedAt,
 		Config:          config,
 		Runtime:         runtime,
 	}
-	if activity := sandbox.Activity(); activity != "" {
+	if activity := sandbox.Activity(reports.Agent); activity != "" {
 		result.Activity = serverapi.NewOptString(activity)
 	}
 	if sandbox.Origin != nil {
@@ -470,8 +471,8 @@ func sandboxToAPI(ctx context.Context, sandbox *model.Sandbox, usage model.RawJS
 		meta.Description = serverapi.NewOptString(*sandbox.Description)
 	}
 	result.Meta = serverapi.NewOptSandboxMeta(meta)
-	if sandbox.MetaObservedAt != nil {
-		result.MetaObservedAt = serverapi.NewOptDateTime(*sandbox.MetaObservedAt)
+	if observedAt := latest(sandbox.MetaObservedAt, reports.Agent.MetaObservedAt); observedAt != nil {
+		result.MetaObservedAt = serverapi.NewOptDateTime(*observedAt)
 	}
 	if served, ok := servedModelUsage(usage); ok {
 		converted, err := Convert[serverapi.OptSandboxModelUsage](served)
@@ -488,7 +489,7 @@ func sandboxToAPI(ctx context.Context, sandbox *model.Sandbox, usage model.RawJS
 		result.Pool = pool
 	}
 	result.Warnings = sandbox.Warnings
-	if warning := SandboxSignInWarning(sandbox, basis); warning != "" {
+	if warning := SandboxSignInWarning(sandbox, reports.Agent, basis); warning != "" {
 		result.Warnings = append(slices.Clip(result.Warnings), warning)
 	}
 	redactSandbox(ctx, sandbox.CreatedByUserID, &result)
@@ -580,7 +581,15 @@ func sandboxConfigToAPI(sandbox *model.Sandbox) (serverapi.SandboxConfig, error)
 	return config, nil
 }
 
-func sandboxRuntimeToAPI(sandbox *model.Sandbox, basis SandboxUpgradeBasis) (serverapi.SandboxRuntime, error) {
+// latest is the later of two times, either of which may be missing.
+func latest(a, b *time.Time) *time.Time {
+	if a == nil || (b != nil && b.After(*a)) {
+		return b
+	}
+	return a
+}
+
+func sandboxRuntimeToAPI(sandbox *model.Sandbox, reports model.SandboxReports, basis SandboxUpgradeBasis) (serverapi.SandboxRuntime, error) {
 	runtime := serverapi.SandboxRuntime{
 		DesiredState:       serverapi.SandboxRuntimeDesiredState(sandbox.DesiredState),
 		DisplayState:       serverapi.NewOptSandboxRuntimeDisplayState(serverapi.SandboxRuntimeDisplayState(sandbox.DisplayState())),
@@ -613,11 +622,11 @@ func sandboxRuntimeToAPI(sandbox *model.Sandbox, basis SandboxUpgradeBasis) (ser
 			runtime.DeleteErrorAt = serverapi.NewOptDateTime(*sandbox.DeleteErrorAt)
 		}
 	}
-	if sandbox.LastActiveAt != nil {
-		runtime.LastActiveAt = serverapi.NewOptDateTime(*sandbox.LastActiveAt)
+	if activeAt := latest(sandbox.LastActiveAt, reports.Agent.LastActiveAt); activeAt != nil {
+		runtime.LastActiveAt = serverapi.NewOptDateTime(*activeAt)
 	}
-	if sandbox.StateReportedAt != nil {
-		runtime.StateReportedAt = serverapi.NewOptDateTime(*sandbox.StateReportedAt)
+	if reports.State.ReportedAt != nil {
+		runtime.StateReportedAt = serverapi.NewOptDateTime(*reports.State.ReportedAt)
 	}
 	if len(sandbox.SourceDeliveries) > 0 {
 		converted, err := Convert[serverapi.OptSandboxRuntimeSourceDeliveries](sandbox.SourceDeliveries)
@@ -663,8 +672,8 @@ func sandboxRuntimeToAPI(sandbox *model.Sandbox, basis SandboxUpgradeBasis) (ser
 		}
 		runtime.OomKill = converted
 	}
-	if len(sandbox.AgentStatus) > 0 {
-		status := sandbox.AgentStatus
+	if len(reports.Agent.Status) > 0 {
+		status := reports.Agent.Status
 		if sandbox.HarnessChangeID != "" && sandbox.HarnessConfigID != nil {
 			var err error
 			status, err = sandboxAgentStatusCurrentHarness(status, *sandbox.HarnessConfigID)
@@ -676,16 +685,16 @@ func sandboxRuntimeToAPI(sandbox *model.Sandbox, basis SandboxUpgradeBasis) (ser
 			return serverapi.SandboxRuntime{}, fmt.Errorf("sandbox agentStatus: %w", err)
 		}
 	}
-	if sandbox.AgentStatusObservedAt != nil {
-		runtime.AgentStatusObservedAt = serverapi.NewOptDateTime(*sandbox.AgentStatusObservedAt)
+	if reports.Agent.ObservedAt != nil {
+		runtime.AgentStatusObservedAt = serverapi.NewOptDateTime(*reports.Agent.ObservedAt)
 	}
-	if len(sandbox.Resources) > 0 {
-		if err := json.Unmarshal(sandbox.Resources, &runtime.Resources); err != nil {
+	if len(reports.Resources.Resources) > 0 {
+		if err := json.Unmarshal(reports.Resources.Resources, &runtime.Resources); err != nil {
 			return serverapi.SandboxRuntime{}, fmt.Errorf("sandbox resources: %w", err)
 		}
 	}
-	if sandbox.ResourcesObservedAt != nil {
-		runtime.ResourcesObservedAt = serverapi.NewOptDateTime(*sandbox.ResourcesObservedAt)
+	if reports.Resources.ObservedAt != nil {
+		runtime.ResourcesObservedAt = serverapi.NewOptDateTime(*reports.Resources.ObservedAt)
 	}
 	if len(sandbox.ProvisionProgress) > 0 {
 		if err := json.Unmarshal(sandbox.ProvisionProgress, &runtime.ProvisionProgress); err != nil {
@@ -858,11 +867,11 @@ type SandboxUpgradeBasis struct {
 // advice is a stop and a start: the start rebuilds such a box on the current
 // release whatever its project's upgrade policy, and a restart, which the
 // pool makes in place, keeps its agent.
-func SandboxSignInWarning(sandbox *model.Sandbox, basis SandboxUpgradeBasis) string {
+func SandboxSignInWarning(sandbox *model.Sandbox, report model.SandboxAgentReport, basis SandboxUpgradeBasis) string {
 	config := sandbox.HarnessConfig
 	if config == nil || sandbox.HarnessConfigID == nil || config.ID != *sandbox.HarnessConfigID ||
 		sandbox.RuntimeState != model.SandboxRuntimeStateRunning || !sandbox.BuiltBeforeSaveBackRemoval() ||
-		sandbox.AgentHonorsSignIns() || len(config.CredentialDeclaration().CredentialFiles) == 0 ||
+		report.HonorsSignIns() || len(config.CredentialDeclaration().CredentialFiles) == 0 ||
 		!slices.Contains(basis.SignedIn, config.ID) {
 		return ""
 	}
@@ -916,13 +925,13 @@ func SandboxUpgrade(sandbox *model.Sandbox, basis SandboxUpgradeBasis) map[strin
 	return upgrade
 }
 
-// SandboxesToAPI is SandboxToAPI over a listing, with each sandbox's stored
-// model usage by its ID.
-func SandboxesToAPI(ctx context.Context, sandboxes []model.Sandbox, usage map[string]model.RawJSON, basis SandboxUpgradeBasis) ([]serverapi.Sandbox, error) {
+// SandboxesToAPI is SandboxToAPI over a listing, with each sandbox's reports
+// and stored model usage by its ID.
+func SandboxesToAPI(ctx context.Context, sandboxes []model.Sandbox, reports map[string]model.SandboxReports, usage map[string]model.RawJSON, basis SandboxUpgradeBasis) ([]serverapi.Sandbox, error) {
 	out := make([]serverapi.Sandbox, 0, len(sandboxes))
 	shared := newSharedConversions()
 	for i := range sandboxes {
-		converted, err := sandboxToAPI(ctx, &sandboxes[i], usage[sandboxes[i].ID], basis, shared)
+		converted, err := sandboxToAPI(ctx, &sandboxes[i], reports[sandboxes[i].ID], usage[sandboxes[i].ID], basis, shared)
 		if err != nil {
 			return nil, err
 		}

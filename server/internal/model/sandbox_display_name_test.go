@@ -2,12 +2,25 @@ package model
 
 import "testing"
 
+// reportedSandbox is a sandbox with the last status its agent reported. The
+// facts are read out of the status as the store reads them, whenever the name
+// is asked for.
+type reportedSandbox struct {
+	*Sandbox
+	report SandboxAgentReport
+}
+
+func (r reportedSandbox) DisplayName() string {
+	r.AgentFacts = SandboxAgentFactsOf(r.report.Status, r.GivenName() != "")
+	return r.Sandbox.DisplayName(r.report)
+}
+
 // titledSandbox builds a running sandbox named "generated-name" whose agent
 // status carries the given sessions payload, empty for no report at all.
-func titledSandbox(sessions string) *Sandbox {
-	sandbox := &Sandbox{ID: "sbx_abc12345000000p3", ProjectID: "p1", CreatedByUserID: "u1", Name: "generated-name", RuntimeState: SandboxRuntimeStateRunning}
+func titledSandbox(sessions string) reportedSandbox {
+	sandbox := reportedSandbox{Sandbox: &Sandbox{ID: "sbx_abc12345000000p3", ProjectID: "p1", CreatedByUserID: "u1", Name: "generated-name", RuntimeState: SandboxRuntimeStateRunning}}
 	if sessions != "" {
-		sandbox.AgentStatus = []byte(`{"sources":[],"observedAt":"2026-08-12T00:00:00Z","sessions":` + sessions + `}`)
+		sandbox.report.Status = []byte(`{"sources":[],"observedAt":"2026-08-12T00:00:00Z","sessions":` + sessions + `}`)
 	}
 	return sandbox
 }
@@ -125,7 +138,7 @@ func TestSandboxDisplayNamePrefersTheMetaName(t *testing.T) {
 	}
 
 	// What the program reports as its msg follows the name it was given.
-	sandbox.AgentStatus = []byte(`{"sessions":[{"terminalId":"exc_1","primary":true,"title":"Reaper cleanup","programStatus":{"app":"claude-code","state":"working","msg":"Commit files"},"attacherCount":0,"execStatus":"running"}]}`)
+	sandbox.report.Status = []byte(`{"sessions":[{"terminalId":"exc_1","primary":true,"title":"Reaper cleanup","programStatus":{"app":"claude-code","state":"working","msg":"Commit files"},"attacherCount":0,"execStatus":"running"}]}`)
 	if got := sandbox.DisplayName(); got != "Daily GH Check In: Commit files" {
 		t.Fatalf("display name with a msg = %q, want the name then the msg", got)
 	}
@@ -146,7 +159,7 @@ func TestSandboxDisplayNamePrefersTheMetaName(t *testing.T) {
 	}
 
 	// Idle, the program reports no msg: the title says what the session is.
-	sandbox.AgentStatus = []byte(`{"sessions":[{"terminalId":"exc_1","primary":true,"title":"Reaper cleanup","programStatus":{"app":"claude-code","state":"idle"},"attacherCount":0,"execStatus":"running"}]}`)
+	sandbox.report.Status = []byte(`{"sessions":[{"terminalId":"exc_1","primary":true,"title":"Reaper cleanup","programStatus":{"app":"claude-code","state":"idle"},"attacherCount":0,"execStatus":"running"}]}`)
 	sandbox.MetaName = &name
 	if got := sandbox.DisplayName(); got != "Daily GH Check In" {
 		t.Fatalf("display name of an idle box = %q, want the name alone", got)
@@ -154,7 +167,7 @@ func TestSandboxDisplayNamePrefersTheMetaName(t *testing.T) {
 	sandbox.MetaName = &blank
 
 	// With no msg either, the title does.
-	sandbox.AgentStatus = []byte(`{"sessions":[{"terminalId":"exc_1","primary":true,"title":"Commit files","attacherCount":0,"execStatus":"running"}]}`)
+	sandbox.report.Status = []byte(`{"sessions":[{"terminalId":"exc_1","primary":true,"title":"Commit files","attacherCount":0,"execStatus":"running"}]}`)
 	if got := sandbox.DisplayName(); got != "Commit files" {
 		t.Fatalf("display name with no name set = %q, want the title", got)
 	}

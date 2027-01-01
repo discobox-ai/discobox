@@ -499,7 +499,7 @@ func retireAgentBindings(db *gorm.DB) error {
 			return err
 		}
 	}
-	if err := dropRetiredColumn(db, &model.SandboxSecret{}, "sandbox_secrets", "agent_requested"); err != nil {
+	if err := dropRetiredColumn(db, "sandbox_secrets", "agent_requested"); err != nil {
 		return err
 	}
 	if migrator.HasIndex(&model.SandboxSecret{}, sandboxSecretVariableIndex) {
@@ -527,23 +527,22 @@ func dropJudgeSchema(db *gorm.DB) error {
 		}
 	}
 	for _, retired := range []struct {
-		model   any
 		table   string
 		columns []string
 	}{
-		{"secret_grants", "secret_grants", []string{"uses", "policy", "rule_id", "env_name"}},
-		{&model.SecretRequest{}, "secret_requests", []string{"uses", "policy", "well_known_id"}},
-		{&model.Secret{}, "secrets", []string{"well_known_id"}},
-		{&model.HostTrust{}, "host_trusts", []string{"uses"}},
-		{&model.HostTrustRequest{}, "host_trust_requests", []string{"uses"}},
-		{&model.Project{}, "projects", []string{"judge_pool_id", "judge_sandbox_id"}},
-		{&model.SecretRejection{}, "secret_rejections", []string{"use_id"}},
+		{"secret_grants", []string{"uses", "policy", "rule_id", "env_name"}},
+		{"secret_requests", []string{"uses", "policy", "well_known_id"}},
+		{"secrets", []string{"well_known_id"}},
+		{"host_trusts", []string{"uses"}},
+		{"host_trust_requests", []string{"uses"}},
+		{"projects", []string{"judge_pool_id", "judge_sandbox_id"}},
+		{"secret_rejections", []string{"use_id"}},
 	} {
 		if !migrator.HasTable(retired.table) {
 			continue
 		}
 		for _, column := range retired.columns {
-			if err := dropRetiredColumn(db, retired.model, retired.table, column); err != nil {
+			if err := dropRetiredColumn(db, retired.table, column); err != nil {
 				return err
 			}
 		}

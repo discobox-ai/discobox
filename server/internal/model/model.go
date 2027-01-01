@@ -351,12 +351,16 @@ func PersonWrite(ctx context.Context) bool {
 // ServerLevelNoSaveBack saves nothing from a box: a member below it may still
 // write save-back's columns, which the move takes again while one is live
 // (ADR 26-12-18-506 §3).
+// ServerLevelSandboxReports keeps each sandbox's reports in tables of their
+// own: a member below it reads and writes them in the sandboxes row, so no
+// sandbox's reports move while one is live (ADR 26-12-31-025 §5).
 const (
-	ServerLevelPeople     = 1
-	ServerLevelSignIns    = 2
-	ServerLevelSignInsWin = 3
-	ServerLevelNoSaveBack = 4
-	ServerLevel           = ServerLevelNoSaveBack
+	ServerLevelPeople         = 1
+	ServerLevelSignIns        = 2
+	ServerLevelSignInsWin     = 3
+	ServerLevelNoSaveBack     = 4
+	ServerLevelSandboxReports = 5
+	ServerLevel               = ServerLevelSandboxReports
 )
 
 // A person's role in a project (ADR 26-12-14-049 §2). Only people are held
@@ -1652,18 +1656,6 @@ func (s *Sandbox) BuiltBeforeSaveBackRemoval() bool {
 	return s.AgentBundleDigest != "" && s.AgentBundleDigest != s.NoSaveBackAgentDigest
 }
 
-// AgentHonorsSignIns reports whether the sandbox's agent said, in the status
-// it last reported, that it takes what its secret metadata says of a sign-in
-// (ADR 26-12-15-359 §5). An agent that has not reported counts as one that
-// does not. It decodes through a local struct, as primaryTerminalTitleAndMsg
-// does, so a field this server does not know fails nothing.
-func (s *Sandbox) AgentHonorsSignIns() bool {
-	var status struct {
-		SignIns bool `json:"signIns"`
-	}
-	return json.Unmarshal(s.AgentStatus, &status) == nil && status.SignIns
-}
-
 // SandboxHarnessChange is a proposed spec, kept separate until the pool has
 // reserved the stopped runtime. It survives a server restart (ADR 26-10-24-650).
 type SandboxHarnessChange struct {
@@ -1844,16 +1836,10 @@ type Sandbox struct {
 	// recorded (store.RecordSandboxStall).
 	StallEpoch int64 `gorm:"column:stall_epoch;not null;default:0" json:"-"`
 	// PowerOperation is the power operation the sandbox's pool reports in
-	// flight on it, or stalled (ADR 26-12-12-853 §5), and the three
-	// PowerOperationReport columns its own report watermark, compared as the
-	// runtime state's is (store.acceptSandboxStateReport) but apart from it,
-	// since a delta can carry either list alone. Only
-	// store.ApplySandboxStateReports writes them. Read it through
+	// flight on it, or stalled (ADR 26-12-12-853 §5). Only
+	// store.ApplySandboxStateReports writes it. Read it through
 	// CurrentPowerOperation.
-	PowerOperation           *SandboxPowerOperation `gorm:"column:power_operation;type:text;serializer:json" json:"-"`
-	PowerOperationReportBoot string                 `gorm:"column:power_operation_report_boot;type:text;not null;default:''" json:"-"`
-	PowerOperationReportSeq  int64                  `gorm:"column:power_operation_report_seq;not null;default:0" json:"-"`
-	PowerOperationReportedAt *time.Time             `gorm:"column:power_operation_reported_at" json:"-"`
+	PowerOperation *SandboxPowerOperation `gorm:"column:power_operation;type:text;serializer:json" json:"-"`
 	// DeleteError is why the last attempt to remove a sandbox being deleted
 	// failed, and DeleteErrorAt when it was made (ADR 26-12-05-146 §1). A purge
 	// is never settled, so ErrorMessage stays empty while it retries; this is
@@ -1876,7 +1862,10 @@ type Sandbox struct {
 	// that explains why the container was rebuilt, and is replaced by the next.
 	AutomaticRepair *AutomaticRepair `gorm:"column:automatic_repair;type:text;serializer:json" json:"automaticRepair,omitempty" doc:"The last repair recorded automatically for this sandbox, when one has been"`
 	SecretState     []byte           `gorm:"column:secret_state" json:"-"`
-	LastActiveAt    *time.Time       `gorm:"column:last_active_at;index" json:"lastActiveAt,omitempty" doc:"Last observed activity timestamp" format:"date-time"`
+	// LastActiveAt is when the reconciler last started the sandbox. A client
+	// access is recorded in SandboxAgentReport.LastActiveAt, and the API
+	// serves the later of the two.
+	LastActiveAt *time.Time `gorm:"column:last_active_at;index" json:"lastActiveAt,omitempty" doc:"Last observed activity timestamp" format:"date-time"`
 	// RuntimeState is the power axis: what the container is doing, as observed
 	// by the pool agent hosting it. Store.ApplySandboxStateReports is its only
 	// writer, and Store.UpdateSandbox omits it so no other path can carry a
@@ -1886,22 +1875,19 @@ type Sandbox struct {
 	// (ADR 26-10-29-316). Neither is the same as `stopped`.
 	RuntimeState          string     `gorm:"column:runtime_state;not null;type:text;default:''" json:"runtimeState,omitempty" doc:"Observed power state, reported by the pool agent hosting the sandbox. Empty until one has reported, and again once an archived sandbox's pool has synced without it." enum:"starting,running,stopping,stopped,suspended"`
 	RuntimeStateChangedAt *time.Time `gorm:"column:runtime_state_changed_at" json:"runtimeStateChangedAt,omitempty" doc:"When RuntimeState last changed to its current value" format:"date-time"`
-	// StateReportedAt and StateReportSeq order the runtime's state reports
-	// (ADR 0017 §10). A report older than what is already recorded is ignored,
-	// so a delayed transition cannot overwrite a newer complete sync.
-	StateReportedAt *time.Time `gorm:"column:state_reported_at" json:"stateReportedAt,omitempty" doc:"When the hosting pool agent last reported this sandbox's state" format:"date-time"`
-	StateReportBoot string     `gorm:"column:state_report_boot;not null;type:text;default:''" json:"-" doc:"Boot ID of the pool agent that produced the recorded state report"`
-	StateReportSeq  int64      `gorm:"column:state_report_seq;not null;default:0" json:"-" doc:"Sequence number of the recorded state report within its reporting agent's boot"`
-	// AgentStatus and AgentStatusObservedAt are the sandbox-agent-computed git
-	// status, harness session state, and connection counts pushed periodically
-	// by the hosting pool-agent (ADR 0030) — a distinct channel from
-	// StateReportedAt above, which is pool-agent's own observed container power
-	// state (ADR 0017 §10).
-	AgentProbeAt          *time.Time `gorm:"column:agent_probe_at" json:"-"`
-	AgentUnreachable      *string    `gorm:"column:agent_unreachable;type:text" json:"-"`
-	AgentStatus           RawJSON    `gorm:"column:agent_status;type:text" json:"agentStatus,omitempty" doc:"Latest sandbox-agent-reported git/session/connection status, pushed periodically by the hosting pool-agent"`
-	AgentStatusObservedAt *time.Time `gorm:"column:agent_status_observed_at" json:"agentStatusObservedAt,omitempty" doc:"When AgentStatus was observed by sandbox-agent" format:"date-time"`
-	// AgentStatusEarlierRun is that AgentStatus was sampled in an earlier run
+	// AgentProbeAt is when the sandbox last changed between power states. A
+	// status whose probe is older is refused: it describes the state before
+	// (Store.UpdateSandboxAgentStatus). Until the sandbox's reports have moved
+	// to their own tables it also holds each status probe.
+	AgentProbeAt     *time.Time `gorm:"column:agent_probe_at" json:"-"`
+	AgentUnreachable *string    `gorm:"column:agent_unreachable;type:text" json:"-"`
+	// AgentFacts is what the server acts on of the status the sandbox's agent
+	// last reported. The status itself is SandboxAgentReport's. It is null in
+	// the database until the sandbox's reports have moved to their own tables,
+	// and the store then reads it out of the old agent_status column
+	// (loadUnmovedFacts).
+	AgentFacts *SandboxAgentFacts `gorm:"column:agent_facts;type:text;serializer:json" json:"-"`
+	// AgentStatusEarlierRun is that the last status was sampled in an earlier run
 	// of the sandbox: set when it leaves running, cleared by the next status.
 	// A status from an earlier run asks for no power-down, so the control
 	// plane sends only what the current run asked for (ADR 26-12-09-943 §3).
@@ -1915,16 +1901,6 @@ type Sandbox struct {
 	// record keeps only the last report rather than a series.
 	ProvisionProgress   RawJSON    `gorm:"column:provision_progress;type:text" json:"provisionProgress,omitempty" doc:"Latest provisioning progress reported by the hosting pool-agent, such as an image pull in flight"`
 	ProvisionProgressAt *time.Time `gorm:"column:provision_progress_at" json:"provisionProgressAt,omitempty" doc:"When ProvisionProgress was observed" format:"date-time"`
-	// Resources is this sandbox's CPU, memory and disk consumption, computed by
-	// the hosting pool agent and pushed on its own channel (ADR 0071, resource accounting) — a third
-	// observation channel alongside AgentStatus above and RuntimeState.
-	//
-	// The rates in it are comparable with every other sandbox in the same pool
-	// and only with those: one agent polls all of its own sandboxes on one tick
-	// and differences them over that same window, while another pool's agent
-	// ticks on its own schedule.
-	Resources           RawJSON    `gorm:"column:resources;type:text" json:"resources,omitempty" doc:"Latest CPU, memory and disk consumption for this sandbox, computed by the hosting pool agent"`
-	ResourcesObservedAt *time.Time `gorm:"column:resources_observed_at" json:"resourcesObservedAt,omitempty" doc:"When Resources was observed" format:"date-time"`
 	// StartedFrom is what the sandbox's current container or machine was made
 	// from — one of its pool's snapshots, by key, or the sandbox base image —
 	// as the pool reported it on the state channel, stored in the API's
@@ -1936,10 +1912,12 @@ type Sandbox struct {
 	// in the meta file inside the sandbox (ADR 0136). The copy is what a
 	// listing filters on and what a stopped sandbox is read as; the file is
 	// what is true. Two paths write the copy — the status report, and a meta
-	// write the sandbox has answered — and MetaObservedAt orders them: both are
-	// stamped on the sandbox's own clock, and only a newer observation replaces
-	// an older one, so a status poll read before a write cannot land after it
-	// and undo it.
+	// write the sandbox has answered — and the time each was observed orders
+	// them: both are stamped on the sandbox's own clock, and only a newer
+	// observation replaces an older one, so a status poll read before a write
+	// cannot land after it and undo it. MetaObservedAt is the time of the last
+	// one that changed the row, and SandboxAgentReport.MetaObservedAt that of
+	// the last status that carried them.
 	Tags map[string]string `gorm:"column:tags;type:text;serializer:json" json:"tags,omitempty" doc:"The sandbox's tags as it last reported them"`
 	// MetaName is a copy of the name in that same file (ADR 26-10-12-026):
 	// what a person or the agent calls the sandbox, and what a listing shows
@@ -2193,14 +2171,8 @@ func (s *Sandbox) runningDisplayState() string {
 	if s.AgentUnreachable != nil {
 		return "degraded"
 	}
-	var status struct {
-		Provision *struct {
-			Ready bool   `json:"ready"`
-			Error string `json:"error"`
-		} `json:"provision"`
-	}
-	if json.Unmarshal(s.AgentStatus, &status) == nil && status.Provision != nil && !status.Provision.Ready {
-		if status.Provision.Error != "" {
+	if facts := s.AgentFacts; facts != nil && facts.Provisioning {
+		if facts.ProvisionFailed {
 			return "error"
 		}
 		return "starting"
@@ -3356,6 +3328,9 @@ func AllModels() []any {
 		&SandboxSourceReset{},
 		&SandboxModelUsage{},
 		&SandboxModelUsageTotal{},
+		&SandboxAgentReport{},
+		&SandboxResourceReport{},
+		&SandboxStateWatermark{},
 		&SecretPlanObservation{},
 		&SandboxSuspendReceipt{},
 		&SSHKey{},

@@ -35274,8 +35274,9 @@ func (s *SandboxResourceConsumptionAdditional) init() SandboxResourceConsumption
 // Ref: #/components/schemas/SandboxRuntime
 type SandboxRuntime struct {
 	SourceDeliveries OptSandboxRuntimeSourceDeliveries `json:"sourceDeliveries"`
-	// Latest sandbox-agent-reported git/session/connection status, pushed periodically by the hosting
-	// pool-agent.
+	// Latest sandbox-agent-reported git/session/connection status, pushed periodically by the
+	// hosting pool-agent. The raw counters of the sandbox's processes are left out;
+	// runtime.resources has its CPU, memory and busiest processes.
 	AgentStatus OptNilSandboxRuntimeAgentStatus `json:"agentStatus"`
 	// When agentStatus was observed by sandbox-agent.
 	AgentStatusObservedAt OptDateTime            `json:"agentStatusObservedAt"`
@@ -35662,8 +35663,9 @@ func (s *SandboxRuntime) SetOomKill(val OptSandboxOOMKill) {
 	s.OomKill = val
 }
 
-// Latest sandbox-agent-reported git/session/connection status, pushed periodically by the hosting
-// pool-agent.
+// Latest sandbox-agent-reported git/session/connection status, pushed periodically by the
+// hosting pool-agent. The raw counters of the sandbox's processes are left out;
+// runtime.resources has its CPU, memory and busiest processes.
 type SandboxRuntimeAgentStatus map[string]jx.Raw
 
 func (s *SandboxRuntimeAgentStatus) init() SandboxRuntimeAgentStatus {

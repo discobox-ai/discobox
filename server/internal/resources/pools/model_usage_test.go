@@ -78,13 +78,13 @@ func TestReportedModelUsageSumsTheLatestOfEachSeries(t *testing.T) {
 
 	reportUsage(t, svc, "pool-a", at, usageEntry("sandbox-a", "series-1", opus(1, 10, 100, 5)))
 	reportUsage(t, svc, "pool-a", at.Add(30*time.Second), usageEntry("sandbox-a", "series-1", opus(3, 30, 900, 20)))
-	usage, sandbox := sandboxUsage(t, svc, "sandbox-a")
+	usage, _ := sandboxUsage(t, svc, "sandbox-a")
 	if usage.Total.Requests != 3 || usage.Total.Input != 30 || usage.Total.CacheRead != 900 {
 		t.Fatalf("total after two reports of one series = %+v, want the latest report's", usage.Total)
 	}
 	// The tokens are not stored twice: the resource entry is without them.
-	if strings.Contains(string(sandbox.Resources), "claude-opus-5-5") {
-		t.Fatalf("resources carry the model tokens: %s", sandbox.Resources)
+	if resources := reportsOf(t, svc, "sandbox-a").Resources.Resources; strings.Contains(string(resources), "claude-opus-5-5") {
+		t.Fatalf("resources carry the model tokens: %s", resources)
 	}
 
 	reportUsage(t, svc, "pool-a", at.Add(time.Minute), usageEntry("sandbox-a", "series-2", opus(1, 7, 0, 2),
@@ -220,7 +220,7 @@ func TestReportedModelUsageSurvivesTheAPIProjection(t *testing.T) {
 	svc, _ := newAgentServiceTestFixture(t)
 	reportUsage(t, svc, "pool-a", time.Now().UTC(), usageEntry("sandbox-a", "series-1", serverapi.ModelTokenCounts{Model: "m", Requests: 1, InputTokens: 3}))
 	_, sandbox := sandboxUsage(t, svc, "sandbox-a")
-	got, err := services.SandboxToAPI(context.Background(), sandbox, storedUsage(t, svc, "sandbox-a"), services.SandboxUpgradeBasis{})
+	got, err := services.SandboxToAPI(context.Background(), sandbox, model.SandboxReports{}, storedUsage(t, svc, "sandbox-a"), services.SandboxUpgradeBasis{})
 	if err != nil {
 		t.Fatalf("SandboxToAPI: %v", err)
 	}
@@ -243,7 +243,7 @@ func TestAStoredUsageOfAnOlderShapeStillServes(t *testing.T) {
 	reportUsage(t, svc, "pool-a", time.Now().UTC(), usageEntry("sandbox-a", "series-1", serverapi.ModelTokenCounts{Model: "m", Requests: 1, InputTokens: 3}))
 	_, sandbox := sandboxUsage(t, svc, "sandbox-a")
 
-	got, err := services.SandboxToAPI(context.Background(), sandbox, model.RawJSON(`{"models":[{"model":"m","requests":1}]}`), services.SandboxUpgradeBasis{})
+	got, err := services.SandboxToAPI(context.Background(), sandbox, model.SandboxReports{}, model.RawJSON(`{"models":[{"model":"m","requests":1}]}`), services.SandboxUpgradeBasis{})
 	if err != nil {
 		t.Fatalf("SandboxToAPI of an older document: %v", err)
 	}
@@ -251,7 +251,7 @@ func TestAStoredUsageOfAnOlderShapeStillServes(t *testing.T) {
 		t.Fatalf("usage = %+v (set %v), want the older document served whole", usage, ok)
 	}
 
-	got, err = services.SandboxToAPI(context.Background(), sandbox, model.RawJSON(`["not an object"]`), services.SandboxUpgradeBasis{})
+	got, err = services.SandboxToAPI(context.Background(), sandbox, model.SandboxReports{}, model.RawJSON(`["not an object"]`), services.SandboxUpgradeBasis{})
 	if err != nil {
 		t.Fatalf("SandboxToAPI of an unreadable document: %v", err)
 	}
@@ -271,7 +271,7 @@ func TestReportedModelUsageClearsWhenItsSeriesEmpties(t *testing.T) {
 	}
 	reportUsage(t, svc, "pool-a", at.Add(30*time.Second), usageEntry("sandbox-a", "series-1"))
 	_, sandbox := sandboxUsage(t, svc, "sandbox-a")
-	got, err := services.SandboxToAPI(context.Background(), sandbox, storedUsage(t, svc, "sandbox-a"), services.SandboxUpgradeBasis{})
+	got, err := services.SandboxToAPI(context.Background(), sandbox, model.SandboxReports{}, storedUsage(t, svc, "sandbox-a"), services.SandboxUpgradeBasis{})
 	if err != nil {
 		t.Fatalf("SandboxToAPI: %v", err)
 	}
@@ -324,7 +324,7 @@ func TestAFailedModelUsageWriteKeepsTheReportsResources(t *testing.T) {
 		usageEntry("sandbox-a", "series-1", serverapi.ModelTokenCounts{Model: "m", Requests: 1, InputTokens: 3}),
 		serverapi.SandboxResourceConsumption{SandboxId: "sandbox-c"})
 	for _, id := range []string{"sandbox-a", "sandbox-c"} {
-		if _, sandbox := sandboxUsage(t, svc, id); len(sandbox.Resources) == 0 {
+		if len(reportsOf(t, svc, id).Resources.Resources) == 0 {
 			t.Fatalf("%s resources not stored after a failed usage write", id)
 		}
 	}

@@ -307,6 +307,10 @@ func (s *Service) ReportSandboxAgentStatus(ctx context.Context, poolID string, p
 		if !hosted[sandboxID] {
 			continue
 		}
+		observedAt, ok := model.ReportedTime(entry.ObservedAt)
+		if !ok {
+			continue
+		}
 		message := entry.Unreachable.Or("")
 		sample, hasSample := entry.Status.Get()
 		if message != "" {
@@ -316,12 +320,23 @@ func (s *Service) ReportSandboxAgentStatus(ctx context.Context, poolID string, p
 		} else if !hasSample {
 			continue
 		}
+		// The raw counters of every process, which the pool agent turns into
+		// the rates of the resource report. Nothing reads them here, and they
+		// are most of a status (ADR 26-12-31-025 §2).
+		delete(sample, "resources")
 		status, err := json.Marshal(sample)
 		if err != nil {
 			continue
 		}
-		lastActive := reportedLastAccess(sample, entry.ObservedAt)
-		err = s.store.UpdateSandboxAgentStatus(ctx, pool.ProjectID, sandboxID, status, entry.ObservedAt, lastActive, poolID, probeAt, message)
+		report := store.SandboxAgentStatusReport{
+			ProjectID: pool.ProjectID, PoolID: poolID, SandboxID: sandboxID,
+			Status: status, ObservedAt: observedAt, LastActiveAt: reportedLastAccess(sample, observedAt),
+			ProbeAt: probeAt, Unreachable: message,
+		}
+		if meta, ok := reportedMeta(sample); ok {
+			report.Meta = &meta
+		}
+		err = s.store.UpdateSandboxAgentStatus(ctx, report)
 		if errors.Is(err, store.ErrNotFound) {
 			continue
 		}
@@ -348,11 +363,6 @@ func (s *Service) ReportSandboxAgentStatus(ctx context.Context, poolID string, p
 				if err := s.store.ObserveSourceResets(ctx, pool.ProjectID, poolID, sandboxID, resets); err != nil {
 					return err
 				}
-			}
-		}
-		if meta, ok := reportedMeta(sample); ok {
-			if err := s.store.UpdateSandboxMeta(ctx, pool.ProjectID, sandboxID, meta, entry.ObservedAt); err != nil {
-				return err
 			}
 		}
 		if s.sandboxReporter != nil {
@@ -547,8 +557,9 @@ func (s *Service) ReportPoolResources(ctx context.Context, poolID string, input 
 		// A sandbox that reported no counters still reported its disk, and its
 		// entry has no observation time of its own; the report's own time is
 		// what makes it possible to tell fresh accounting from stale.
-		observedAt := entry.ObservedAt.Or(reportedAt)
-		if observedAt.IsZero() {
+		// The same goes for a time the sandbox gave that cannot be used.
+		observedAt, ok := model.ReportedTime(entry.ObservedAt.Or(reportedAt))
+		if !ok || observedAt.IsZero() {
 			observedAt = reportedAt
 		}
 		if err := s.store.UpdateSandboxResources(ctx, pool.ProjectID, sandboxID, resources, observedAt); err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -679,8 +690,11 @@ func reportedLastAccess(status map[string]jx.Raw, observedAt time.Time) *time.Ti
 		if session.AttacherCount > 0 && observedAt.After(latest) {
 			latest = observedAt
 		}
-		if at := session.LastAccessedAt; at != nil && at.After(latest) {
-			latest = *at
+		if session.LastAccessedAt == nil {
+			continue
+		}
+		if at, ok := model.ReportedTime(*session.LastAccessedAt); ok && at.After(latest) {
+			latest = at
 		}
 	}
 	if latest.IsZero() {

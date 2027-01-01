@@ -158,17 +158,17 @@ flowchart LR
   `MintSandboxAgentStatusTokens` always mints the hardcoded `status:read`
   and `inventory:read` scopes via `ControlPlane.CreateSandboxAgentToken`,
   never a caller-supplied one, so this endpoint can never be used to obtain a broader sandbox-agent
-  token. `ReportSandboxAgentStatus` and `ReportPoolResources` write their
-  sandbox columns through narrow column updates
-  (`store.UpdateSandboxAgentStatus`, `store.UpdateSandboxResources`), not
-  `UpdateSandbox`/`WithGeneration` — this telemetry is outside the
-  desired/observed generation contract and a whole-row save would risk
-  clobbering concurrent desired-state writes. Agent status also moves a
-  sandbox's `LastActiveAt` forward from the reported session access, and
-  records the reported `meta` through `store.UpdateSandboxMeta` (ADR 0136); a
-  report without it leaves the recorded copy alone.
+  token. `ReportSandboxAgentStatus` and `ReportPoolResources` write each
+  sandbox's row in the report tables (`store.UpdateSandboxAgentStatus`,
+  `store.UpdateSandboxResources`), not through `UpdateSandbox` or
+  `WithGeneration`: this telemetry is outside the desired/observed generation
+  contract. Agent status also carries the last session access and the reported
+  `meta` (ADR 0136), recorded in the same transaction; a report without `meta`
+  leaves the recorded copy alone. The ingest removes the status's `resources`
+  member, the raw process counters, before it stores the status
+  ([ADR 26-12-31-025](../../../../docs/adr/26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md) §2).
   `ReportPoolResources` stores the pool-wide half on the pool row and each
-  sandbox's half on that sandbox's row; the pool's snapshots ride the
+  sandbox's half in `sandbox_resource_reports`; the pool's snapshots ride the
   pool-wide half, stored as reported and read by nothing on the server
   ([ADR 26-11-17-316](../../../../docs/adr/26-11-17-316-a-pool-reports-its-snapshots-and-each-box-what-it-started-from.md) §4).
   A sandbox entry's `models` is not stored with its resources

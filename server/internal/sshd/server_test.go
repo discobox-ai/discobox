@@ -85,6 +85,14 @@ func (f *fakeSandboxService) UpgradeBasis(context.Context, string) (services.San
 func (f *fakeSandboxService) SandboxModelUsage(context.Context, ...string) (map[string]model.RawJSON, error) {
 	panic("not implemented")
 }
+
+func (f *fakeSandboxService) SandboxReports(context.Context, string) (model.SandboxReports, error) {
+	return model.SandboxReports{}, nil
+}
+
+func (f *fakeSandboxService) ListSandboxReports(context.Context, ...string) (map[string]model.SandboxReports, error) {
+	return nil, nil
+}
 func (f *fakeSandboxService) PurgeSandbox(context.Context, string, string) error {
 	panic("not implemented")
 }

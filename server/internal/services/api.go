@@ -225,6 +225,12 @@ type SandboxService interface {
 	// sandbox ID, for the API mappers. One with no usage has no entry. The
 	// caller has already read the sandboxes, so it checks no access.
 	SandboxModelUsage(ctx context.Context, sandboxIDs ...string) (map[string]model.RawJSON, error)
+	// SandboxReports is what was last reported about one sandbox, for the API
+	// mappers. Like SandboxModelUsage it checks no access.
+	SandboxReports(ctx context.Context, sandboxID string) (model.SandboxReports, error)
+	// ListSandboxReports is SandboxReports for the sandboxes of a listing, by
+	// sandbox ID.
+	ListSandboxReports(ctx context.Context, sandboxIDs ...string) (map[string]model.SandboxReports, error)
 	// ListSandboxes filters on the sandboxes' recorded tags as well as where
 	// they came from; no selectors lists them whatever their tags.
 	ListSandboxes(ctx context.Context, projectID, sourceRoot string, originKeys []string, tags []sandboxmeta.Selector, parent string) ([]model.Sandbox, error)

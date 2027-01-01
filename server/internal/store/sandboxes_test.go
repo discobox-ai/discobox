@@ -370,7 +370,7 @@ func TestUpdateSandboxAgentStatusRoundTrip(t *testing.T) {
 
 	observedAt := time.Now().UTC().Truncate(time.Second)
 	payload := model.RawJSON(`{"sessions":[{"state":"running"}]}`)
-	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, payload, observedAt, nil, "", time.Time{}, ""); err != nil {
+	if err := s.UpdateSandboxAgentStatus(ctx, store.SandboxAgentStatusReport{ProjectID: "project-1", SandboxID: sandbox.ID, Status: payload, ObservedAt: observedAt}); err != nil {
 		t.Fatalf("update agent status: %v", err)
 	}
 
@@ -378,11 +378,12 @@ func TestUpdateSandboxAgentStatusRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get sandbox: %v", err)
 	}
-	if string(got.AgentStatus) != string(payload) {
-		t.Fatalf("agentStatus = %s, want %s", got.AgentStatus, payload)
+	report := reportsOf(t, s, sandbox.ID).Agent
+	if string(report.Status) != string(payload) {
+		t.Fatalf("agentStatus = %s, want %s", report.Status, payload)
 	}
-	if got.AgentStatusObservedAt == nil || !got.AgentStatusObservedAt.Equal(observedAt) {
-		t.Fatalf("agentStatusObservedAt = %v, want %v", got.AgentStatusObservedAt, observedAt)
+	if report.ObservedAt == nil || !report.ObservedAt.Equal(observedAt) {
+		t.Fatalf("agentStatusObservedAt = %v, want %v", report.ObservedAt, observedAt)
 	}
 	// The generation-guarded desired-state contract is untouched by this write.
 	if got.Generation != sandbox.Generation {
@@ -394,7 +395,7 @@ func TestUpdateSandboxAgentStatusUnknownSandboxReturnsNotFound(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t)
 	createTestPool(t, s, "project-1", "pool-1")
-	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", "does-not-exist", model.RawJSON(`{}`), time.Now().UTC(), nil, "", time.Time{}, ""); !errors.Is(err, store.ErrNotFound) {
+	if err := s.UpdateSandboxAgentStatus(ctx, store.SandboxAgentStatusReport{ProjectID: "project-1", SandboxID: "does-not-exist", Status: model.RawJSON(`{}`), ObservedAt: time.Now().UTC()}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("update agent status for unknown sandbox = %v, want ErrNotFound", err)
 	}
 }
@@ -416,7 +417,7 @@ func TestUpdateSandboxAgentStatusComposesWithConcurrentFieldUpdates(t *testing.T
 	}
 
 	observedAt := time.Now().UTC().Truncate(time.Second)
-	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, model.RawJSON(`{"sessions":[]}`), observedAt, nil, "", time.Time{}, ""); err != nil {
+	if err := s.UpdateSandboxAgentStatus(ctx, store.SandboxAgentStatusReport{ProjectID: "project-1", SandboxID: sandbox.ID, Status: model.RawJSON(`{"sessions":[]}`), ObservedAt: observedAt}); err != nil {
 		t.Fatalf("update agent status: %v", err)
 	}
 
@@ -439,9 +440,19 @@ func TestUpdateSandboxAgentStatusComposesWithConcurrentFieldUpdates(t *testing.T
 	if got.Name != "renamed" {
 		t.Fatalf("name = %q, want renamed", got.Name)
 	}
-	if got.AgentStatusObservedAt == nil || !got.AgentStatusObservedAt.Equal(observedAt) {
-		t.Fatalf("agentStatusObservedAt = %v, want %v (must survive a concurrent field update from a fresh read)", got.AgentStatusObservedAt, observedAt)
+	if report := reportsOf(t, s, sandbox.ID).Agent; report.ObservedAt == nil || !report.ObservedAt.Equal(observedAt) {
+		t.Fatalf("agentStatusObservedAt = %v, want %v (must survive a concurrent field update from a fresh read)", report.ObservedAt, observedAt)
 	}
+}
+
+// reportsOf is what the store holds of the last reports about a sandbox.
+func reportsOf(t *testing.T, s *store.Store, sandboxID string) model.SandboxReports {
+	t.Helper()
+	reports, err := s.SandboxReports(t.Context(), sandboxID)
+	if err != nil {
+		t.Fatalf("read reports: %v", err)
+	}
+	return reports[sandboxID]
 }
 
 func newTestStore(t *testing.T) *store.Store {
@@ -518,38 +529,34 @@ func TestUpdateSandboxAgentStatusLastActiveOnlyMovesForward(t *testing.T) {
 	}
 
 	first := time.Date(2026, 8, 13, 10, 0, 0, 0, time.UTC)
-	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, model.RawJSON(`{}`), first, &first, "", time.Time{}, ""); err != nil {
+	if err := s.UpdateSandboxAgentStatus(ctx, store.SandboxAgentStatusReport{ProjectID: "project-1", SandboxID: sandbox.ID, Status: model.RawJSON(`{}`), ObservedAt: first, LastActiveAt: &first}); err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	got, err := s.GetSandbox(ctx, "project-1", sandbox.ID)
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
-	if got.LastActiveAt == nil || !got.LastActiveAt.Equal(first) {
+	if got := reportsOf(t, s, sandbox.ID).Agent; got.LastActiveAt == nil || !got.LastActiveAt.Equal(first) {
 		t.Fatalf("lastActiveAt = %v, want %v", got.LastActiveAt, first)
 	}
 
 	earlier := first.Add(-time.Hour)
-	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, model.RawJSON(`{}`), earlier, &earlier, "", time.Time{}, ""); err != nil {
+	if err := s.UpdateSandboxAgentStatus(ctx, store.SandboxAgentStatusReport{ProjectID: "project-1", SandboxID: sandbox.ID, Status: model.RawJSON(`{}`), ObservedAt: earlier, LastActiveAt: &earlier}); err != nil {
 		t.Fatalf("update older: %v", err)
 	}
-	if got, err = s.GetSandbox(ctx, "project-1", sandbox.ID); err != nil || !got.LastActiveAt.Equal(first) {
-		t.Fatalf("lastActiveAt = %v (err %v), want unchanged %v", got.LastActiveAt, err, first)
+	if got := reportsOf(t, s, sandbox.ID).Agent; !got.LastActiveAt.Equal(first) {
+		t.Fatalf("lastActiveAt = %v, want unchanged %v", got.LastActiveAt, first)
 	}
 
 	later := first.Add(time.Hour)
-	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, model.RawJSON(`{}`), later, &later, "", time.Time{}, ""); err != nil {
+	if err := s.UpdateSandboxAgentStatus(ctx, store.SandboxAgentStatusReport{ProjectID: "project-1", SandboxID: sandbox.ID, Status: model.RawJSON(`{}`), ObservedAt: later, LastActiveAt: &later}); err != nil {
 		t.Fatalf("update newer: %v", err)
 	}
-	if got, err = s.GetSandbox(ctx, "project-1", sandbox.ID); err != nil || !got.LastActiveAt.Equal(later) {
-		t.Fatalf("lastActiveAt = %v (err %v), want %v", got.LastActiveAt, err, later)
+	if got := reportsOf(t, s, sandbox.ID).Agent; !got.LastActiveAt.Equal(later) {
+		t.Fatalf("lastActiveAt = %v, want %v", got.LastActiveAt, later)
 	}
 
-	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, model.RawJSON(`{}`), later, nil, "", time.Time{}, ""); err != nil {
+	if err := s.UpdateSandboxAgentStatus(ctx, store.SandboxAgentStatusReport{ProjectID: "project-1", SandboxID: sandbox.ID, Status: model.RawJSON(`{}`), ObservedAt: later}); err != nil {
 		t.Fatalf("update without access: %v", err)
 	}
-	if got, err = s.GetSandbox(ctx, "project-1", sandbox.ID); err != nil || !got.LastActiveAt.Equal(later) {
-		t.Fatalf("lastActiveAt = %v (err %v), want untouched %v", got.LastActiveAt, err, later)
+	if got := reportsOf(t, s, sandbox.ID).Agent; !got.LastActiveAt.Equal(later) {
+		t.Fatalf("lastActiveAt = %v, want untouched %v", got.LastActiveAt, later)
 	}
 }
 
@@ -562,10 +569,14 @@ func TestSandboxPowerStatusIsReadInItsProject(t *testing.T) {
 	if err := s.CreateSandbox(ctx, &model.Sandbox{ID: "sandbox-1", ProjectID: "project-1", PoolID: "pool-1", CreatedByUserID: "user-1", Name: "one"}); err != nil {
 		t.Fatal(err)
 	}
-	status := `{"autostop":{"idle":true}}`
+	if err := s.UpdateSandboxAgentStatus(ctx, store.SandboxAgentStatusReport{
+		ProjectID: "project-1", SandboxID: "sandbox-1", Status: model.RawJSON(`{"autostop":{"idle":true}}`), ObservedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Transaction(ctx, func(_ *store.Store, tx *gorm.DB) error {
 		return tx.Model(&model.Sandbox{}).Where("id = ?", "sandbox-1").Updates(map[string]any{
-			"runtime_state": model.SandboxRuntimeStateRunning, "agent_status": status, "agent_status_earlier_run": true,
+			"runtime_state": model.SandboxRuntimeStateRunning, "agent_status_earlier_run": true,
 		}).Error
 	}); err != nil {
 		t.Fatal(err)
@@ -575,8 +586,8 @@ func TestSandboxPowerStatusIsReadInItsProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.RuntimeState != model.SandboxRuntimeStateRunning || string(got.AgentStatus) != status || !got.AgentStatusEarlierRun {
-		t.Errorf("power status = %q, %s, earlier run %t", got.RuntimeState, got.AgentStatus, got.AgentStatusEarlierRun)
+	if got.RuntimeState != model.SandboxRuntimeStateRunning || got.AgentFacts == nil || got.AgentFacts.PowerDown != model.SandboxPowerDownIdle || !got.AgentStatusEarlierRun {
+		t.Errorf("power status = %q, %+v, earlier run %t", got.RuntimeState, got.AgentFacts, got.AgentStatusEarlierRun)
 	}
 	for _, key := range [][2]string{{"project-2", "sandbox-1"}, {"project-1", "sandbox"}} {
 		if _, err := s.SandboxPowerStatus(ctx, key[0], key[1]); !errors.Is(err, store.ErrNotFound) {
@@ -678,7 +689,7 @@ func TestAgentReachabilityPreservesSampleAndRejectsLateFailures(t *testing.T) {
 	}
 	sample := model.RawJSON(`{"sessions":[]}`)
 	report := func(at time.Time, status model.RawJSON, unreachable string) error {
-		return s.UpdateSandboxAgentStatus(ctx, "project-1", sb.ID, status, at, nil, "pool-1", at, unreachable)
+		return s.UpdateSandboxAgentStatus(ctx, store.SandboxAgentStatusReport{ProjectID: "project-1", SandboxID: sb.ID, Status: status, ObservedAt: at, PoolID: "pool-1", ProbeAt: at, Unreachable: unreachable})
 	}
 	if err := report(boot.Add(time.Second), sample, ""); err != nil {
 		t.Fatal(err)
@@ -691,8 +702,8 @@ func TestAgentReachabilityPreservesSampleAndRejectsLateFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.DisplayState() != "degraded" || got.RuntimeMessage() == nil || *got.RuntimeMessage() != "agent connection refused" || !bytes.Equal(got.AgentStatus, sample) {
-		t.Fatalf("outage projection: state=%s message=%v status=%s", got.DisplayState(), got.RuntimeMessage(), got.AgentStatus)
+	if got.DisplayState() != "degraded" || got.RuntimeMessage() == nil || *got.RuntimeMessage() != "agent connection refused" || !bytes.Equal(reportsOf(t, s, sb.ID).Agent.Status, sample) {
+		t.Fatalf("outage projection: state=%s message=%v status=%s", got.DisplayState(), got.RuntimeMessage(), reportsOf(t, s, sb.ID).Agent.Status)
 	}
 	if err := report(failAt.Add(time.Second), sample, ""); err != nil {
 		t.Fatal(err)

@@ -43,9 +43,12 @@ type Result struct {
 	RequeueAt time.Time
 
 	// Failure is a failure the reconciler recorded on the resource and settled:
-	// the run failed at what it was for, and retrying it would not help. The
-	// engine counts it (Engine.CountFailure) and settles the row as the rest of
-	// the Result says, with no backoff.
+	// the run failed at what it was for, and retrying it would not help. It is
+	// also the failure of a part of a run that keeps its own timer (RequeueAt),
+	// where a backoff would delay the part that succeeded. The engine counts it
+	// (Engine.CountFailure) and settles the row as the rest of the Result says,
+	// with no backoff. It does not log it, so the reconciler logs one it records
+	// nowhere else.
 	Failure error
 }
 

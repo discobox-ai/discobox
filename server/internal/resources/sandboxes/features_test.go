@@ -40,7 +40,7 @@ func TestCreateKeepsItsFeatures(t *testing.T) {
 	if !maps.Equal(sb.Features, want) {
 		t.Fatalf("stored features = %v, want %v", sb.Features, want)
 	}
-	read, err := services.SandboxToAPI(context.Background(), sb, nil, services.SandboxUpgradeBasis{})
+	read, err := services.SandboxToAPI(context.Background(), sb, model.SandboxReports{}, nil, services.SandboxUpgradeBasis{})
 	if err != nil {
 		t.Fatal(err)
 	}

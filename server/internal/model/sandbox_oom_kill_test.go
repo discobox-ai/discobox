@@ -31,7 +31,7 @@ func TestLastOOMKill(t *testing.T) {
 		"the host's memory":   {`{"oomKills":{"count":1,"last":{"at":"2026-12-02T10:00:00Z","limit":"host","limitBytes":3221225472}}}`, 1 << 30, &model.SandboxOOMKill{At: at, Count: 1, Limit: "host", LimitBytes: 3221225472}},
 		"an unknown limit":    {`{"oomKills":{"count":1,"last":{"at":"2026-12-02T10:00:00Z","limit":"cpuset","limitBytes":5}}}`, 0, &model.SandboxOOMKill{At: at, Count: 1}},
 	} {
-		sb := model.Sandbox{AgentStatus: model.RawJSON(tc.status)}
+		sb := model.Sandbox{AgentFacts: model.SandboxAgentFactsOf([]byte(tc.status), false)}
 		sb.MemoryBytes = tc.memoryBytes
 		got := sb.LastOOMKill()
 		if (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {

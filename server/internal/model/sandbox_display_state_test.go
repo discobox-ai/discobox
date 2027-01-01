@@ -109,7 +109,7 @@ func TestSandboxDisplayStateProvisioning(t *testing.T) {
 		{"legacy", "running", `{}`, "running"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := model.Sandbox{ResourceLifecycle: model.ResourceLifecycle{State: model.SandboxStateReady}, RuntimeState: tc.runtime, AgentStatus: model.RawJSON(tc.status)}
+			s := model.Sandbox{ResourceLifecycle: model.ResourceLifecycle{State: model.SandboxStateReady}, RuntimeState: tc.runtime, AgentFacts: model.SandboxAgentFactsOf([]byte(tc.status), false)}
 			if got := s.DisplayState(); got != tc.want {
 				t.Fatalf("DisplayState() = %q, want %q", got, tc.want)
 			}
@@ -127,7 +127,7 @@ func TestFailedRunningDisplayStateProvisioning(t *testing.T) {
 	} {
 		t.Run(tc.status, func(t *testing.T) {
 			message := "ensure failed"
-			s := model.Sandbox{ResourceLifecycle: model.ResourceLifecycle{DesiredState: "present", State: "failed", ErrorMessage: &message}, RuntimeState: "running", AgentStatus: model.RawJSON(tc.status)}
+			s := model.Sandbox{ResourceLifecycle: model.ResourceLifecycle{DesiredState: "present", State: "failed", ErrorMessage: &message}, RuntimeState: "running", AgentFacts: model.SandboxAgentFactsOf([]byte(tc.status), false)}
 			if got := s.DisplayState(); got != tc.want {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}

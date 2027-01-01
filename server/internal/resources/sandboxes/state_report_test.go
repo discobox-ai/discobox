@@ -148,10 +148,20 @@ func TestStateReportSurvivesAConcurrentReconcileWrite(t *testing.T) {
 	if after.State != model.SandboxStateReady {
 		t.Fatalf("state = %q, want ready: the reconciler still owns the existence axis", after.State)
 	}
-	if after.StateReportBoot != "boot-1" || after.StateReportSeq != 1 {
+	if watermark := watermarkOf(ctx, t, st, "sandbox-1"); watermark.ReportBoot != "boot-1" || watermark.ReportSeq != 1 {
 		t.Fatalf("report watermark = %q/%d, want boot-1/1: a reconcile write must not reset it",
-			after.StateReportBoot, after.StateReportSeq)
+			watermark.ReportBoot, watermark.ReportSeq)
 	}
+}
+
+// watermarkOf is the last state report the store accepted for a sandbox.
+func watermarkOf(ctx context.Context, t *testing.T, st *store.Store, id string) model.SandboxStateWatermark {
+	t.Helper()
+	reports, err := st.SandboxReports(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reports[id].State
 }
 
 // A complete sync is the level-triggered half: a sandbox it omits has no
@@ -209,8 +219,8 @@ func TestStateReportCompleteSyncLeavesUnreadSandboxesAsTheyAre(t *testing.T) {
 	if unread.RuntimeState != model.SandboxRuntimeStateRunning {
 		t.Fatalf("unread sandbox-1 runtime state = %q, want running as it was", unread.RuntimeState)
 	}
-	if unread.StateReportBoot != "" || unread.StateReportedAt != nil {
-		t.Fatalf("unread sandbox-1 watermark = %q at %v, want none written", unread.StateReportBoot, unread.StateReportedAt)
+	if watermark := watermarkOf(ctx, t, st, "sandbox-1"); watermark.ReportBoot != "" || watermark.ReportedAt != nil {
+		t.Fatalf("unread sandbox-1 watermark = %q at %v, want none written", watermark.ReportBoot, watermark.ReportedAt)
 	}
 	if got := runtimeStateOf(ctx, t, st, "sandbox-2"); got != model.SandboxRuntimeStateRunning {
 		t.Fatalf("unread archived sandbox-2 runtime state = %q, want running as it was", got)

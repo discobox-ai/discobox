@@ -53,7 +53,7 @@ func TestCreateKeepsItsSkillsAndRefusesBadOnes(t *testing.T) {
 	if !reflect.DeepEqual(sb.Skills, want) {
 		t.Fatalf("stored skills = %#v, want %#v", sb.Skills, want)
 	}
-	read, err := services.SandboxToAPI(context.Background(), sb, nil, services.SandboxUpgradeBasis{})
+	read, err := services.SandboxToAPI(context.Background(), sb, model.SandboxReports{}, nil, services.SandboxUpgradeBasis{})
 	if err != nil {
 		t.Fatal(err)
 	}

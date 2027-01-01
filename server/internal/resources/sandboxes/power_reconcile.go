@@ -155,8 +155,8 @@ func (r *sandboxPowerReconciler) powerDown(ctx context.Context, sb *model.Sandbo
 	var at *time.Time
 	if wake.Unconfirmed {
 		at = sb.WakeAt
-		if advertised := advertisedWake(sb.AgentStatus); advertised != nil && (at == nil || advertised.Before(*at)) {
-			at = advertised
+		if facts := sb.AgentFacts; facts != nil && facts.WakeAt != nil && (at == nil || facts.WakeAt.Before(*at)) {
+			at = facts.WakeAt
 		}
 	} else if !wake.At.IsZero() {
 		confirmed := wake.At.UTC()
@@ -356,70 +356,21 @@ func (s *Service) MarkPoolDueWakesTx(ctx context.Context, txStore *store.Store, 
 }
 
 // reportedPowerDown is the power-down a running sandbox's last status asked
-// for (powerDownAsked). A status sampled in an earlier run asks for none (ADR
+// for (model.SandboxAgentFacts.PowerDown). A status sampled in an earlier run asks for none (ADR
 // 26-12-09-943 §3): its pool may carry out what it is sent without the
 // sandbox's confirmation, so what it is sent is only what this run asked.
 func reportedPowerDown(sb *model.Sandbox) (PowerDownReason, bool) {
-	if sb.RuntimeState != model.SandboxRuntimeStateRunning || sb.AgentStatusEarlierRun {
+	if sb.RuntimeState != model.SandboxRuntimeStateRunning || sb.AgentStatusEarlierRun || sb.AgentFacts == nil {
 		return "", false
 	}
-	return powerDownAsked(sb.AgentStatus)
-}
-
-// advertisedWake is the earliest pending wake a sandbox status advertised
-// (autostop.wakeAt), nil when it advertised none.
-func advertisedWake(agentStatus []byte) *time.Time {
-	var status struct {
-		Autostop *struct {
-			WakeAt *time.Time `json:"wakeAt"`
-		} `json:"autostop"`
-	}
-	if json.Unmarshal(agentStatus, &status) != nil || status.Autostop == nil || status.Autostop.WakeAt == nil {
-		return nil
-	}
-	at := status.Autostop.WakeAt.UTC()
-	return &at
-}
-
-// powerDownAsked reads the power-down a sandbox status asks for: exit when its
-// primary terminal's shell has exited, which wins over every other (ADR
-// 26-11-16-372 §2), then sleep when a sleep request is pending, blocked when
-// the sandbox reports itself idle while waiting on a person (ADR 26-12-02-054
-// §2), and idle when it reports itself idle. A sandbox whose power the control
-// plane does not hold reports none of them.
-func powerDownAsked(agentStatus []byte) (PowerDownReason, bool) {
-	if len(agentStatus) == 0 {
-		return "", false
-	}
-	var status struct {
-		Autostop *struct {
-			Idle            bool            `json:"idle"`
-			Blocked         bool            `json:"blocked"`
-			Sleep           json.RawMessage `json:"sleep"`
-			PrimaryExitedAt json.RawMessage `json:"primaryExitedAt"`
-		} `json:"autostop"`
-	}
-	if err := json.Unmarshal(agentStatus, &status); err != nil || status.Autostop == nil {
-		return "", false
-	}
-	switch {
-	case len(status.Autostop.PrimaryExitedAt) > 0 && string(status.Autostop.PrimaryExitedAt) != "null":
-		return PowerDownExit, true
-	case len(status.Autostop.Sleep) > 0 && string(status.Autostop.Sleep) != "null":
-		return PowerDownSleep, true
-	case status.Autostop.Idle && status.Autostop.Blocked:
-		return PowerDownBlocked, true
-	case status.Autostop.Idle:
-		return PowerDownIdle, true
-	}
-	return "", false
+	return PowerDownReason(sb.AgentFacts.PowerDown), sb.AgentFacts.PowerDown != ""
 }
 
 // SandboxAgentStatusReported marks the sandbox's power reconcile when the
 // status just recorded asks for a power-down. The reconcile reads that status
 // back and has the runtime confirm it before anything is powered down.
 func (s *Service) SandboxAgentStatusReported(ctx context.Context, projectID, sandboxID string, status json.RawMessage) error {
-	if _, ok := powerDownAsked(status); !ok || s.engine == nil {
+	if s.engine == nil || model.SandboxAgentFactsOf(status, true).PowerDown == "" {
 		return nil
 	}
 	// Drift, not intent: this fires on every status an idle sandbox reports,

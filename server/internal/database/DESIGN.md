@@ -321,6 +321,10 @@ file template this server does not recognize fails the start
    marking the sentinel delivery of every present sandbox still holding a row
    in a variable it runs on, so the binding that no longer applies stops
    being delivered without a restart (`markRuntimeEnvHolders`, #1545),
+   then the merge of any report that an older server wrote to the columns of
+   a sandbox whose reports had moved (`store.MergeSandboxReports`,
+   [ADR 26-12-31-025](../../../docs/adr/26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md)
+   §5),
    then a `sandbox.updated` event for every sandbox that has none or
    whose latest event differs from the store's projection
    (`store.BackfillSandboxEvents`, ADR 26-10-29-316, 26-11-01-560 §2), so the
@@ -423,6 +427,11 @@ unless the identifier is quoted the way GORM writes it. On SQLite it first drops
 any index covering the column and runs with `foreign_keys` off on one pinned
 connection, because SQLite refuses to drop an indexed column and implements the
 drop as a table rebuild.
+
+`model.Sandbox` no longer has the columns that held a sandbox's reports, but a
+server of the release before still reads and writes them. `keepSandboxReportColumns`
+adds them to a database without them, from `model.SandboxReportColumns`, until the
+release that drops them (`store/DESIGN.md`, Reports from before the tables).
 
 The retired apply workflow's nullable, unindexed `sandboxes.applied_commits`
 column is intentionally retained in existing databases to preserve recorded

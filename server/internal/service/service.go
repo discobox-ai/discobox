@@ -397,6 +397,12 @@ func (s *Service) Start(ctx context.Context) error {
 	// run recorded, so health has this run's error for it within seconds
 	// (ADR 26-12-08-903).
 	reconcileEveryPool(ctx, s.store, s.poolControlPlane.SchedulePoolStartupPass, "the server started")
+	// Each pass over the sandboxes' reports arms the next, from this one on
+	// (ADR 26-12-31-025 §5).
+	if err := s.engine.MarkDirty(ctx, sandboxes.SandboxReportsResourceType, sandboxes.SandboxReportsID); err != nil {
+		s.stopFailedStart(ctx)
+		return fmt.Errorf("start the pass over the sandboxes' reports: %w", err)
+	}
 	s.assets.Start(ctx)
 	s.stopPinningUndelivered = runUntilStopped(ctx, s.KeepPinningUndelivered)
 	// The machine under every local pool VM, which only the server can read

@@ -175,14 +175,14 @@ func TestSandboxUpgradeTargetIgnoresTheSandboxsPlatform(t *testing.T) {
 func TestSandboxToAPIIncludesThePlatform(t *testing.T) {
 	sb := sandboxWithHarness("", shellBundle, contentDigest("a"))
 	sb.Platform = platform.Platform{OS: "linux", Arch: "arm64"}
-	out, err := SandboxToAPI(context.Background(), sb, nil, SandboxUpgradeBasis{})
+	out, err := SandboxToAPI(context.Background(), sb, model.SandboxReports{}, nil, SandboxUpgradeBasis{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := out.Platform.Or(""); got != "linux/arm64" {
 		t.Fatalf("platform = %q, want linux/arm64", got)
 	}
-	out, err = SandboxToAPI(context.Background(), sandboxWithHarness("", shellBundle, contentDigest("a")), nil, SandboxUpgradeBasis{})
+	out, err = SandboxToAPI(context.Background(), sandboxWithHarness("", shellBundle, contentDigest("a")), model.SandboxReports{}, nil, SandboxUpgradeBasis{})
 	if err != nil {
 		t.Fatal(err)
 	}

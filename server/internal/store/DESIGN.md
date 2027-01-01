@@ -89,7 +89,7 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   the stall columns' writers (`ApplySandboxStateReports` writes
   `power_operation`).
   One called outside a transaction opens one (`inSandboxTx`). A new writer of
-  `desired_state`, `state`, `runtime_state`, `agent_status`, `tags`,
+  `desired_state`, `state`, `runtime_state`, `agent_facts`, `tags`,
   `meta_name`, `power_down`, `pool_restart`, the stall columns or
   `power_operation` must do the same. An event's `name` is
   `Sandbox.ListedName` of the row (its meta name, else its primary terminal's
@@ -107,7 +107,7 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   is present and stopping, stopped or suspended. `poolRestart` is
   `Sandbox.CurrentPoolRestart`: the recorded pool restart, only while the
   sandbox is present and stopping, stopped or suspended. `oomKill` is
-  `Sandbox.LastOOMKill`, read from `agent_status` running or not (ADR
+  `Sandbox.LastOOMKill`, read from `agent_facts` running or not (ADR
   26-12-01-242 §3), its box limit's size from `size_memory_bytes`.
   `powerOperation` is `Sandbox.CurrentPowerOperation`: the pool's record's
   kind, outcome and message, short of the archive intent, so a change of
@@ -129,7 +129,8 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   the secret of a sign-in that names it (ADR 26-12-18-506 §4). A refusal seen
   again where it was notes nothing. When a binding or a sign-in changes which
   configs own a secret, the store does not follow the change and notes no
-  sandbox. Owners and refusal are derived once, here
+  sandbox. The pass over the reports corrects those sandboxes' events within
+  about a minute (Sandbox Reports, below). Owners and refusal are derived once, here
   (`SecretHarnessOwners`, `rejectionShownOn`), and only on a sandbox whose
   desired state is present. A refusal aged out is cleared, and noted, by the
   secrets resource's expiry sweep (`ClearSecretRejectionsSeenBefore`).
@@ -148,24 +149,26 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   requests the same key-share lock without waiting, so it can fail with
   a retryable conflict while holding a box the rename might need. SQLite
   serializes writers.
-  Ordinary reports hold only the sandbox row and read reference labels
-  without locking them. A rename that follows such a report projects its
+  A report that changes a sandbox holds its report row and the sandbox row,
+  and reads reference labels without locking them. A rename that follows such a report projects its
   committed box state after acquiring that box lock.
 - `Store.Transaction` records the batch just before the outermost transaction
   commits. Each noted sandbox is projected from the row as committed
   (`sandboxEventData`) and compared with its latest event, so a write that moved
-  nothing reported — a heartbeat, a restamp, a rolled-back savepoint — records
+  nothing reported — a restamp, a rolled-back savepoint — records
   nothing. The noted rows are locked in one statement in ID order, their latest
   events read in one, and their approvals and refusals in one query a table
   (`loadSandboxAttention`), whatever the batch's size. A sandbox noted only by
   `UpdateSandboxAgentStatus` (`sandboxStatusChanged`) takes its approvals and
-  refusals from its latest event instead, so the heartbeat stays one read of
-  the row.
+  refusals from its latest event instead. A report that changes nothing the
+  server acts on notes no sandbox, so nothing is compared for it.
 - The projection gaining a field leaves every latest event without it.
   `BackfillSandboxEvents`, on every start, compares each sandbox with its
   latest event and records an update for the ones that differ, so a stream
   opened with no cursor shows the new field; once all match it writes
-  nothing.
+  nothing. The pass over the reports makes the same comparison every minute
+  (`correctSandboxEvents`). It reads without locks, and locks only the
+  sandboxes that do not match.
 - `Seq` comes from `SandboxEventLog.Head`, advanced in the same transaction.
   Its row lock is held to commit, which makes `Seq` order commit order on
   Postgres; it is taken last, after every other lock the transaction holds, so
@@ -212,12 +215,11 @@ every column from an in-memory copy. The copy was read before whatever the
 caller just did, and a concurrent writer's update lands in that window — so the
 save silently replays a stale value.
 
-- `Store.UpdateSandbox` omits `observedSandboxColumns` (runtime state and its
-  report watermark, provisioning progress, resources, what the box was
-  made from, and the power operation the pool reports with its own
-  watermark); only
-  `ApplySandboxStateReports`, `ApplySandboxProgressReports`, and
-  `UpdateSandboxResources` write them. See
+- `Store.UpdateSandbox` omits `observedSandboxColumns` (runtime state,
+  provisioning progress, what the box was made from, and the power operation
+  the pool reports); only `ApplySandboxStateReports` and
+  `ApplySandboxProgressReports` write them. It also omits what an agent status
+  report writes, `agent_facts` among them. See
   [`resources/sandboxes/DESIGN.md`](../resources/sandboxes/DESIGN.md) for who
   owns what and
   [ADR 0034](../../../docs/adr/0034-sandbox-state-and-runtime-state-are-separate-fields.md)
@@ -245,29 +247,30 @@ save silently replays a stale value.
   state and cannot overwrite a concurrent re-pin.
 - A sandbox's create-time skills are a row of `sandbox_skills`, not a column
   of `sandboxes` (ADR 26-12-02-624 §1): SQLite rewrites a whole record that
-  changes size, overflow pages included, and a sandbox's row is written many
-  times a minute. `CreateSandbox` inserts the row in its transaction, only for
+  changes size, overflow pages included, and a sandbox's row is written on
+  every change of its state. `CreateSandbox` inserts the row in its transaction, only for
   a sandbox with skills, and `DeleteSandbox` deletes it in its own. Sandbox
   reads return `skill_names`. Reconciliation and export request the bodies
   with `GetSandbox(..., WithSandboxSkills())`; the store queries
   `sandbox_skills` only when that option is set and the sandbox has names.
   The reconciler includes the bodies in the delivered spec and its fingerprint.
-- State report transactions lock rows in sandbox ID order and read only the
-  state, watermark and power-down fields they need. Deltas select the reported
+- State report transactions lock the watermarks they cover and then the
+  sandboxes they change (Sandbox Reports, below). They read only the state and
+  power-down fields they need. Deltas select the reported
   IDs in the authenticated pool. Complete reports also inspect omitted rows
   to detect missing runtimes and clear archived observations. Progress,
   resource accounting and the last known started-from value stay in place
   unless their owning report supplies a new value.
 - A state report's `powerOperations` list (ADR 26-12-12-853 §5) writes
-  `power_operation` and its own watermark (`power_operation_report_*`,
-  `acceptPowerOperationReport`) and nothing else: no runtime state, no
-  failure, nothing handed to the reconciler. A delta's rows are the union of
-  both lists' sandboxes, locked together in ID order. A complete sync covers
+  `power_operation` and its own watermark (the `power_operation_*` columns of
+  `sandbox_state_watermarks`, `acceptPowerOperationReport`) and nothing else: no runtime state, no
+  failure, nothing handed to the reconciler. A delta covers the union of both
+  lists' sandboxes. A complete sync covers
   every row of the pool, clearing a record it omits, and stamps the
   watermark whether or not the record moved. An archived box is skipped; the
-  put-down of its observation clears its record. A row the state pass
-  writes carries its record in that write (`takePowerOperation`); only the
-  rows it skips get a write of their own. Its event carries the record's
+  put-down of its observation clears its record. Each sandbox
+  that changes gets one write, with its state and its record
+  (`stateReportDecision`). Its event carries the record's
   kind, outcome and message only.
   The server takes the list one release before any agent sends it
   (`server/DESIGN.md` "Several Servers on One Database").
@@ -346,7 +349,8 @@ save silently replays a stale value.
 - A sandbox's `event_seq` is written by the event recorder alone, and
   `UpdateSandbox` omits it (`sandboxEventSeqColumn`): a row saved back from a
   copy read before an event would point it at an older one.
-- Agent telemetry is written as narrow column updates, never a row `Save`:
+- Agent telemetry is written as narrow column updates, never a row `Save`.
+  A sandbox's goes to its report tables (Sandbox Reports, below):
   `UpdateSandboxAgentStatus`, `UpdateSandboxResources`,
   `RecordPoolProvisionProgress`, `RecordPoolResources`.
 - `RecordHostMemoryPressure` is the one writer of a pool's
@@ -468,6 +472,10 @@ providers service answers it with a 409.
 `ErrHarnessConfigNameTaken` is store-owned: `CreateHarnessConfig` or
 `UpdateHarnessConfig` refused by `idx_harness_config_project_name`. The harness
 config service checks no name first either.
+`ErrSandboxReportsMoved` is store-owned. `ApplySandboxStateReports` returns it
+when a sandbox's reports moved to their own tables during the transaction. The
+caller ends the transaction, calls `MoveReportedSandboxes`, and runs the whole
+transaction again.
 
 Map database-specific not-found errors to `ErrNotFound` at the store boundary
 (`mapNotFound`). Use `ErrGenerationConflict` when a generation-guarded or
@@ -491,7 +499,9 @@ Keep files split by resource area:
 | `id_lookup.go` | `firstByID`: exact or unique-prefix ID lookup. |
 | `projects.go`, `users.go` | Projects, members, per-user defaults, users, project user keys. |
 | `harness_configs.go` | Harness configs. |
-| `sandboxes.go` | Sandbox desired-state persistence, reconcile scans, archive expiry, agent-status/resource telemetry. |
+| `sandboxes.go` | Sandbox desired-state persistence, reconcile scans, archive expiry. |
+| `sandbox_reports.go` | The agent status, resource, and meta writers, the reads of the report tables (`SandboxReports`), and the rows' insert, lock, and delete with their sandbox. |
+| `sandbox_reports_move.go` | The sandboxes whose reports are still columns of `sandboxes`: their writes, the move, the merge of what an older server wrote, and the pass (`SettleSandboxReports`). |
 | `sandbox_blocked_wake.go` | Whether any request a sandbox made was answered since a time, across the four request tables, for the power reconcile's wake of a sandbox down for `blocked` (ADR 26-12-02-054 §4). A trust request is dated by its `updated_at`: only the writes that settle one set it. |
 | `sandbox_state_reports.go` | Pool-agent state and provisioning-progress reports (the observed columns' only writer), what each box was made from (`started_from`) among them. |
 | `sandbox_events.go` | Sandbox events: the per-transaction batch and its recording, the stream's reads, retention, `ReclaimFreePages`, which its reconciler calls after a prune that removed anything and which `WithReclaim` gives the store (ADR 26-12-21-349 §4), and the backfill `database.Migrate` runs. |
@@ -660,13 +670,74 @@ observations cannot extend or revive an attempt.
 
 `HasVerifiedBundle` and `RecordVerifiedBundle` persist successful bundle whiteout checks. Inserts are idempotent; failures and partial checks never create a verdict.
 
+## Sandbox Reports
+
+A pool agent reports on each sandbox every 15 to 60 seconds. Each kind of
+report has a table of its own, with one row per sandbox and no secondary index
+([ADR 26-12-31-025](../../../docs/adr/26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md)).
+
+| Table | The report that writes it |
+| --- | --- |
+| `sandbox_agent_reports` | `UpdateSandboxAgentStatus` |
+| `sandbox_resource_reports` | `UpdateSandboxResources` |
+| `sandbox_state_watermarks` | `ApplySandboxStateReports` |
+
+Three other transactions write the tables. `CreateSandbox` and the move insert
+a sandbox's three rows. The merge updates them with all three locked, and then
+locks the sandbox.
+
+- **A report that changes nothing writes its report row only.** It neither
+  writes nor locks the `sandboxes` row. An agent status report compares itself
+  with `agent_facts` (`model.SandboxAgentFacts`), the name, description, and
+  tags, and the reachability columns, which it reads without a lock.
+- **A state report locks the watermarks it covers**, in ID order, and reads the
+  sandboxes without a lock. It locks only the sandboxes it would change, in ID
+  order, reads them again, and decides again from that read.
+- **Lock order.** A transaction that needs a report row and the `sandboxes` row
+  locks the report row first. One that needs several report rows of a sandbox
+  uses `lockSandboxReportsTx`, which locks the tables in one fixed order.
+- **Reads.** `SandboxReports` loads the reports of any number of sandboxes in
+  a fixed number of queries. Only code that serves a sandbox through the API
+  loads them. Everything else reads `agent_facts`.
+- **Times with two homes.** The sandbox's last activity is the later of
+  `sandboxes.last_active_at` and the report's `last_active_at`. The time its
+  name was last observed is the later of the two `meta_observed_at`.
+
+### Reports from before the tables
+
+A server of a release below `model.ServerLevelSandboxReports` keeps the
+reports in columns of `sandboxes` (`model.SandboxReportColumns`).
+
+- A sandbox's reports have moved when its report rows exist. Nothing else
+  records it.
+- While an older server is live, a sandbox that has not moved is written and
+  read through the old columns, and its facts are computed from `agent_status`
+  on each read (`loadUnmovedFacts`).
+- Once no older server is live, the sandbox's next report or the next pass
+  moves it, whichever is first (`moveSandboxReports`). The move locks the
+  sandbox and then inserts the rows. This is the only transaction that locks
+  them in that order. A write that finds the rows were made meanwhile ends with
+  `ErrSandboxReportsMoved` and starts again.
+- An older server that returns writes the old columns of sandboxes that have
+  moved. `mergeSandboxReports` keeps the later copy of each report. The startup
+  migration merges too, before it compares events.
+- `SettleSandboxReports` is the pass that one server makes every minute, as the
+  reconcile resource `sandboxReports` (`resources/sandboxes/reports.go`). It
+  moves, merges, deletes report rows whose sandbox is gone, and corrects
+  events. While an older server is live it moves nothing and corrects no event.
+- The old columns are kept because an older server beside this one still uses
+  them. ADR 26-12-31-025 §5 says when they go.
+
 ### Sandbox agent reachability and teardown errors
 
-The pool status channel stores sustained transport errors beside the last
-successful agent payload. An owned running box with that error displays as
+The pool status channel stores sustained transport errors in the sandbox's
+row (`agent_unreachable`), and the last successful agent payload in
+`sandbox_agent_reports`. An owned running box with that error displays as
 degraded. A successful sample or a power-state transition clears the error.
 A transition out of `running` marks the stored payload as an earlier run's
-(`agent_status_earlier_run`), and the next successful sample clears the mark;
+(`agent_status_earlier_run`), and the next successful sample clears the mark.
+A power transition also writes `agent_probe_at`, its time, and a sample of a
+probe from before it is refused;
 the power reconcile acts on no power-down a marked payload asks for.
 Reachability writes participate in event projection. An unanswered archive or
 repair teardown records its latest message against the still-pending

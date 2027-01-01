@@ -150,7 +150,7 @@ func (f *powerFixture) report(t *testing.T, autostop map[string]any) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.st.UpdateSandboxAgentStatus(context.Background(), "project-1", f.sandboxID, status, f.now, nil, "", time.Time{}, ""); err != nil {
+	if err := f.st.UpdateSandboxAgentStatus(context.Background(), store.SandboxAgentStatusReport{ProjectID: "project-1", SandboxID: f.sandboxID, Status: status, ObservedAt: f.now}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -441,7 +441,6 @@ func TestTheWakeOfASandboxReportedRunningIsSpentOnOneStart(t *testing.T) {
 
 // Only a status that asks for a power-down marks the power reconcile.
 func TestOnlyAStatusAskingForAPowerDownMarksIt(t *testing.T) {
-	f := newPowerFixture(t)
 	for status, want := range map[string]bool{
 		`{"autostop":{"idleTimeoutSeconds":60}}`:                   false,
 		`{"autostop":{"idle":false}}`:                              false,
@@ -452,12 +451,11 @@ func TestOnlyAStatusAskingForAPowerDownMarksIt(t *testing.T) {
 		`{"autostop":{"primaryExitedAt":null}}`:                    false,
 		`{}`:                                                       false,
 	} {
-		_, got := powerDownAsked(json.RawMessage(status))
-		if got != want {
-			t.Errorf("powerDownAsked(%s) = %v, want %v", status, got, want)
+		sb := &model.Sandbox{RuntimeState: model.SandboxRuntimeStateRunning, AgentFacts: model.SandboxAgentFactsOf([]byte(status), false)}
+		if _, got := reportedPowerDown(sb); got != want {
+			t.Errorf("reportedPowerDown of %s = %v, want %v", status, got, want)
 		}
 	}
-	_ = f
 }
 
 // A person's suspend is an instruction from outside: it reaches the runtime

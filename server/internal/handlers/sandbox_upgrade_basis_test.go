@@ -32,6 +32,14 @@ func (s basisSandboxService) SandboxModelUsage(context.Context, ...string) (map[
 	return nil, nil
 }
 
+func (s basisSandboxService) SandboxReports(context.Context, string) (model.SandboxReports, error) {
+	return model.SandboxReports{}, nil
+}
+
+func (s basisSandboxService) ListSandboxReports(context.Context, ...string) (map[string]model.SandboxReports, error) {
+	return nil, nil
+}
+
 // listLog lists sandboxes under ctx and returns what the handler logged.
 func listLog(ctx context.Context, t *testing.T, basis func(context.Context) error) string {
 	t.Helper()

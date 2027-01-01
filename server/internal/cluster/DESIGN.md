@@ -51,7 +51,10 @@ flowchart LR
   `model.ServerLevelSignInsWin`. The server job that moves what harness
   save-back saved into each config's own columns runs again while any live
   member is below `model.ServerLevelNoSaveBack`. A server below that level
-  still saves into the old columns.
+  still saves into the old columns. A sandbox's reports move to their own
+  tables only once every live server is at `model.ServerLevelSandboxReports`.
+  `OlderServersLive` answers whether one is below a level, and answers no on
+  SQLite without a query.
 - **SingleNode.** On SQLite, `Join` clears every lease: no other process can
   hold one, so they are an earlier run's. For the same reason a hold there
   never lapses: renewals that fail (SQLite's one writer busy) are tried

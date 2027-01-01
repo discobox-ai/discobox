@@ -69,7 +69,7 @@ func retireConfigureFlow(db *gorm.DB) error {
 				return err
 			}
 		}
-		if err := dropRetiredColumn(db, "sandboxes", "sandboxes", "harness_mode"); err != nil {
+		if err := dropRetiredColumn(db, "sandboxes", "harness_mode"); err != nil {
 			return fmt.Errorf("drop sandboxes.harness_mode: %w", err)
 		}
 	}
@@ -77,7 +77,7 @@ func retireConfigureFlow(db *gorm.DB) error {
 		return nil
 	}
 	for _, column := range retiredConfigureColumns {
-		if err := dropRetiredColumn(db, &model.HarnessConfig{}, "harness_configs", column); err != nil {
+		if err := dropRetiredColumn(db, "harness_configs", column); err != nil {
 			return fmt.Errorf("drop harness_configs.%s: %w", column, err)
 		}
 	}

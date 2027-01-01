@@ -1139,6 +1139,21 @@ not read an `ssh` route, though, so an `ssh-key` secret is made only once
 every server runs the release that brought them, and deleted before a
 rollback past it.
 
+The release that gives a sandbox's reports their own tables
+([ADR 26-12-31-025](../docs/adr/26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md)
+§5) takes a rolling upgrade: no sandbox's reports move until the last older
+server has stopped. An older server that returns after the reports have moved,
+or a rollback one server at a time, works with these costs:
+
+- The older server serves a sandbox without its agent status and resources
+  until the sandbox's next report. A stopped sandbox sends no report, so it
+  has neither until it runs again.
+- An event that the older server records can lack the program's state, the
+  window title, or the last out-of-memory kill. The first pass after the older
+  server stops corrects the event.
+- The older server may accept a state report that is older than one that a new
+  server accepted. The next complete report, within 60 seconds, corrects it.
+
 ## Why the Server Stopped
 
 A server that stops on purpose exits 0, and its teardown logs only `context
@@ -1527,7 +1542,7 @@ thirty seconds.
 
 The report splits across two rows rather than being stored whole. The pool's own
 totals and its disk land on `pools.resources`; each sandbox's entry lands on that
-sandbox's `sandboxes.resources`, so a client reading one sandbox does not have to
+sandbox's row in `sandbox_resource_reports`, so a client reading one sandbox does not have to
 fetch its pool to find out what it is using. Storing the per-sandbox array in
 both places would duplicate the bulk of the payload and leave two copies free to
 disagree the moment one write succeeded and the other did not.
@@ -1538,10 +1553,8 @@ are served summed as `Sandbox.usage`, and their plan windows land on the
 secrets that spent them (see the
 [pools design](internal/resources/pools/DESIGN.md)).
 
-`resources` and `resources_observed_at` are in `observedSandboxColumns` for the
-same reason the state columns are: they are written only by the report path, and
-a slow load-modify-save elsewhere must not replay a stale CPU rate over a newer
-one.
+A resource report writes only `sandbox_resource_reports`. It neither writes nor
+locks the `sandboxes` row.
 
 Rates in the report are comparable within one pool and only within one pool: one
 agent differences all of its own sandboxes over one tick, while another pool's

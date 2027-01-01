@@ -887,7 +887,7 @@ func dropRetiredSecretColumns(db *gorm.DB) error {
 			continue
 		}
 		for _, column := range retired.columns {
-			if err := dropRetiredColumn(db, retired.table, retired.table, column); err != nil {
+			if err := dropRetiredColumn(db, retired.table, column); err != nil {
 				return err
 			}
 		}

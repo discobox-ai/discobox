@@ -1135,8 +1135,9 @@ func TestNewRouterListSandboxesServesTheSummaryView(t *testing.T) {
 	stubs.mu.Lock()
 	sb := stubs.sandboxes[createdBody.ID]
 	sb.RuntimeState = model.SandboxRuntimeStateRunning
-	sb.AgentStatus = model.RawJSON(`{"harnessConfigCandidate":"cand","sessions":[{"primary":true,"title":"long title","programStatus":{"state":"working","msg":"reading"}}],"ports":[{"port":8080}]}`)
-	sb.AgentStatusObservedAt = &observedAt
+	report := model.SandboxAgentReport{SandboxID: sb.ID, ObservedAt: &observedAt, Status: model.RawJSON(`{"harnessConfigCandidate":"cand","sessions":[{"primary":true,"title":"long title","programStatus":{"state":"working","msg":"reading"}}],"ports":[{"port":8080}]}`)}
+	sb.AgentFacts = model.SandboxAgentFactsOf(report.Status, false)
+	stubs.reports = map[string]model.SandboxReports{sb.ID: {Agent: report}}
 	stubs.sandboxes[sb.ID] = sb
 	stubs.mu.Unlock()
 

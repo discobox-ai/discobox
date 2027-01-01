@@ -41,6 +41,14 @@ func (s *usageSandboxService) SandboxModelUsage(_ context.Context, ids ...string
 	return map[string]model.RawJSON{"used": model.RawJSON(`{"models":[{"model":"m","requests":3}]}`)}, nil
 }
 
+func (s *usageSandboxService) SandboxReports(context.Context, string) (model.SandboxReports, error) {
+	return model.SandboxReports{}, nil
+}
+
+func (s *usageSandboxService) ListSandboxReports(context.Context, ...string) (map[string]model.SandboxReports, error) {
+	return nil, nil
+}
+
 func listUsage(t *testing.T, service *usageSandboxService) []apimodel.Sandbox {
 	t.Helper()
 	res, err := New(svcapi.Services{Sandboxes: service}).ListSandboxes(t.Context(), serverapi.ListSandboxesParams{ProjectId: "project-1"})
