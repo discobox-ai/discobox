@@ -732,6 +732,17 @@ func (s *Swapper) Raw(clientID string) *RawSet {
 	return s.raw.set(clientID)
 }
 
+// MayHoldRaw reports whether text may hold one of clientID's raw values: it
+// holds one in some spelling, in any letter case, or a raw sentinel configured
+// for the client has no answer yet, so what its value is cannot be told. It
+// asks the resolver nothing.
+func (s *Swapper) MayHoldRaw(clientID, text string) bool {
+	if s == nil {
+		return false
+	}
+	return s.raw.mayHold(clientID, text, s.settings.Load().negTTL)
+}
+
 // Active reports whether the Swapper can swap for clientID.
 func (s *Swapper) Active(clientID string) bool {
 	return s != nil && s.resolver != nil && len(s.settings.Load().sentinels[clientID]) > 0

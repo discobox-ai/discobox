@@ -19,12 +19,12 @@ import (
 func TestSOCKSRuleRefusesAHostNotWrittenInASCII(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "audit.db")
 	// Room for the five connects: a client alone holds half the queue.
-	recorder, err := audit.Open(context.Background(), dsn, 16, true)
+	recorder, err := audit.Open(context.Background(), dsn, 16, true, audit.Telemetry{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	flt := filter.New(filter.Config{Clients: map[string][]string{"sandbox-1": {"example.com", "*"}}})
-	rule := &socksRule{proxy: newSOCKSProxy(flt, recorder, nil, nil, nil), client: clientIdentity{ID: "sandbox-1"}}
+	rule := &socksRule{proxy: newSOCKSProxy(flt, recorder, nil, nil, nil, testInstruments(t)), client: clientIdentity{ID: "sandbox-1"}}
 
 	connect := func(host string) bool {
 		t.Helper()
@@ -66,12 +66,12 @@ func TestSOCKSRuleRefusesAHostNotWrittenInASCII(t *testing.T) {
 // command code before the rule runs.
 func TestSOCKSRuleRefusesBindAndUDPAssociate(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "audit.db")
-	recorder, err := audit.Open(context.Background(), dsn, 8, true)
+	recorder, err := audit.Open(context.Background(), dsn, 8, true, audit.Telemetry{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	flt := filter.New(filter.Config{Clients: map[string][]string{"restricted": {"*"}}})
-	proxy := newSOCKSProxy(flt, recorder, nil, nil, nil)
+	proxy := newSOCKSProxy(flt, recorder, nil, nil, nil, testInstruments(t))
 	clients := []string{"unrestricted", "restricted"}
 	commands := map[string]byte{"bind": statute.CommandBind, "associate": statute.CommandAssociate}
 	for _, client := range clients {

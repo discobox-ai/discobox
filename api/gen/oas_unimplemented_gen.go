@@ -598,6 +598,15 @@ func (UnimplementedHandler) GetPoolSandboxRuntimeIntent(ctx context.Context, par
 	return r, ht.ErrNotImplemented
 }
 
+// GetPoolTelemetry implements get-pool-telemetry operation.
+//
+// Read the pool's own telemetry settings.
+//
+// GET /api/pool-agent/{poolId}/telemetry
+func (UnimplementedHandler) GetPoolTelemetry(ctx context.Context, params GetPoolTelemetryParams) (r GetPoolTelemetryRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
 // GetProject implements get-project operation.
 //
 // Get a project.

@@ -7,8 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"go.opentelemetry.io/otel/attribute"
-
 	"github.com/discobox-ai/discobox/pkg/hostscope"
 	"github.com/discobox-ai/discobox/pkg/wire"
 	"github.com/discobox-ai/discobox/proxy/internal/audit"
@@ -147,7 +145,7 @@ func (h *httpProxy) servePoolHost(req *http.Request, meta *requestMeta, client c
 	refuse := func(status int, reason string) *http.Response {
 		resp := refusalResponse(req, status, "blocked by proxy: "+reason)
 		meta.answered = true
-		meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
+		meta.span.refused(resp.StatusCode)
 		h.audit.RecordHTTP(audit.HTTPEvent{
 			Context:        meta.ctx,
 			Time:           time.Now().UTC(),

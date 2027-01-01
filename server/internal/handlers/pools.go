@@ -10,7 +10,9 @@ import (
 	serverapi "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/pkg/auditid"
+	"github.com/discobox-ai/discobox/pkg/poolauth"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
+	"github.com/discobox-ai/discobox/server/internal/auth"
 	services "github.com/discobox-ai/discobox/server/internal/services"
 )
 
@@ -60,6 +62,27 @@ func (h *Handler) UpdatePool(ctx context.Context, req *apimodel.UpdatePoolBody, 
 		return apiError(err), nil
 	}
 	body, err := services.PoolToAPI(ctx, pool)
+	if err != nil {
+		return nil, err
+	}
+	return &body, nil
+}
+
+// GetPoolTelemetry answers a pool's own agent or proxy, and only about the pool
+// whose credential it presents.
+func (h *Handler) GetPoolTelemetry(ctx context.Context, _ serverapi.GetPoolTelemetryParams) (serverapi.GetPoolTelemetryRes, error) {
+	principal, ok := auth.PrincipalFromContext(ctx)
+	if !ok || principal.Type != auth.PrincipalTypePool {
+		return apiError(apperrors.NewStatusError(http.StatusUnauthorized, "pool agent authentication required")), nil
+	}
+	if !principal.HasScope(poolauth.ScopeTelemetryRead) {
+		return apiError(apperrors.NewStatusError(http.StatusForbidden, poolauth.ScopeTelemetryRead+" scope required")), nil
+	}
+	settings, err := h.services.Pools.GetPoolTelemetry(ctx, principal.PoolID)
+	if err != nil {
+		return apiError(err), nil
+	}
+	body, err := services.Convert[apimodel.PoolTelemetrySettings](settings)
 	if err != nil {
 		return nil, err
 	}

@@ -1690,7 +1690,9 @@ One spelling per meaning across the tree ([ADR 26-10-23-600](../docs/adr/26-10-2
   secret (ADR 26-10-31-694 §2). Timeouts and poll intervals stay Go
   durations.
 - **An update's list flag is emptied by `--clear-<flag>`** (`addClearFlag`),
-  refused beside the flag it clears, never by an empty value.
+  refused beside the flag it clears, never by an empty value. A stored setting
+  that no list flag names is taken away by `--remove-<setting>`, such as
+  `--remove-telemetry`, refused by value in the same way.
 - **A secret is bound, never granted** ([ADR 26-10-27-880](../docs/adr/26-10-27-880-access-to-a-secret-is-a-binding-held-to-static-routes-and-no-judge-decides-it.md)).
   No command or flag says "grant". A binding is spelled one way, by the
   person's verbs and the raw ones alike: its variable `--as VAR`, its routes

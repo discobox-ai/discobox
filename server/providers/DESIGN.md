@@ -416,8 +416,9 @@ placed (ADR 26-11-16-619 §4). It does so on every box, a Docker pool's
 container and every re-apply included: a box running its units has it. Then
 it places the agent, runs
 `discobox-provision identity` and enrolls the public key it prints
-(`PoolMaker.Enroll`), places the bootstrap and the agent's environment
-(`bundle.BootstrapFile`, `bundle.EnvironmentFile`) together with every manifest
+(`PoolMaker.Enroll`), places the bootstrap, the agent's environment, and the
+pool bundle's version (`bundle.BootstrapFile`, `bundle.EnvironmentFile`,
+`bundle.VersionFile`) together with every manifest
 and layer of the pool's bundles the box's content store reads for its platform
 (`PoolBox.Blobs`, read from the server's own asset store through
 `PoolBox.OpenBlob` and streamed into the copy at `agentlayer.PlacedBlob`), and
@@ -429,8 +430,9 @@ placed with the pool's runtime state (`poolruntime.BoxRecord`); a pool whose
 pins or placement moved since — its bootstrap and environment, which carry the
 provider's configuration and the pool's own settings, such as
 `disableAgentEndpointTls` (`PlacementFingerprint`) — is provisioned again in
-its running box, and the agent alone moving provisions nothing (§5). After
-every apply, `ProvisionBox` runs `discobox-pool-agent units apply` in the box,
+its running box, and the agent alone moving provisions nothing (§5). Nor does
+the pool bundle's version (`PoolBox.Version`, its reference's tag) moving
+alone. After every apply, `ProvisionBox` runs `discobox-pool-agent units apply` in the box,
 which restarts the agent and proxy when their bundle or placement moved, or,
 on a pool whose placement says `HandOver`, starts new ones beside them and
 drains the old (ADR 26-11-26-536; see

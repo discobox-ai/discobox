@@ -713,9 +713,24 @@
   passthrough tunnel's ClientHello (its SNI and ALPN) is redacted with the
   row (`redactHTTP`, the `Tunnel` fields), and so is a dial error, which
   repeats the authority. A span has no redactor, so ClientHello text never
-  goes on one. The CONNECT authority is the exception every CONNECT span
-  already makes (`proxy.http.connect_host`), so a dial error naming it may
-  go on the span as well.
+  goes on one, and neither does an error's text. An authority goes on a span
+  only through `instruments.serverAttrs`, which leaves out text that cannot be
+  a host or that may hold a raw secret. A raw value that is not fetched yet
+  counts as one the text may hold. Why: a span starts before its request waits
+  for the values, so an outage of the control plane would otherwise export the
+  value of a request the proxy goes on to block.
+- A new span or metric attribute is exported only once it is on the list in
+  `pkg/telemetry/attributes.go`. Never list one that can hold a path, a query,
+  a header, a body, or an error's text. A metric's attribute has few possible
+  values, and never names a sandbox or a host. Why: a span leaves the pool for
+  a collector the project's admin chose.
+- A span's name is exported as it is, so it is a fixed string, never built from
+  what a request holds. Only spans of the instrumentation scopes in
+  `spanScopes`, in the same file, are exported. Never add a library's scope to
+  it. Why: a library that finds a span in its context makes spans with that
+  span's provider, and the Docker client names its spans after each request's
+  path. A new or renamed tracer of our own must be added there, or its spans are
+  dropped with no error.
 - A raw secret is judged on the request as the sandbox sent it, before the
   cache, a gateway or a swap touches it (`watchRaw`). A body is never read
   ahead past `rawBodyScanLimit` or when its length is undeclared: a stream

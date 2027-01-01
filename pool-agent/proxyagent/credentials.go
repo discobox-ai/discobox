@@ -17,6 +17,8 @@ import (
 	"github.com/discobox-ai/discobox/pkg/agentcreds"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
+	"github.com/discobox-ai/discobox/pkg/telemetry"
+	"github.com/discobox-ai/discobox/pool-agent/pooltelemetry"
 	"github.com/discobox-ai/discobox/proxy"
 )
 
@@ -238,6 +240,13 @@ func (c *controlPlaneCredentials) do(ctx context.Context, method, path string, q
 		return fmt.Errorf("control plane answered %s %s with a body the pool cannot read: %w", method, path, err)
 	}
 	return nil
+}
+
+// telemetrySettings reads what the pool's own processes export and where.
+func (c *controlPlaneCredentials) telemetrySettings(ctx context.Context) (telemetry.PoolSettings, error) {
+	var out telemetry.PoolSettings
+	err := c.do(ctx, http.MethodGet, pooltelemetry.Route, nil, nil, &out)
+	return out, err
 }
 
 // controlPlaneError maps a control-plane failure onto the protocol's errors, so

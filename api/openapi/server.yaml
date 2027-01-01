@@ -4256,6 +4256,9 @@ components:
                 outbound:
                     $ref: '#/components/schemas/PoolOutboundStatus'
                     description: Effective pool outbound routing and applied revision.
+                telemetry:
+                    $ref: '#/components/schemas/PoolTelemetry'
+                    description: The pool's own telemetry export, with header names and not their values. Absent when it has none.
 
                 egress:
                     $ref: '#/components/schemas/EgressPolicy'
@@ -4501,6 +4504,81 @@ components:
                     type: boolean
                     writeOnly: true
                     description: Remove saved HTTPS proxy credentials. Cannot be combined with replacement URL userinfo.
+        PoolTelemetry:
+            nullable: true
+            type: object
+            additionalProperties: false
+            description: Where the pool's agent and proxy export their own OpenTelemetry traces and metrics. Both take a change within a minute, without a restart. Neither takes any telemetry setting from the server or the provider.
+            properties:
+                endpoint:
+                    type: string
+                    description: The collector's OTLP/HTTP base URL, http or https. Traces go to /v1/traces under it and metrics to /v1/metrics. It is reached through the pool's outbound proxy and with its CA certificates, and the limits on what the pool's discoboxes may connect to apply to it; a loopback or link-local address is always refused. It cannot hold a user name, a password, a query or a fragment.
+                headers:
+                    type: object
+                    additionalProperties:
+                        type: string
+                    writeOnly: true
+                    description: HTTP headers sent with every export, such as a credential. They need an https endpoint, and are never returned; headerNames says which are stored. On update, leaving them out keeps the stored ones while the endpoint stays the same, an empty object clears them, and a change of endpoint while some are stored must say which to send.
+                headerNames:
+                    type: array
+                    items:
+                        type: string
+                    readOnly: true
+                    description: The names of the stored headers. Ignored in a request.
+                traces:
+                    type: boolean
+                    description: Export traces. Off by default; on needs an endpoint.
+                metrics:
+                    type: boolean
+                    description: Export metrics. Off by default; on needs an endpoint.
+                samplingRatio:
+                    type: number
+                    format: double
+                    minimum: 0
+                    maximum: 1
+                    description: The share of traces recorded, from 0 to 1. It is 1 when left out, and does not affect metrics.
+        PoolTelemetrySettings:
+            type: object
+            description: What a pool's own agent and proxy export, answered to them alone.
+            properties:
+                telemetry:
+                    type: object
+                    description: Absent when the pool exports nothing.
+                    properties:
+                        endpoint:
+                            type: string
+                        headers:
+                            type: object
+                            additionalProperties:
+                                type: string
+                        traces:
+                            type: boolean
+                        metrics:
+                            type: boolean
+                        samplingRatio:
+                            type: number
+                            format: double
+                    required:
+                        - traces
+                        - metrics
+                        - samplingRatio
+                destinations:
+                    type: object
+                    description: Which addresses the exports may connect to.
+                    properties:
+                        publicOnly:
+                            type: boolean
+                            description: Refuse a collector that resolves to an address that is not public.
+                        allowed:
+                            type: array
+                            items:
+                                type: string
+                            description: Hosts reached all the same, each a HOST or a HOST:PORT.
+                        checkUpstream:
+                            type: boolean
+                            description: Hold the pool's outbound proxy to the same limit.
+            required:
+                - destinations
         PoolOutboundProbes:
             type: object
             properties:
@@ -4553,6 +4631,10 @@ components:
                     $ref: '#/components/schemas/PoolProxy'
                     nullable: true
                     description: Whole-object pool outbound override. On create omitted or null uses server defaults; on update omission preserves it and null removes it.
+                telemetry:
+                    $ref: '#/components/schemas/PoolTelemetry'
+                    nullable: true
+                    description: The pool's own telemetry export. Omitted or null exports nothing.
 
                 $schema:
                     description: A URL to the JSON Schema for this object.
@@ -4610,6 +4692,10 @@ components:
                     $ref: '#/components/schemas/PoolProxy'
                     nullable: true
                     description: Whole-object pool outbound override. On create omitted or null uses server defaults; on update omission preserves it and null removes it.
+                telemetry:
+                    $ref: '#/components/schemas/PoolTelemetry'
+                    nullable: true
+                    description: Replaces the pool's telemetry export settings as a whole, except its stored headers. Omitted keeps them, and null removes them with their headers.
 
                 egress:
                     $ref: '#/components/schemas/EgressPolicy'
@@ -18235,6 +18321,39 @@ paths:
                                 $ref: '#/components/schemas/ErrorModel'
                     description: Error
             summary: List the live host trusts of every sandbox on the pool
+            tags:
+                - Pools
+    /api/pool-agent/{poolId}/telemetry:
+        get:
+            operationId: get-pool-telemetry
+            parameters:
+                - description: Pool ID
+                  in: path
+                  name: poolId
+                  required: true
+                  schema:
+                    description: Pool ID
+                    type: string
+                - description: Bearer pool assertion with the telemetry:read scope
+                  in: header
+                  name: Authorization
+                  schema:
+                    description: Bearer pool assertion with the telemetry:read scope
+                    type: string
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PoolTelemetrySettings'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: Read the pool's own telemetry settings
             tags:
                 - Pools
     /api/projects/{projectId}/adoption-requests:

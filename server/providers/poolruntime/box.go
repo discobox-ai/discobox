@@ -67,7 +67,8 @@ func (r BoxRecord) Current(placement BoxPlacement) (bool, error) {
 }
 
 // PlacementFingerprint is what of a placement is not its bundles: the
-// bootstrap and the agent's environment.
+// bootstrap and the agent's environment. The bundle's version is in neither the
+// fingerprint nor the record: a version that moves alone provisions nothing.
 func PlacementFingerprint(placement BoxPlacement) (string, error) {
 	data, err := json.Marshal(struct {
 		Bootstrap poolagent.Bootstrap   `json:"bootstrap"`
@@ -478,7 +479,9 @@ func lastLines(s string, n int) string {
 
 // bootstrapFiles is what the pool agent reads beside its bundle: the
 // bootstrap (bundle.BootstrapFile) and the policy it reads from its
-// environment (bundle.EnvironmentFile).
+// environment (bundle.EnvironmentFile), and the pool bundle's version
+// (bundle.VersionFile). The version is placed when it is unknown too, so that
+// none is left from the bundle before.
 func bootstrapFiles(placement BoxPlacement) ([]BoxFile, error) {
 	data, err := json.MarshalIndent(placement.Bootstrap, "", "  ")
 	if err != nil {
@@ -496,6 +499,7 @@ func bootstrapFiles(placement BoxPlacement) ([]BoxFile, error) {
 	return []BoxFile{
 		{Path: bundle.BootstrapFile, Data: data},
 		{Path: bundle.EnvironmentFile, Data: []byte(strings.Join(env, ""))},
+		{Path: bundle.VersionFile, Data: []byte(placement.Box.Version)},
 	}, nil
 }
 

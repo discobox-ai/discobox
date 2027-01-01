@@ -12,6 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 
@@ -22,6 +25,12 @@ import (
 
 // Config controls a pool proxy instance.
 type Config struct {
+	// TracerProvider and MeterProvider are what the proxy and its audit
+	// recorder make spans and metrics with. Nil is the process's global one.
+	// Startup-only.
+	TracerProvider trace.TracerProvider
+	MeterProvider  metric.MeterProvider
+
 	// Outbound is server-resolved routing; nonnil suppresses all environment fallback.
 	Outbound *pooloutbound.Resolved
 

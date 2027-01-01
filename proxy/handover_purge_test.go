@@ -25,7 +25,7 @@ func TestPurgeDuringAHandoverIsRunAgainOnceTheGateOpens(t *testing.T) {
 		t.Fatal(err)
 	}
 	dsn := filepath.Join(dir, "audit.db")
-	draining, err := audit.Open(context.Background(), dsn, 8, true)
+	draining, err := audit.Open(context.Background(), dsn, 8, true, audit.Telemetry{})
 	if err != nil {
 		t.Fatal(err)
 	}

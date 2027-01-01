@@ -50,7 +50,7 @@ func TestSignHostReusesALeafForOneClientAndHost(t *testing.T) {
 // the MITM path reads whose leaf to serve.
 func TestMITMLeafIsPerClient(t *testing.T) {
 	bundle := leafBundle(t)
-	h := newHTTPProxy(bundle, nil, nil, nil, nil, nil, nil)
+	h := newHTTPProxy(bundle, nil, nil, nil, nil, nil, nil, testInstruments(t))
 	leaf := func(client string) []byte {
 		cfg, err := h.mitmConnect.TLSConfig("api.example.com:443", &goproxy.ProxyCtx{
 			UserData: &connectTunnel{client: clientIdentity{ID: client}},

@@ -102,7 +102,7 @@ func expiredAudit(t *testing.T, dsn string, deleted bool) *gormdb.Pools {
 	if err := raw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	seeded, err := audit.Open(context.Background(), dsn, 8, true)
+	seeded, err := audit.Open(context.Background(), dsn, 8, true, audit.Telemetry{})
 	if err != nil {
 		t.Fatal(err)
 	}

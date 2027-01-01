@@ -9,8 +9,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"go.opentelemetry.io/otel/attribute"
-
 	"github.com/discobox-ai/discobox/proxy/internal/secrets"
 )
 
@@ -87,9 +85,8 @@ func (m *requestMeta) spentSecretIDs() []string {
 	return out
 }
 
-// traceURL is the request's URL as a span may carry it: with the client's raw
-// values redacted.
-func (h *httpProxy) traceURL(req *http.Request, clientID string) string {
+// redactedURL is the request's URL with the client's raw values redacted.
+func (h *httpProxy) redactedURL(req *http.Request, clientID string) string {
 	return h.swapper.Raw(clientID).Redact(requestURL(req))
 }
 
@@ -101,7 +98,7 @@ func (h *httpProxy) watchRaw(req *http.Request, meta *requestMeta, client client
 	// for, so the request waits for it, as one carrying an unresolved
 	// sentinel does, and is refused if it never comes.
 	if errs := h.swapper.AwaitRaw(meta.ctx, client.ID); len(errs) > 0 {
-		return h.refuseUnresolved(req, meta, client, h.traceURL(req, client.ID), errs)
+		return h.refuseUnresolved(req, meta, client, h.redactedURL(req, client.ID), errs)
 	}
 	set := h.swapper.Raw(client.ID)
 	if set == nil {
@@ -155,7 +152,7 @@ func (h *httpProxy) watchRaw(req *http.Request, meta *requestMeta, client client
 	}
 	resp := refusalResponse(req, http.StatusForbidden, "blocked by proxy: "+reason)
 	meta.answered = true
-	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
+	meta.span.refused(resp.StatusCode)
 	h.recordRefusal(req, meta, client, refusalRecord{url: url, header: header, reason: reason, status: resp.StatusCode})
 	return resp
 }

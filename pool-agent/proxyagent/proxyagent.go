@@ -27,8 +27,11 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/layout"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+	"github.com/discobox-ai/discobox/pkg/telemetry"
 	"github.com/discobox-ai/discobox/pkg/wire"
+	poolbundle "github.com/discobox-ai/discobox/pool-agent/bundle"
 	"github.com/discobox-ai/discobox/pool-agent/handover"
+	"github.com/discobox-ai/discobox/pool-agent/pooltelemetry"
 	"github.com/discobox-ai/discobox/pool-agent/poolunits"
 	agentsystemd "github.com/discobox-ai/discobox/pool-agent/systemd"
 	"github.com/discobox-ai/discobox/proxy"
@@ -280,7 +283,7 @@ func RunProxy(ctx context.Context, root layout.Root, logger *slog.Logger) error 
 		return fmt.Errorf("prepare proxy certificates: %w", err)
 	}
 	cfg := proxy.DefaultConfig()
-	if data, err := os.ReadFile(pooloutbound.RuntimeFile); err == nil {
+	if data, err := os.ReadFile(root.System(pooloutbound.RuntimeFile)); err == nil {
 		cfg.Outbound = &pooloutbound.Resolved{}
 		if err := json.Unmarshal(data, cfg.Outbound); err != nil {
 			return fmt.Errorf("read managed pool outbound routing: %w", err)
@@ -368,6 +371,23 @@ func RunProxy(ctx context.Context, root layout.Root, logger *slog.Logger) error 
 		{Host: RegistryHost, Upstream: wire.UnixURL(root.ProxyRegistrySocket(projectID, poolID)), UnspooledBodies: true},
 	}
 
+	// The pool's own telemetry (ADR 26-12-30-975). It outlives the server, whose
+	// Close still has audit work to report, and a drain, which still serves.
+	controlPlane := newControlPlaneCredentials(root, projectID, poolID)
+	measure, err := pooltelemetry.Start(ctx, pooltelemetry.Config{
+		Service:      telemetry.ServicePoolProxy,
+		PoolID:       poolID,
+		OutboundFile: root.System(pooloutbound.RuntimeFile),
+		VersionFile:  root.System(poolbundle.VersionFile),
+		Fetch:        controlPlane.telemetrySettings,
+		Logger:       logger,
+	})
+	if err != nil {
+		return err
+	}
+	defer pooltelemetry.Stop(ctx, logger, measure)
+	cfg.TracerProvider, cfg.MeterProvider = measure.TracerProvider(), measure.MeterProvider()
+
 	// The resolver fetches real secret values from the control plane using the
 	// scoped token the pool-agent process writes for this pool.
 	resolver := newSecretResolver(root, projectID, poolID)
@@ -387,7 +407,6 @@ func RunProxy(ctx context.Context, root layout.Root, logger *slog.Logger) error 
 	go watchSecretsFile(ctx, policy, resolver, root.ProxySecretsFile(projectID, poolID))
 	// The pins people approved for this pool's sandboxes, kept in step with
 	// the control plane (ADR 0149).
-	controlPlane := newControlPlaneCredentials(root, projectID, poolID)
 	trusts := newHostTrusts(server, controlPlane, policy, func(err error) {
 		logger.Warn("host trusts", "error", err)
 	})

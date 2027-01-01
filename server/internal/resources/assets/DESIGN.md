@@ -74,7 +74,9 @@ its project's pools' scope and keep their blobs.
 It also answers what a pool's box is made of (`PoolBox`, which the pools
 control plane asks through `PoolBoxes`): the release's agent, that agent
 bundle's one layer for the box's platform, the pool bundle as the box's
-list, resolved by a third `releasePins`, and every manifest and layer of it
+list, resolved by a third `releasePins`, that bundle's version (`Version`: its
+reference's tag, empty for `latest`, `local`, and a reference with no tag), and
+every manifest and layer of it
 the box's content store reads for that platform (`Blobs`), with one reader
 for those and the agent's layer (`OpenBlob`), which fetches what the store
 lacks as the pin it belongs to and refuses any other digest. The pool's maker

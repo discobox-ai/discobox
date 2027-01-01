@@ -70,12 +70,12 @@ func (h *httpProxy) servePassthrough(req *http.Request, client net.Conn, entry s
 		addr = net.JoinHostPort(strings.Trim(addr, "[]"), "443")
 	}
 	identity := requestClient(req, nil)
-	ctx, span := proxyTracer().Start(req.Context(), "proxy.http.passthrough", trace.WithSpanKind(trace.SpanKindServer),
-		trace.WithAttributes(append(clientAttrs(identity),
-			attribute.String("proxy.http.connect_host", authority),
+	ctx, span := h.measure.tracer.Start(req.Context(), "proxy.http.passthrough", trace.WithNewRoot(), trace.WithSpanKind(trace.SpanKindServer),
+		trace.WithAttributes(append(clientAttrs(identity), h.measure.serverAttrs(authority, identity.ID)...)...),
+		trace.WithAttributes(
 			attribute.Bool("proxy.http.passthrough", true),
 			attribute.String("proxy.http.passthrough_entry", entry),
-		)...),
+		),
 	)
 	defer span.End()
 	t := &passthroughTunnel{

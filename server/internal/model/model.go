@@ -1039,6 +1039,16 @@ type PoolHostMemoryPressure struct {
 	Since  time.Time `json:"since"`
 }
 
+// PoolTelemetry is a pool's telemetry settings with each header's name and not
+// its value.
+type PoolTelemetry struct {
+	Endpoint      string   `json:"endpoint,omitempty"`
+	HeaderNames   []string `json:"headerNames,omitempty"`
+	Traces        bool     `json:"traces"`
+	Metrics       bool     `json:"metrics"`
+	SamplingRatio float64  `json:"samplingRatio"`
+}
+
 // Pool is the user-visible sharing boundary sandboxes are scheduled into,
 // and its own runtime host (ADR-0006).
 //
@@ -1071,6 +1081,13 @@ type Pool struct {
 	// (ADR 26-10-01-032). It is not in the manifest: a policy change converges
 	// at the proxy and must not rebuild the pool host.
 	Egress egress.Policy `gorm:"column:egress;type:text;serializer:json" json:"egress" doc:"The pool's egress policy level"`
+	// TelemetrySettings is where the pool's agent and proxy export their own
+	// telemetry (telemetry.Settings), sealed, or empty (ADR 26-12-30-975 §1).
+	// It is not in the manifest: both ask for it while they run, and a change
+	// must not replace the pool host.
+	TelemetrySettings []byte `gorm:"column:telemetry_settings;type:bytea" json:"-"`
+	// Telemetry is what a read shows of them.
+	Telemetry *PoolTelemetry `gorm:"-" json:"telemetry,omitempty"`
 
 	// Runtime host state, reported by the pool agent and the provider.
 	//

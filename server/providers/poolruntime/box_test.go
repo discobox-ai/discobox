@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
+	"github.com/discobox-ai/discobox/pool-agent/bundle"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 )
 
@@ -65,5 +67,30 @@ func TestApplyTreeFailsOnABlobItCannotRead(t *testing.T) {
 	defer tree.Close()
 	if _, err := io.Copy(io.Discard, tree); err == nil || !strings.Contains(err.Error(), "the registry is down") {
 		t.Fatalf("read the tree: %v; want the blob's error", err)
+	}
+}
+
+// The pool bundle's version is placed beside the bootstrap, and as an empty
+// file when it is unknown, so none is left from the bundle before. A version
+// that moved alone leaves the box current: it restarts no pool.
+func TestABoxIsPlacedWithItsBundlesVersion(t *testing.T) {
+	placement := BoxPlacement{Box: sandbox.PoolBox{Bundles: []sandbox.BundlePin{{Name: "pool", Digest: "sha256:1"}}}}
+	record, err := RecordOf(placement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"", "v0.19.7"} {
+		placement.Box.Version = want
+		files, err := bootstrapFiles(placement)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := slices.IndexFunc(files, func(file BoxFile) bool { return file.Path == bundle.VersionFile })
+		if at < 0 || string(files[at].Data) != want {
+			t.Errorf("files = %+v, want %s holding %q", files, bundle.VersionFile, want)
+		}
+		if current, err := record.Current(placement); err != nil || !current {
+			t.Errorf("at version %q the box is current = %v, %v", want, current, err)
+		}
 	}
 }

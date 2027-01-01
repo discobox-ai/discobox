@@ -189,10 +189,7 @@ func (meta *requestMeta) recordGateway(applied *appliedGateway) {
 	if applied.forwarded != nil {
 		meta.forwardedURL = applied.forwarded.String()
 	}
-	meta.span.SetAttributes(
-		attribute.String("proxy.gateway", applied.route.Name),
-		attribute.String("proxy.gateway.forwarded_url", meta.rawSet.Redact(meta.forwardedURL)),
-	)
+	meta.span.SetAttributes(attribute.String("proxy.gateway", applied.route.Name))
 }
 
 // resolveGateway fills in the values of applied's headers that come from the
@@ -250,7 +247,7 @@ func (h *httpProxy) resolveGateway(req *http.Request, meta *requestMeta, client 
 func (h *httpProxy) refuseGateway(req *http.Request, meta *requestMeta, client clientIdentity, status int, reason string) *http.Response {
 	resp := refusalResponse(req, status, "blocked by proxy: "+reason)
 	meta.answered = true
-	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
+	meta.span.refused(resp.StatusCode)
 	h.audit.RecordHTTP(audit.HTTPEvent{
 		Context:              meta.ctx,
 		Time:                 time.Now().UTC(),

@@ -85,6 +85,10 @@ func TestRequestHeadersFitMeasuresAsTheRowKeeps(t *testing.T) {
 // only on a blocked row, the request that went nowhere.
 func TestRecordHTTPRedactsThenCuts(t *testing.T) {
 	recorder := &Recorder{enabled: true, headerLimit: 150, ch: make(chan any, 4)}
+	var err error
+	if recorder.measure, err = newInstruments(Telemetry{}, recorder); err != nil {
+		t.Fatal(err)
+	}
 	big := strings.Repeat("v", 200)
 	headers := http.Header{"Authorization": {big}, "X-Swapped": {big}, "X-Data": {big}, "X-Small": {"s"}}
 	recorder.RecordHTTP(HTTPEvent{ClientID: "sandbox-1", RequestHeaders: headers, RedactRequestHeaders: []string{"X-Swapped"}, ResponseHeaders: headers})

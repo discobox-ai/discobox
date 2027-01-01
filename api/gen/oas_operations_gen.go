@@ -68,6 +68,7 @@ const (
 	GetPoolAssetBlobOperation               OperationName = "GetPoolAssetBlob"
 	GetPoolAssetManifestOperation           OperationName = "GetPoolAssetManifest"
 	GetPoolSandboxRuntimeIntentOperation    OperationName = "GetPoolSandboxRuntimeIntent"
+	GetPoolTelemetryOperation               OperationName = "GetPoolTelemetry"
 	GetProjectOperation                     OperationName = "GetProject"
 	GetProjectGatewayOperation              OperationName = "GetProjectGateway"
 	GetSSHIngressOperation                  OperationName = "GetSSHIngress"

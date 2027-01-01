@@ -75,6 +75,75 @@ func upstreamNoProxy(cfg Config) string {
 	return ""
 }
 
+// upstreamRoute is how this proxy's own connections leave: through HTTP for a
+// plain HTTP destination and HTTPS for one over TLS, each nil for direct, and
+// direct for whatever NoProxy names.
+type upstreamRoute struct {
+	http, https *url.URL
+	noProxy     string
+}
+
+func (r upstreamRoute) direct() bool { return r.http == nil && r.https == nil }
+
+// proxyFunc is the upstream each URL goes through, nil for direct. httpproxy
+// implements the same NO_PROXY matching as the standard library (suffix, CIDR,
+// port-specific, "*"), so exemptions behave the way every other tool in a
+// sandbox already expects.
+func (r upstreamRoute) proxyFunc() func(*url.URL) (*url.URL, error) {
+	return (&httpproxy.Config{
+		HTTPProxy:  proxyURLString(r.http),
+		HTTPSProxy: proxyURLString(r.https),
+		NoProxy:    r.noProxy,
+	}).ProxyFunc()
+}
+
+// redact keeps the upstreams' credentials out of an error.
+func (r upstreamRoute) redact(err error) error {
+	return (pooloutbound.Resolved{HTTP: proxyURLString(r.http), HTTPS: proxyURLString(r.https)}).RedactError(err)
+}
+
+// resolveUpstream is the route cfg names: the server's own (Outbound), else
+// UpstreamProxy, else what the process's environment says.
+func resolveUpstream(cfg Config) (upstreamRoute, error) {
+	var route upstreamRoute
+	if cfg.Outbound == nil && cfg.UpstreamProxy != "" {
+		upstream, err := upstreamProxyURL(cfg)
+		if err != nil {
+			return route, err
+		}
+		return upstreamRoute{http: upstream, https: upstream, noProxy: upstreamNoProxy(cfg)}, nil
+	}
+	outbound := cfg.Outbound
+	if outbound == nil {
+		inherited, err := pooloutbound.Resolve(pooloutbound.Intent{Mode: "inherit"}, os.LookupEnv)
+		if err != nil {
+			return route, err
+		}
+		// Standalone consumes the host route itself rather than delivering
+		// the logical endpoint into a backend's container or guest.
+		if inherited, err = inherited.ResolveLocalForwarder(); err != nil {
+			return route, err
+		}
+		if cfg.UpstreamNoProxy != "" {
+			inherited.NoProxy = cfg.UpstreamNoProxy
+		}
+		outbound = &inherited
+	}
+	for _, endpoint := range []struct {
+		raw  string
+		into **url.URL
+	}{{outbound.HTTP, &route.http}, {outbound.HTTPS, &route.https}} {
+		if err := pooloutbound.ValidateEndpoint(endpoint.raw); err != nil {
+			return route, err
+		}
+		if endpoint.raw != "" {
+			*endpoint.into, _ = url.Parse(endpoint.raw)
+		}
+	}
+	route.noProxy = outbound.NoProxy
+	return route, nil
+}
+
 // applyUpstreamProxy routes this proxy's own outbound traffic through upstream.
 //
 // Both hooks are needed and they cover different paths:
@@ -92,29 +161,54 @@ func upstreamNoProxy(cfg Config) string {
 // wrong even when an upstream exists: a pool proxy reaches its own control
 // plane and loopback services directly, and forcing those through an upstream
 // breaks them.
-func applyUpstreamProxy(h *httpProxy, upstream, httpsUpstream *url.URL, noProxy string) {
-	if upstream == nil && httpsUpstream == nil {
+func applyUpstreamProxy(h *httpProxy, route upstreamRoute) {
+	if route.direct() {
 		return
 	}
-	// httpproxy implements the same NO_PROXY matching as the standard library
-	// (suffix, CIDR, port-specific, "*"), so exemptions behave the way every
-	// other tool in a sandbox already expects.
-	proxyFunc := (&httpproxy.Config{
-		HTTPProxy:  proxyURLString(upstream),
-		HTTPSProxy: proxyURLString(httpsUpstream),
-		NoProxy:    noProxy,
-	}).ProxyFunc()
-
 	if h.proxy.Tr == nil {
 		h.proxy.Tr = &http.Transport{}
 	}
-	h.proxy.Tr.Proxy = func(req *http.Request) (*url.URL, error) {
+	h.proxy.Tr.Proxy = h.destinations.through(route)
+	proxyFunc := route.proxyFunc()
+	h.dialUpstream = func(ctx context.Context, addr string) (net.Conn, bool, error) {
+		if route.https == nil || exempt(proxyFunc, addr) {
+			return nil, false, nil
+		}
+		if err := h.destinations.refuseNamed(ctx, addr); err != nil {
+			return nil, true, err
+		}
+		conn, err := h.connectUpstream(ctx, route.https, addr)
+		return conn, true, route.redact(err)
+	}
+	h.proxy.ConnectDial = func(network, addr string) (net.Conn, error) {
+		// goproxy's ConnectDial carries no context, and the tunnel it dials
+		// lives as long as the CONNECT itself, so there is nothing narrower
+		// than Background to hand the dialer.
+		return h.dialTunnel(context.Background(), network, addr)
+	}
+}
+
+// through is a transport's Proxy function for route, holding what an upstream
+// is asked for to the destination rules.
+//
+// The upstream proxy is this proxy's own hop, which the dialer lets through
+// even on loopback; the destinations behind it are resolved there, and
+// refuseNamed is what this proxy can hold them to.
+func (d *destinationDialer) through(route upstreamRoute) func(*http.Request) (*url.URL, error) {
+	if route.http != nil {
+		d.via = proxyDialAddress(route.http)
+	}
+	if route.https != nil {
+		d.httpsVia = proxyDialAddress(route.https)
+	}
+	proxyFunc := route.proxyFunc()
+	return func(req *http.Request) (*url.URL, error) {
 		via, err := proxyFunc(req.URL)
 		if err != nil {
 			return nil, err
 		}
 		if via == nil {
-			return nil, h.destinations.refuseHop(proxyDialAddress(req.URL))
+			return nil, d.refuseHop(proxyDialAddress(req.URL))
 		}
 		// A plain HTTP request is sent to the upstream naming req.Host, which
 		// inside a CONNECT tunnel may carry another port than the URL's.
@@ -123,37 +217,11 @@ func applyUpstreamProxy(h *httpProxy, upstream, httpsUpstream *url.URL, noProxy 
 			named = append(named, proxyDialAddress(&url.URL{Scheme: req.URL.Scheme, Host: req.Host}))
 		}
 		for _, addr := range named {
-			if err := h.destinations.refuseNamed(req.Context(), addr); err != nil {
+			if err := d.refuseNamed(req.Context(), addr); err != nil {
 				return nil, err
 			}
 		}
 		return via, nil
-	}
-
-	// The upstream proxy is this proxy's own hop, which the destination
-	// dialer lets through even on loopback; the destinations behind it are
-	// resolved there, and refuseNamed is what this proxy can hold them to.
-	if upstream != nil {
-		h.destinations.via = proxyDialAddress(upstream)
-	}
-	if httpsUpstream != nil {
-		h.destinations.httpsVia = proxyDialAddress(httpsUpstream)
-	}
-	h.dialUpstream = func(ctx context.Context, addr string) (net.Conn, bool, error) {
-		if httpsUpstream == nil || exempt(proxyFunc, addr) {
-			return nil, false, nil
-		}
-		if err := h.destinations.refuseNamed(ctx, addr); err != nil {
-			return nil, true, err
-		}
-		conn, err := h.connectUpstream(ctx, httpsUpstream, addr)
-		return conn, true, (pooloutbound.Resolved{HTTP: proxyURLString(upstream), HTTPS: proxyURLString(httpsUpstream)}).RedactError(err)
-	}
-	h.proxy.ConnectDial = func(network, addr string) (net.Conn, error) {
-		// goproxy's ConnectDial carries no context, and the tunnel it dials
-		// lives as long as the CONNECT itself, so there is nothing narrower
-		// than Background to hand the dialer.
-		return h.dialTunnel(context.Background(), network, addr)
 	}
 }
 

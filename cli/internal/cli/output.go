@@ -777,6 +777,7 @@ func (a *App) writePool(cmd *cobra.Command, pool *apimodel.Pool) error {
 	fmt.Fprintf(tw, "CAPACITY\t%s\n", formatPoolCapacity(*pool))
 	fmt.Fprintf(tw, "AGENT TLS\t%s\n", formatPoolAgentTLS(*pool))
 	fmt.Fprintf(tw, "PROFILING\t%s\n", formatPoolProfiling(*pool))
+	fmt.Fprintf(tw, "TELEMETRY\t%s\n", terminalSafe(formatPoolTelemetry(*pool)))
 	if credential, ok := pool.HostCredential.Get(); ok {
 		fmt.Fprintf(tw, "HOST CREDENTIAL\t%s\n", terminalSafe(formatPoolHostCredential(credential, time.Now())))
 	}

@@ -34,6 +34,8 @@ func TestPoolRuntimePathAllowlist(t *testing.T) {
 		{"polling one trust request", "/api/pool-agent/pool-1/sandbox-trust-requests/treq_abc", true},
 		{"reading the pool's host trusts", "/api/pool-agent/pool-1/sandbox-host-trusts", true},
 		{"a subroute below the pool's host trusts", "/api/pool-agent/pool-1/sandbox-host-trusts/trust_abc", false},
+		{"reading the pool's telemetry settings", "/api/pool-agent/pool-1/telemetry", true},
+		{"a subroute below the pool's telemetry settings", "/api/pool-agent/pool-1/telemetry/headers", false},
 		{"reading the sandboxes the pool holds", "/api/pool-agent/pool-1/sandboxes", true},
 		{"a subroute below the pool's sandboxes", "/api/pool-agent/pool-1/sandboxes/sbx_abc", false},
 		{"resolving an asset name", "/api/pool-agent/pool-1/assets/discobox-platform", true},

@@ -9,7 +9,8 @@ import (
 	"time"
 
 	"github.com/discobox-ai/x/gormdb"
-	"go.opentelemetry.io/otel"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
@@ -34,18 +35,13 @@ func holdWriteLock(t *testing.T, dsn string) func() {
 	}
 }
 
-// recordSpans records the spans the recorder makes for the rest of the test.
-func recordSpans(t *testing.T) *tracetest.SpanRecorder {
+// recordSpans is a recorder's telemetry whose spans the returned recorder keeps.
+func recordSpans(t *testing.T) (*tracetest.SpanRecorder, Telemetry) {
 	t.Helper()
 	spans := tracetest.NewSpanRecorder()
-	previous := otel.GetTracerProvider()
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
-	otel.SetTracerProvider(provider)
-	t.Cleanup(func() {
-		otel.SetTracerProvider(previous)
-		_ = provider.Shutdown(context.Background())
-	})
-	return spans
+	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+	return spans, Telemetry{TracerProvider: provider}
 }
 
 // commits is the number of commits the writer made and the rows in them.
@@ -68,9 +64,9 @@ func commits(spans *tracetest.SpanRecorder) (count, rows int) {
 // transaction once it can: one wait for the write lock and one commit for the
 // burst, not one per row, so the queue drains as fast as it fills (#2263).
 func TestRecorderWritesWhatQueuedInOneCommit(t *testing.T) {
-	spans := recordSpans(t)
+	spans, providers := recordSpans(t)
 	dsn := filepath.Join(t.TempDir(), "audit.db")
-	recorder, err := Open(context.Background(), dsn, 1024, true)
+	recorder, err := Open(context.Background(), dsn, 1024, true, providers)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +103,8 @@ func TestRecorderWritesWhatQueuedInOneCommit(t *testing.T) {
 // written again a row at a time, and every other row in it is kept.
 func TestRecorderKeepsTheRestOfABatchARowIsRefusedFrom(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "audit.db")
-	recorder, err := Open(context.Background(), dsn, 64, true)
+	reader := sdkmetric.NewManualReader()
+	recorder, err := Open(context.Background(), dsn, 64, true, Telemetry{MeterProvider: sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,6 +130,25 @@ func TestRecorderKeepsTheRestOfABatchARowIsRefusedFrom(t *testing.T) {
 	if drops := recorder.Drops("sandbox-1"); drops.Dropped != 1 {
 		t.Errorf("Drops(sandbox-1) = %+v, want the refused row counted", drops)
 	}
+	var exported metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &exported); err != nil {
+		t.Fatal(err)
+	}
+	totals := map[string]int64{}
+	for _, metric := range exported.ScopeMetrics[0].Metrics {
+		if sum, ok := metric.Data.(metricdata.Sum[int64]); ok {
+			for _, point := range sum.DataPoints {
+				totals[metric.Name] += point.Value
+			}
+		}
+	}
+	// The row alone, and before it the batch, unless it was taken on its own.
+	if failures := totals["proxy.audit.write_failures"]; failures < 1 || failures > 2 {
+		t.Errorf("proxy.audit.write_failures = %d, want the refused write counted", failures)
+	}
+	if totals["proxy.audit.dropped"] != 1 {
+		t.Errorf("proxy.audit.dropped = %d, want 1", totals["proxy.audit.dropped"])
+	}
 }
 
 // Another proxy holding the write lock past the busy timeout costs the batch
@@ -142,9 +158,9 @@ func TestRecorderTriesABatchAgainWholeWhenTheLockIsHeldPastTheBusyTimeout(t *tes
 	if testing.Short() {
 		t.Skip("holds the write lock past the five-second busy timeout")
 	}
-	spans := recordSpans(t)
+	spans, providers := recordSpans(t)
 	dsn := filepath.Join(t.TempDir(), "audit.db")
-	recorder, err := Open(context.Background(), dsn, 64, true)
+	recorder, err := Open(context.Background(), dsn, 64, true, providers)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +189,7 @@ func TestRecorderTriesABatchAgainWholeWhenTheLockIsHeldPastTheBusyTimeout(t *tes
 // committed first, and so purged, however many were waiting together.
 func TestRecorderCommitsWhatQueuedBeforeAPurgeFirst(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "audit.db")
-	recorder, err := Open(context.Background(), dsn, 64, true)
+	recorder, err := Open(context.Background(), dsn, 64, true, Telemetry{})
 	if err != nil {
 		t.Fatal(err)
 	}

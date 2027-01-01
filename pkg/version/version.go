@@ -12,6 +12,9 @@ import (
 	"strings"
 )
 
+// Unknown is what String answers for a binary that carries no version.
+const Unknown = "unknown"
+
 // Version is the release this binary was cut from, set by the release build's
 // linker flags. An ordinary build leaves it empty and reports its commit
 // instead — a developer asking what they are running wants the answer, and
@@ -24,14 +27,14 @@ var Version = ""
 // with "+dirty" when the tree had uncommitted changes, because a bug report
 // naming a commit that does not describe the binary is worse than one naming
 // no commit at all. Go stamps both into every build from a repository; only a
-// build from outside one falls through to "unknown".
+// build from outside one falls through to Unknown.
 func String() string {
 	if Version != "" {
 		return Version
 	}
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
-		return "unknown"
+		return Unknown
 	}
 	var revision, modified string
 	for _, setting := range info.Settings {
@@ -43,7 +46,7 @@ func String() string {
 		}
 	}
 	if revision == "" {
-		return "unknown"
+		return Unknown
 	}
 	if len(revision) > 12 {
 		revision = revision[:12]

@@ -271,6 +271,9 @@ var poolRuntimeActions = map[string]int{
 	// read of every live trust its proxy enforces.
 	"sandbox-trust-requests": 1, // .../{requestId} polls one request
 	"sandbox-host-trusts":    0,
+	// The pool's own telemetry settings, with the headers its agent and proxy
+	// authenticate to a collector with (ADR 26-12-30-975 §2).
+	"telemetry": 0,
 	// The asset API (ADR 26-10-16-423 §13), addressed as OCI distribution
 	// addresses content: assets/{name}, assets/{name}/manifests/{digest} and
 	// assets/blobs/{digest}. Every route under it is the asset API's, which

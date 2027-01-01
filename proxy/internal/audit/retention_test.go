@@ -17,7 +17,7 @@ import (
 func openSweptRecorder(t *testing.T) (*Recorder, string) {
 	t.Helper()
 	dir := t.TempDir()
-	recorder, err := Open(context.Background(), filepath.Join(dir, "audit.db"), 8, true)
+	recorder, err := Open(context.Background(), filepath.Join(dir, "audit.db"), 8, true, Telemetry{})
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}

@@ -126,12 +126,15 @@ func (a *App) newPoolGetCommand() *cobra.Command {
 
 func (a *App) newPoolCreateCommand() *cobra.Command {
 	var opts poolOptions
+	var telemetryOpts telemetryFlags
 	cmd := &cobra.Command{Use: "create NAME", Short: "Create a pool", Long: `Create a pool.
 
 A pool is the sharing boundary discoboxes are scheduled into, and its own
 runtime host: discoboxes in the same pool share a cache volume, the pool's
 CPU and memory, and a kernel/host. The pool binds to one provider instance at create
-time and cannot be moved.`, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+time and cannot be moved.
+
+` + poolTelemetryHelp, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		projectID, err := a.projectIDValue()
 		if err != nil {
 			return err
@@ -169,6 +172,13 @@ time and cannot be moved.`, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Comm
 		if cmd.Flags().Changed("sandbox-os") {
 			body.SetSandboxOs(apiclientgen.NewOptCreatePoolBodySandboxOs(apiclientgen.CreatePoolBodySandboxOs(opts.sandboxOS)))
 		}
+		telemetry, err := telemetryOpts.setting(cmd, func() (apiclientgen.OptNilPoolTelemetry, error) {
+			return apiclientgen.OptNilPoolTelemetry{}, nil
+		})
+		if err != nil {
+			return err
+		}
+		body.SetTelemetry(telemetry)
 		poolRes, err := client.CreatePool(cmd.Context(), body, apiclientgen.CreatePoolParams{ProjectId: projectID})
 		if err != nil {
 			return err
@@ -185,19 +195,21 @@ time and cannot be moved.`, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Comm
 	cmd.Flags().StringVar(&opts.sandboxOS, "sandbox-os", "linux", "The OS the pool's discoboxes run: linux, or darwin on a VM provider whose driver boots macOS. It cannot change after the pool is created")
 	_ = cmd.RegisterFlagCompletionFunc("sandbox-os", cobra.FixedCompletions([]string{"linux", "darwin"}, cobra.ShellCompDirectiveNoFileComp))
 	addPoolAttributeFlags(cmd, &opts)
+	addPoolTelemetryFlags(cmd, &telemetryOpts)
 	return cmd
 }
 
 func (a *App) newPoolUpdateCommand() *cobra.Command {
 	var opts poolOptions
 	var egressOpts egressFlags
+	var telemetryOpts telemetryFlags
 	cmd := &cobra.Command{Use: "update POOL", Short: "Update a pool", Long: `Update a pool.
 
 --egress-allow, --egress-deny-by-default and --egress-passthrough set the pool's
 egress level, which every discobox in the pool converges onto, running ones
 included. A build's own base-image pulls are not filtered by any level.
 
-` + egressHelp, Args: cobra.ExactArgs(1), ValidArgsFunction: a.completePools, RunE: func(cmd *cobra.Command, args []string) error {
+` + egressHelp + "\n\n" + poolTelemetryHelp + "\n" + poolTelemetryUpdateHelp, Args: cobra.ExactArgs(1), ValidArgsFunction: a.completePools, RunE: func(cmd *cobra.Command, args []string) error {
 		projectID, err := a.projectIDValue()
 		if err != nil {
 			return err
@@ -235,12 +247,26 @@ included. A build's own base-image pulls are not filtered by any level.
 		if cmd.Flags().Changed("profiling") {
 			body.SetProfiling(apiclientgen.NewOptBool(opts.profiling))
 		}
-		level, ok, err := egressOpts.update(cmd, func() (apimodel.EgressPolicy, error) {
+		current := func() (*apimodel.Pool, error) {
 			res, err := client.GetPool(cmd.Context(), apiclientgen.GetPoolParams{ProjectId: projectID, PoolId: poolID})
 			if err != nil {
-				return apimodel.EgressPolicy{}, err
+				return nil, err
 			}
-			pool, err := expectResponse[apimodel.Pool](res)
+			return expectResponse[apimodel.Pool](res)
+		}
+		telemetry, err := telemetryOpts.setting(cmd, func() (apiclientgen.OptNilPoolTelemetry, error) {
+			pool, err := current()
+			if err != nil {
+				return apiclientgen.OptNilPoolTelemetry{}, err
+			}
+			return pool.Telemetry, nil
+		})
+		if err != nil {
+			return err
+		}
+		body.SetTelemetry(telemetry)
+		level, ok, err := egressOpts.update(cmd, func() (apimodel.EgressPolicy, error) {
+			pool, err := current()
 			if err != nil {
 				return apimodel.EgressPolicy{}, err
 			}
@@ -265,6 +291,7 @@ included. A build's own base-image pulls are not filtered by any level.
 	cmd.Flags().StringVar(&opts.name, "name", "", "Pool display name")
 	addPoolAttributeFlags(cmd, &opts)
 	addEgressUpdateFlags(cmd, &egressOpts, "the pool")
+	addPoolTelemetryUpdateFlags(cmd, &telemetryOpts)
 	return cmd
 }
 

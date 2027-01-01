@@ -11,6 +11,7 @@ import (
 
 	"github.com/discobox-ai/discobox/proxy/egress"
 	"github.com/discobox-ai/discobox/server/internal/model"
+	"github.com/discobox-ai/discobox/server/internal/resources/pools"
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
@@ -63,13 +64,10 @@ func (s *Service) RemarkDestinations(ctx context.Context) error {
 	})
 }
 
-// destinationRule is which addresses the pool proxy of sb may connect to (ADR
-// 26-12-14-049 §6). On a provider whose pools run on the server's machine, a
-// pool of a project where a person holds a role, and every pool on a provider
-// copied from a default, reaches only public addresses and what the operator
-// allows: without it a person's discobox would reach the server's network.
+// destinationRule is which addresses the pool proxy of sb may connect to
+// (pools.DestinationRule).
 func destinationRule(ctx context.Context, appStore *store.Store, providers *ProviderManager, sb *model.Sandbox) (egress.Destinations, error) {
-	if sb.PoolID == "" || providers == nil {
+	if sb.PoolID == "" {
 		return egress.Destinations{}, nil
 	}
 	pool, err := appStore.GetPool(ctx, sb.ProjectID, sb.PoolID)
@@ -79,25 +77,5 @@ func destinationRule(ctx context.Context, appStore *store.Store, providers *Prov
 	if err != nil {
 		return egress.Destinations{}, err
 	}
-	provider, err := appStore.GetSandboxProviderInstance(ctx, sb.ProjectID, pool.ProviderInstanceID)
-	if err != nil {
-		return egress.Destinations{}, err
-	}
-	if !providers.RunsOnServerHost(provider.Type) {
-		return egress.Destinations{}, nil
-	}
-	if !provider.CopiedDefault {
-		members, err := appStore.ListProjectMembers(ctx, sb.ProjectID)
-		if err != nil {
-			return egress.Destinations{}, err
-		}
-		if !slices.ContainsFunc(members, func(member model.ProjectMember) bool { return model.IsPersonID(member.UserID) }) {
-			return egress.Destinations{}, nil
-		}
-	}
-	return egress.Destinations{
-		PublicOnly:    true,
-		Allowed:       providers.EndpointPolicy().Allowed,
-		CheckUpstream: pool.PersonSetProxy,
-	}, nil
+	return pools.DestinationRule(ctx, appStore, providers, pool)
 }

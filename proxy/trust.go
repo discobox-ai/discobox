@@ -19,7 +19,6 @@ import (
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 	"github.com/discobox-ai/discobox/proxy/internal/audit"
 	"github.com/elazarl/goproxy"
-	"go.opentelemetry.io/otel/attribute"
 )
 
 // Host trust (ADR 0149): a host whose certificate the system roots refuse is
@@ -354,7 +353,7 @@ func (h *httpProxy) roundTrip(req *http.Request, ctx *goproxy.ProxyCtx) (*http.R
 		// sandbox gets the 403 the row says, not an upstream failure.
 		resp := refusalResponse(req, http.StatusForbidden, err.Error())
 		meta.answered = true
-		meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
+		meta.span.refused(resp.StatusCode)
 		meta.span.End()
 		return resp, nil
 	case untrustedCertificate(err):
@@ -410,7 +409,7 @@ func (h *httpProxy) refuseUntrusted(req, outbound *http.Request, meta *requestMe
 		reason, endpoint, cause, endpoint, endpoint))
 	resp.Header.Set(UntrustedHostHeader, endpoint)
 	meta.answered = true
-	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
+	meta.span.refused(resp.StatusCode)
 	h.audit.RecordHTTP(audit.HTTPEvent{
 		Context:              meta.ctx,
 		Time:                 time.Now().UTC(),

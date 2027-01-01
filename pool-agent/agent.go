@@ -30,7 +30,9 @@ import (
 	"github.com/discobox-ai/discobox/pkg/poolassets"
 	"github.com/discobox-ai/discobox/pkg/poolauth"
 	"github.com/discobox-ai/discobox/pkg/poolhealth"
+	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 	"github.com/discobox-ai/discobox/pkg/pprofserve"
+	"github.com/discobox-ai/discobox/pkg/telemetry"
 	"github.com/discobox-ai/discobox/pkg/wire"
 	"github.com/discobox-ai/discobox/pool-agent/assetcache"
 	"github.com/discobox-ai/discobox/pool-agent/buildkitagent"
@@ -38,6 +40,7 @@ import (
 	"github.com/discobox-ai/discobox/pool-agent/childproc"
 	"github.com/discobox-ai/discobox/pool-agent/gitcache"
 	"github.com/discobox-ai/discobox/pool-agent/handover"
+	"github.com/discobox-ai/discobox/pool-agent/pooltelemetry"
 	"github.com/discobox-ai/discobox/pool-agent/poolunits"
 	"github.com/discobox-ai/discobox/pool-agent/proxyagent"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
@@ -201,6 +204,22 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 	logger.Info("pool identity ready", "poolID", bootstrap.PoolID, "runtime", runtimeKind)
+	// The agent's own telemetry (ADR 26-12-30-975), on ctx: a draining agent
+	// still serves, and still takes a change of the settings.
+	measure, err := pooltelemetry.Start(ctx, pooltelemetry.Config{
+		Service:      telemetry.ServicePoolAgent,
+		PoolID:       bootstrap.PoolID,
+		OutboundFile: root.System(pooloutbound.RuntimeFile),
+		VersionFile:  root.System(poolbundle.VersionFile),
+		Fetch: func(ctx context.Context) (telemetry.PoolSettings, error) {
+			return client.TelemetrySettings(ctx, bootstrap.ProjectID, bootstrap.PoolID, identity.PrivateKey)
+		},
+		Logger: logger,
+	})
+	if err != nil {
+		return err
+	}
+	defer pooltelemetry.Stop(ctx, logger, measure)
 
 	// The agent's own listener, served once this agent is active, before the
 	// first report: a pool reached over a control-plane channel cannot report
@@ -401,7 +420,7 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 	// it to systemd's restarts while that slot drains (poolunits).
 	_ = agentsystemd.NotifyStatus(handover.StatusActive)
 	return serveTakingOver(ctx, tookOver, drainRequested, firstReport, func(ctx context.Context) error {
-		return Serve(ctx, logger, root, bootstrap, identity, runtime, client, assets, front, audit, lifecycle)
+		return Serve(ctx, logger, root, bootstrap, identity, runtime, client, assets, front, audit, lifecycle, measure)
 	})
 }
 
@@ -642,10 +661,12 @@ func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.R
 // writes it, with the control-plane URL, to this pool's own resolve-context
 // file, refreshing it before expiry.
 //
-// It carries three scopes because the proxy unit does three things on a
-// sandbox's behalf: resolve sentinels it sees in traffic, broker agent
-// credential requests (ADR 0031), and forward the sandbox's calls to the
-// discobox API (ADR 0140). They stay separate scopes so a future split of those
+// It carries four scopes. The proxy unit does three things on a sandbox's
+// behalf: resolve sentinels it sees in traffic, broker agent credential
+// requests (ADR 0031), and forward the sandbox's calls to the discobox API
+// (ADR 0140). The fourth, telemetry:read, is for the unit itself: it reads the
+// pool's telemetry settings, the collector's credential included (ADR
+// 26-12-30-975 §2). They stay separate scopes so a future split of those
 // roles across processes is a change of who holds which token, not a change of
 // what a token means.
 //
@@ -661,7 +682,7 @@ func startResolveTokenRefresher(ctx context.Context, logger *slog.Logger, root l
 		token, err := poolauth.CreateTokenWithTTL(identity.PrivateKey, poolauth.Claims{
 			ProjectID: bootstrap.ProjectID,
 			PoolID:    bootstrap.PoolID,
-			Scopes:    []string{poolauth.ScopeSecretResolve, poolauth.ScopeCredentialBroker, poolauth.ScopeSandboxForward},
+			Scopes:    []string{poolauth.ScopeSecretResolve, poolauth.ScopeCredentialBroker, poolauth.ScopeSandboxForward, poolauth.ScopeTelemetryRead},
 		}, resolveTokenTTL)
 		if err != nil {
 			return err
@@ -725,10 +746,12 @@ func ExecSystemdChildIfRequested() error {
 // only as sandboxruntime.Runtime; what kind it is, and anything only that kind
 // needs, is the caller's.
 //
+// measure takes the spans and metrics of the API calls it serves.
+//
 // A nil reporter runs no loop that reports to the control plane: no state
 // channel, tree reaper, status poll or resource report. A nil assets serves
 // no assets.discobox.internal.
-func Serve(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap Bootstrap, identity *Identity, runtime sandboxruntime.Runtime, reporter SandboxStateClient, assets *assetcache.Cache, front *poolserver.Front, audit poolserver.AuditReader, lifecycle Lifecycle) error {
+func Serve(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap Bootstrap, identity *Identity, runtime sandboxruntime.Runtime, reporter SandboxStateClient, assets *assetcache.Cache, front *poolserver.Front, audit poolserver.AuditReader, lifecycle Lifecycle, measure *telemetry.Pool) error {
 	// The loops are this pool's alone, so they end once it drains; what the
 	// listeners accepted is still served, on ctx.
 	serving := ctx
@@ -914,6 +937,8 @@ func Serve(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap
 		Drain:                 lifecycle.Drain,
 		StoppedAccepting:      lifecycle.StoppedAccepting,
 		Pprof:                 pprofTargets(root, bootstrap),
+		TracerProvider:        measure.TracerProvider(),
+		MeterProvider:         measure.MeterProvider(),
 	})
 }
 

@@ -16,6 +16,12 @@ const (
 	// bootstrap: the pool's policy the agent reads from its environment.
 	// Optional; the agent's unit reads it when it is there.
 	EnvironmentFile = "/etc/discobox/pool-agent/environment"
+	// VersionFile holds the version of the pool bundle placed, which the agent
+	// and the proxy report in their telemetry. The bundle cannot say it itself:
+	// releases with the same bundle content share one bundle. It is empty when
+	// the maker knows no version. A change of it restarts nothing: each process
+	// reports the version it started with.
+	VersionFile = "/etc/discobox/pool-agent/version"
 	// ProvisioningKeyFile is a machine pool's provisioning key (ADR
 	// 26-10-23-551 §4): a disco-vm machine.Key as JSON, root's alone, which
 	// the pool's engine reads on every call to its driver, so a renewed key

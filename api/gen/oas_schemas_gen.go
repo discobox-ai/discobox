@@ -1446,6 +1446,8 @@ type CreatePoolBody struct {
 	// Whole-object pool outbound override. On create omitted or null uses server defaults; on update
 	// omission preserves it and null removes it.
 	Proxy OptNilPoolProxy `json:"proxy"`
+	// The pool's own telemetry export. Omitted or null exports nothing.
+	Telemetry OptNilPoolTelemetry `json:"telemetry"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// Reach the pool's sandboxes' agents over plain HTTP instead of TLS the pool's CA issues (ADR
@@ -1503,6 +1505,11 @@ type CreatePoolBody struct {
 // GetProxy returns the value of Proxy.
 func (s *CreatePoolBody) GetProxy() OptNilPoolProxy {
 	return s.Proxy
+}
+
+// GetTelemetry returns the value of Telemetry.
+func (s *CreatePoolBody) GetTelemetry() OptNilPoolTelemetry {
+	return s.Telemetry
 }
 
 // GetSchema returns the value of Schema.
@@ -1563,6 +1570,11 @@ func (s *CreatePoolBody) GetStorageBytes() OptInt64 {
 // SetProxy sets the value of Proxy.
 func (s *CreatePoolBody) SetProxy(val OptNilPoolProxy) {
 	s.Proxy = val
+}
+
+// SetTelemetry sets the value of Telemetry.
+func (s *CreatePoolBody) SetTelemetry(val OptNilPoolTelemetry) {
+	s.Telemetry = val
 }
 
 // SetSchema sets the value of Schema.
@@ -3673,6 +3685,7 @@ func (*ErrorModelStatusCode) getPoolAssetBlobRes()               {}
 func (*ErrorModelStatusCode) getPoolAssetManifestRes()           {}
 func (*ErrorModelStatusCode) getPoolRes()                        {}
 func (*ErrorModelStatusCode) getPoolSandboxRuntimeIntentRes()    {}
+func (*ErrorModelStatusCode) getPoolTelemetryRes()               {}
 func (*ErrorModelStatusCode) getProjectGatewayRes()              {}
 func (*ErrorModelStatusCode) getProjectRes()                     {}
 func (*ErrorModelStatusCode) getSSHIngressRes()                  {}
@@ -14025,6 +14038,69 @@ func (o OptNilPoolResources) Or(d PoolResources) PoolResources {
 	return d
 }
 
+// NewOptNilPoolTelemetry returns new OptNilPoolTelemetry with value set to v.
+func NewOptNilPoolTelemetry(v PoolTelemetry) OptNilPoolTelemetry {
+	return OptNilPoolTelemetry{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptNilPoolTelemetry is optional nullable PoolTelemetry.
+type OptNilPoolTelemetry struct {
+	Value PoolTelemetry
+	Set   bool
+	Null  bool
+}
+
+// IsSet returns true if OptNilPoolTelemetry was set.
+func (o OptNilPoolTelemetry) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptNilPoolTelemetry) Reset() {
+	var v PoolTelemetry
+	o.Value = v
+	o.Set = false
+	o.Null = false
+}
+
+// SetTo sets value to v.
+func (o *OptNilPoolTelemetry) SetTo(v PoolTelemetry) {
+	o.Set = true
+	o.Null = false
+	o.Value = v
+}
+
+// IsNull returns true if value is Null.
+func (o OptNilPoolTelemetry) IsNull() bool { return o.Null }
+
+// SetToNull sets value to null.
+func (o *OptNilPoolTelemetry) SetToNull() {
+	o.Set = true
+	o.Null = true
+	var v PoolTelemetry
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptNilPoolTelemetry) Get() (v PoolTelemetry, ok bool) {
+	if o.Null {
+		return v, false
+	}
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptNilPoolTelemetry) Or(d PoolTelemetry) PoolTelemetry {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptNilProjectMemberArray returns new OptNilProjectMemberArray with value set to v.
 func NewOptNilProjectMemberArray(v []ProjectMember) OptNilProjectMemberArray {
 	return OptNilProjectMemberArray{
@@ -16109,6 +16185,144 @@ func (o OptPoolStorageWalk) Get() (v PoolStorageWalk, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptPoolStorageWalk) Or(d PoolStorageWalk) PoolStorageWalk {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptPoolTelemetryHeaders returns new OptPoolTelemetryHeaders with value set to v.
+func NewOptPoolTelemetryHeaders(v PoolTelemetryHeaders) OptPoolTelemetryHeaders {
+	return OptPoolTelemetryHeaders{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptPoolTelemetryHeaders is optional PoolTelemetryHeaders.
+type OptPoolTelemetryHeaders struct {
+	Value PoolTelemetryHeaders
+	Set   bool
+}
+
+// IsSet returns true if OptPoolTelemetryHeaders was set.
+func (o OptPoolTelemetryHeaders) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptPoolTelemetryHeaders) Reset() {
+	var v PoolTelemetryHeaders
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptPoolTelemetryHeaders) SetTo(v PoolTelemetryHeaders) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptPoolTelemetryHeaders) Get() (v PoolTelemetryHeaders, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptPoolTelemetryHeaders) Or(d PoolTelemetryHeaders) PoolTelemetryHeaders {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptPoolTelemetrySettingsTelemetry returns new OptPoolTelemetrySettingsTelemetry with value set to v.
+func NewOptPoolTelemetrySettingsTelemetry(v PoolTelemetrySettingsTelemetry) OptPoolTelemetrySettingsTelemetry {
+	return OptPoolTelemetrySettingsTelemetry{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptPoolTelemetrySettingsTelemetry is optional PoolTelemetrySettingsTelemetry.
+type OptPoolTelemetrySettingsTelemetry struct {
+	Value PoolTelemetrySettingsTelemetry
+	Set   bool
+}
+
+// IsSet returns true if OptPoolTelemetrySettingsTelemetry was set.
+func (o OptPoolTelemetrySettingsTelemetry) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptPoolTelemetrySettingsTelemetry) Reset() {
+	var v PoolTelemetrySettingsTelemetry
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptPoolTelemetrySettingsTelemetry) SetTo(v PoolTelemetrySettingsTelemetry) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptPoolTelemetrySettingsTelemetry) Get() (v PoolTelemetrySettingsTelemetry, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptPoolTelemetrySettingsTelemetry) Or(d PoolTelemetrySettingsTelemetry) PoolTelemetrySettingsTelemetry {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptPoolTelemetrySettingsTelemetryHeaders returns new OptPoolTelemetrySettingsTelemetryHeaders with value set to v.
+func NewOptPoolTelemetrySettingsTelemetryHeaders(v PoolTelemetrySettingsTelemetryHeaders) OptPoolTelemetrySettingsTelemetryHeaders {
+	return OptPoolTelemetrySettingsTelemetryHeaders{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptPoolTelemetrySettingsTelemetryHeaders is optional PoolTelemetrySettingsTelemetryHeaders.
+type OptPoolTelemetrySettingsTelemetryHeaders struct {
+	Value PoolTelemetrySettingsTelemetryHeaders
+	Set   bool
+}
+
+// IsSet returns true if OptPoolTelemetrySettingsTelemetryHeaders was set.
+func (o OptPoolTelemetrySettingsTelemetryHeaders) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptPoolTelemetrySettingsTelemetryHeaders) Reset() {
+	var v PoolTelemetrySettingsTelemetryHeaders
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptPoolTelemetrySettingsTelemetryHeaders) SetTo(v PoolTelemetrySettingsTelemetryHeaders) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptPoolTelemetrySettingsTelemetryHeaders) Get() (v PoolTelemetrySettingsTelemetryHeaders, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptPoolTelemetrySettingsTelemetryHeaders) Or(d PoolTelemetrySettingsTelemetryHeaders) PoolTelemetrySettingsTelemetryHeaders {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -21850,6 +22064,8 @@ type Pool struct {
 	Proxy OptNilPoolProxy `json:"proxy"`
 	// Effective pool outbound routing and applied revision.
 	Outbound OptPoolOutboundStatus `json:"outbound"`
+	// The pool's own telemetry export, with header names and not their values. Absent when it has none.
+	Telemetry OptNilPoolTelemetry `json:"telemetry"`
 	// The pool's egress policy level (ADR 26-10-01-032). Its denyByDefault restricts every discobox in
 	// the pool; its allow list is added to each restricted one's.
 	Egress OptEgressPolicy `json:"egress"`
@@ -22015,6 +22231,11 @@ func (s *Pool) GetProxy() OptNilPoolProxy {
 // GetOutbound returns the value of Outbound.
 func (s *Pool) GetOutbound() OptPoolOutboundStatus {
 	return s.Outbound
+}
+
+// GetTelemetry returns the value of Telemetry.
+func (s *Pool) GetTelemetry() OptNilPoolTelemetry {
+	return s.Telemetry
 }
 
 // GetEgress returns the value of Egress.
@@ -22270,6 +22491,11 @@ func (s *Pool) SetProxy(val OptNilPoolProxy) {
 // SetOutbound sets the value of Outbound.
 func (s *Pool) SetOutbound(val OptPoolOutboundStatus) {
 	s.Outbound = val
+}
+
+// SetTelemetry sets the value of Telemetry.
+func (s *Pool) SetTelemetry(val OptNilPoolTelemetry) {
+	s.Telemetry = val
 }
 
 // SetEgress sets the value of Egress.
@@ -25762,6 +25988,247 @@ func (s *PoolStorageWalkAdditional) init() PoolStorageWalkAdditional {
 	m := *s
 	if m == nil {
 		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
+}
+
+// Where the pool's agent and proxy export their own OpenTelemetry traces and metrics. Both take a
+// change within a minute, without a restart. Neither takes any telemetry setting from the server or
+// the provider.
+// Ref: #/components/schemas/PoolTelemetry
+type PoolTelemetry struct {
+	// The collector's OTLP/HTTP base URL, http or https. Traces go to /v1/traces under it and metrics to
+	// /v1/metrics. It is reached through the pool's outbound proxy and with its CA certificates, and the
+	// limits on what the pool's discoboxes may connect to apply to it; a loopback or link-local address
+	// is always refused. It cannot hold a user name, a password, a query or a fragment.
+	Endpoint OptString `json:"endpoint"`
+	// HTTP headers sent with every export, such as a credential. They need an https endpoint, and are
+	// never returned; headerNames says which are stored. On update, leaving them out keeps the stored
+	// ones while the endpoint stays the same, an empty object clears them, and a change of endpoint
+	// while some are stored must say which to send.
+	Headers OptPoolTelemetryHeaders `json:"headers"`
+	// The names of the stored headers. Ignored in a request.
+	HeaderNames []string `json:"headerNames"`
+	// Export traces. Off by default; on needs an endpoint.
+	Traces OptBool `json:"traces"`
+	// Export metrics. Off by default; on needs an endpoint.
+	Metrics OptBool `json:"metrics"`
+	// The share of traces recorded, from 0 to 1. It is 1 when left out, and does not affect metrics.
+	SamplingRatio OptFloat64 `json:"samplingRatio"`
+}
+
+// GetEndpoint returns the value of Endpoint.
+func (s *PoolTelemetry) GetEndpoint() OptString {
+	return s.Endpoint
+}
+
+// GetHeaders returns the value of Headers.
+func (s *PoolTelemetry) GetHeaders() OptPoolTelemetryHeaders {
+	return s.Headers
+}
+
+// GetHeaderNames returns the value of HeaderNames.
+func (s *PoolTelemetry) GetHeaderNames() []string {
+	return s.HeaderNames
+}
+
+// GetTraces returns the value of Traces.
+func (s *PoolTelemetry) GetTraces() OptBool {
+	return s.Traces
+}
+
+// GetMetrics returns the value of Metrics.
+func (s *PoolTelemetry) GetMetrics() OptBool {
+	return s.Metrics
+}
+
+// GetSamplingRatio returns the value of SamplingRatio.
+func (s *PoolTelemetry) GetSamplingRatio() OptFloat64 {
+	return s.SamplingRatio
+}
+
+// SetEndpoint sets the value of Endpoint.
+func (s *PoolTelemetry) SetEndpoint(val OptString) {
+	s.Endpoint = val
+}
+
+// SetHeaders sets the value of Headers.
+func (s *PoolTelemetry) SetHeaders(val OptPoolTelemetryHeaders) {
+	s.Headers = val
+}
+
+// SetHeaderNames sets the value of HeaderNames.
+func (s *PoolTelemetry) SetHeaderNames(val []string) {
+	s.HeaderNames = val
+}
+
+// SetTraces sets the value of Traces.
+func (s *PoolTelemetry) SetTraces(val OptBool) {
+	s.Traces = val
+}
+
+// SetMetrics sets the value of Metrics.
+func (s *PoolTelemetry) SetMetrics(val OptBool) {
+	s.Metrics = val
+}
+
+// SetSamplingRatio sets the value of SamplingRatio.
+func (s *PoolTelemetry) SetSamplingRatio(val OptFloat64) {
+	s.SamplingRatio = val
+}
+
+// HTTP headers sent with every export, such as a credential. They need an https endpoint, and are
+// never returned; headerNames says which are stored. On update, leaving them out keeps the stored
+// ones while the endpoint stays the same, an empty object clears them, and a change of endpoint
+// while some are stored must say which to send.
+type PoolTelemetryHeaders map[string]string
+
+func (s *PoolTelemetryHeaders) init() PoolTelemetryHeaders {
+	m := *s
+	if m == nil {
+		m = map[string]string{}
+		*s = m
+	}
+	return m
+}
+
+// What a pool's own agent and proxy export, answered to them alone.
+// Ref: #/components/schemas/PoolTelemetrySettings
+type PoolTelemetrySettings struct {
+	// Absent when the pool exports nothing.
+	Telemetry OptPoolTelemetrySettingsTelemetry `json:"telemetry"`
+	// Which addresses the exports may connect to.
+	Destinations PoolTelemetrySettingsDestinations `json:"destinations"`
+}
+
+// GetTelemetry returns the value of Telemetry.
+func (s *PoolTelemetrySettings) GetTelemetry() OptPoolTelemetrySettingsTelemetry {
+	return s.Telemetry
+}
+
+// GetDestinations returns the value of Destinations.
+func (s *PoolTelemetrySettings) GetDestinations() PoolTelemetrySettingsDestinations {
+	return s.Destinations
+}
+
+// SetTelemetry sets the value of Telemetry.
+func (s *PoolTelemetrySettings) SetTelemetry(val OptPoolTelemetrySettingsTelemetry) {
+	s.Telemetry = val
+}
+
+// SetDestinations sets the value of Destinations.
+func (s *PoolTelemetrySettings) SetDestinations(val PoolTelemetrySettingsDestinations) {
+	s.Destinations = val
+}
+
+func (*PoolTelemetrySettings) getPoolTelemetryRes() {}
+
+// Which addresses the exports may connect to.
+type PoolTelemetrySettingsDestinations struct {
+	// Refuse a collector that resolves to an address that is not public.
+	PublicOnly OptBool `json:"publicOnly"`
+	// Hosts reached all the same, each a HOST or a HOST:PORT.
+	Allowed []string `json:"allowed"`
+	// Hold the pool's outbound proxy to the same limit.
+	CheckUpstream OptBool `json:"checkUpstream"`
+}
+
+// GetPublicOnly returns the value of PublicOnly.
+func (s *PoolTelemetrySettingsDestinations) GetPublicOnly() OptBool {
+	return s.PublicOnly
+}
+
+// GetAllowed returns the value of Allowed.
+func (s *PoolTelemetrySettingsDestinations) GetAllowed() []string {
+	return s.Allowed
+}
+
+// GetCheckUpstream returns the value of CheckUpstream.
+func (s *PoolTelemetrySettingsDestinations) GetCheckUpstream() OptBool {
+	return s.CheckUpstream
+}
+
+// SetPublicOnly sets the value of PublicOnly.
+func (s *PoolTelemetrySettingsDestinations) SetPublicOnly(val OptBool) {
+	s.PublicOnly = val
+}
+
+// SetAllowed sets the value of Allowed.
+func (s *PoolTelemetrySettingsDestinations) SetAllowed(val []string) {
+	s.Allowed = val
+}
+
+// SetCheckUpstream sets the value of CheckUpstream.
+func (s *PoolTelemetrySettingsDestinations) SetCheckUpstream(val OptBool) {
+	s.CheckUpstream = val
+}
+
+// Absent when the pool exports nothing.
+type PoolTelemetrySettingsTelemetry struct {
+	Endpoint      OptString                                `json:"endpoint"`
+	Headers       OptPoolTelemetrySettingsTelemetryHeaders `json:"headers"`
+	Traces        bool                                     `json:"traces"`
+	Metrics       bool                                     `json:"metrics"`
+	SamplingRatio float64                                  `json:"samplingRatio"`
+}
+
+// GetEndpoint returns the value of Endpoint.
+func (s *PoolTelemetrySettingsTelemetry) GetEndpoint() OptString {
+	return s.Endpoint
+}
+
+// GetHeaders returns the value of Headers.
+func (s *PoolTelemetrySettingsTelemetry) GetHeaders() OptPoolTelemetrySettingsTelemetryHeaders {
+	return s.Headers
+}
+
+// GetTraces returns the value of Traces.
+func (s *PoolTelemetrySettingsTelemetry) GetTraces() bool {
+	return s.Traces
+}
+
+// GetMetrics returns the value of Metrics.
+func (s *PoolTelemetrySettingsTelemetry) GetMetrics() bool {
+	return s.Metrics
+}
+
+// GetSamplingRatio returns the value of SamplingRatio.
+func (s *PoolTelemetrySettingsTelemetry) GetSamplingRatio() float64 {
+	return s.SamplingRatio
+}
+
+// SetEndpoint sets the value of Endpoint.
+func (s *PoolTelemetrySettingsTelemetry) SetEndpoint(val OptString) {
+	s.Endpoint = val
+}
+
+// SetHeaders sets the value of Headers.
+func (s *PoolTelemetrySettingsTelemetry) SetHeaders(val OptPoolTelemetrySettingsTelemetryHeaders) {
+	s.Headers = val
+}
+
+// SetTraces sets the value of Traces.
+func (s *PoolTelemetrySettingsTelemetry) SetTraces(val bool) {
+	s.Traces = val
+}
+
+// SetMetrics sets the value of Metrics.
+func (s *PoolTelemetrySettingsTelemetry) SetMetrics(val bool) {
+	s.Metrics = val
+}
+
+// SetSamplingRatio sets the value of SamplingRatio.
+func (s *PoolTelemetrySettingsTelemetry) SetSamplingRatio(val float64) {
+	s.SamplingRatio = val
+}
+
+type PoolTelemetrySettingsTelemetryHeaders map[string]string
+
+func (s *PoolTelemetrySettingsTelemetryHeaders) init() PoolTelemetrySettingsTelemetryHeaders {
+	m := *s
+	if m == nil {
+		m = map[string]string{}
 		*s = m
 	}
 	return m
@@ -45403,6 +45870,9 @@ type UpdatePoolBody struct {
 	// Whole-object pool outbound override. On create omitted or null uses server defaults; on update
 	// omission preserves it and null removes it.
 	Proxy OptNilPoolProxy `json:"proxy"`
+	// Replaces the pool's telemetry export settings as a whole, except its stored headers. Omitted keeps
+	// them, and null removes them with their headers.
+	Telemetry OptNilPoolTelemetry `json:"telemetry"`
 	// Replaces the pool's egress policy level. Every live discobox in the pool converges onto the result.
 	Egress OptEgressPolicy `json:"egress"`
 	// A URL to the JSON Schema for this object.
@@ -45461,6 +45931,11 @@ func (s *UpdatePoolBody) GetProxy() OptNilPoolProxy {
 	return s.Proxy
 }
 
+// GetTelemetry returns the value of Telemetry.
+func (s *UpdatePoolBody) GetTelemetry() OptNilPoolTelemetry {
+	return s.Telemetry
+}
+
 // GetEgress returns the value of Egress.
 func (s *UpdatePoolBody) GetEgress() OptEgressPolicy {
 	return s.Egress
@@ -45514,6 +45989,11 @@ func (s *UpdatePoolBody) GetStorageBytes() OptInt64 {
 // SetProxy sets the value of Proxy.
 func (s *UpdatePoolBody) SetProxy(val OptNilPoolProxy) {
 	s.Proxy = val
+}
+
+// SetTelemetry sets the value of Telemetry.
+func (s *UpdatePoolBody) SetTelemetry(val OptNilPoolTelemetry) {
+	s.Telemetry = val
 }
 
 // SetEgress sets the value of Egress.

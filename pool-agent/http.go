@@ -16,7 +16,9 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 
 	"github.com/discobox-ai/discobox/pkg/poolauth"
+	"github.com/discobox-ai/discobox/pkg/telemetry"
 	"github.com/discobox-ai/discobox/pool-agent/internalhttp"
+	"github.com/discobox-ai/discobox/pool-agent/pooltelemetry"
 )
 
 const (
@@ -345,6 +347,33 @@ func (c *HTTPClient) ListHeldSandboxes(ctx context.Context, req HeldSandboxesReq
 		return nil, fmt.Errorf("list held sandboxes: the response carries no sandboxIds")
 	}
 	return *out.SandboxIDs, nil
+}
+
+// TelemetrySettings reads what the pool's own processes export and where, with
+// the headers they authenticate to the collector with.
+func (c *HTTPClient) TelemetrySettings(ctx context.Context, projectID, poolID string, key ed25519.PrivateKey) (telemetry.PoolSettings, error) {
+	token, err := poolauth.CreateToken(key, poolauth.Claims{ProjectID: projectID, PoolID: poolID, Scopes: []string{poolauth.ScopeTelemetryRead}})
+	if err != nil {
+		return telemetry.PoolSettings{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/pool-agent/"+url.PathEscape(poolID)+"/"+pooltelemetry.Route, nil)
+	if err != nil {
+		return telemetry.PoolSettings{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return telemetry.PoolSettings{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return telemetry.PoolSettings{}, fmt.Errorf("read telemetry settings: status %d", resp.StatusCode)
+	}
+	var out telemetry.PoolSettings
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+		return telemetry.PoolSettings{}, fmt.Errorf("read telemetry settings: %w", err)
+	}
+	return out, nil
 }
 
 func firstNonEmpty(values ...string) string {

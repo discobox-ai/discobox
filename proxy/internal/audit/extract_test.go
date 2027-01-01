@@ -24,7 +24,7 @@ var anthropicRoutes = []modelusage.Route{{Hosts: []string{"api.anthropic.com"}, 
 func openUsageRecorder(t *testing.T) *Recorder {
 	t.Helper()
 	dir := t.TempDir()
-	recorder, err := Open(context.Background(), filepath.Join(dir, "audit.db"), 64, true)
+	recorder, err := Open(context.Background(), filepath.Join(dir, "audit.db"), 64, true, Telemetry{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +348,7 @@ func TestExtractorRecordsWebSocketResponsesAsTheyCome(t *testing.T) {
 // connection ends counts none of them again.
 func TestReadingALongConnectionCountsNothingTheSweepTook(t *testing.T) {
 	dir := t.TempDir()
-	r, err := Open(context.Background(), filepath.Join(dir, "audit.db"), 64, true)
+	r, err := Open(context.Background(), filepath.Join(dir, "audit.db"), 64, true, Telemetry{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +434,7 @@ func frameHead(payload []byte, masked bool) []byte {
 // sweep has not taken it yet, so the task does not shrink as the sweep runs.
 func TestATasksSumsStartAtItsStartNotItsSend(t *testing.T) {
 	dir := t.TempDir()
-	r, err := Open(context.Background(), filepath.Join(dir, "audit.db"), 64, true)
+	r, err := Open(context.Background(), filepath.Join(dir, "audit.db"), 64, true, Telemetry{})
 	if err != nil {
 		t.Fatal(err)
 	}

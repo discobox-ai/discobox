@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/discobox-ai/discobox/pkg/callbudget"
 	workerapi "github.com/discobox-ai/discobox/pool-agent/api/gen"
@@ -78,6 +80,10 @@ type Config struct {
 	// serves its profiles, which the relay fetches them from (ADR
 	// 26-11-24-418 §3). Empty is a pool with profiling off.
 	Pprof map[string]PprofTarget
+	// TracerProvider and MeterProvider take the spans and metrics of the
+	// generated API's requests. A nil one is the process's global provider.
+	TracerProvider trace.TracerProvider
+	MeterProvider  metric.MeterProvider
 }
 
 func NewRouter(cfg Config) (*chi.Mux, error) {
@@ -115,7 +121,8 @@ func NewRouter(cfg Config) (*chi.Mux, error) {
 		}
 	}
 	handler := newSandboxService(cfg.Identity, cfg.Runtime, cfg.MetaEdited, cfg.Audit)
-	generated, err := workerapi.NewServer(handler, handler)
+	generated, err := workerapi.NewServer(handler, handler,
+		workerapi.WithTracerProvider(cfg.TracerProvider), workerapi.WithMeterProvider(cfg.MeterProvider))
 	if err != nil {
 		return nil, err
 	}

@@ -13,7 +13,7 @@ func TestMITMCertificateForTrailingDotHostOmitsTheDot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareCertificates() error = %v", err)
 	}
-	h := newHTTPProxy(prepared.Bundle, nil, nil, nil, nil, nil, nil)
+	h := newHTTPProxy(prepared.Bundle, nil, nil, nil, nil, nil, nil, testInstruments(t))
 
 	cfg, err := h.mitmConnect.TLSConfig("Example.Test.:443", nil)
 	if err != nil {
@@ -46,7 +46,7 @@ func TestMITMCertificateNamesTheHostAsAsked(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareCertificates() error = %v", err)
 	}
-	h := newHTTPProxy(prepared.Bundle, nil, nil, nil, nil, nil, nil)
+	h := newHTTPProxy(prepared.Bundle, nil, nil, nil, nil, nil, nil, testInstruments(t))
 	ca, err := x509.ParseCertificate(prepared.Bundle.MITMCA.Certificate[0])
 	if err != nil {
 		t.Fatalf("ParseCertificate(CA) error = %v", err)

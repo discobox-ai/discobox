@@ -5,16 +5,11 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"log"
 	"net"
-	"net/url"
-	"os"
 	"path/filepath"
 	"reflect"
 	"sync"
 	"time"
-
-	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 
 	"github.com/discobox-ai/discobox/proxy/internal/audit"
 	"github.com/discobox-ai/discobox/proxy/internal/cache"
@@ -35,6 +30,8 @@ type Server struct {
 	http        *httpProxy
 	socks       *socksProxy
 	controlAuth *controlAuthenticator
+	// measure is the proxy's own spans and metrics.
+	measure *instruments
 
 	// connMu guards listener and conns, the closing of closed, and every
 	// wg.Add that Close waits on: each happens under it after a check of
@@ -73,7 +70,8 @@ func NewServer(ctx context.Context, cfg Config, certs *CertificateBundle, resolv
 			return nil, err
 		}
 	}
-	recorder, err := audit.Open(ctx, cfg.DatabaseDSN, cfg.Recording.QueueSize, cfg.Recording.Enabled)
+	providers := telemetryProviders(cfg)
+	recorder, err := audit.Open(ctx, cfg.DatabaseDSN, cfg.Recording.QueueSize, cfg.Recording.Enabled, providers)
 	if err != nil {
 		return nil, fmt.Errorf("audit: %w", err)
 	}
@@ -130,6 +128,10 @@ func NewServer(ctx context.Context, cfg Config, certs *CertificateBundle, resolv
 			return nil
 		})
 	}
+	measure, err := newInstruments(providers, swapper)
+	if err != nil {
+		return nil, fmt.Errorf("telemetry: %w", err)
+	}
 	s := &Server{
 		ctx:         ctx,
 		cfg:         cfg,
@@ -138,63 +140,23 @@ func NewServer(ctx context.Context, cfg Config, certs *CertificateBundle, resolv
 		cache:       c,
 		filter:      flt,
 		controlAuth: controlAuth,
+		measure:     measure,
 		conns:       map[net.Conn]struct{}{},
 		closed:      make(chan struct{}),
 		draining:    make(chan struct{}),
 		sweepStop:   make(chan struct{}),
 	}
-	s.http = newHTTPProxy(certs, s.filter, buildGatewayTables(cfg.Gateways), resolver, swapper, c, recorder)
+	s.http = newHTTPProxy(certs, s.filter, buildGatewayTables(cfg.Gateways), resolver, swapper, c, recorder, measure)
 	s.http.destinations.allowLoopback = cfg.AllowLoopbackDestinations
 	s.http.destinations.rule.Store(&cfg.Destinations)
 	if s.http.poolHosts, err = newPoolHosts(cfg.PoolHosts); err != nil {
 		return nil, err
 	}
-	var upstream, httpsUpstream *url.URL
-	var noProxy string
-	if cfg.Outbound != nil {
-		if err := pooloutbound.ValidateEndpoint(cfg.Outbound.HTTP); err != nil {
-			return nil, err
-		}
-		if err := pooloutbound.ValidateEndpoint(cfg.Outbound.HTTPS); err != nil {
-			return nil, err
-		}
-		if cfg.Outbound.HTTP != "" {
-			upstream, _ = url.Parse(cfg.Outbound.HTTP)
-		}
-		if cfg.Outbound.HTTPS != "" {
-			httpsUpstream, _ = url.Parse(cfg.Outbound.HTTPS)
-		}
-		noProxy = cfg.Outbound.NoProxy
-	} else if cfg.UpstreamProxy == "" {
-		inherited, resolveErr := pooloutbound.Resolve(pooloutbound.Intent{Mode: "inherit"}, os.LookupEnv)
-		if resolveErr != nil {
-			return nil, resolveErr
-		}
-		// Standalone consumes the host route itself rather than delivering
-		// the logical endpoint into a backend's container or guest.
-		inherited, resolveErr = inherited.ResolveLocalForwarder()
-		if resolveErr != nil {
-			return nil, resolveErr
-		}
-		if inherited.HTTP != "" {
-			upstream, _ = url.Parse(inherited.HTTP)
-		}
-		if inherited.HTTPS != "" {
-			httpsUpstream, _ = url.Parse(inherited.HTTPS)
-		}
-		noProxy = inherited.NoProxy
-		if cfg.UpstreamNoProxy != "" {
-			noProxy = cfg.UpstreamNoProxy
-		}
-	} else {
-		upstream, err = upstreamProxyURL(cfg)
-		if err != nil {
-			return nil, err
-		}
-		httpsUpstream = upstream
-		noProxy = upstreamNoProxy(cfg)
+	route, err := resolveUpstream(cfg)
+	if err != nil {
+		return nil, err
 	}
-	applyUpstreamProxy(s.http, upstream, httpsUpstream, noProxy)
+	applyUpstreamProxy(s.http, route)
 	// After the upstream is applied: a pinned transport is a clone of the
 	// proxy's own, and must leave the way it does.
 	trusts, err := buildTrustTable(cfg.Trusts, s.http.proxy.Tr, nil)
@@ -211,7 +173,7 @@ func NewServer(ctx context.Context, cfg Config, certs *CertificateBundle, resolv
 	if err != nil {
 		return nil, err
 	}
-	s.socks = newSOCKSProxy(s.filter, recorder, s.http.dialSOCKS, terminator, certs.SOCKSCredentialKey)
+	s.socks = newSOCKSProxy(s.filter, recorder, s.http.dialSOCKS, terminator, certs.SOCKSCredentialKey, measure)
 	return s, nil
 }
 
@@ -438,11 +400,9 @@ func (s *Server) startRetentionSweeper() {
 		if gate := s.cfg.SweepGate; gate != nil {
 			if err := gate(ctx); err != nil {
 				// A gate ended by a close or a drain is not an error.
-				if ctx.Err() == nil {
-					_, span := proxyTracer().Start(ctx, "proxy.audit.sweep.gate")
-					recordSpanError(span, err)
-					span.End()
-				}
+				_, span := s.measure.tracer.Start(ctx, "proxy.audit.sweep.gate")
+				backgroundFailed(ctx, span, "wait for the proxy before this one to stop writing the audit; nothing is swept until a restart", err)
+				span.End()
 				return
 			}
 			s.retireColumns(ctx)
@@ -543,13 +503,13 @@ func (s *Server) startCacheHandover() {
 			// The proxy that takes over from this one reads the directory.
 			return
 		}
-		_, span := proxyTracer().Start(ctx, "proxy.cache.handover")
+		_, span := s.measure.tracer.Start(ctx, "proxy.cache.handover")
 		defer span.End()
 		if err == nil {
 			err = s.cache.FinishHandover()
 		}
 		span.SetAttributes(attribute.Int64("proxy.cache.size", s.cache.Stats().CurrentSize))
-		recordSpanError(span, err)
+		backgroundFailed(ctx, span, "count what the proxy before this one cached", err)
 	}()
 }
 
@@ -561,13 +521,12 @@ const handshakeTimeout = 10 * time.Second
 // trees before a pass reclaims them.
 const budgetPassSpacing = 10 * time.Second
 
-// sweepAudit runs one retention pass and reports it on a span, where the rest of
-// the proxy's background work — cache stores, audit writes — already reports.
-// The one thing this package logs is a failed reclaim (reclaimAudit).
+// sweepAudit runs one retention pass and reports it on a span, and a failure in
+// the log too (backgroundFailed).
 func (s *Server) sweepAudit(ctx context.Context, retention time.Duration) {
-	ctx, span := proxyTracer().Start(ctx, "proxy.audit.retention.sweep")
+	spanCtx, span := s.measure.tracer.Start(ctx, "proxy.audit.retention.sweep")
 	defer span.End()
-	result, err := s.audit.Sweep(ctx, time.Now().UTC().Add(-retention))
+	result, err := s.audit.Sweep(spanCtx, time.Now().UTC().Add(-retention))
 	span.SetAttributes(
 		attribute.Int64("proxy.audit.retention.http_rows", result.HTTPRows),
 		attribute.Int64("proxy.audit.retention.socks_rows", result.SOCKSRows),
@@ -575,32 +534,28 @@ func (s *Server) sweepAudit(ctx context.Context, retention time.Duration) {
 		attribute.Int64("proxy.audit.retention.files", result.Files),
 		attribute.Int64("proxy.audit.retention.bytes", result.Bytes),
 	)
-	recordSpanError(span, err)
+	backgroundFailed(ctx, span, "delete the audit records past their retention", err)
 }
 
 // reclaimAudit gives the audit database's file back its free pages, and
-// reports it on a span, as sweepAudit does. A failure is logged too, beside the
-// line that says a conversion began (gormdb's Pools.Reclaim). The next call
-// frees pages again, but only the next proxy tries a failed conversion again.
-// One a drain or a close stopped is no failure.
+// reports it on a span, as sweepAudit does. A failure is logged beside the line
+// that says a conversion began (gormdb's Pools.Reclaim). The next call frees
+// pages again, but only the next proxy tries a failed conversion again.
 func (s *Server) reclaimAudit(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	spanCtx, span := proxyTracer().Start(ctx, "proxy.audit.reclaim")
+	spanCtx, span := s.measure.tracer.Start(ctx, "proxy.audit.reclaim")
 	defer span.End()
-	if err := s.audit.Reclaim(spanCtx); err != nil && ctx.Err() == nil {
-		recordSpanError(span, err)
-		log.Printf("proxy: give back the audit database's free pages: %v", err)
-	}
+	backgroundFailed(ctx, span, "give back the audit database's free pages", s.audit.Reclaim(spanCtx))
 }
 
 // retireColumns drops the audit columns this schema retired, and reports it
 // on a span.
 func (s *Server) retireColumns(ctx context.Context) {
-	ctx, span := proxyTracer().Start(ctx, "proxy.audit.retire_columns")
+	spanCtx, span := s.measure.tracer.Start(ctx, "proxy.audit.retire_columns")
 	defer span.End()
-	recordSpanError(span, s.audit.DropRetiredColumns(ctx))
+	backgroundFailed(ctx, span, "drop the audit columns this version retired", s.audit.DropRetiredColumns(spanCtx))
 }
 
 // finishHandover runs again each purge made while another proxy wrote the
@@ -608,20 +563,20 @@ func (s *Server) retireColumns(ctx context.Context) {
 // never ran again, and reports it on a span, as sweepAudit does. It reports
 // whether every one of them succeeded.
 func (s *Server) finishHandover(ctx context.Context) bool {
-	ctx, span := proxyTracer().Start(ctx, "proxy.audit.handover.purge")
+	spanCtx, span := s.measure.tracer.Start(ctx, "proxy.audit.handover.purge")
 	defer span.End()
-	repurged, err := s.audit.FinishHandover(ctx)
+	repurged, err := s.audit.FinishHandover(spanCtx)
 	span.SetAttributes(attribute.Int("proxy.audit.handover.repurged", repurged))
-	recordSpanError(span, err)
+	backgroundFailed(ctx, span, "delete again the audit of sandboxes deleted during a handover", err)
 	return err == nil
 }
 
 // enforceSpoolBudget runs one spool budget pass and reports it on a span, as
 // sweepAudit does.
 func (s *Server) enforceSpoolBudget(ctx context.Context) {
-	ctx, span := proxyTracer().Start(ctx, "proxy.audit.budget.enforce")
+	spanCtx, span := s.measure.tracer.Start(ctx, "proxy.audit.budget.enforce")
 	defer span.End()
-	result, err := s.audit.EnforceBudget(ctx)
+	result, err := s.audit.EnforceBudget(spanCtx)
 	span.SetAttributes(
 		attribute.Int64("proxy.audit.budget.limit", result.Limit),
 		attribute.Int64("proxy.audit.budget.bytes", result.Bytes),
@@ -629,7 +584,7 @@ func (s *Server) enforceSpoolBudget(ctx context.Context) {
 		attribute.Int64("proxy.audit.budget.truncated", result.Truncated),
 		attribute.Int64("proxy.audit.budget.deleted", result.Deleted),
 	)
-	recordSpanError(span, err)
+	backgroundFailed(ctx, span, "bring the recorded bodies and streams under their size limit", err)
 }
 
 // DNSAuditEvent is one DNS query to record in the proxy's audit trail.
@@ -787,7 +742,7 @@ func (s *Server) Addr() net.Addr {
 }
 
 func (s *Server) serveConn(conn net.Conn) {
-	ctx, span := proxyTracer().Start(s.ctx, "proxy.connection", trace.WithSpanKind(trace.SpanKindServer))
+	ctx, span := s.measure.tracer.Start(s.ctx, "proxy.connection", trace.WithSpanKind(trace.SpanKindServer))
 	defer span.End()
 	defer s.wg.Done()
 	defer func() {

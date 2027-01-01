@@ -425,6 +425,12 @@ type Invoker interface {
 	//
 	// GET /api/pool-agent/{poolId}/runtime-intent
 	GetPoolSandboxRuntimeIntent(ctx context.Context, params GetPoolSandboxRuntimeIntentParams) (GetPoolSandboxRuntimeIntentRes, error)
+	// GetPoolTelemetry invokes get-pool-telemetry operation.
+	//
+	// Read the pool's own telemetry settings.
+	//
+	// GET /api/pool-agent/{poolId}/telemetry
+	GetPoolTelemetry(ctx context.Context, params GetPoolTelemetryParams) (GetPoolTelemetryRes, error)
 	// GetProject invokes get-project operation.
 	//
 	// Get a project.
@@ -8261,6 +8267,99 @@ func (c *Client) sendGetPoolSandboxRuntimeIntent(ctx context.Context, params Get
 
 	stage = "DecodeResponse"
 	result, err := decodeGetPoolSandboxRuntimeIntentResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// GetPoolTelemetry invokes get-pool-telemetry operation.
+//
+// Read the pool's own telemetry settings.
+//
+// GET /api/pool-agent/{poolId}/telemetry
+func (c *Client) GetPoolTelemetry(ctx context.Context, params GetPoolTelemetryParams) (GetPoolTelemetryRes, error) {
+	res, err := c.sendGetPoolTelemetry(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendGetPoolTelemetry(ctx context.Context, params GetPoolTelemetryParams) (res GetPoolTelemetryRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("get-pool-telemetry"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/telemetry"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, GetPoolTelemetryOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [3]string
+	pathParts[0] = "/api/pool-agent/"
+	{
+		// Encode "poolId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "poolId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.PoolId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/telemetry"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeGetPoolTelemetryResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}

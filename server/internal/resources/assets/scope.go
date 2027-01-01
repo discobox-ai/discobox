@@ -25,6 +25,17 @@ type pin struct {
 
 func (p pin) name() string { return model.BundleName(p.ref) }
 
+// version is the tag p is named by, such as a release's v0.19.7 or a
+// development build's dev-<digest>. It is "" for a reference with no tag, and
+// for latest and local, which name whatever was built last.
+func (p pin) version() string {
+	ref, err := imagecache.ParseReference(p.ref)
+	if err != nil || ref.Tag == "latest" || ref.Tag == "local" {
+		return ""
+	}
+	return ref.Tag
+}
+
 // scope is every bundle a pool is answered: the platform and agent bundles
 // the release pins, each bundle a harness config of the pool's project is
 // pinned to, and each a sandbox of it is (ADR 26-10-16-423 §§7, 13, ADR

@@ -61,6 +61,8 @@ type StreamSession struct {
 	onClose func()
 	// onWrite counts written frames toward the recorder's spool budget.
 	onWrite func(int64)
+	// onError is told of a write to the file that failed.
+	onError func(error)
 	// onMessage is handed each WebSocket message once it is written, with
 	// its position among the recording's records; nil hands nothing.
 	onMessage func(position int64, record wsrecord.Record)
@@ -300,12 +302,19 @@ func (s *StreamSession) run() {
 	}
 }
 
+func (s *StreamSession) failed(err error) {
+	if s.onError != nil {
+		s.onError(err)
+	}
+}
+
 // writeRawFrame writes one data frame of a raw stream, and counts it.
 func (s *StreamSession) writeRawFrame(direction byte, payload []byte) {
 	if len(payload) == 0 {
 		return
 	}
 	if err := writeUpgradeStreamDataFrame(s.writer, direction, time.Now().UTC(), payload); err != nil {
+		s.failed(err)
 		s.droppedChunks.Add(1)
 		s.droppedBytes.Add(uint64(len(payload)))
 		return
@@ -448,6 +457,7 @@ func (s *StreamSession) runWebSocket() {
 		}
 		if err := wsrecord.Write(s.writer, record); err != nil {
 			storageErr = err
+			s.failed(err)
 			s.captureLost.Store(true)
 			return err
 		}

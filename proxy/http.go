@@ -75,6 +75,8 @@ type httpProxy struct {
 	// Git origins and its bundle assets; nil answers none. Set once, before
 	// the proxy serves.
 	poolHosts *poolHosts
+	// measure is the proxy's own spans and metrics.
+	measure *instruments
 	// recording counts the exchanges whose row is written when their body
 	// stream finishes, which can be after the goroutine serving the
 	// connection has moved on (an upgrade's relay, an h2 stream).
@@ -84,7 +86,7 @@ type httpProxy struct {
 
 type requestMeta struct {
 	ctx      context.Context
-	span     trace.Span
+	span     *requestTrace
 	start    time.Time
 	client   clientIdentity
 	cacheHit bool
@@ -299,13 +301,13 @@ type requestBodyStream struct {
 // origin sending more is answered as one that failed.
 const maxResponseHeaderBytes = http.DefaultMaxHeaderBytes
 
-func newHTTPProxy(certs *CertificateBundle, flt *filter.Filter, gateways map[string]*gateway.Table, resolver SecretResolver, swapper *secrets.Swapper, c *cache.Cache, recorder *audit.Recorder) *httpProxy {
+func newHTTPProxy(certs *CertificateBundle, flt *filter.Filter, gateways map[string]*gateway.Table, resolver SecretResolver, swapper *secrets.Swapper, c *cache.Cache, recorder *audit.Recorder, measure *instruments) *httpProxy {
 	p := goproxy.NewProxyHttpServer()
 	p.Verbose = false
 	enableHTTP2(p)
 	h := &httpProxy{
 		proxy: p, certs: certs, filter: flt, gateways: gateways, resolver: resolver, gatewayValues: newGatewayValues(),
-		swapper: swapper, cache: c, audit: recorder,
+		swapper: swapper, cache: c, audit: recorder, measure: measure,
 		destinations: &destinationDialer{},
 	}
 	// Every upstream a client's request goes to is dialed here, the upstream
@@ -441,15 +443,15 @@ func (h *httpProxy) setupHandlers() {
 		if proxyCtx != nil && proxyCtx.Req != nil {
 			ctx = proxyCtx.Req.Context()
 		}
-		ctx, span := proxyTracer().Start(ctx, "proxy.http.connect", trace.WithSpanKind(trace.SpanKindServer),
-			trace.WithAttributes(attribute.String("proxy.http.connect_host", host)),
-		)
-		defer span.End()
 		var req *http.Request
 		if proxyCtx != nil {
 			req = proxyCtx.Req
 		}
 		client := requestClient(req, nil)
+		ctx, span := h.measure.tracer.Start(ctx, "proxy.http.connect", trace.WithNewRoot(), trace.WithSpanKind(trace.SpanKindServer),
+			trace.WithAttributes(append(clientAttrs(client), h.measure.serverAttrs(host, client.ID)...)...),
+		)
+		defer span.End()
 		flt := h.policy()
 		if proxyCtx != nil {
 			proxyCtx.UserData = &connectTunnel{authority: host, client: client}
@@ -476,7 +478,7 @@ func (h *httpProxy) setupHandlers() {
 			return h.rejectConnect, host
 		}
 		if reason, message := authorityRefusal(host); reason != "" {
-			span.SetAttributes(append(clientAttrs(client), attribute.Bool("proxy.blocked", true))...)
+			span.SetAttributes(attribute.Bool("proxy.blocked", true))
 			h.audit.RecordHTTP(audit.HTTPEvent{
 				Context:       ctx,
 				Time:          time.Now().UTC(),
@@ -504,7 +506,7 @@ func (h *httpProxy) setupHandlers() {
 			return h.mitmConnect, host
 		}
 		if !flt.AllowHostForClient(host, client.ID) {
-			span.SetAttributes(append(clientAttrs(client), attribute.Bool("proxy.blocked", true))...)
+			span.SetAttributes(attribute.Bool("proxy.blocked", true))
 			h.audit.RecordHTTP(audit.HTTPEvent{
 				Context:       ctx,
 				Time:          time.Now().UTC(),
@@ -540,13 +542,8 @@ func (h *httpProxy) setupHandlers() {
 
 	h.proxy.OnRequest().DoFunc(func(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Request, *http.Response) {
 		client := requestClient(req, ctx.UserData)
-		traceCtx, span := proxyTracer().Start(req.Context(), "proxy.http.request", trace.WithSpanKind(trace.SpanKindServer),
-			trace.WithAttributes(append(clientAttrs(client),
-				attribute.String("http.request.method", req.Method),
-				attribute.String("url.full", h.traceURL(req, client.ID)),
-				attribute.String("server.address", req.Host),
-			)...),
-		)
+		traceCtx, span := h.measure.startRequest(req.Context(), req.Method,
+			append(clientAttrs(client), h.measure.serverAttrs(req.Host, client.ID)...)...)
 		*req = *req.WithContext(traceCtx)
 		meta := &requestMeta{ctx: traceCtx, span: span, start: time.Now(), client: client}
 		tunnel, _ := ctx.UserData.(*connectTunnel)
@@ -564,7 +561,7 @@ func (h *httpProxy) setupHandlers() {
 		if req.URL == nil {
 			meta.answered = true
 			resp := refusalResponse(req, http.StatusBadRequest, "bad request: the request line names no URL")
-			span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
+			span.refused(resp.StatusCode)
 			span.End()
 			resp.Close = true
 			return req, resp
@@ -575,7 +572,7 @@ func (h *httpProxy) setupHandlers() {
 		if client.ID == "" {
 			meta.answered = true
 			resp := unidentifiedClientResponse(req)
-			span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
+			span.refused(resp.StatusCode)
 			h.audit.RecordHTTP(audit.HTTPEvent{
 				Context:        traceCtx,
 				Time:           time.Now().UTC(),
@@ -602,7 +599,7 @@ func (h *httpProxy) setupHandlers() {
 			}
 			meta.answered = true
 			resp := refusalResponse(req, http.StatusBadRequest, message)
-			span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
+			span.refused(resp.StatusCode)
 			h.audit.RecordHTTP(audit.HTTPEvent{
 				Context:        traceCtx,
 				Time:           time.Now().UTC(),
@@ -628,7 +625,7 @@ func (h *httpProxy) setupHandlers() {
 		if !h.audit.RequestHeadersFit(client.ID, req.Header) {
 			meta.answered = true
 			resp := refusalResponse(req, http.StatusRequestHeaderFieldsTooLarge, requestHeadersTooLargeMessage)
-			span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
+			span.refused(resp.StatusCode)
 			h.audit.RecordHTTP(audit.HTTPEvent{
 				Context:        traceCtx,
 				Time:           time.Now().UTC(),
@@ -665,17 +662,13 @@ func (h *httpProxy) setupHandlers() {
 			}
 			tunnel.pin(req)
 			if tunnel.upgrade(req) {
-				span.SetAttributes(
-					attribute.Bool("proxy.http.tunnel_upgraded", true),
-					attribute.String("user_agent.original", req.UserAgent()),
-					attribute.String("url.full", h.traceURL(req, client.ID)),
-				)
+				span.SetAttributes(attribute.Bool("proxy.http.tunnel_upgraded", true))
 			}
 			if tunnel.misdirected(req) {
 				meta.answered = true
 				resp := refusalResponse(req, http.StatusMisdirectedRequest,
 					fmt.Sprintf("misdirected: this tunnel is to %s; its requests must name that host", tunnel.authority))
-				span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
+				span.refused(resp.StatusCode)
 				h.audit.RecordHTTP(audit.HTTPEvent{
 					Context:        traceCtx,
 					Time:           time.Now().UTC(),
@@ -709,7 +702,7 @@ func (h *httpProxy) setupHandlers() {
 		if !h.policy().AllowHostForClient(req.Host, client.ID) {
 			meta.answered = true
 			resp := deniedHostResponse(req, req.Host)
-			span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
+			span.refused(resp.StatusCode)
 			h.audit.RecordHTTP(audit.HTTPEvent{
 				Context:        traceCtx,
 				Time:           time.Now().UTC(),
@@ -757,17 +750,17 @@ func (h *httpProxy) setupHandlers() {
 		if matcher := h.cache.Matcher(); !viaGateway && !meta.raw.carried.Load() && matcher != nil && matcher.ShouldCache(req) {
 			key := matcher.GenerateKey(req)
 			meta.cacheKey = key
-			lookupCtx, lookupSpan := proxyTracer().Start(traceCtx, "proxy.cache.lookup",
-				trace.WithAttributes(attribute.String("proxy.cache.key", meta.rawSet.Redact(key))),
-			)
+			lookupCtx, lookupSpan := h.measure.tracer.Start(traceCtx, "proxy.cache.lookup")
 			if entry, err := h.cache.Get(key); err == nil {
 				meta.cacheHit = true
+				h.measure.lookedUp(true)
 				lookupSpan.SetAttributes(attribute.Bool("proxy.cache.hit", true))
 				lookupSpan.End()
 				meta.ctx = lookupCtx
 				// A hit is always a 200 with a body, answering a GET.
 				resp := cache.RestoreResponse(entry, req)
-				span.SetAttributes(attribute.Bool("proxy.cache.hit", true), attribute.Int("http.response.status_code", resp.StatusCode))
+				span.SetAttributes(attribute.Bool("proxy.cache.hit", true))
+				span.answered(resp.StatusCode)
 				// The cache entry is the recorded body: spooling it again
 				// would write a second copy of every blob on every hit (ADR
 				// 26-10-08-698 §1).
@@ -784,7 +777,9 @@ func (h *httpProxy) setupHandlers() {
 				return req, resp
 			} else if !errors.Is(err, cache.ErrMiss) {
 				meta.cacheError = err.Error()
+				recordSpanError(lookupSpan, err)
 			}
+			h.measure.lookedUp(false)
 			lookupSpan.SetAttributes(attribute.Bool("proxy.cache.hit", false))
 			lookupSpan.End()
 		}
@@ -817,8 +812,9 @@ func (h *httpProxy) setupHandlers() {
 		}
 		meta, _ := ctx.UserData.(*requestMeta)
 		if meta == nil {
-			traceCtx, span := proxyTracer().Start(ctx.Req.Context(), "proxy.http.request", trace.WithSpanKind(trace.SpanKindServer))
-			meta = &requestMeta{ctx: traceCtx, span: span, start: time.Now(), client: requestClient(ctx.Req, ctx.UserData)}
+			client := requestClient(ctx.Req, ctx.UserData)
+			traceCtx, span := h.measure.startRequest(ctx.Req.Context(), ctx.Req.Method, clientAttrs(client)...)
+			meta = &requestMeta{ctx: traceCtx, span: span, start: time.Now(), client: client}
 		}
 		if meta.cacheHit || meta.answered {
 			return resp
@@ -865,11 +861,8 @@ func (h *httpProxy) setupHandlers() {
 			removeHopByHopHeaders(resp.Header)
 			resp.Header.Set("Connection", "Upgrade")
 			resp.Header.Set("Upgrade", selected)
-			meta.span.SetAttributes(
-				attribute.Bool("proxy.http.upgrade", true),
-				attribute.String("proxy.http.upgrade_type", auditProtocol),
-				attribute.Int("http.response.status_code", resp.StatusCode),
-			)
+			meta.span.SetAttributes(attribute.Bool("proxy.http.upgrade", true))
+			meta.span.answered(resp.StatusCode)
 			streamRecord, stream, err := h.audit.BeginUpgradeStream(meta.client.ID, captureProtocol, strings.Join(resp.Header.Values("Sec-WebSocket-Extensions"), ","), usageFormatOf(h.audit, ctx.Req, meta, true))
 			if err != nil {
 				meta.cacheError = err.Error()
@@ -901,7 +894,7 @@ func (h *httpProxy) setupHandlers() {
 		if resp.Body == nil || !bodyAllowed(ctx.Req, resp) {
 			discardBody(ctx.Req, resp)
 			h.audit.RecordHTTP(h.auditEvent(ctx.Req, resp, meta, time.Since(meta.start), false))
-			meta.span.SetAttributes(attribute.Int("http.response.status_code", resp.StatusCode))
+			meta.span.answered(resp.StatusCode)
 			meta.span.End()
 			return resp
 		}
@@ -912,7 +905,7 @@ func (h *httpProxy) setupHandlers() {
 		if matcher := h.cache.Matcher(); meta.poolHost == nil && !meta.exchange && !meta.raw.carried.Load() && matcher != nil && matcher.ShouldCache(ctx.Req) && matcher.ShouldCacheResponse(resp) {
 			key := matcher.GenerateKey(ctx.Req)
 			meta.cacheKey = key
-			_, cacheSpan := proxyTracer().Start(meta.ctx, "proxy.cache.store.start", trace.WithAttributes(attribute.String("proxy.cache.key", meta.rawSet.Redact(key))))
+			_, cacheSpan := h.measure.tracer.Start(meta.ctx, "proxy.cache.store.start")
 			var err error
 			store, err = h.cache.BeginStreamingPut(key, resp)
 			if err != nil {
@@ -1024,7 +1017,7 @@ func (h *httpProxy) swapSecrets(req *http.Request, meta *requestMeta, client cli
 		return nil
 	}
 	preURL := requestURL(req)
-	_, span := proxyTracer().Start(meta.ctx, "proxy.secret_swap")
+	_, span := h.measure.tracer.Start(meta.ctx, "proxy.secret_swap")
 	defer span.End()
 	preSwapHeader := req.Header.Clone()
 	h.planInspection(req, meta, client, preURL)
@@ -1120,7 +1113,7 @@ func (h *httpProxy) refuseUnresolved(req *http.Request, meta *requestMeta, clien
 	resp := refusalResponse(req, http.StatusServiceUnavailable,
 		"blocked by proxy: the credential this request carries could not be resolved; retry shortly")
 	meta.answered = true
-	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
+	meta.span.refused(resp.StatusCode)
 	h.recordRefusal(req, meta, client, refusalRecord{
 		url:    preURL,
 		header: req.Header,
@@ -1155,7 +1148,7 @@ func (h *httpProxy) serveGate(req *http.Request, meta *requestMeta, client clien
 	}
 	resp := refusalResponse(req, http.StatusForbidden, "blocked by proxy: "+err.Error())
 	meta.answered = true
-	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
+	meta.span.refused(resp.StatusCode)
 	h.audit.RecordHTTP(audit.HTTPEvent{
 		Context:        meta.ctx,
 		Time:           time.Now().UTC(),
@@ -1262,7 +1255,7 @@ func contentEncoded(header http.Header) bool {
 func (h *httpProxy) refuseRoute(req *http.Request, meta *requestMeta, client clientIdentity, preURL string, preSwapHeader http.Header, reason string) *http.Response {
 	resp := refusalResponse(req, http.StatusForbidden, "blocked by proxy: "+reason)
 	meta.answered = true
-	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
+	meta.span.refused(resp.StatusCode)
 	h.recordRefusal(req, meta, client, refusalRecord{
 		url:    preURL,
 		header: preSwapHeader,
@@ -1561,7 +1554,7 @@ func (h *httpProxy) retryRejectedSwap(resp *http.Response, ctx *goproxy.ProxyCtx
 	req := ctx.Req
 	meta.retried = true
 
-	_, span := proxyTracer().Start(meta.ctx, "proxy.secret_swap.retry")
+	_, span := h.measure.tracer.Start(meta.ctx, "proxy.secret_swap.retry")
 	defer span.End()
 
 	// A retry carries a credential the first attempt did not, so it is
@@ -1911,9 +1904,6 @@ func (s *upgradedResponseStream) finish() {
 		event := s.auditEvent(duration)
 		s.audit.RecordHTTP(event)
 		s.meta.span.SetAttributes(
-			attribute.Int("http.response.status_code", s.status),
-			attribute.Bool("proxy.http.upgrade", true),
-			attribute.String("proxy.http.upgrade_type", s.upgradeType),
 			attribute.Int64("proxy.http.upgrade.c2s_bytes", event.UpgradeC2SBytes),
 			attribute.Int64("proxy.http.upgrade.s2c_bytes", event.UpgradeS2CBytes),
 		)
@@ -2008,7 +1998,7 @@ func (h *httpProxy) refuseUpgrade(req *http.Request, resp *http.Response, meta *
 		_ = resp.Body.Close()
 	}
 	refused := proxyAnswer(req, http.StatusBadGateway, "blocked by proxy: "+reason)
-	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", refused.StatusCode))
+	meta.span.refused(refused.StatusCode)
 	event := h.auditEvent(req, refused, meta, time.Since(meta.start), false)
 	// goproxy may change the response framing after the audit is queued.
 	event.ResponseHeaders = event.ResponseHeaders.Clone()
@@ -2057,7 +2047,7 @@ func (s *responseStream) finish(aborted bool, readErr error) {
 		defer s.recording.done()
 		cacheStored := false
 		if s.cacheStore != nil {
-			_, cacheSpan := proxyTracer().Start(s.meta.ctx, "proxy.cache.store.finish")
+			_, cacheSpan := s.meta.span.instruments.tracer.Start(s.meta.ctx, "proxy.cache.store.finish")
 			if aborted || (readErr != nil && !errors.Is(readErr, io.EOF)) {
 				_ = s.cacheStore.Abort()
 				cacheSpan.SetAttributes(attribute.Bool("proxy.cache.store.aborted", true))
@@ -2121,7 +2111,8 @@ func (s *responseStream) finish(aborted bool, readErr error) {
 			UsageFormat:          usageFormat,
 		}
 		s.audit.RecordHTTP(event)
-		s.meta.span.SetAttributes(attribute.Int("http.response.status_code", s.status), attribute.Bool("proxy.cache.stored", cacheStored))
+		s.meta.span.answered(s.status)
+		s.meta.span.SetAttributes(attribute.Bool("proxy.cache.stored", cacheStored))
 		s.meta.span.End()
 	})
 }

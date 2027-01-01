@@ -240,3 +240,9 @@ func clone(b []byte) []byte { return append([]byte(nil), b...) }
 func PoolProxyIntent(projectID, poolID string) Field {
 	return Field{Scope: projectID, Purpose: "pools.proxy_intent", ResourceID: projectID + "/" + poolID}
 }
+
+// PoolTelemetrySettings is where a pool's own processes export telemetry,
+// including the headers they authenticate with.
+func PoolTelemetrySettings(projectID, poolID string) Field {
+	return Field{Scope: projectID, Purpose: "pools.telemetry_settings", ResourceID: projectID + "/" + poolID}
+}

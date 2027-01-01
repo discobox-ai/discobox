@@ -159,7 +159,7 @@ func TestPurgeClientHoldsAgainstADrainingProxyOfTheSameAudit(t *testing.T) {
 		t.Skip("a pool proxy hands over on Linux alone")
 	}
 	active, dir := openSweptRecorder(t)
-	draining, err := Open(context.Background(), filepath.Join(dir, "audit.db"), 8, true)
+	draining, err := Open(context.Background(), filepath.Join(dir, "audit.db"), 8, true, Telemetry{})
 	if err != nil {
 		t.Fatalf("Open() the draining recorder: %v", err)
 	}
@@ -227,7 +227,7 @@ func TestHandoverPurgeOutlivesARestartAndOnlyAHandoverRecordsOne(t *testing.T) {
 	}
 
 	// The draining proxy writes a row of the client after its purge.
-	restarted, err := Open(context.Background(), filepath.Join(dir, "audit.db"), 8, true)
+	restarted, err := Open(context.Background(), filepath.Join(dir, "audit.db"), 8, true, Telemetry{})
 	if err != nil {
 		t.Fatalf("Open() the restarted recorder: %v", err)
 	}
@@ -519,7 +519,7 @@ func TestCloseGivesUpAPurgeUnderWay(t *testing.T) {
 // lock in turns with the proxy that took over (#2314).
 func TestCloseGivesUpWritingTheQueuePastItsBound(t *testing.T) {
 	dir := t.TempDir()
-	recorder, err := Open(context.Background(), filepath.Join(dir, "audit.db"), 64, true)
+	recorder, err := Open(context.Background(), filepath.Join(dir, "audit.db"), 64, true, Telemetry{})
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}

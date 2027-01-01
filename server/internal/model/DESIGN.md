@@ -403,6 +403,12 @@ revision, restart-required and probes are reconciler observations. The resolved
 value and redacted response projection are non-persisted fields on `Pool`;
 private runtime material is always excluded from JSON.
 
+## Pool telemetry settings
+
+`Pool.TelemetrySettings` is the sealed column and is never in JSON.
+`Pool.Telemetry` is what a read returns: a field that is not stored, with the
+headers' names and none of their values.
+
 ## Initial pool bootstrap evidence
 
 `Pool.Bootstrap` is an additive nullable JSON column. New pending pools record

@@ -93,6 +93,8 @@ COPY pkg/sourcecache ./pkg/sourcecache
 COPY pkg/sourceref ./pkg/sourceref
 COPY pkg/tarlinks ./pkg/tarlinks
 COPY pkg/tarsums ./pkg/tarsums
+COPY pkg/telemetry ./pkg/telemetry
+COPY pkg/version ./pkg/version
 COPY pkg/vsock ./pkg/vsock
 COPY pkg/wire ./pkg/wire
 COPY pkg/wskeepalive ./pkg/wskeepalive

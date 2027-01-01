@@ -136,7 +136,7 @@ func TestAnotherSpellingOfTheHopIsRefused(t *testing.T) {
 // the URL is: inside a CONNECT tunnel the two can differ by port.
 func TestAnUpstreamIsNotToldAPortThePoolDoesNotAllow(t *testing.T) {
 	h := &httpProxy{proxy: goproxy.NewProxyHttpServer(), destinations: &destinationDialer{}}
-	applyUpstreamProxy(h, &url.URL{Scheme: "http", Host: "upstream.example:3128"}, nil, "")
+	applyUpstreamProxy(h, upstreamRoute{http: &url.URL{Scheme: "http", Host: "upstream.example:3128"}})
 	h.destinations.rule.Store(&egress.Destinations{PublicOnly: true, Allowed: []string{"10.0.0.5:9443"}})
 	for host, refused := range map[string]bool{
 		"10.0.0.5:9443": false, "10.0.0.5:22": true, "10.0.0.5": true, "a-.10.0.0.1.nip.io:9443": true,

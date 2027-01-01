@@ -37,7 +37,8 @@ from the in-sandbox `sandbox-agent` API.
 | `systemd` | Linux/systemd child pid namespace startup and shutdown, with non-Linux stubs, and `NotifyReady` (`sd_notify` for a Type=notify unit). |
 | `handover` | What two processes of a pool's agent or proxy share across a handover ([Handing Over](#handing-over)): the sockets systemd passed (`Listeners`), the drain signal taken with its draining mark (`DrainRequested`), `InFlight`, and `DrainBound`; and the locks a pool's processes exclude each other with (ADR 26-11-26-536 §4), the active lock among them: open file description locks (fcntl(2) `F_OFD_SETLK`) that exclude across processes and within one (`Acquire`, `TryAcquire`), shared marks another process can see (`Mark`), and probes that take nothing (`Held`, `AwaitFree`). A locker checks that the path still names the file it locked, so a lock file removed while held (`Remove`) never splits the lock. |
 | `poolunits` | `discobox-pool-agent units apply`: renders the pool's socket units and the slots' drop-ins, and restarts the running slot or hands over to the other when what it starts with moved ([Handing Over](#handing-over)); and `DrainingAfterTakeOver`, the slot still draining from a handover that has taken over, which a pool's maker asks over the box's systemctl before it moves the box. |
-| `bundle` | The pool bundle (ADR 26-10-24-953 §2): its features (`bundle/features`: `pool-builder-units`, `pool-agent` and `pool-builder`), and where a pool's maker places what the agent reads beside them (`BootstrapFile`, `EnvironmentFile`, and an issued key's `ProvisioningKeyFile` on a machine pool that does not authenticate in-machine). See [The Pool Bundle](#the-pool-bundle). |
+| `pooltelemetry` | Keeps the telemetry of the pool's agent and proxy in step with the pool's settings on the server. See [Telemetry](#telemetry). |
+| `bundle` | The pool bundle (ADR 26-10-24-953 §2): its features (`bundle/features`: `pool-builder-units`, `pool-agent` and `pool-builder`), and where a pool's maker places what the agent reads beside them (`BootstrapFile`, `EnvironmentFile`, `VersionFile`, and an issued key's `ProvisioningKeyFile` on a machine pool that does not authenticate in-machine). See [The Pool Bundle](#the-pool-bundle). |
 | `childproc` | This process's children: every subprocess start in the agent, and the reaper for the ones nothing is waiting for. See [Child Processes](#child-processes). |
 | `provisioner` | The box provisioner ([ADR 26-10-23-551](../docs/adr/26-10-23-551-a-vm-pool-bootstraps-its-own-agent-from-a-bundle-and-provisions-its-machines.md) §3, [ADR 26-10-24-953](../docs/adr/26-10-24-953-every-box-is-provisioned-from-an-ordered-list-of-bundles-and-a-pool-is-a-box.md) §3): given a box's guest operations (`machine.Guest`: a disco-vm machine's, or a container's as `ContainerGuest`, with the daemon's platform from `ContainerPlatform`), a tar tree, a command and its stdin, it places the tree with the guest's copy and runs the command with its exec, returning its exit code and the tail of its output; a caller that judges a command still running by what it says (a placement's apply, by its heartbeat) is also written that output as it arrives (`Run`'s watch). A caller that judges a long placement by what the guest takes of it (an imported tree) passes `Place` a progress writer, which is written every byte `Place` gives the guest, the tree and each restore's paths, as the guest takes it; the archil and boxd guests stage a tree larger than a part (8 MiB) and unpack it in one run, which writes nothing to it. Every tree placed in a machine goes through `Place`, which after the copy adds back, as root, the read and search bits each directory entry of the tree states to that directory: root's tar with `--no-overwrite-dir`, the archil and boxd guests' copy before disco-vm's copy over exec, left a directory it found `0700` when it was cut short, and every later copy keeps it (#1990), so the next placement heals what an earlier one left. Plus `RequireSystemd`, which refuses a box or machine whose base carries no systemd, naming the requirement (ADR 26-11-16-619 §4), since every unit placed in one runs under it. No per-driver code beyond that container's guest, and no state: it is as idempotent as its command. A tree may hold secrets (a key, a credential), so no error carries its contents; a command's argv is named in errors, so secrets go in the tree — or on `Plan.Stdin` where they must never touch the box's disk, as a snapshot build's plan (ADR 26-11-03-986 §1). It is in this module rather than the root's so that the server can import it and the root module takes no dependency on disco-vm, which this module imports by commit, as the server does. |
 | `vmtest` | Test support for code that drives disco-vm machines: `RunFakeGuestIfInvoked` lets a test binary be the guest agent of disco-vm's fake driver and the shim that holds a fake machine, and `FakeDriver` is that driver, with one base, any key source and the driver configuration the test gives it and its shims (the driver reads none from the environment), so a test boots fake machines through the engine. Only tests import it, here and in the server's `vm` provider. |
@@ -2343,6 +2344,68 @@ flowchart LR
   pool that has one, reaches the listener from the pool's namespace with the
   token.
 
+### Telemetry
+
+The agent and the proxy can each export traces and metrics over OTLP/HTTP, as
+the services `discobox-pool-agent` and `discobox-pool-proxy`
+([ADR 26-12-30-975](../docs/adr/26-12-30-975-a-pools-agent-and-proxy-ask-the-server-for-their-telemetry-settings-and-swap-only-their-exporters.md)).
+One setting on the pool turns both on.
+
+```mermaid
+flowchart LR
+  server["server: GET /api/pool-agent/{pool}/telemetry"]
+  server -- "every 30s" --> agent["agent"]
+  server -- "every 30s" --> proxy["proxy unit"]
+  agent --> route["the pool's outbound route"]
+  proxy --> route
+  route --> collector["OTLP/HTTP collector"]
+```
+
+- **Each process asks for itself.** `pooltelemetry.Start` asks the server at
+  start and every 30 seconds after. The agent signs its request with its
+  identity key, and the proxy uses its control-plane token. Both carry the
+  `telemetry:read` scope. The settings hold the collector's credential, so
+  they stay in memory. They are never in the bootstrap, `proxy.env`, a file,
+  or a sandbox.
+- **A change needs no restart.** Each process has one tracer provider and one
+  meter provider (`telemetry.Pool`) for its whole life. A change replaces the
+  exporter and the sampling ratio behind them, so no connection is closed. The
+  old exporter gets at most 5 seconds to send what it holds. The managed
+  outbound document is read again with each poll, so a new route applies too.
+- **A failed poll changes nothing.** The process keeps the settings it has and
+  logs the failure. Before the first answer it retries after 1 second, and
+  doubles the wait up to 30 seconds. A draining process keeps polling, because
+  it is still serving.
+- **A failing collector does not affect serving.** Exports are batched in the
+  background from a bounded queue. Shutdown sends what is left for at most 5
+  seconds.
+- **Collectors have the pool's limits.** `proxy.NewExportClient` sends every
+  export through the pool's outbound proxy and CA certificates, under the
+  destination rule the server returns with the settings. That is the rule the
+  pool's sandboxes have
+  ([Upstream Egress](../proxy/DESIGN.md#upstream-egress)).
+- **`OTEL_*` variables have no effect** on either process.
+- **The version comes from the pool's maker.** Releases with the same bundle
+  content share one pool bundle, so the binary cannot carry a release's
+  version. The server places the tag of the pool bundle it provisions the box
+  with in `/etc/discobox/pool-agent/version` (`bundle.VersionFile`). Each
+  process reads the file once, at start, and reports it as `service.version`.
+  A process with no version there reports the one in its binary, and leaves
+  the attribute out when the binary has none. A new version never restarts a
+  process, so each reports the version that was placed when it last started. An
+  upgrade that does not restart it, such as one that changes only the builder,
+  leaves its version as it was until something else does.
+- **What the agent exports.** The spans and the request, error, and duration
+  metrics of its generated API (`pool-agent/api/gen`). A library's span is not
+  exported, because `pkg/telemetry` passes only the scopes it lists: the Docker
+  client makes spans under the API's, named after each request's path. The
+  generated code records an error's text as a span event, and `pkg/telemetry`
+  removes it before the span leaves the process. The proxy's data is in
+  [`proxy/DESIGN.md`](../proxy/DESIGN.md#telemetry).
+
+The BuildKit mediator, the sandbox agent, and the sandbox bridge export
+nothing.
+
 ## Worker-Local HTTP Server
 
 Once started, the pool agent runs an HTTP server for provider runtime
@@ -2868,8 +2931,9 @@ bundle. `bundle` names the files its maker places beside it.
 - **Where things go**: the maker places the agent bundle, the pool's pins and
   the bootstrap at `/etc/discobox/pool-agent/bootstrap.json`
   (`bundle.BootstrapFile`; 0600 and root's, or the agent refuses it), with the
-  agent's environment beside it (`bundle.EnvironmentFile`), and the pool
-  bundle's blobs, read from the server's own asset store, under
+  agent's environment and the bundle's version beside it
+  (`bundle.EnvironmentFile`, `bundle.VersionFile`), and the pool bundle's
+  blobs, read from the server's own asset store, under
   `agentlayer.PlacedDir`; then runs `discobox-provision apply --wait`, which
   applies what was placed, dialing nothing and signing nothing (ADR
   26-10-30-875 §5), all three features, every step blocking.
@@ -4080,9 +4144,12 @@ The one exception is a raw binding's, on a route outside the protocol (below).
   sandbox's own, which it already holds. Each text field is cut to 2 KiB, and
   the page stops, newest first, before it outgrows
   `agentcreds.MaxResponseBytes`.
-- The token in the resolve-context file carries `secret:resolve` and
-  `credential:broker`. They stay separate scopes so splitting these roles across
-  processes later is a change of who holds which token, not of what one means.
+- The token in the resolve-context file carries `secret:resolve`,
+  `credential:broker`, `sandbox:forward`, and `telemetry:read`. The last one is
+  for the proxy itself: it reads the pool's telemetry settings
+  ([Telemetry](#telemetry)). They stay separate scopes so splitting these roles
+  across processes later is a change of who holds which token, not of what one
+  means.
 
 ## Pool-Shared Builds
 

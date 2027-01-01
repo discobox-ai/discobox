@@ -17,6 +17,7 @@ import (
 	serverapi "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/pkg/auditid"
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
+	"github.com/discobox-ai/discobox/pkg/telemetry"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
@@ -835,6 +836,10 @@ func (s *routerTestServices) OpenHTTPAuditArtifact(context.Context, string, stri
 
 func (s *routerTestServices) GetHTTPAudit(context.Context, string, string, string, auditid.ExchangeID) (*services.PoolHTTPAuditExchangeDetail, error) {
 	return nil, apperrors.NewStatusError(http.StatusNotImplemented, "not implemented")
+}
+
+func (s *routerTestServices) GetPoolTelemetry(context.Context, string) (*telemetry.PoolSettings, error) {
+	return &telemetry.PoolSettings{}, nil
 }
 
 func (s *routerTestServices) ClearPoolCache(_ context.Context, projectID, poolID string) ([]string, error) {
