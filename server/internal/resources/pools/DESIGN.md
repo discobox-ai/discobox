@@ -146,6 +146,10 @@ flowchart LR
   verifies the authenticated **pool principal** for that pool, and any
   sandbox ID named is acted on only if that pool hosts it (skipped here, or
   by the store for state/progress batches).
+  The four handlers that take a list of sandboxes (`MintSandboxAgentStatusTokens`,
+  `ReportSandboxAgentStatus`, `ReportSandboxInventories`, and
+  `ReportPoolResources`) read the IDs of the pool's sandboxes with one query per
+  request (`sandboxesOnPool`). They never load a sandbox to check its pool.
   `ReportSandboxInventories` ([ADR 26-10-11-657](../../../../docs/adr/26-10-11-657-a-stopped-discobox-is-read-from-what-it-last-posted.md) §2) stores an inventory sent in
   full in `sandbox_inventories`, moves a held one's observation time forward
   when it is sent by digest alone, and answers with the sandboxes whose

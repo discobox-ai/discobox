@@ -43,9 +43,9 @@ type SandboxStateReporter interface {
 	// (ADR 26-10-16-337 §5).
 	SandboxAgentStatusReported(ctx context.Context, projectID, sandboxID string, status json.RawMessage) error
 	// SandboxAgentUnreachableReported is told each sandbox the pool reports
-	// its agent unreachable on, as the row stood before the report, for the
+	// its agent unreachable on, once the report is recorded, for the
 	// power-down the status still stored asks for (ADR 26-12-09-943 §1).
-	SandboxAgentUnreachableReported(ctx context.Context, sb *model.Sandbox) error
+	SandboxAgentUnreachableReported(ctx context.Context, projectID, sandboxID string) error
 }
 
 // SetSandboxStateReporter wires the sandbox service dependency for
@@ -202,6 +202,24 @@ func newSandboxEdgeRefusal(before, after *model.Pool) bool {
 	return !was || !previous.Expires.Equal(refusal.Expires)
 }
 
+// sandboxesOnPool is the set of sandbox IDs assigned to the pool. The handlers
+// below read it once per request and skip every sandbox the pool names that is
+// not in it. Loading each sandbox to check its pool instead cost a third of
+// the server's CPU with 382 sandboxes (#3025). Agents report every few
+// seconds, so the read must see every committed write without waiting for
+// SQLite's write connection.
+func (s *Service) sandboxesOnPool(ctx context.Context, pool *model.Pool) (map[string]bool, error) {
+	ids, err := s.store.OnCurrentRead().ListSandboxIDsForPool(ctx, pool.ProjectID, pool.ID)
+	if err != nil {
+		return nil, err
+	}
+	hosted := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		hosted[id] = true
+	}
+	return hosted, nil
+}
+
 // MintSandboxAgentStatusTokens mints short-lived sandbox-agent tokens for the
 // sandboxes a pool agent requests, so its standing poll can read each
 // sandbox agent's status (ADR 0030) and inventory (ADR 26-10-11-657) without
@@ -224,14 +242,17 @@ func (s *Service) MintSandboxAgentStatusTokens(ctx context.Context, poolID strin
 	if err != nil {
 		return nil, apperrors.NotFound(err, "pool not found")
 	}
+	hosted, err := s.sandboxesOnPool(ctx, pool)
+	if err != nil {
+		return nil, err
+	}
 	tokens := make([]services.SandboxAgentStatusToken, 0, len(input.SandboxIds))
 	for _, sandboxID := range input.SandboxIds {
 		sandboxID = strings.TrimSpace(sandboxID)
 		if sandboxID == "" {
 			continue
 		}
-		sandboxModel, err := s.store.GetSandbox(ctx, pool.ProjectID, sandboxID, store.SandboxFromPrimary())
-		if err != nil || strings.TrimSpace(sandboxModel.PoolID) != poolID {
+		if !hosted[sandboxID] {
 			// Skip sandboxes this pool doesn't host rather than failing the whole
 			// batch: a pool cannot obtain a token for a sandbox it does not own.
 			continue
@@ -274,13 +295,16 @@ func (s *Service) ReportSandboxAgentStatus(ctx context.Context, poolID string, p
 	if err != nil {
 		return apperrors.NotFound(err, "pool not found")
 	}
+	hosted, err := s.sandboxesOnPool(ctx, pool)
+	if err != nil {
+		return err
+	}
 	for _, entry := range input.Sandboxes {
 		sandboxID := strings.TrimSpace(entry.SandboxId)
 		if sandboxID == "" {
 			continue
 		}
-		sandboxModel, err := s.store.GetSandbox(ctx, pool.ProjectID, sandboxID, store.SandboxFromPrimary())
-		if err != nil || strings.TrimSpace(sandboxModel.PoolID) != poolID {
+		if !hosted[sandboxID] {
 			continue
 		}
 		message := entry.Unreachable.Or("")
@@ -306,7 +330,7 @@ func (s *Service) ReportSandboxAgentStatus(ctx context.Context, poolID string, p
 		}
 		if message != "" {
 			if s.sandboxReporter != nil {
-				if err := s.sandboxReporter.SandboxAgentUnreachableReported(ctx, sandboxModel); err != nil {
+				if err := s.sandboxReporter.SandboxAgentUnreachableReported(ctx, pool.ProjectID, sandboxID); err != nil {
 					return err
 				}
 			}
@@ -366,6 +390,10 @@ func (s *Service) ReportSandboxInventories(ctx context.Context, poolID string, i
 	if err != nil {
 		return nil, apperrors.NotFound(err, "pool not found")
 	}
+	hosted, err := s.sandboxesOnPool(ctx, pool)
+	if err != nil {
+		return nil, err
+	}
 	response := &services.ReportSandboxInventoriesResponseBody{Wanted: []string{}}
 	for _, entry := range input.Sandboxes {
 		sandboxID := strings.TrimSpace(entry.SandboxId)
@@ -373,8 +401,7 @@ func (s *Service) ReportSandboxInventories(ctx context.Context, poolID string, i
 		if sandboxID == "" || digest == "" {
 			continue
 		}
-		sandboxModel, err := s.store.GetSandbox(ctx, pool.ProjectID, sandboxID, store.SandboxFromPrimary())
-		if err != nil || strings.TrimSpace(sandboxModel.PoolID) != poolID {
+		if !hosted[sandboxID] {
 			continue
 		}
 		inventory, full := entry.Inventory.Get()
@@ -484,21 +511,24 @@ func (s *Service) ReportPoolResources(ctx context.Context, poolID string, input 
 		return apperrors.NotFound(err, "pool not found")
 	}
 
+	hosted, err := s.sandboxesOnPool(ctx, pool)
+	if err != nil {
+		return err
+	}
 	for _, entry := range input.Sandboxes {
 		sandboxID := strings.TrimSpace(entry.SandboxId)
 		if sandboxID == "" {
 			continue
 		}
-		sandboxModel, err := s.store.GetSandbox(ctx, pool.ProjectID, sandboxID, store.SandboxFromPrimary())
-		if err != nil || strings.TrimSpace(sandboxModel.PoolID) != poolID {
+		if !hosted[sandboxID] {
 			continue
 		}
 		// The model tokens are not resources: they are summed over the
 		// sandbox's series into a record of their own, which outlives any
 		// one pool's report (ADR 26-12-01-953 §5).
 		// A usage write that fails (a lock timeout, say) is logged and
-		// skipped like a sandbox that cannot be read: it must not discard
-		// this sandbox's resources, or any later sandbox's in the report.
+		// skipped: it must not discard this sandbox's resources, or any later
+		// sandbox's in the report.
 		if usage, ok := entry.Models.Get(); ok {
 			if err := s.recordModelUsage(ctx, pool.ProjectID, poolID, sandboxID, usage, reportedAt); err != nil {
 				slog.WarnContext(ctx, "pool resource report: storing a sandbox's model usage or plan windows failed; its resources are stored regardless",

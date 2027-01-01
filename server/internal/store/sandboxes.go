@@ -477,6 +477,24 @@ func (s *Store) SandboxCreator(ctx context.Context, projectID, sandboxID string)
 	return creators[0], nil
 }
 
+// SandboxPowerStatus is the part of a sandbox that says which power-down it
+// asks for: its runtime state, the agent status last stored, and whether that
+// status is an earlier run's. No other field of the returned sandbox is set. A
+// pool reports each unreachable agent on every status poll, and each report
+// reads this, so it leaves out GetSandbox's preloads and the rest of the row.
+func (s *Store) SandboxPowerStatus(ctx context.Context, projectID, sandboxID string) (*model.Sandbox, error) {
+	read, err := s.getRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var sandbox model.Sandbox
+	if err := read.Select("runtime_state", "agent_status", "agent_status_earlier_run").
+		Where("project_id = ? AND id = ?", projectID, sandboxID).Take(&sandbox).Error; err != nil {
+		return nil, mapNotFound(err)
+	}
+	return &sandbox, nil
+}
+
 // FindSandboxByIDPrefix resolves a sandbox ID or ID-prefix across all
 // projects, unscoped by project ID. It exists for the SSH ingress's bare
 // `sbx_...` username form (ADR 0024 §1), which names a sandbox before the

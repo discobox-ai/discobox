@@ -22,16 +22,16 @@ type capturingReporter struct {
 	unread   []string
 	// operations is each power operation record handed on.
 	operations []store.SandboxPowerOperationReport
-	// unreachable is each sandbox row an unreachable report handed on.
-	unreachable []*model.Sandbox
+	// unreachable is the ID of each sandbox an unreachable report handed on.
+	unreachable []string
 }
 
 func (c *capturingReporter) SandboxAgentStatusReported(context.Context, string, string, json.RawMessage) error {
 	return nil
 }
 
-func (c *capturingReporter) SandboxAgentUnreachableReported(_ context.Context, sb *model.Sandbox) error {
-	c.unreachable = append(c.unreachable, sb)
+func (c *capturingReporter) SandboxAgentUnreachableReported(_ context.Context, _, sandboxID string) error {
+	c.unreachable = append(c.unreachable, sandboxID)
 	return nil
 }
 

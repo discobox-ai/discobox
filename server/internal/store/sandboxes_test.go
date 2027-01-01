@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/discobox-ai/discobox/internal/originkey"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/server/internal/config"
@@ -548,6 +550,38 @@ func TestUpdateSandboxAgentStatusLastActiveOnlyMovesForward(t *testing.T) {
 	}
 	if got, err = s.GetSandbox(ctx, "project-1", sandbox.ID); err != nil || !got.LastActiveAt.Equal(later) {
 		t.Fatalf("lastActiveAt = %v (err %v), want untouched %v", got.LastActiveAt, err, later)
+	}
+}
+
+// A sandbox's power status is read by its project and its whole ID, and
+// carries what the power-down rule reads.
+func TestSandboxPowerStatusIsReadInItsProject(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	createTestPool(t, s, "project-1", "pool-1")
+	if err := s.CreateSandbox(ctx, &model.Sandbox{ID: "sandbox-1", ProjectID: "project-1", PoolID: "pool-1", CreatedByUserID: "user-1", Name: "one"}); err != nil {
+		t.Fatal(err)
+	}
+	status := `{"autostop":{"idle":true}}`
+	if err := s.Transaction(ctx, func(_ *store.Store, tx *gorm.DB) error {
+		return tx.Model(&model.Sandbox{}).Where("id = ?", "sandbox-1").Updates(map[string]any{
+			"runtime_state": model.SandboxRuntimeStateRunning, "agent_status": status, "agent_status_earlier_run": true,
+		}).Error
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.SandboxPowerStatus(ctx, "project-1", "sandbox-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RuntimeState != model.SandboxRuntimeStateRunning || string(got.AgentStatus) != status || !got.AgentStatusEarlierRun {
+		t.Errorf("power status = %q, %s, earlier run %t", got.RuntimeState, got.AgentStatus, got.AgentStatusEarlierRun)
+	}
+	for _, key := range [][2]string{{"project-2", "sandbox-1"}, {"project-1", "sandbox"}} {
+		if _, err := s.SandboxPowerStatus(ctx, key[0], key[1]); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("%v: %v, want not found", key, err)
+		}
 	}
 }
 
