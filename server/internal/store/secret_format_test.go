@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -213,5 +214,29 @@ func TestSecretWritesAdvanceTheRevision(t *testing.T) {
 	}
 	if got.Revision != 4 {
 		t.Fatalf("revision after a refresh = %d, want 4", got.Revision)
+	}
+}
+
+// A short value reads as a format with only a handful of possible sentinels,
+// and sandbox_secrets.sentinel is unique across every sandbox.
+func TestAShortValueBindsToMoreSandboxesThanItsShapeCounts(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newTestStoreWithDB(t, true)
+	secret := &model.Secret{
+		ID: "sec-short", ProjectID: "project-1", Name: "short", Type: model.SecretTypeToken,
+		EncryptedValue: []byte(`{"token":"fake-0"}`),
+	}
+	if err := s.CreateSecret(ctx, secret); err != nil {
+		t.Fatalf("create secret: %v", err)
+	}
+	// One more sandbox than fake-{digits:1} has values.
+	for i := range 11 {
+		row, err := s.NewSandboxBinding(ctx, "project-1", fmt.Sprintf("sbx-%d", i), model.UseSlot{EnvName: "TOKEN"}, secret)
+		if err != nil {
+			t.Fatalf("binding %d: %v", i, err)
+		}
+		if err := s.CreateSandboxSecret(ctx, row); err != nil {
+			t.Fatalf("sandbox %d, sentinel %q: %v", i, row.Sentinel, err)
+		}
 	}
 }

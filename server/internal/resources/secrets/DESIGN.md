@@ -871,6 +871,12 @@ approved agent use's — comes from that one function
 sentinel shaped by different rules on different paths would be distinguishable
 from the real thing.
 
+The shape gives way to uniqueness: `sandbox_secrets.sentinel` is unique across
+every sandbox, so a format with fewer than `secretformat.MinChosenBits` random
+bits, as one read from a short value has, mints its leading literal followed by
+`DefaultSentinelFormat`. It is applied at minting, so the stored format and the
+sentinels already minted are unchanged.
+
 A `Format` nobody set is the value's shape, and the store keeps it so: it is
 re-read on every write of the secret (`sealSecretForWrite`), the OAuth refresh's
 value-only write included (`UpdateSecretValueIfUnchanged`), for every writer

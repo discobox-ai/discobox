@@ -425,3 +425,42 @@ func TestEverySeedProviderHasAShape(t *testing.T) {
 		}
 	}
 }
+
+// A format with too few random bits, such as the one read from a short value,
+// cannot keep sentinels apart: it keeps its leading text and gets a long tail.
+func TestMintSentinelLengthensAShortFormat(t *testing.T) {
+	for format, prefix := range map[string]string{
+		"fake-{digits:1}":  "fake-",
+		"sk-{hex:3}":       "sk-",
+		"{hex:1}..{hex:1}": "",
+		"ghp_{hex:15}":     "ghp_", // 60 bits, just under the minimum
+		"only-literal":     "only-literal",
+	} {
+		sentinel, err := MintSentinel(format)
+		if err != nil {
+			t.Fatalf("MintSentinel(%q) error = %v", format, err)
+		}
+		tail, ok := strings.CutPrefix(sentinel, prefix)
+		tmpl, err := Parse(DefaultSentinelFormat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok || !tmpl.Validate(tail) {
+			t.Errorf("MintSentinel(%q) = %q, want %q then %s", format, sentinel, prefix, DefaultSentinelFormat)
+		}
+	}
+}
+
+func TestMintSentinelKeepsAFormatWithEnoughRandomBits(t *testing.T) {
+	// {hex:16} is exactly MinChosenBits.
+	for _, format := range []string{"ghp_{hex:16}", "AKIA{base32:16}", "{alnum:20}.{alnum:24}"} {
+		tmpl, err := Parse(format)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sentinel, err := MintSentinel(format)
+		if err != nil || !tmpl.Validate(sentinel) {
+			t.Errorf("MintSentinel(%q) = %q (%v), want the format's shape", format, sentinel, err)
+		}
+	}
+}

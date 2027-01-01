@@ -144,8 +144,9 @@ func Parse(format string) (*Template, error) {
 }
 
 // MinChosenBits is the least randomness a template a person wrote may mint
-// with. Sentinels are how the proxy tells one credential's grants from
-// another's, so two must never come out the same.
+// with, and the least any sentinel is minted with (MintSentinel). Sentinels are
+// how the proxy tells one credential's grants from another's, so two must never
+// come out the same.
 const MinChosenBits = 64
 
 // ParseChosen compiles a template a person wrote, held to what an inferred
@@ -286,13 +287,30 @@ const DefaultSentinelFormat = "{alnum:48}"
 // falling back to DefaultSentinelFormat when the format is empty or
 // unparseable. Every sentinel in the system — each one bound to a sandbox env
 // var — comes from here, so none is shaped by a rule another does not share.
+//
+// A format with fewer than MinChosenBits of randomness, as one inferred from a
+// short value has, keeps only its leading literal, followed by
+// DefaultSentinelFormat: sentinels must be unique, and "fake-{digits:1}" has
+// ten of them.
 func MintSentinel(format string) (string, error) {
-	tmpl, err := Parse(strings.TrimSpace(format))
+	fallback, err := Parse(DefaultSentinelFormat)
 	if err != nil {
-		tmpl, err = Parse(DefaultSentinelFormat)
-		if err != nil {
-			return "", err
-		}
+		return "", err
 	}
-	return tmpl.Generate()
+	prefix := ""
+	tmpl, err := Parse(strings.TrimSpace(format))
+	switch {
+	case err != nil:
+		tmpl = fallback
+	case tmpl.RandomBits() < MinChosenBits:
+		if first := tmpl.parts[0]; first.charset == "" {
+			prefix = first.literal
+		}
+		tmpl = fallback
+	}
+	random, err := tmpl.Generate()
+	if err != nil {
+		return "", err
+	}
+	return prefix + random, nil
 }
