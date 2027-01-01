@@ -24,6 +24,9 @@ func (m *Model) askAboutAdoption(req CredentialRequest) tea.Cmd {
 	})
 	m.offerDenyWithMessage(d, req)
 	d.sections = []section{{fields: []field{{label: "Requesting box", value: requester, tone: toneAccent}, {label: "Target box", value: child, tone: toneAccent}, {label: "Current parent", value: ask.CurrentParentID}, {label: "Reason (box's words)", value: req.Justification}}}}
+	if req.Server != "" {
+		d.sections[0].fields = append(d.sections[0].fields, field{label: "Server", value: req.Server})
+	}
 	if ask.ReadOnly {
 		d.sections = append(d.sections, section{label: "Read-only authority", lines: []line{{text: "The target has wider egress. The requesting box may only read it.", tone: toneAlert}, {text: "All writes and sends into it will be refused."}}})
 	} else {
