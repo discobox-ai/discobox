@@ -2,6 +2,7 @@ package sandboxes
 
 import (
 	"context"
+	"errors"
 	"io"
 	"slices"
 	"strings"
@@ -42,6 +43,9 @@ type recordingProvider struct {
 	// onCreate runs inside Create, before it answers: what changes while a
 	// create is on its way.
 	onCreate func()
+	// onUpdate runs inside Update, before it answers: what changes while a
+	// push is on its way.
+	onUpdate func()
 }
 
 func (p *recordingProvider) Initialize(context.Context, *model.SandboxProviderInstance) error {
@@ -68,6 +72,9 @@ func (p *recordingProvider) Create(context.Context, sandbox.SandboxRef, []byte, 
 func (p *recordingProvider) Update(_ context.Context, ref sandbox.SandboxRef, state []byte, opts sandbox.UpdateOptions) (*sandbox.Sandbox, []byte, error) {
 	p.updates = append(p.updates, opts)
 	p.updateRefs = append(p.updateRefs, ref)
+	if p.onUpdate != nil {
+		p.onUpdate()
+	}
 	if len(p.updateErrs) > 0 {
 		err := p.updateErrs[0]
 		p.updateErrs = p.updateErrs[1:]
@@ -349,54 +356,170 @@ func TestAssignSandboxHarnessSecretsWithholdsWhatASignInDisplaces(t *testing.T) 
 // A raw binding at a variable a sign-in displaces is not pushed at all: the
 // box's agent could keep a sentinel from its processes, but a raw value would
 // be a file the sandbox user reads (ADR 26-12-15-359 §3). A raw binding the
-// sign-in does not cover is still pushed.
+// sign-in does not cover is still pushed. The same goes for the push that
+// attaches the harness config: it carries the sign-in the attach brings
+// (#2799).
 func TestARawBindingASignInDisplacesIsNotPushed(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		attach bool
+	}{{"its own harness config", false}, {"one it attaches", true}} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := context.Background()
+			svc, rec := newAssignFixture(t)
+			st := svc.store
+			config := &model.HarnessConfig{ID: "hc-signed-in", ProjectID: "project-1", Slug: "signed-in", Name: "signed-in", RunCommand: []string{"x"},
+				Secrets: []model.HarnessConfigSecret{{Name: "API_KEY", OneOfGroup: "auth"}, {Name: "OAUTH_TOKEN", OneOfGroup: "auth"}, {Name: "OTHER"}}}
+			if err := st.CreateHarnessConfig(ctx, config); err != nil {
+				t.Fatal(err)
+			}
+			signIn := &model.Secret{ID: "signin", ProjectID: "project-1", Name: "signin", Type: model.SecretTypeToken,
+				SignInHarnessConfigID: config.ID, SignInProvider: "vendor", EncryptedValue: []byte(`{"token":"t"}`),
+				Routes: []model.SecretRoute{{Hosts: []string{"api.example.com"}}}}
+			if err := st.CreateSecret(ctx, signIn); err != nil {
+				t.Fatal(err)
+			}
+			if !test.attach {
+				sb, err := st.GetSandbox(ctx, "project-1", "sb-1")
+				if err != nil {
+					t.Fatal(err)
+				}
+				sb.HarnessConfigID = &config.ID
+				if err := st.UpdateSandbox(ctx, sb); err != nil {
+					t.Fatal(err)
+				}
+			}
+			bindUse(t, st, signIn.ID, model.SecretBindingTargetHarnessConfig, config.ID, "OAUTH_TOKEN")
+			for _, variable := range []string{"API_KEY", "API_KEY_2", "OTHER"} {
+				sec := bearerSecret(t, st, strings.ToLower(variable), "")
+				sec.AllowRaw = true
+				if err := st.UpdateSecret(ctx, sec); err != nil {
+					t.Fatal(err)
+				}
+				binding := &model.SecretBinding{ProjectID: "project-1", SecretID: sec.ID, TargetKind: model.SecretBindingTargetHarnessConfig, TargetID: config.ID, Use: true, EnvName: variable, Raw: "env"}
+				if err := st.CreateSecretBinding(ctx, binding, store.BindingChange{Actor: "user-1"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := svc.AssignSandboxHarnessSecrets(ctx, "project-1", "sb-1", config.ID); err != nil {
+				t.Fatal(err)
+			}
+			if len(rec.updates) == 0 {
+				t.Fatal("no push, want one")
+			}
+			pushed := rec.updates[len(rec.updates)-1]
+			var raw []string
+			for _, secret := range pushed.RawSecrets {
+				raw = append(raw, secret.EnvName)
+			}
+			if !slices.Equal(raw, []string{"OTHER"}) {
+				t.Fatalf("pushed raw secrets at %v, want OTHER alone; metadata %+v", raw, pushed.SecretMetadata)
+			}
+			if metadata := pushed.SecretMetadata["OAUTH_TOKEN"]; metadata.SignIn == nil {
+				t.Fatalf("pushed metadata = %+v, want the sign-in named", pushed.SecretMetadata)
+			}
+		})
+	}
+}
+
+// The push that attaches a harness config carries every grant its binding
+// brings: the binding's own, and that of an addition the sandbox already holds,
+// which stacks on the binding once the config is attached (#2799).
+func TestAFirstAttachPushesTheGrantsOfTheAttachedConfig(t *testing.T) {
 	ctx := context.Background()
 	svc, rec := newAssignFixture(t)
 	st := svc.store
-	config := &model.HarnessConfig{ID: "hc-signed-in", ProjectID: "project-1", Slug: "signed-in", Name: "signed-in", RunCommand: []string{"x"},
-		Secrets: []model.HarnessConfigSecret{{Name: "API_KEY", OneOfGroup: "auth"}, {Name: "OAUTH_TOKEN", OneOfGroup: "auth"}, {Name: "OTHER"}}}
-	if err := st.CreateHarnessConfig(ctx, config); err != nil {
+	config := codexConfig(t, st)
+	sec := bearerSecret(t, st, "openai", "api.openai.com")
+	bindUse(t, st, sec.ID, model.SecretBindingTargetHarnessConfig, config.ID, "OPENAI_API_KEY")
+	hour := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+	if err := st.CreateSecretBinding(ctx, &model.SecretBinding{
+		ProjectID: "project-1", SecretID: sec.ID, TargetKind: model.SecretBindingTargetSandbox, TargetID: "sb-1",
+		Use: true, Adds: true, EnvName: "OPENAI_API_KEY", Routes: []model.SecretRoute{{Hosts: []string{"api.openai.com"}, Methods: []string{"POST"}}}, ExpiresAt: &hour,
+	}, store.BindingChange{Actor: "user-1"}); err != nil {
 		t.Fatal(err)
 	}
-	signIn := &model.Secret{ID: "signin", ProjectID: "project-1", Name: "signin", Type: model.SecretTypeToken,
-		SignInHarnessConfigID: config.ID, SignInProvider: "vendor", EncryptedValue: []byte(`{"token":"t"}`),
-		Routes: []model.SecretRoute{{Hosts: []string{"api.example.com"}}}}
-	if err := st.CreateSecret(ctx, signIn); err != nil {
-		t.Fatal(err)
-	}
-	sb, err := st.GetSandbox(ctx, "project-1", "sb-1")
+	env, err := svc.AssignSandboxHarnessSecrets(ctx, "project-1", "sb-1", config.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sb.HarnessConfigID = &config.ID
-	if err := st.UpdateSandbox(ctx, sb); err != nil {
+	if len(rec.updates) != 1 {
+		t.Fatalf("pushes = %d, want one", len(rec.updates))
+	}
+	grants := rec.updates[0].SentinelGrants[env["OPENAI_API_KEY"]]
+	if len(grants) != 2 || grants[0].ExpiresAt != nil || grants[1].ExpiresAt == nil || !grants[1].ExpiresAt.Equal(hour) {
+		t.Fatalf("pushed grants = %+v, want the attached binding's and the addition's with its expiry", rec.updates[0].SentinelGrants)
+	}
+}
+
+// An attach marks the sandbox's delivery in its own transaction, so a push
+// that fails is made again: the next call finds nothing changed and makes none
+// (#2799).
+func TestAnAttachWhosePushFailsLeavesTheDeliveryMarked(t *testing.T) {
+	ctx, svc, st, _ := createIntentFixture(t)
+	rec := &recordingProvider{updateErr: errors.New("pool unreachable")}
+	manager := sandbox.NewProviderManager(st)
+	manager.RegisterProvider("test", rec)
+	manager.SetDefault("test")
+	svc.sandboxProviders = manager
+	if err := st.CreateSandbox(ctx, &model.Sandbox{ID: "sb-1", ProjectID: "project-1", CreatedByUserID: "user-1", Name: "sb-1", PoolID: "pool-1"}); err != nil {
 		t.Fatal(err)
 	}
-	bindUse(t, st, signIn.ID, model.SecretBindingTargetHarnessConfig, config.ID, "OAUTH_TOKEN")
-	for _, variable := range []string{"API_KEY", "API_KEY_2", "OTHER"} {
-		sec := bearerSecret(t, st, strings.ToLower(variable), "")
-		sec.AllowRaw = true
-		if err := st.UpdateSecret(ctx, sec); err != nil {
-			t.Fatal(err)
-		}
-		binding := &model.SecretBinding{ProjectID: "project-1", SecretID: sec.ID, TargetKind: model.SecretBindingTargetHarnessConfig, TargetID: config.ID, Use: true, EnvName: variable, Raw: "env"}
-		if err := st.CreateSecretBinding(ctx, binding, store.BindingChange{Actor: "user-1"}); err != nil {
-			t.Fatal(err)
-		}
+	config := codexConfig(t, st)
+	bindUse(t, st, bearerSecret(t, st, "openai", "").ID, model.SecretBindingTargetHarnessConfig, config.ID, "OPENAI_API_KEY")
+	if _, err := svc.AssignSandboxHarnessSecrets(ctx, "project-1", "sb-1", config.ID); !errors.Is(err, rec.updateErr) {
+		t.Fatalf("assign = %v, want the push's failure", err)
 	}
-	if _, err := svc.AssignSandboxHarnessSecrets(ctx, "project-1", "sb-1", config.ID); err != nil {
+	dirty, err := svc.engine.ListDirty(ctx, SentinelsResourceType)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rec.updates) == 0 {
-		t.Fatal("no push, want one")
+	if len(dirty) != 1 || dirty[0].ResourceID != SandboxDirtyID("project-1", "sb-1") {
+		t.Fatalf("dirty = %v, want the sandbox's delivery marked", dirty)
 	}
-	pushed := rec.updates[len(rec.updates)-1]
-	var raw []string
-	for _, secret := range pushed.RawSecrets {
-		raw = append(raw, secret.EnvName)
-	}
-	if !slices.Equal(raw, []string{"OTHER"}) {
-		t.Fatalf("pushed raw secrets at %v, want OTHER alone; metadata %+v", raw, pushed.SecretMetadata)
+}
+
+// A create that loaded the sandbox before a harness config was attached can
+// land after the attach's delivery and overwrite it. Its check loads the
+// sandbox again, so the delivery is marked (#2799), also when the create
+// removed the attached config's rows and so matches what is left.
+func TestASendReadBeforeAnAttachMarksTheDeliveryAgain(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		materialize bool
+	}{{"with the attached rows", false}, {"after removing the attached rows", true}} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, svc, st, _ := createIntentFixture(t)
+			if err := st.CreateSandbox(ctx, &model.Sandbox{ID: "sb-1", ProjectID: "project-1", CreatedByUserID: "user-1", Name: "sb-1", PoolID: "pool-1"}); err != nil {
+				t.Fatal(err)
+			}
+			config := codexConfig(t, st)
+			bindUse(t, st, bearerSecret(t, st, "openai", "").ID, model.SecretBindingTargetHarnessConfig, config.ID, "OPENAI_API_KEY")
+			before, err := st.GetSandbox(ctx, "project-1", "sb-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.AttachSandboxHarnessConfig(ctx, "project-1", "sb-1", config.ID); err != nil {
+				t.Fatal(err)
+			}
+			if rows := materialized(t, st, "sb-1"); len(rows) != 1 {
+				t.Fatalf("rows = %+v, want the attached config's", rows)
+			}
+			if test.materialize {
+				if changed, err := materializeSandboxSecrets(ctx, st, before); err != nil || !changed {
+					t.Fatalf("materialize = %v, %v, want the attached row removed", changed, err)
+				}
+			}
+			sent, err := readSentinelSend(ctx, st, before)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := markSentinelsIfStale(ctx, st, svc.engine, before, sent); err != nil {
+				t.Fatal(err)
+			}
+			if dirty, _ := svc.engine.ListDirty(ctx, SentinelsResourceType); len(dirty) != 1 {
+				t.Fatalf("dirty = %v, want the delivery marked again for the attached config", dirty)
+			}
+		})
 	}
 }
