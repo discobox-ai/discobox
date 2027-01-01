@@ -1,15 +1,16 @@
 # 26-12-23-131 — The iroh admission gate is built with its store
 
-- **Status**: Proposed (would supersede
+- **Status**: Accepted (supersedes
   [0095](0095-an-enrolled-iroh-id-is-a-managed-resource.md) §4's "learns the
   store later" and its wait for the store, as narrowed by
   [26-11-24-664](26-11-24-664-the-iroh-endpoint-key-is-kept-sealed-in-the-database-and-the-iroh-endpoint-binds-once-it-is-read.md)
   §3's step 5; what §4 says of the endpoint contract and the listener's
-  context stands; would narrow
+  context stands; narrows
   [26-12-10-585](26-12-10-585-revoking-a-peer-ends-the-requests-it-holds-open.md)
   §3, whose "a store not yet installed" case no longer exists: the rest of
   §3, that a re-check that cannot answer ends nothing, stands)
 - **Date**: 2026-12-23
+- Accepted by the owner by merging #2840, 2027-01-01
 - **Issue**: [#2351](https://github.com/discobox-ai/discobox/issues/2351)
 
 ## Context
