@@ -1,6 +1,7 @@
 package dockerworker
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/discobox-ai/discobox/pkg/devimage"
@@ -90,5 +91,39 @@ func TestManifestAcceptsBuildModeImagesWithoutID(t *testing.T) {
 	}
 	if _, err := devimage.NewManifest([]devimage.Image{{Reference: "pool:dev-1"}}, nil); err == nil {
 		t.Fatal("copy-mode image without an ID should be rejected")
+	}
+}
+
+func TestFrontendAttrsRenderTheBuildSpecification(t *testing.T) {
+	attrs := frontendAttrs(&devimage.BuildSpec{
+		Dockerfile: "server/providers/vz/image/Dockerfile",
+		Context:    "/repo",
+		Platform:   "linux/arm64",
+		Target:     "assemble",
+		Args:       map[string]string{"ROOT_SLACK_MIB": "256"},
+	})
+	for key, want := range map[string]string{
+		"filename":                 "server/providers/vz/image/Dockerfile",
+		"platform":                 "linux/arm64",
+		"target":                   "assemble",
+		"build-arg:ROOT_SLACK_MIB": "256",
+	} {
+		if got := attrs[key]; got != want {
+			t.Errorf("attrs[%q] = %q, want %q", key, got, want)
+		}
+	}
+}
+
+// An empty platform or target must be absent rather than present and blank:
+// BuildKit treats a blank platform as a parse error, not as "unspecified".
+func TestFrontendAttrsOmitEmptyOptionalFields(t *testing.T) {
+	attrs := frontendAttrs(&devimage.BuildSpec{Dockerfile: "Dockerfile", Platform: "  ", Target: ""})
+	for _, key := range []string{"platform", "target"} {
+		if _, ok := attrs[key]; ok {
+			t.Errorf("attrs carries an empty %q", key)
+		}
+	}
+	if len(attrs) != 1 || !strings.Contains(attrs["filename"], "Dockerfile") {
+		t.Errorf("attrs = %v, want only a filename", attrs)
 	}
 }
