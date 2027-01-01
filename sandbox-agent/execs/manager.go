@@ -1748,8 +1748,9 @@ var ErrSessionGone = errors.New("sandbox exec session is gone")
 // before the revival is a wait on the new run.
 var ErrExecLost = fmt.Errorf("%w: lost with its boot or unit", ErrSessionGone)
 
-// ErrNotUp reports a terminal call to an exec that has not ended but has no
-// shim socket yet: it is being created or relaunched. Unlike ErrSessionGone it
+// ErrNotUp reports a terminal call to an exec that has no terminal yet: it is
+// being created or relaunched, including a primary ended as left that is still
+// to be relaunched. Unlike ErrSessionGone it
 // is transient, and a caller may ask again.
 var ErrNotUp = errors.New("sandbox exec terminal is not up yet")
 
@@ -1765,6 +1766,9 @@ const ExecEndedMessage = "sandbox exec has ended"
 // rex has its screen while its block lingers (retireLinger), and none once it
 // is lost or was stopped.
 func checkAttachable(exec Exec) error {
+	if relaunchPending(exec) {
+		return ErrNotUp
+	}
 	if !exec.Status.Ended() {
 		// A created-but-unstarted exec has no socket yet; the dial waits for it.
 		return nil

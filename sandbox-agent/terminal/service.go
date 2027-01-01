@@ -410,7 +410,7 @@ func (s *Service) Create(ctx context.Context, caller execcaller.Caller, req Crea
 	}
 	metadata[MetadataHarnessID] = harnessID
 	if req.primary {
-		metadata[MetadataPrimary] = "true"
+		metadata[execs.MetadataPrimary] = "true"
 	}
 	execReq := execs.CreateRequest{
 		ID:      id,
@@ -779,7 +779,6 @@ func (s *Service) IsInstalling(id string) bool {
 // No request may set one (the server's agentMetadata).
 const (
 	MetadataHarnessID = "harnessId"
-	MetadataPrimary   = "primary"
 )
 
 // HarnessID returns the harness an exec was created for, if it is a terminal-mode
@@ -787,7 +786,7 @@ const (
 func HarnessID(e execs.Exec) string { return e.Metadata[MetadataHarnessID] }
 
 // IsPrimary reports whether an exec is the sandbox's primary terminal.
-func IsPrimary(e execs.Exec) bool { return e.Metadata[MetadataPrimary] == "true" }
+func IsPrimary(e execs.Exec) bool { return e.Metadata[execs.MetadataPrimary] == "true" }
 
 // PrimaryExecID is the virtual exec id that always resolves to the sandbox's
 // current primary terminal. Attaching or starting it relaunches a stopped
@@ -883,7 +882,7 @@ const ShellHarnessID = "shell"
 func (s *Service) EnsurePrimary(ctx context.Context, prompt []string) error {
 	err := s.bootPrimary(ctx, prompt)
 	for _, wait := range []func(context.Context) error{pausePrimaryRetry, s.awaitProvisionRun} {
-		failed, ok := s.primaryThatNeverRan(ctx)
+		failed, ok := s.primaryToLaunchAgain(ctx)
 		if !ok {
 			return err
 		}
@@ -898,7 +897,7 @@ func (s *Service) EnsurePrimary(ctx context.Context, prompt []string) error {
 		}
 		// Asked again: an attach may have run it, or a client stopped or
 		// deleted it, while this waited.
-		if _, ok := s.primaryThatNeverRan(ctx); !ok {
+		if _, ok := s.primaryToLaunchAgain(ctx); !ok {
 			return nil
 		}
 		_, err = s.ensurePrimary(ctx, primaryLaunch, prompt)
@@ -927,6 +926,16 @@ func pausePrimaryRetry(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// primaryToLaunchAgain is the primary terminal the boot launches again: one
+// that never ran, or one an earlier agent left starting that this agent could
+// not end.
+func (s *Service) primaryToLaunchAgain(ctx context.Context) (execs.Exec, bool) {
+	if exec, ok := s.CurrentPrimary(ctx); ok && s.execs.LeftStarting(exec) {
+		return exec, true
+	}
+	return s.primaryThatNeverRan(ctx)
 }
 
 // primaryThatNeverRan is the primary terminal when its last launch failed
@@ -1053,7 +1062,10 @@ func (s *Service) launchPrimary(ctx context.Context, caller execcaller.Caller, p
 			continue
 		}
 		if s.execs.LeftStarting(existing) {
-			ended, err := s.endLeftPrimary(ctx, existing)
+			// The earlier agent was the one that would have asked for its
+			// command, and a starting primary is otherwise taken for one
+			// being launched.
+			ended, err := s.execs.EndLeftLaunch(ctx, existing.ID)
 			if err != nil {
 				return execs.Exec{}, err
 			}
@@ -1128,18 +1140,6 @@ func (s *Service) launchPrimary(ctx context.Context, caller execcaller.Caller, p
 		s.returnWake(wake)
 	}
 	return started, nil
-}
-
-// endLeftPrimary ends a primary terminal an earlier agent left starting, so the
-// launch that found it relaunches it. Nothing else would: the start of its
-// command was that agent's to ask for, and a primary that is starting is
-// otherwise taken for one being launched. A revive of it in flight is left to
-// finish, since that is what is launching it now.
-func (s *Service) endLeftPrimary(ctx context.Context, exec execs.Exec) (execs.Exec, error) {
-	if s.launching(exec.ID) {
-		return exec, nil
-	}
-	return s.execs.EndLeftLaunch(ctx, exec.ID)
 }
 
 // recoverWake gives this agent's launch the wakes an earlier agent took into a

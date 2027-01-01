@@ -504,6 +504,8 @@ func (m *Manager) rexTerminal(exec Exec) (rexexec.RunRef, error) {
 	switch {
 	case exec.Status == StatusLost:
 		return rexexec.RunRef{}, ErrExecLost
+	case relaunchPending(exec):
+		return rexexec.RunRef{}, ErrNotUp
 	case exec.Status.Ended():
 		return rexexec.RunRef{}, ErrSessionGone
 	case exec.BlockID == "" || exec.StartedAt == nil:
@@ -519,6 +521,9 @@ func (m *Manager) rexTerminal(exec Exec) (rexexec.RunRef, error) {
 func (m *Manager) rexEndedScreen(ctx context.Context, exec Exec, scrollback int) (shimruntime.ScreenText, error) {
 	if exec.Status == StatusLost {
 		return shimruntime.ScreenText{}, ErrExecLost
+	}
+	if relaunchPending(exec) {
+		return shimruntime.ScreenText{}, ErrNotUp
 	}
 	if exec.BlockID == "" || exec.ExitedAt == nil || time.Since(*exec.ExitedAt) >= retireLinger {
 		return shimruntime.ScreenText{}, ErrSessionGone

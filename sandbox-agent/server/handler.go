@@ -359,7 +359,7 @@ func (h *handler) startExecHTTP(w http.ResponseWriter, r *http.Request, execID s
 // own, for a reason read from them, so a client that could set one would have
 // the agent recorded for what the client did (ADR 26-12-21-903 §1).
 var agentMetadata = []string{
-	terminal.MetadataHarnessID, terminal.MetadataPrimary,
+	terminal.MetadataHarnessID, execs.MetadataPrimary,
 	services.MetadataServiceID, services.MetadataServiceName,
 	monitors.MetadataMonitorID, monitors.MetadataMonitorName, monitors.MetadataMonitorInstance,
 }

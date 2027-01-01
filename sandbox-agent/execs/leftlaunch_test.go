@@ -2,6 +2,7 @@ package execs
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 
@@ -116,6 +117,75 @@ func TestALeftRexExecStaysStarting(t *testing.T) {
 
 	if got, _ := newAgent().Get(ctx, created.ID); got.Status != StatusStarting {
 		t.Fatalf("status = %q, want %q", got.Status, StatusStarting)
+	}
+}
+
+// A left rex run is ended like any other, with no socket or block to stop.
+func TestALeftRexExecIsEndedWhenAsked(t *testing.T) {
+	ctx := context.Background()
+	units := &leftUnits{}
+	newAgent := agents(t, units)
+	created := createLeft(t, newAgent())
+	record, err := readRuntime(created.RuntimePath)
+	if err != nil {
+		t.Fatalf("read record: %v", err)
+	}
+	record.Runtime = RuntimeRex
+	if err := writeRuntime(created.RuntimePath, record); err != nil {
+		t.Fatalf("write record: %v", err)
+	}
+
+	ended, err := newAgent().EndLeftLaunch(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("end left launch: %v", err)
+	}
+	if !EndedLeft(ended) {
+		t.Fatalf("status = %q (%q), want it ended as left", ended.Status, ended.Error)
+	}
+}
+
+// Between ending a left primary and relaunching it, a terminal call is early:
+// answered as gone, a wait would report an exit of a program that never ran.
+// Any other left exec is not relaunched, so it is gone.
+func TestATerminalCallBeforeTheRelaunchOfALeftPrimaryIsNotUp(t *testing.T) {
+	for name, tc := range map[string]struct {
+		runtime  Runtime
+		metadata map[string]string
+		want     error
+	}{
+		"shim primary": {metadata: map[string]string{MetadataPrimary: "true"}, want: ErrNotUp},
+		"rex primary":  {runtime: RuntimeRex, metadata: map[string]string{MetadataPrimary: "true"}, want: ErrNotUp},
+		"shim other":   {want: ErrSessionGone},
+		"rex other":    {runtime: RuntimeRex, want: ErrSessionGone},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			newAgent := agents(t, &leftUnits{})
+			created, err := newAgent().Create(ctx, testCaller, CreateRequest{Command: []string{"true"}, TTY: true, Metadata: tc.metadata})
+			if err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			if tc.runtime != "" {
+				record, err := readRuntime(created.RuntimePath)
+				if err != nil {
+					t.Fatalf("read record: %v", err)
+				}
+				record.Runtime = tc.runtime
+				if err := writeRuntime(created.RuntimePath, record); err != nil {
+					t.Fatalf("write record: %v", err)
+				}
+			}
+			next := newAgent()
+			if _, err := next.EndLeftLaunch(ctx, created.ID); err != nil {
+				t.Fatalf("end left launch: %v", err)
+			}
+			if _, err := next.Screen(ctx, created.ID, 0); !errors.Is(err, tc.want) {
+				t.Fatalf("screen error = %v, want %v", err, tc.want)
+			}
+			if _, err := next.AwaitTerminal(ctx, created.ID, ShimWait{}); !errors.Is(err, tc.want) {
+				t.Fatalf("wait error = %v, want %v", err, tc.want)
+			}
+		})
 	}
 }
 

@@ -12,7 +12,7 @@ import (
 )
 
 func primaryExec(id string, status execs.Status, created time.Time) execs.Exec {
-	return execs.Exec{ID: id, Status: status, CreatedAt: created, Metadata: map[string]string{MetadataPrimary: "true"}}
+	return execs.Exec{ID: id, Status: status, CreatedAt: created, Metadata: map[string]string{execs.MetadataPrimary: "true"}}
 }
 
 func TestSelectLivePrimary(t *testing.T) {

@@ -1655,7 +1655,9 @@ flowchart LR
   (`execs.Manager.EndLeftLaunch`): it stops the leftover unit, records the run
   as `failed` without having run, and relaunches it under the same exec id. The
   relaunch installs the harness files again and carries the wakes the earlier
-  agent took.
+  agent took. Until the relaunch writes its record, a terminal call to the
+  primary is refused as not up yet, not as ended, because its program never
+  ran. If stopping the leftover unit fails, the boot launches the primary again.
 - Joining a launch is also the readiness wait: it completes only after install
   and start, so `ResolvePrimary` never hands back a terminal whose shim is not
   listening yet. The whole decision runs under the latch, not just the launch —
@@ -1830,7 +1832,8 @@ flowchart LR
   wait it answers ends on exit, ahead of quiet, whatever the wait named. So
   every wait asks the shim, a hook-only one too. Once the shim is gone the
   exec's status says why (`liveSocket`): exited or failed is answered exit
-  as well; lost (`ErrExecLost`) is refused 409, since a primary lost with an
+  as well, except a primary ended as left and not yet relaunched, which is
+  not up; lost (`ErrExecLost`) is refused 409, since a primary lost with an
   earlier boot is revived in place under the same id and a wait made before
   that is a wait on the new run; not yet ended is not up (`ErrNotUp`), also
   409. The CLI retries the primary's 409 for a while. Meanwhile the agent watches the

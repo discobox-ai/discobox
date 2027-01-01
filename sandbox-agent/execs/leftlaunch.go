@@ -55,6 +55,16 @@ func EndedLeft(exec Exec) bool {
 	return exec.NeverRan() && exec.Error == leftError
 }
 
+// MetadataPrimary is the metadata key that marks the primary terminal.
+const MetadataPrimary = "primary"
+
+// relaunchPending reports whether exec is a primary terminal ended as left that
+// is still to be relaunched under its id. It has not run, so a terminal call to
+// it is early (ErrNotUp) and not a call to a program that ended.
+func relaunchPending(exec Exec) bool {
+	return EndedLeft(exec) && !exec.Stopped && exec.Metadata[MetadataPrimary] == "true"
+}
+
 // EndLeftLaunch ends a run an earlier agent left starting: it stops what that
 // agent started for it and records it failed without having run, so it can be
 // relaunched. Any other record is returned as it is.

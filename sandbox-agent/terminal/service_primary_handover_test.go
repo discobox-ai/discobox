@@ -3,6 +3,7 @@ package terminal
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -22,6 +23,8 @@ type waitingShimUnits struct {
 	fakeUnits
 	mu    sync.Mutex
 	shims map[string]*http.Server
+	// failStops is how many stops fail before one succeeds.
+	failStops int
 }
 
 func (f *waitingShimUnits) Start(ctx context.Context, req execs.StartRequest) (execs.StartResult, error) {
@@ -59,6 +62,10 @@ func (f *waitingShimUnits) Start(ctx context.Context, req execs.StartRequest) (e
 func (f *waitingShimUnits) Stop(_ context.Context, unit string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failStops > 0 {
+		f.failStops--
+		return errors.New("stop failed")
+	}
 	if server, ok := f.shims[unit]; ok {
 		delete(f.shims, unit)
 		return server.Close()
@@ -79,7 +86,14 @@ func (f *waitingShimUnits) Status(_ context.Context, unit string) (execs.UnitSta
 // leaves a starting record, with its shim waiting or already gone. No launch is
 // in flight in the new agent, so its boot launch must bring that terminal up.
 func TestEnsurePrimaryLaunchesAPrimaryTheLastAgentLeftStarting(t *testing.T) {
-	for name, shimAlive := range map[string]bool{"shim waiting": true, "unit gone": false} {
+	for name, tc := range map[string]struct {
+		shimAlive bool
+		failStops int
+	}{
+		"shim waiting":       {shimAlive: true},
+		"unit gone":          {},
+		"a stop fails first": {shimAlive: true, failStops: 1},
+	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			dir := shorttmp.Dir(t)
@@ -118,11 +132,12 @@ func TestEnsurePrimaryLaunchesAPrimaryTheLastAgentLeftStarting(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create: %v", err)
 			}
-			if !shimAlive {
+			if !tc.shimAlive {
 				if err := units.Stop(ctx, created.Unit); err != nil {
 					t.Fatalf("stop unit: %v", err)
 				}
 			}
+			units.failStops = tc.failStops
 
 			next := newAgent()
 			if err := next.EnsurePrimary(ctx, nil); err != nil {
