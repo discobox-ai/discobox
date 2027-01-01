@@ -27376,7 +27376,9 @@ type ReportPoolSandboxStatesBody struct {
 	Complete bool `json:"complete"`
 	// When the agent observed these states.
 	ReportedAt time.Time `json:"reportedAt"`
-	// Monotonic counter within bootId, so a delayed delta cannot overwrite a newer sync.
+	// Orders every batch that carries `states` or `powerOperations` within bootId, so
+	// a delayed delta cannot overwrite a newer sync. Only batches that carry nothing
+	// but progress are numbered separately.
 	Sequence int64 `json:"sequence"`
 	// Provisioning progress on sandboxes this agent hosts: work that is underway and has
 	// no state transition to announce it, an image pull above all. It is
@@ -27392,10 +27394,15 @@ type ReportPoolSandboxStatesBody struct {
 	PowerOperations []PoolSandboxPowerOperation `json:"powerOperations"`
 	// The observed sandbox states.
 	States []PoolSandboxState `json:"states"`
-	// On a complete sync, the sandboxes the agent hosts whose state it could not read for
-	// this batch. They are held, so they are not gone, and the control plane leaves their
-	// recorded state as it is. `states` and `unread` together are every sandbox the agent
-	// hosts. A sandbox in both is read from `states`. On a delta it changes nothing.
+	// On a complete sync, the sandboxes the agent has no state to give for in this batch:
+	// it could not read their state, their state was reported while it was reading, or
+	// their create is still running. The control plane leaves their recorded state as
+	// it is. A sandbox named for the second reason may have been removed since, and one
+	// named for the third may end up with no machine. The next complete sync reports
+	// either one.
+	// A sandbox in neither `states` nor `unread` is gone, and one in `unread` is not
+	// reported gone. A sandbox in both is read from `states`. On a delta it changes
+	// nothing.
 	Unread []string `json:"unread"`
 }
 

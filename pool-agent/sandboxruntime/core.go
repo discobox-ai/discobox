@@ -105,6 +105,8 @@ type sandboxCore struct {
 	// (see statereport.go). Power operations use it to announce a transition
 	// they are about to make.
 	statePublisher atomic.Value
+	// stateOrder places that channel's state batches.
+	stateOrder stateOrder
 	// progressPublisher is the same channel's sink for provisioning progress
 	// that has no state transition to hang off — an image pull, above all
 	// (see statereport.go, ADR 0039).

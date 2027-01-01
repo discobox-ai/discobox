@@ -1726,6 +1726,12 @@ type agentDriver struct {
 	// listsGivenUp is how many such lists their callers gave up on, and
 	// listsAnswered how many lists were answered.
 	listsGivenUp, listsAnswered atomic.Int32
+	// beforeList and afterList run once each, before and after the driver
+	// reads its machines for the next list of them.
+	beforeList, afterList atomic.Pointer[func()]
+	// afterState holds, by machine name, what runs once after the next read
+	// of that machine's state and before the read answers.
+	afterState sync.Map
 	// stateHangs has every power-state read wait until its caller gives up,
 	// as a driver whose provider stops answering does.
 	stateHangs atomic.Bool
@@ -1739,6 +1745,8 @@ type agentDriver struct {
 	startHeld, startReached chan struct{}
 	// pauseHeld does the same for every pause.
 	pauseHeld, pauseReached chan struct{}
+	// createHeld does the same for every create, before the machine exists.
+	createHeld, createReached chan struct{}
 	// hungReads is how many state reads are waiting now, and hungReadsPeak
 	// the most that waited at once.
 	hungReads, hungReadsPeak atomic.Int32
@@ -1781,6 +1789,10 @@ type agentDriver struct {
 func (d *agentDriver) Create(ctx context.Context, spec machine.InstanceSpec) (machine.Instance, error) {
 	if d.copyRefused.Load() && spec.From != nil {
 		return machine.Instance{}, fmt.Errorf("a VM made from %s has its size: %w", spec.From.Name, machine.ErrUnsupported)
+	}
+	if d.createHeld != nil {
+		d.createReached <- struct{}{}
+		<-d.createHeld
 	}
 	start := spec.Start
 	spec.Start = nil
@@ -2176,7 +2188,14 @@ func (d *agentDriver) Instances(ctx context.Context) ([]machine.Instance, error)
 		}
 	}
 	defer d.listsAnswered.Add(1)
-	return d.Driver.Instances(ctx)
+	if hook := d.beforeList.Swap(nil); hook != nil {
+		(*hook)()
+	}
+	instances, err := d.Driver.Instances(ctx)
+	if hook := d.afterList.Swap(nil); hook != nil {
+		(*hook)()
+	}
+	return instances, err
 }
 
 func (d *agentDriver) State(ctx context.Context, inst machine.Instance) (machine.State, error) {
@@ -2204,7 +2223,13 @@ func (d *agentDriver) State(ctx context.Context, inst machine.Instance) (machine
 		}
 		return machine.StateStopped, nil
 	}
-	return d.Driver.State(ctx, inst)
+	state, err := d.Driver.State(ctx, inst)
+	if hook, ok := d.afterState.LoadAndDelete(inst.Name); ok {
+		if run, ok := hook.(func()); ok {
+			run()
+		}
+	}
+	return state, err
 }
 
 func (m *agentMachine) Shutdown(ctx context.Context, reboot bool) error {

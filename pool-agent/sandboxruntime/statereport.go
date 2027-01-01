@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/moby/moby/api/types/events"
@@ -69,16 +70,81 @@ type SandboxStateObservation struct {
 
 // SandboxStateBatch is one delivery on the channel.
 type SandboxStateBatch struct {
+	// Sequence is the batch's place among this run's state batches, taken
+	// from the runtime's stateOrder. The control plane drops what it says of
+	// a sandbox it already holds a later place for.
+	Sequence int64
 	// Complete marks the periodic full sync: States and Unread together are
 	// every sandbox this agent hosts. A delta says nothing about sandboxes it
 	// does not mention.
 	Complete   bool
 	ReportedAt time.Time
 	States     []SandboxStateObservation
-	// Unread names, on a complete sync, the sandboxes this agent hosts whose
-	// state it could not read for it: held, so not gone, and with no state to
-	// report (ADR 26-12-05-569 §1).
+	// Unread names, on a complete sync, the sandboxes this batch states nothing
+	// about and does not report gone: ones whose state could not be read (ADR
+	// 26-12-05-569 §1), ones that published a state while the pool was being
+	// read (stateOrder), which may have been removed since, and ones whose
+	// create is still running and read no state (ADR 26-12-23-199 §1).
 	Unread []string
+}
+
+// stateOrder gives each state batch of a run its place in order, and holds
+// what each sandbox published while a pool was being read.
+//
+// A complete sync built from a listing takes time, and a state published
+// meanwhile is newer than what the listing read. endRead takes the sync's
+// place, names those sandboxes, and names the creates still running in one
+// step (ADR 26-12-23-199 §2): a state published before it is named, and one
+// published after it has a later place than the sync, whichever reaches the
+// control plane first. A create that succeeds publishes before it stops
+// running, so none publishes and ends unseen between the two. The lock is not
+// held while anything is listed or sent. A runtime that never calls beginRead
+// records no sandbox.
+type stateOrder struct {
+	mu   sync.Mutex
+	last int64
+	// published is nil until a first beginRead and after an endRead. It holds
+	// the latest state each sandbox published since beginRead.
+	published map[string]string
+}
+
+// next takes the place of a batch.
+func (o *stateOrder) next() int64 {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.last++
+	return o.last
+}
+
+// publish takes the place of a batch that states one sandbox's state.
+func (o *stateOrder) publish(sandboxID, state string) int64 {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.last++
+	if o.published != nil {
+		o.published[sandboxID] = state
+	}
+	return o.last
+}
+
+// beginRead starts recording what sandboxes publish. One read at a
+// time: the state channel's.
+func (o *stateOrder) beginRead() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.published = map[string]string{}
+}
+
+// endRead takes the place of the batch built from the read, and returns what
+// each sandbox published since beginRead and the sandboxes creating names.
+// creating is called under the lock, so it must not publish.
+func (o *stateOrder) endRead(creating func() []string) (int64, map[string]string, []string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.last++
+	published := o.published
+	o.published = nil
+	return o.last, published, creating()
 }
 
 // publishSandboxState reports a single transition immediately.
@@ -102,6 +168,7 @@ func (r *sandboxCore) publishSandboxState(ctx context.Context, sandboxID, state 
 		return
 	}
 	batch := SandboxStateBatch{
+		Sequence:   r.stateOrder.publish(sandboxID, state),
 		ReportedAt: time.Now().UTC(),
 		States:     []SandboxStateObservation{{SandboxID: sandboxID, State: state, StartedFrom: from}},
 	}
@@ -289,7 +356,7 @@ func (r *DockerSandboxRuntime) watchSandboxStateEvents(ctx context.Context, logg
 			if !ok {
 				continue
 			}
-			batch := SandboxStateBatch{ReportedAt: time.Now().UTC(), States: []SandboxStateObservation{observation}}
+			batch := SandboxStateBatch{Sequence: r.stateOrder.next(), ReportedAt: time.Now().UTC(), States: []SandboxStateObservation{observation}}
 			if err := publish(ctx, batch); err != nil && ctx.Err() == nil {
 				logger.Warn("publish sandbox state delta", "sandboxID", observation.SandboxID, "error", err)
 			}
@@ -319,7 +386,7 @@ func (r *DockerSandboxRuntime) publishCompleteSync(ctx context.Context, logger *
 			StartedFrom: sb.StartedFrom,
 		})
 	}
-	batch := SandboxStateBatch{Complete: true, ReportedAt: time.Now().UTC(), States: states}
+	batch := SandboxStateBatch{Sequence: r.stateOrder.next(), Complete: true, ReportedAt: time.Now().UTC(), States: states}
 	if err := publish(ctx, batch); err != nil && ctx.Err() == nil {
 		logger.Warn("publish sandbox state sync", "error", err)
 	}

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"slices"
 	"sync"
 	"time"
 
@@ -538,6 +539,21 @@ func (c *sandboxCore) finishOp(id string, op *powerOp, result any, err error) {
 		rec.kept = &keptOutcome{kind: op.kind, admissions: op.admissions, err: err}
 	}
 	c.ops.tidy(id)
+}
+
+// runningCreates are the sandboxes whose create was accepted and has not
+// finished.
+func (c *sandboxCore) runningCreates() []string {
+	c.ops.mu.Lock()
+	defer c.ops.mu.Unlock()
+	var ids []string
+	for id, rec := range c.ops.records {
+		if rec.current != nil && rec.current.kind == opCreate {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 // CancelOperations ends the context of every accepted operation still
