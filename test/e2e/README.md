@@ -287,8 +287,10 @@ them stays. The two releases' base images stay in Docker, so that the next run
 does not download them again.
 
 An interrupt ends the test the same way. If the test process itself is killed,
-its pools stay. `docker ps --filter label=discobox.pool_id` lists the containers
-of every pool on the machine, including those of other servers.
+its pools stay. A pool's containers can also stay if the server crashes before
+the test learns the pool's ID.
+`docker ps --filter label=discobox.pool_id` lists the containers of every pool on
+the machine, including those of other servers.
 
 ### In a discobox
 
