@@ -1137,9 +1137,11 @@ failed if it refused. The last state seen, which `status` returns when the
 driver cannot be asked, does not count as an answer. A read or a health check
 that the end of the wait cut does not count as a pass, so the pass before it
 decides. Each health check has its own bound
-(`machineAgentHealthTimeout`), so a silent network does not stop the wait
-from reading the provider again. A wait that ends without asking the agent
-leaves a mark in the sandbox's tree (`agent-unseen`). While the mark stands, a
+(`sandboxAgentHealthTimeout`, shared with the Docker wait), so a silent network
+does not stop the wait from reading the provider again. A wait that ends
+without asking the agent, or that its caller's context ended, leaves a mark in
+the sandbox's tree (`agent-unseen`). The caller's context never ends in the
+product: `finishBoot` runs the wait detached. While the mark stands, a
 create, a start, or a request that finds the machine running waits for the
 agent before it succeeds (`awaitUnseenAgent`). A create does so before it
 settles its sources, which only an agent can do. A create of a machine whose root
@@ -1153,9 +1155,13 @@ power-down's, removes the mark too. A stop the pool makes before a start
 it, and a create that finds the machine stopped while it stands starts the
 machine ("A retried create starts a machine whose first start never
 finished", below).
-A Docker box's wait is marked `errAgentNeverUp` only while the daemon
-answers for its container: one that ran out on a daemon that stopped answering
-is stalled.
+A Docker box's wait follows the same rule with the daemon in the provider's
+place: it is marked `errAgentNeverUp` only if its last pass asked the agent
+while the daemon answered for the container, and one that ran out on a daemon
+that stopped answering is stalled. An inspect or a health check that the end of
+the wait cut does not count as a pass, and each inspect has its own bound
+(`sandboxAgentInspectTimeout`). On both runtimes a wait that its caller's
+context ended is not marked, and its outcome is unknown.
 A verdict that needs a person (`GuestRepairNeeded`, `RootLost`) is recorded from a failed outcome only: a guest
 that kept answering that its init is not running, or an apply that exits
 on a refused bus (#2443 decides which exits count), or a start the driver

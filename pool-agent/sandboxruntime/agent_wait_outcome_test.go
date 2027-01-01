@@ -3,8 +3,10 @@ package sandboxruntime
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -40,7 +42,57 @@ func TestDockerAgentThatNeverAnswersEndsFailed(t *testing.T) {
 		if err == nil || errors.Is(err, errAgentNeverUp) {
 			t.Fatalf("waitForSandboxAgent = %v, want an error not marked errAgentNeverUp", err)
 		}
+		if !errors.Is(PowerOutcome(err), ErrStalled) {
+			t.Fatalf("PowerOutcome(%v) is not stalled", err)
+		}
 	})
+}
+
+// An agent that accepts a connection and then goes silent does not say it
+// never came up when the end of the wait cut its health check: the daemon may
+// have gone while the check ran. A check that ran to its own bound asked the
+// agent, and the daemon is read again after it.
+func TestADockerHealthCheckThatHangsDoesNotHideTheDaemon(t *testing.T) {
+	for name, tc := range map[string]struct {
+		check   time.Duration
+		stalled bool
+	}{
+		"the end of the wait cut the check": {time.Minute, true},
+		"the check ran to its own bound":    {100 * time.Millisecond, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", net.JoinHostPort("127.0.0.2", strconv.Itoa(SandboxAgentPort)))
+			if err != nil {
+				t.Skipf("no silent agent to stand in: %v", err)
+			}
+			t.Cleanup(func() { _ = listener.Close() })
+			go func() {
+				for {
+					conn, err := listener.Accept()
+					if err != nil {
+						return
+					}
+					t.Cleanup(func() { _ = conn.Close() })
+				}
+			}()
+			saved := sandboxAgentHealthTimeout
+			sandboxAgentHealthTimeout = tc.check
+			t.Cleanup(func() { sandboxAgentHealthTimeout = saved })
+
+			runtime := agentDaemon(t, "sbx_1", "127.0.0.2", nil)
+			runtime.agentReadyTimeout = 500 * time.Millisecond
+			err = runtime.waitForSandboxAgent(t.Context(), "sbx_1")
+			if err == nil {
+				t.Fatal("a wait on an agent that never answered ended without an error")
+			}
+			if got := errors.Is(PowerOutcome(err), ErrStalled); got != tc.stalled {
+				t.Fatalf("PowerOutcome(%v) stalled = %t, want %t", err, got, tc.stalled)
+			}
+			if got := errors.Is(err, errAgentNeverUp); got == tc.stalled {
+				t.Fatalf("waitForSandboxAgent = %v, marked errAgentNeverUp = %t, want %t", err, got, !tc.stalled)
+			}
+		})
+	}
 }
 
 // The end of the wait is the agent's failure only if the daemon was answering
@@ -99,6 +151,12 @@ func TestDockerAgentWaitThatLostItsDaemonEndsStalled(t *testing.T) {
 // each inspect of the container is answered.
 func unreachableAgentDaemon(t *testing.T, sandboxID string, inspected func(server *httptest.Server, r *http.Request, pass int32)) *DockerSandboxRuntime {
 	t.Helper()
+	return agentDaemon(t, sandboxID, "255.255.255.255", inspected)
+}
+
+// agentDaemon is unreachableAgentDaemon with its container at ip.
+func agentDaemon(t *testing.T, sandboxID, ip string, inspected func(server *httptest.Server, r *http.Request, pass int32)) *DockerSandboxRuntime {
+	t.Helper()
 	var passes atomic.Int32
 	var server *httptest.Server
 	server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -115,7 +173,7 @@ func unreachableAgentDaemon(t *testing.T, sandboxID string, inspected func(serve
 			}
 			_, _ = w.Write([]byte(`{"Id":"ctr-1","Config":{"Labels":{"` + sandboxLabelSandbox + `":"` + sandboxID + `"}},` +
 				`"State":{"Status":"running","Running":true},` +
-				`"NetworkSettings":{"Networks":{"bridge":{"IPAddress":"255.255.255.255"}}}}`))
+				`"NetworkSettings":{"Networks":{"bridge":{"IPAddress":"` + ip + `"}}}}`))
 		default:
 			http.NotFound(w, r)
 		}
