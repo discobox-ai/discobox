@@ -1636,7 +1636,7 @@ discobox admin exec create [flags] [DISCOBOX] [--] [COMMAND [ARG...]]
 | --- | --- | --- | --- |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
-| --detach, -d | bool | false | Start the exec and print its record without streaming logs Value when passed without an argument: true. |
+| --detach, -d | bool | false | Start the exec and print its record without streaming logs; a command that could not run exits 127 or 126, as a shell's Value when passed without an argument: true. |
 | --env, -e | stringArray | [] | Environment variable as KEY=VALUE or KEY from the local environment; repeat for multiple variables |
 | --gid | stringSlice | [] | Groups to run as inside the discobox, each a name or a numeric GID. The first is the primary group and the rest are supplementary; omit to inherit the discobox's own groups |
 | --help, -h | bool | false | help for create Value when passed without an argument: true. |
@@ -5802,8 +5802,10 @@ than this one resumed. "discobox attach" and "discobox admin terminal attach"
 are the sessions that come back.
 
 Everything a command starts ends with it. A process it leaves running in the
-background — "cmd &", nohup — is stopped about a minute after the command
-returns, and setsid or a daemon that forks is no way to keep one either. To
+background — "cmd &", nohup — is stopped about a minute after the exec's
+output closes, which is when the command returns unless a background job
+still holds that output, and setsid or a daemon that forks is no way to keep
+one either. To
 leave a server or any other long-running process up, run it with --detach (-d)
 instead, in the foreground of its own command:
 
@@ -5813,7 +5815,10 @@ not "discobox exec mybox -- sh -c 'nohup python server.py &'". A detached exec
 takes no stdin and has no terminal; exec prints its ID and returns, and it
 keeps running until its command exits or the discobox stops. Its output is
 "discobox admin exec logs DISCOBOX EXEC_ID", and its pid in the discobox is in
-"discobox admin exec ls DISCOBOX".
+"discobox admin exec ls DISCOBOX". A detached exec does not keep the discobox
+from idling out: a program running alone does not count as use, so a server
+that must stay up needs a keepalive lease too ("discobox-power keepalive",
+inside the discobox).
 ~~~~
 
 ```text

@@ -196,7 +196,10 @@ the pool yourself — `git fetch discobox && git rebase discobox/<branch>`
 - A server started through `discobox exec` must be its command, run with
   `-d`: `discobox exec -d <box> -- python server.py --port 8080`. Everything
   an exec starts ends with it, so `nohup server &` is killed about a minute
-  after the exec returns, and `setsid` is no way around that.
+  after the exec's output closes (when it returns, unless a background job
+  still holds its output), and `setsid` is no way around that. A detached
+  exec does not keep the box up on its own: take a `discobox-power keepalive`
+  lease (below) for as long as the server must stay up.
 - They can also use `discobox exec`, `discobox cp`, `discobox tools`, or
   `ssh <box-id>` after `discobox admin ssh-config --write`. The id is
   `sandboxId` in `sandbox.json`; nothing sets it in your environment.
