@@ -59,8 +59,10 @@ than this one resumed. "discobox attach" and "discobox admin terminal attach"
 are the sessions that come back.
 
 Everything a command starts ends with it. A process it leaves running in the
-background — "cmd &", nohup — is stopped about a minute after the command
-returns, and setsid or a daemon that forks is no way to keep one either. To
+background — "cmd &", nohup — is stopped about a minute after the exec's
+output closes, which is when the command returns unless a background job
+still holds that output, and setsid or a daemon that forks is no way to keep
+one either. To
 leave a server or any other long-running process up, run it with --detach (-d)
 instead, in the foreground of its own command:
 
@@ -70,7 +72,10 @@ not "discobox exec mybox -- sh -c 'nohup python server.py &'". A detached exec
 takes no stdin and has no terminal; exec prints its ID and returns, and it
 keeps running until its command exits or the discobox stops. Its output is
 "discobox admin exec logs DISCOBOX EXEC_ID", and its pid in the discobox is in
-"discobox admin exec ls DISCOBOX".`,
+"discobox admin exec ls DISCOBOX". A detached exec does not keep the discobox
+from idling out: a program running alone does not count as use, so a server
+that must stay up needs a keepalive lease too ("discobox-power keepalive",
+inside the discobox).`,
 		Example: `  discobox exec
   discobox exec mybox
   discobox exec mybox -- go test ./...
@@ -139,7 +144,19 @@ keeps running until its command exits or the discobox stops. Its output is
 					return err
 				}
 				if a.output == "json" {
-					return writeTerminalSafeJSON(cmd.OutOrStdout(), exec)
+					if err := writeTerminalSafeJSON(cmd.OutOrStdout(), exec); err != nil {
+						return err
+					}
+				}
+				if exec.Status == apiclientgen.SandboxExecStatusFailed {
+					// The command never ran — it is not there, or cannot be
+					// executed — and the start says so as its exit, 127 or
+					// 126, as an attached exec's would. A script must not
+					// read an ID here as a server that is up.
+					return startFailure(cmd.ErrOrStderr(), sandboxID, &exec)
+				}
+				if a.output == "json" {
+					return nil
 				}
 				id := terminalSafe(exec.ID)
 				fmt.Fprintln(cmd.OutOrStdout(), id)

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/internal/hostid"
+	"github.com/discobox-ai/discobox/pkg/execstream/client"
 	"github.com/discobox-ai/discobox/pkg/sandboxshell"
 )
 
@@ -967,6 +969,57 @@ func TestExecDetachStartsTheCommandAndPrintsItsID(t *testing.T) {
 	}
 	if tty, _ := createBody["tty"].(bool); tty {
 		t.Fatal("a detached exec asked for a terminal")
+	}
+}
+
+// A command the box does not have never runs, and the start reports it as the
+// command's exit. exec -d must say so and exit with that code, not print an ID
+// a script would take for a server that is up.
+func TestExecDetachReportsACommandThatCouldNotRun(t *testing.T) {
+	const sandboxID = "sbx_23x11jnw03w11nf2"
+	execsPath := "/api/projects/project-1/sandboxes/" + sandboxID + "/execs"
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == execsPath:
+			_, _ = w.Write([]byte(`{"exec":{"id":"ex_1","status":"created","command":["pyhton","server.py"],"workdir":"","tty":false,"createdAt":"2026-01-01T00:00:00Z"}}`))
+		case r.Method == http.MethodPost && r.URL.Path == execsPath+"/ex_1/start":
+			_, _ = w.Write([]byte(`{"id":"ex_1","status":"failed","exitCode":127,"error":"pyhton: command not found\u001b[2J","command":["pyhton","server.py"],"workdir":"","tty":false,"createdAt":"2026-01-01T00:00:00Z"}`))
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	// The raw command prints the record it was given, as it always does, and
+	// still reports the start as the failure it was.
+	for _, tc := range []struct {
+		name       string
+		args       []string
+		wantRecord bool
+	}{
+		{name: "exec -d", args: []string{"exec", "-d"}},
+		{name: "admin exec create -d", args: []string{"admin", "exec", "create", "-d"}, wantRecord: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr strings.Builder
+			cmd := NewRootCommand()
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			args := append([]string{"--server", server.URL, "--project", "project-1"}, tc.args...)
+			cmd.SetArgs(append(args, sandboxID, "--", "pyhton", "server.py"))
+			err := cmd.Execute()
+			var exit client.ExitError
+			if !errors.As(err, &exit) || exit.Code != 127 {
+				t.Fatalf("%s of a missing command = %v, want exit 127", tc.name, err)
+			}
+			if tc.wantRecord != strings.Contains(stdout.String(), "ex_1") {
+				t.Fatalf("stdout = %q; want the record printed: %v", stdout.String(), tc.wantRecord)
+			}
+			if got := stderr.String(); !strings.Contains(got, "pyhton: command not found") || strings.Contains(got, "\x1b") {
+				t.Fatalf("stderr = %q, want the reason, escaped", got)
+			}
+		})
 	}
 }
 

@@ -96,7 +96,14 @@ func (a *App) newSandboxExecCreateCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return a.writeSandboxExec(cmd, &exec)
+				if err := a.writeSandboxExec(cmd, &exec); err != nil {
+					return err
+				}
+				// A start whose command could not run is no success.
+				if exec.Status == apiclientgen.SandboxExecStatusFailed {
+					return startFailure(cmd.ErrOrStderr(), resolvedSandboxID, &exec)
+				}
+				return nil
 			}
 			if err := a.attachSandboxExec(cmd.Context(), projectID, resolvedSandboxID, exec.ID, opts.interactive, opts.tty, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()); err != nil {
 				return err
@@ -113,7 +120,7 @@ func (a *App) newSandboxExecCreateCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&opts.shell, "shell", false, "Run the discobox user's login shell instead of a command; the discobox resolves which shell that is")
 	cmd.Flags().BoolVarP(&opts.tty, "tty", "t", false, "Allocate a PTY")
 	cmd.Flags().BoolVarP(&opts.interactive, "interactive", "i", false, "Send stdin to the command, which otherwise gets none; with -t, the local terminal goes raw")
-	cmd.Flags().BoolVarP(&opts.detach, "detach", "d", false, "Start the exec and print its record without streaming logs")
+	cmd.Flags().BoolVarP(&opts.detach, "detach", "d", false, "Start the exec and print its record without streaming logs; a command that could not run exits 127 or 126, as a shell's")
 	return cmd
 }
 
@@ -1400,6 +1407,22 @@ func sandboxExecOutcome(sandboxID string, exec *apimodel.SandboxExec) error {
 	}
 	// The record is the box's own words (cli/REVIEW.md).
 	return errors.New(terminalSafe(outcome))
+}
+
+// startFailure is the outcome of starting an exec whose command could not be
+// run (status failed): the reason on stderr and the exit the start gave it,
+// 127 for a command the box does not have and 126 for one it cannot execute,
+// as a shell's. A failure with no such exit is sandboxExecOutcome's. The
+// reason is the box's own words, so it is escaped (cli/REVIEW.md).
+func startFailure(stderr io.Writer, sandboxID string, exec *apimodel.SandboxExec) error {
+	code, coded := exec.ExitCode.Get()
+	if !coded || code == 0 {
+		return sandboxExecOutcome(sandboxID, exec)
+	}
+	if reason := exec.Error.Or(""); reason != "" {
+		fmt.Fprintln(stderr, terminalSafe(reason))
+	}
+	return client.ExitError{Code: int(code)}
 }
 
 func writeSandboxExecLogs(stdout, stderr io.Writer, entries []apimodel.SandboxExecLogEntry, includeInput bool) error {
