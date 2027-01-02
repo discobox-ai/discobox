@@ -151,6 +151,17 @@ func processIdentity(pid int) (string, error) {
 	return info.identity, nil
 }
 
+// childIdentity reads the identity of pid, a child of this process that
+// nothing has reaped yet, even if it has already exited: until it is reaped
+// its zombie is still it, and its identity the one it started with.
+func childIdentity(pid int) (string, error) {
+	info, err := inspectProcess(pid)
+	if err != nil {
+		return "", err
+	}
+	return info.identity, nil
+}
+
 // isCommand reports whether pid is still the command a shim recorded with
 // identity — alive, leading its own session, and the very process the shim
 // started rather than a later one that reused the number. An unrecorded

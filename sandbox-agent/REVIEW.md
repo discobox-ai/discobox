@@ -574,6 +574,20 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   session, and only a member still alive keeps it reserved. A listing counts
   only if a known member is still in the session once it is done; once none
   is, nothing is listed or signalled again, however much the session holds.
+- **The command's identity is read even if it has already exited**
+  (`childIdentity`, not `processIdentity`, in `start`). A command that forks
+  a job and returns often exits before the shim reads it. It is still the
+  shim's unreaped child, so its zombie is still it. An empty identity lists
+  nothing at the exit, and everything the command left escapes the exec.
+  Under load this failed the leftover contract subtests one run in three.
+  `shim.go` builds on every platform, so a per-platform helper it calls has a
+  Windows definition beside it (`supervisor_windows.go`).
+- **What a command left is listed from its exit on, and one listing at a
+  time** (`keepLeftKnown`, `refreshLeft`). The exit is published only once
+  the output drains, and a job holding the output can start a server first,
+  so re-listing that waits for the linger misses it. The list has more than
+  one writer, so the read, the listing and the write go under one lock: a
+  slower listing stored last would drop what a newer one found.
 - **A test of what a leftover starts later says which listing it relies on.**
   One whose starter stays alive past the shim's next listing proves the
   re-listing, not the case where the starter exits right after the fork,

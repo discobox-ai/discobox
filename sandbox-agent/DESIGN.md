@@ -326,9 +326,10 @@ flowchart LR
   everything in the session if one is still there. It acts only while a
   process known to be in the session is still alive in it, since by then the leader is long gone
   and only a live member proves the number has not been reused. What is known
-  is listed as the command exits, then again each second through the linger
-  and the grace while that proof holds (`refreshLeft`). So a server a known
-  job starts later is known too, and gets the SIGKILL if it ignores the
+  is listed as the command exits, then again each second while that proof
+  holds — through the output drain (a job holding the exec's output keeps it
+  open), the linger and the grace (`keepLeftKnown`, `refreshLeft`). So a
+  server a known job starts later is known too, and gets the SIGKILL if it ignores the
   SIGTERM. Two kinds of process escape the Supervisor: one that left the
   session (`setsid`), and one whose starter exited before the next listing,
   since the proof goes with its last known member (#3142). The way to leave a

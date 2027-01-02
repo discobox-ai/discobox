@@ -346,6 +346,18 @@ func testUnitManagerContract(t *testing.T, newUnits func(t *testing.T, runtimeDi
 		waitForUnitToEnd(t, agent, unit, pid)
 	})
 
+	t.Run("WhatALeftoverHoldingTheOutputStartsEndsWithTheExec", func(t *testing.T) {
+		t.Parallel()
+		agent := startContractAgent(t, newUnits, contractRuntimeDir(t), newContractAudit())
+		// The same, but the job keeps the exec's output open until it exits,
+		// so the exit is not published, and the linger not begun, until after
+		// the server started and the job that proves the session is gone. The
+		// server is known only if the shim listed the session again while the
+		// output was still draining.
+		unit, pid := leaveRunning(t, agent, `(sleep 1; nohup sh -c 'trap "" TERM; echo $$ > %q; while :; do sleep 1; done' </dev/null >/dev/null 2>&1 & sleep 3) &`)
+		waitForUnitToEnd(t, agent, unit, pid)
+	})
+
 	t.Run("ConvergesAfterAgentRestart", func(t *testing.T) {
 		runtimeDir := contractRuntimeDir(t)
 		audit := newContractAudit()
