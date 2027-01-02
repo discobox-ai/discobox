@@ -115,9 +115,14 @@ func TestStop(t *testing.T) {
   fixed.
 
 Each test has its own boxes, secrets, and home directory, so a test never depends
-on another one and they run at the same time. The test that binds a secret to the
-whole project is the exception, because every box gets that binding. It doesn't
-call `t.Parallel`, so it ends before the other tests in `TestSecret` start.
+on another one and they run at the same time. There are two exceptions:
+
+- The test that binds a secret to the whole project, because every box gets that
+  binding. It doesn't call `t.Parallel`, so it ends before the other tests in
+  `TestSecret` start.
+- The tests in `TestNotify`, because `notify` tells of the requests of every box
+  on the server. They don't call `t.Parallel`, so they run one after another.
+  The tests of other commands still run at the same time as they do.
 
 A new home directory also means a new SSH key, as for a person who runs the CLI
 for the first time.

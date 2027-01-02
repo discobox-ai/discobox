@@ -13,8 +13,9 @@ import (
 // up, so notify also prints a line that says so. On macOS it raises real
 // notifications.
 //
-// The tests of TestNotify run one after another, so that the requests of one
-// don't show up in the output of another.
+// The tests of TestNotify run one after another. notify rings for a request of
+// any box, so a request of another test could otherwise make the bell that the
+// --bell test waits for.
 func TestNotify(t *testing.T) {
 	t.Parallel()
 	t.Run("Watching a box that asks for nothing prints nothing about it until it asks", func(t *testing.T) {
