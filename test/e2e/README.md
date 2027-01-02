@@ -16,6 +16,12 @@ They cover these commands:
   `rename`, and `tag`.
 - The commands that type into a box's terminal, read its screen, and wait on
   it: `send`, `send-key`, `capture`, and `wait`.
+- The command that joins a box's terminal: `attach --raw`. Without `--raw`,
+  `attach` opens a window, which needs a terminal, so it has no test.
+- The commands that move commits between a checkout and a box: `push` and
+  `pull`.
+- The command that forwards a box's ports to this machine, and the one that
+  tells you when a box waits on you: `proxy` and `notify`.
 - The commands that copy files, change a box's skills, show what a box
   installs, and print its state changes: `cp`, `skills`, `provision`, and
   `events`.
@@ -109,9 +115,14 @@ func TestStop(t *testing.T) {
   fixed.
 
 Each test has its own boxes, secrets, and home directory, so a test never depends
-on another one and they run at the same time. The test that binds a secret to the
-whole project is the exception, because every box gets that binding. It doesn't
-call `t.Parallel`, so it ends before the other tests in `TestSecret` start.
+on another one and they run at the same time. There are two exceptions:
+
+- The test that binds a secret to the whole project, because every box gets that
+  binding. It doesn't call `t.Parallel`, so it ends before the other tests in
+  `TestSecret` start.
+- The tests in `TestNotify`, because `notify` tells of the requests of every box
+  on the server. They don't call `t.Parallel`, so they run one after another.
+  The tests of other commands still run at the same time as they do.
 
 A new home directory also means a new SSH key, as for a person who runs the CLI
 for the first time.
@@ -119,7 +130,8 @@ for the first time.
 A test has five minutes. One CLI call has two.
 
 These helpers are in `cli/cli_test.go`, `cli/box_test.go`,
-`cli/terminal_test.go`, `cli/secret_test.go`, and `cli/release_test.go`:
+`cli/terminal_test.go`, `cli/secret_test.go`, `cli/release_test.go`,
+`cli/run_test.go`, and `cli/pull_test.go`:
 
 | Helper | What it does |
 |---|---|
@@ -127,12 +139,19 @@ These helpers are in `cli/cli_test.go`, `cli/box_test.go`,
 | `runWithInput(t, input, args...)` | Does the same with `input` on the command's stdin. |
 | `try(t, args...)` | Runs the CLI and returns its stdout, stderr, and exit code, whatever they are. |
 | `tryIn(t, dir, args...)` | Does the same as `try`, from the directory `dir`. |
+| `runIn(t, dir, args...)` | Does the same as `run`, from the directory `dir`. |
 | `quiet(t, args...)` | Runs the CLI, which must exit with 0 and print nothing. |
 | `checkRefused(t, res, stderr)` | Checks that a command exited with 1 and printed only this on stderr. |
 | `checkRefusedStart(t, res, start)` | Does the same when stderr only has to start with `start`. |
-| `follow(t, args...)` | Starts a command that doesn't end by itself, such as `discobox events`. The test reads its output with `lines` and `waitLine`. The command is stopped when the test ends. |
+| `follow(t, args...)` | Starts a command that doesn't end by itself, such as `discobox events`. The test reads its output with `lines` and `waitLine`. The command is stopped when the test ends. `onStderr` makes `lines` and `waitLine` read stderr, for a command such as `discobox proxy` that prints there. |
+| `followWithInput(t, stdin, args...)` | Does the same as `follow`, with an open file as the command's stdin. |
+| `waitEnd(t)` | Waits until a command started with `follow` ends by itself or by a signal, and returns how it ended. |
 | `newBox(t)`, `newNamedBox(t, name)` | Makes a box, waits until it is ready, and returns its ID. |
 | `createBox(t, dir, args...)` | Runs `discobox run -d` with `args` from `dir`, for a test of `run` itself. |
+| `newRepo(t, file, text)` | Makes a git repository on this machine that holds one file, and returns its directory. |
+| `newBoxFrom(t, repo, name)` | Makes a box from that repository, waits until it is ready, and returns its ID. |
+| `newSourceBox(t)` | Makes a repository and a box from it, and returns both. |
+| `commitFile(t, repo, file, text)`, `commitInBox(t, id, file, line)` | Commits a file in the repository, or in the box's checkout, and returns the commit. |
 | `boxName(t, name)` | Returns the full name of the test's box called `name`. |
 | `list(t, args...)` | Runs `discobox ls` for the test's own boxes. |
 | `waitState(t, id, state)` | Waits until `discobox ls` shows the box in that state. |
@@ -166,13 +185,15 @@ except in `ci:e2e:cli`, whose pool can.
 
 ## Cleanup
 
-Each test deletes its secrets, its boxes, and its SSH key when it ends, whether
-it passed or failed. The test fails if the boxes are not gone within two
-minutes, or if the CLI fails while it deletes any of these, even when a later
-try works. An interrupt or a
-timeout ends the running tests the same way. After the last test, the run fails
-if any box or secret it made is still there. The server deletes a secret's
-bindings when it deletes the secret.
+Each test stops the commands it started with `follow`, and deletes its secrets,
+its boxes, and its SSH key when it ends, whether it passed or failed. Deleting a
+box denies the API access requests it left waiting. The server keeps the
+answered requests on record, and the CLI has no command that deletes them. The
+test fails if a request of its boxes still waits, if the boxes are not gone
+within two minutes, or if the CLI fails while it deletes any of these, even when
+a later try works. An interrupt or a timeout ends the running tests the same
+way. After the last test, the run fails if any box or secret it made is still
+there. The server deletes a secret's bindings when it deletes the secret.
 
 `ci:e2e:cli` then deletes the server's pool, containers, volumes, network,
 images, builder, and state, and fails if any of its Docker resources are still

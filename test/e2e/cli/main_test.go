@@ -136,7 +136,12 @@ func me(t *testing.T) *person {
 	}
 	id := fmt.Sprintf("%s-%d", suite.id, suite.tests.Add(1))
 	// The home's own cleanup is registered here, so it runs after this one.
-	p := &person{Client: testcli.New(suite.bin, t.TempDir(), suite.server), tag: cleanupTag + "=" + id, name: personName(id), end: end}
+	home := t.TempDir()
+	// Nothing listens there, so `discobox notify` raises nothing on a Linux
+	// desktop. With no address, on a machine with no session bus, it starts a
+	// D-Bus daemon that nothing stops (#2989).
+	noBus := "DBUS_SESSION_BUS_ADDRESS=unix:path=" + filepath.Join(home, "no-session-bus")
+	p := &person{Client: testcli.New(suite.bin, home, suite.server, noBus), tag: cleanupTag + "=" + id, name: personName(id), end: end}
 	suite.people.Store(t, p)
 	t.Cleanup(func() {
 		p.cleanUp(t)

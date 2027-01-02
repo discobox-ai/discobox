@@ -145,7 +145,8 @@ func newBoxFrom(t *testing.T, repo, name string) string {
 }
 
 // newRepo makes a git repository with two commits, the second of which adds
-// one file, and returns its directory.
+// one file, and returns its directory. The repository has its own git identity,
+// since `discobox pull` runs git in it from a home directory with none.
 func newRepo(t *testing.T, file, text string) string {
 	t.Helper()
 	me(t) // Skips the test before it does any work when there is no server.
@@ -154,6 +155,9 @@ func newRepo(t *testing.T, file, text string) string {
 		t.Fatal(err)
 	}
 	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "config", "user.name", "Test")
+	git(t, repo, "config", "user.email", "test@example.com")
+	git(t, repo, "config", "commit.gpgsign", "false")
 	git(t, repo, "commit", "-q", "--allow-empty", "-m", "empty")
 	git(t, repo, "add", file)
 	git(t, repo, "commit", "-q", "-m", "add "+file)
@@ -163,7 +167,6 @@ func newRepo(t *testing.T, file, text string) string {
 // git runs git in the repository and returns its stdout.
 func git(t *testing.T, repo string, args ...string) string {
 	t.Helper()
-	args = append([]string{"-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"}, args...)
 	cmd := exec.CommandContext(t.Context(), "git", args...) //nolint:gosec // The test's own arguments.
 	cmd.Dir = repo
 	out, err := cmd.Output()
@@ -171,4 +174,22 @@ func git(t *testing.T, repo string, args ...string) string {
 		t.Fatalf("git %q: %v", args, err)
 	}
 	return string(out)
+}
+
+// commitFile writes the file in the repository, commits it, and returns the
+// commit.
+func commitFile(t *testing.T, repo, file, text string) string {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(repo, file), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "add", file)
+	git(t, repo, "commit", "-q", "-m", "commit "+file)
+	return head(t, repo)
+}
+
+// head is the commit the repository has checked out.
+func head(t *testing.T, repo string) string {
+	t.Helper()
+	return strings.TrimSpace(git(t, repo, "rev-parse", "HEAD"))
 }
