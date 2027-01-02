@@ -405,6 +405,11 @@ func (db *DB) Migrate(ctx context.Context) error {
 	if err := store.MergeSandboxReports(write); err != nil {
 		return err
 	}
+	// After the merge, which brings an older server's agent status in, and
+	// before the events are compared, which read the facts this computes.
+	if err := store.RefreshHiddenNameFacts(write); err != nil {
+		return err
+	}
 	// Last but one, so the state each sandbox's first event reports is what
 	// the steps above left.
 	if err := store.BackfillSandboxEvents(write); err != nil {

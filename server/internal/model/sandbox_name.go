@@ -9,7 +9,8 @@ import (
 // ListedName is what the sandbox is called, without what its program is
 // doing (sandboxmeta.Name): the name in its meta when one is set (ADR
 // 26-10-12-026 §3), else the window title its primary terminal last set, else
-// its handle (Name), else its ID. It is the API's Sandbox.name (ADR
+// its handle (Name), else its ID, a name or title spelled as an ID passed over
+// (sandboxmeta.IsIDReference). It is the API's Sandbox.name (ADR
 // 26-11-19-075 §2) and a sandbox event's name (ADR 26-12-01-572 §1), so the
 // event and the listing cannot call the same box two things. A given name is what a
 // person or the agent chose to call the box, which outranks what the harness
@@ -54,6 +55,14 @@ func (s *Sandbox) GivenName() string {
 	return strings.TrimSpace(*s.MetaName)
 }
 
+// Named reports whether the sandbox has a name ListedName shows
+// (sandboxmeta.Shown). Only a sandbox without one keeps its primary terminal's
+// window title (SandboxAgentFactsOf), so a name recorded as an ID, which is
+// never shown, leaves it the title to be listed by.
+func (s *Sandbox) Named() bool {
+	return sandboxmeta.Shown(s.GivenName())
+}
+
 // handleOrID is what a sandbox with neither a given name nor a window title is
 // called: its handle, else its ID.
 func (s *Sandbox) handleOrID() string {
@@ -64,7 +73,7 @@ func (s *Sandbox) handleOrID() string {
 }
 
 // terminalTitle is the window title the sandbox's primary terminal last set,
-// kept on the row while nobody has named the sandbox.
+// kept on the row while the sandbox has no name that is shown (Named).
 func (s *Sandbox) terminalTitle() string {
 	if s.AgentFacts == nil {
 		return ""

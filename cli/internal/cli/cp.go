@@ -12,6 +12,7 @@ import (
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/internal/hostid"
 	"github.com/discobox-ai/discobox/pkg/endpoint"
+	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	idpkg "github.com/discobox-ai/x/id"
 )
 
@@ -222,7 +223,7 @@ func (a *App) resolveCPTargetOnEveryServer(cmd *cobra.Command, set []*server, op
 		}
 		// Listed once, and only for a reference that needs it: a copy naming
 		// its discoboxes by full ID asks for them and nothing else.
-		if !listed && !idpkg.IsGenerated(idpkg.Canonical(idpkg.PrefixSandbox, operand.reference)) {
+		if !listed && !sandboxmeta.IsIDReference(operand.reference) {
 			var err error
 			if candidates, unreachable, err = a.sandboxCandidates(cmd.Context()); err != nil {
 				return cpTarget{}, err
@@ -338,8 +339,8 @@ func (a *App) resolveCPSandboxOnEveryServer(cmd *cobra.Command, set []*server, c
 	if reference == "" {
 		return a.pickServerSandbox(cmd, set, candidates, unreachable, cpPickEmpty, cpPickAmbiguous)
 	}
-	if id := idpkg.Canonical(idpkg.PrefixSandbox, reference); idpkg.IsGenerated(id) {
-		s, _, sandboxID, _, err := a.findOnEveryServer(cmd.Context(), set, id)
+	if sandboxmeta.IsIDReference(reference) {
+		s, _, sandboxID, _, err := a.findOnEveryServer(cmd.Context(), set, idpkg.Canonical(idpkg.PrefixSandbox, reference))
 		return s, sandboxID, err
 	}
 	// configuredName, as in resolveCPSandbox.

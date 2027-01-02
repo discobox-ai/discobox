@@ -325,6 +325,10 @@ file template this server does not recognize fails the start
    a sandbox whose reports had moved (`store.MergeSandboxReports`,
    [ADR 26-12-31-025](../../../docs/adr/26-12-31-025-a-sandboxs-periodic-reports-live-in-tables-of-their-own.md)
    §5),
+   then the facts of every sandbox whose recorded name is spelled as an ID
+   computed again from its agent report, so one stored without its window
+   title by a server that counted that name as shown gets it back while
+   stopped (`store.RefreshHiddenNameFacts`),
    then a `sandbox.updated` event for every sandbox that has none or
    whose latest event differs from the store's projection
    (`store.BackfillSandboxEvents`, ADR 26-10-29-316, 26-11-01-560 §2), so the

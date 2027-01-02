@@ -255,7 +255,7 @@ func agentStatusChanges(sandbox *model.Sandbox, held *model.SandboxAgentReport, 
 	if sandbox.AgentStatusEarlierRun {
 		columns["agent_status_earlier_run"] = false
 	}
-	named := sandbox.GivenName() != ""
+	named := sandbox.Named()
 	if report.Meta != nil && laterTime(&report.ObservedAt, held.MetaObservedAt) && laterTime(&report.ObservedAt, sandbox.MetaObservedAt) &&
 		!sameMeta(sandbox, *report.Meta) {
 		written, err := metaColumns(*report.Meta, report.ObservedAt)
@@ -315,7 +315,7 @@ func sameMeta(sandbox *model.Sandbox, meta sandboxmeta.Meta) bool {
 
 func metaNamed(meta sandboxmeta.Meta) bool {
 	sandbox := model.Sandbox{MetaName: &meta.Name}
-	return sandbox.GivenName() != ""
+	return sandbox.Named()
 }
 
 // metaColumns are the columns that hold a sandbox's name, description and
@@ -370,9 +370,10 @@ func (s *Store) UpdateSandboxMeta(ctx context.Context, projectID, sandboxID stri
 		if !laterTime(&observedAt, held.MetaObservedAt) || !laterTime(&observedAt, sandbox.MetaObservedAt) {
 			return nil
 		}
-		// The terminal's title is a fact only while the sandbox has no name,
-		// so an edit that adds or removes the name changes the facts.
-		if named := metaNamed(meta); named != (sandbox.GivenName() != "") {
+		// The terminal's title is a fact only while the sandbox has no name
+		// that is shown (Sandbox.Named), so an edit that adds or removes one
+		// changes the facts.
+		if named := metaNamed(meta); named != sandbox.Named() {
 			var report model.SandboxAgentReport
 			if err := tx.Select("status").Where("sandbox_id = ?", sandboxID).Take(&report).Error; err != nil {
 				return err

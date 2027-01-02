@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -284,6 +285,81 @@ func TestMetaIsOrderedAcrossReportsAndEdits(t *testing.T) {
 	want("an edit that names it", "second")
 	if got, _ := s.GetSandbox(t.Context(), "project-1", "sandbox-1"); got.AgentFacts.Title != "" {
 		t.Fatalf("title %q kept while the sandbox has a name", got.AgentFacts.Title)
+	}
+}
+
+// A name spelled as a discobox ID, recorded before such names were refused, is
+// never shown, so it does not count as a name: the sandbox keeps its terminal's
+// title and is listed by it, whether the name came in a report or an edit, and
+// an edit to a name that is shown drops the title again.
+func TestAnIDSpelledNameLeavesTheSandboxListedByItsTitle(t *testing.T) {
+	const idName = "sbx_2fkah1mmn1wmb8pe"
+	s := newTestStore(t)
+	createReported(t, s, "sandbox-1")
+	at := time.Now().UTC().Truncate(time.Second)
+	want := func(step, name, title string) {
+		t.Helper()
+		got, err := s.GetSandbox(t.Context(), "project-1", "sandbox-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.GivenName() != name || got.ListedName() != title {
+			t.Fatalf("%s: meta name %q, listed as %q, want %q listed as %q", step, got.GivenName(), got.ListedName(), name, title)
+		}
+	}
+	edit := func(at time.Time, name string) {
+		t.Helper()
+		if err := s.UpdateSandboxMeta(t.Context(), "project-1", "sandbox-1", sandboxmeta.Meta{Name: name}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.UpdateSandboxAgentStatus(t.Context(), store.SandboxAgentStatusReport{
+		ProjectID: "project-1", SandboxID: "sandbox-1", Status: model.RawJSON(idleStatus), ObservedAt: at, Meta: &sandboxmeta.Meta{Name: idName},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want("a report of an ID-spelled name", idName, "Fix the parser")
+	edit(at.Add(time.Minute), "named")
+	want("an edit to a name that is shown", "named", "named")
+	if got, _ := s.GetSandbox(t.Context(), "project-1", "sandbox-1"); got.AgentFacts.Title != "" {
+		t.Fatalf("title %q kept while the sandbox has a name that is shown", got.AgentFacts.Title)
+	}
+	edit(at.Add(2*time.Minute), idName)
+	want("an edit back to the ID-spelled name", idName, "Fix the parser")
+}
+
+// A server from before Sandbox.Named stored the facts of a sandbox with an
+// ID-spelled name without its window title, and a stopped sandbox sends no
+// report to put it back. A start computes them again from its agent report,
+// and leaves a sandbox whose name is shown as it was.
+func TestAStartGivesBackTheTitleOfAnIDSpelledName(t *testing.T) {
+	s := newTestStore(t)
+	createReported(t, s, "sandbox-1", "sandbox-2")
+	at := time.Now().UTC().Truncate(time.Second)
+	for id, name := range map[string]string{"sandbox-1": "sbx_2fkah1mmn1wmb8pe", "sandbox-2": "named"} {
+		if err := s.UpdateSandboxAgentStatus(t.Context(), store.SandboxAgentStatusReport{
+			ProjectID: "project-1", SandboxID: id, Status: model.RawJSON(idleStatus), ObservedAt: at, Meta: &sandboxmeta.Meta{Name: name},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	untitled, err := json.Marshal(model.SandboxAgentFactsOf([]byte(idleStatus), true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inTx(t, s, func(tx *gorm.DB) error {
+		return tx.Table("sandboxes").Where("id = ?", "sandbox-1").Update("agent_facts", string(untitled)).Error
+	})
+	if got, _ := s.GetSandbox(t.Context(), "project-1", "sandbox-1"); got.ListedName() != "sandbox-1" {
+		t.Fatalf("before the start: listed as %q, want its handle, as an older server left it", got.ListedName())
+	}
+	named, _ := s.GetSandbox(t.Context(), "project-1", "sandbox-2")
+	inTx(t, s, store.RefreshHiddenNameFacts)
+	if got, err := s.GetSandbox(t.Context(), "project-1", "sandbox-1"); err != nil || got.ListedName() != "Fix the parser" {
+		t.Fatalf("after the start: listed as %q, %v, want its window title", got.ListedName(), err)
+	}
+	if got, err := s.GetSandbox(t.Context(), "project-1", "sandbox-2"); err != nil || !got.AgentFacts.Equal(named.AgentFacts) || got.ListedName() != "named" {
+		t.Fatalf("a sandbox whose name is shown: facts %+v, listed as %q, %v, want them as they were", got.AgentFacts, got.ListedName(), err)
 	}
 }
 

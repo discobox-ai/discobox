@@ -122,7 +122,7 @@ func loadUnmovedFacts(db *gorm.DB, sandboxes ...*model.Sandbox) error {
 				sandbox.AgentFacts = row.AgentFacts
 				continue
 			}
-			sandbox.AgentFacts = model.SandboxAgentFactsOf(row.AgentStatus, sandbox.GivenName() != "")
+			sandbox.AgentFacts = model.SandboxAgentFactsOf(row.AgentStatus, sandbox.Named())
 		}
 	}
 	return nil
@@ -208,7 +208,7 @@ func (s *Store) moveSandboxReports(ctx context.Context, sandboxID string) (bool,
 			return err
 		}
 		written := retiredDocumentColumns()
-		if err := addFactsColumn(written, nil, model.SandboxAgentFactsOf(reports.Agent.Status, sandbox.GivenName() != "")); err != nil {
+		if err := addFactsColumn(written, nil, model.SandboxAgentFactsOf(reports.Agent.Status, sandbox.Named())); err != nil {
 			return err
 		}
 		if err := tx.Model(&model.SandboxReportColumns{}).Where("id = ?", sandboxID).UpdateColumns(written).Error; err != nil {
@@ -396,7 +396,7 @@ func (s *Store) mergeSandboxReports(ctx context.Context, sandboxID string, clear
 			if err := tx.Select("status", "observed_at").Updates(&reports.Agent).Error; err != nil {
 				return err
 			}
-			if err := addFactsColumn(written, sandbox.AgentFacts, model.SandboxAgentFactsOf(reports.Agent.Status, sandbox.GivenName() != "")); err != nil {
+			if err := addFactsColumn(written, sandbox.AgentFacts, model.SandboxAgentFactsOf(reports.Agent.Status, sandbox.Named())); err != nil {
 				return err
 			}
 		}
