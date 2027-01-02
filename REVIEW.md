@@ -183,6 +183,11 @@ Global review expectations:
   `cli/DESIGN.md`, and the status
   line of every ADR the rule supersedes. The rule has changed four times, and
   each change left some of these describing the rule before it.
+- Whether a name or title is shown is `sandboxmeta.Shown`, which `Name` uses.
+  Code that must agree with what is shown asks it, never tests the name
+  itself: the store's old `GivenName() != ""` kept counting an ID-spelled
+  name as a name after `Name` stopped showing it, and dropped the window
+  title of the box the listing then fell back to (`model.Sandbox.Named`).
 - A new rule for a sandbox's meta (`sandboxmeta.ValidateName` and the rest)
   holds for meta being given, never for meta already recorded: a file that
   breaks it is refused whole by `Parse`, and the box's meta can then take no

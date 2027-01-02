@@ -184,11 +184,21 @@ func Name(name, title, fallback string) string {
 		// dropped here.
 		strings.TrimSpace(programstatus.Displayable(title, programstatus.MaxMsg)),
 	} {
-		if candidate != "" && !IsIDReference(candidate) {
+		if Shown(candidate) {
 			return candidate
 		}
 	}
 	return strings.TrimSpace(fallback)
+}
+
+// Shown reports whether Name shows text given as the name or the title: it is
+// not empty once trimmed, and not spelled as an ID (IsIDReference). It is the
+// one test of it, so a reader that must agree with Name about whether a name
+// is shown, such as the server deciding whether a sandbox keeps its window
+// title, asks this rather than testing the name itself.
+func Shown(text string) bool {
+	text = strings.TrimSpace(text)
+	return text != "" && !IsIDReference(text)
 }
 
 // Activity is the msg a sandbox's program last reported over OSC 7501, made

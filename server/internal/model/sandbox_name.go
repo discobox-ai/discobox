@@ -55,13 +55,12 @@ func (s *Sandbox) GivenName() string {
 	return strings.TrimSpace(*s.MetaName)
 }
 
-// Named reports whether the sandbox has a name ListedName shows: a given name
-// not spelled as an ID (sandboxmeta.IsIDReference). Only a sandbox without one
-// keeps its primary terminal's window title (SandboxAgentFactsOf), so a name
-// recorded as an ID, which is never shown, leaves it the title to be listed by.
+// Named reports whether the sandbox has a name ListedName shows
+// (sandboxmeta.Shown). Only a sandbox without one keeps its primary terminal's
+// window title (SandboxAgentFactsOf), so a name recorded as an ID, which is
+// never shown, leaves it the title to be listed by.
 func (s *Sandbox) Named() bool {
-	name := s.GivenName()
-	return name != "" && !sandboxmeta.IsIDReference(name)
+	return sandboxmeta.Shown(s.GivenName())
 }
 
 // handleOrID is what a sandbox with neither a given name nor a window title is

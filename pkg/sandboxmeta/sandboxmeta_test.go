@@ -432,3 +432,19 @@ func TestAgentStatus(t *testing.T) {
 		}
 	}
 }
+
+// Shown is Name's own test of a name or title, so code that must agree with
+// what Name shows can ask it.
+func TestShownIsWhatNameShows(t *testing.T) {
+	for _, text := range []string{"", "  ", "sbx_2fkah1mmn1wmb8pe", " sbx-2fkah1mmn1wmb8pe ", "fix the reaper", " sbx_01hq ", "fix sbx_2fkah1mmn1wmb8pe later"} {
+		shown := Name(text, "", "fallback") != "fallback"
+		if got := Shown(text); got != shown {
+			t.Errorf("Shown(%q) = %v, but Name shows it: %v", text, got, shown)
+		}
+	}
+	for text, want := range map[string]bool{"": false, "sbx_2fkah1mmn1wmb8pe": false, "fix the reaper": true} {
+		if got := Shown(text); got != want {
+			t.Errorf("Shown(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
