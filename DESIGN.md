@@ -326,7 +326,8 @@ neither in `test/` or `docs/` nor Markdown at the top of the repository.
 (`ci:e2e:upgrade`) upgrades one published release to another with the install
 script and `discobox ls`, as a person does, and checks that its Docker pools and
 boxes survive. It runs after each release, nightly against the newest main build, by hand, and on
-pull requests that change the test. Portable `ci:test` stays
+pull requests that change the test or `scripts/e2e-main-build.sh`, the script
+that finds the newest main build for both workflows. Portable `ci:test` stays
 independent of Docker. The Linux `test-race` job runs the same suite under the
 race detector (`test:race`), apart from `ci:test` because `-race` multiplies
 its time and needs cgo, which the Windows job does not promise. The Linux

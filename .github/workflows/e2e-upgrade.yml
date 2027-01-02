@@ -1,8 +1,9 @@
 # A server upgraded from one published release to another, with its pools and
 # boxes checked before and after (test/e2e/README.md). It runs for every tag
 # once its release is out, every night for the newest main build, by hand for
-# any two versions, and on a pull request that changes the test itself, since a
-# workflow can be run by hand only once it is on main.
+# any two versions, and on a pull request that changes the test itself or the
+# script that finds the newest main build, since a workflow can be run by hand
+# only once it is on main.
 #
 # It tests published binaries, not a pull request's code, so it is not a
 # required check, and a failed run does not hold back or undo a release.
@@ -33,6 +34,7 @@ on:
     paths:
       - "test/e2e/upgrade/**"
       - "test/e2e/testcli/**"
+      - "scripts/e2e-main-build.sh"
       - ".github/workflows/e2e-upgrade.yml"
 
 permissions:
