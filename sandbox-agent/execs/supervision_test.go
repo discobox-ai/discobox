@@ -330,6 +330,22 @@ func testUnitManagerContract(t *testing.T, newUnits func(t *testing.T, runtimeDi
 		waitForUnitToEnd(t, agent, unit, pid)
 	})
 
+	t.Run("WhatALeftoverStartsLaterEndsWithTheExec", func(t *testing.T) {
+		// It waits out the shim's linger, so it runs beside the others.
+		t.Parallel()
+		agent := startContractAgent(t, newUnits, contractRuntimeDir(t), newContractAudit())
+		// A job the command left running starts a server a second after the
+		// command returned, then goes on a little longer and exits. The server
+		// was not alive when the command exited, and it ignores SIGTERM, so it
+		// ends with the exec only if the shim learned of it while its starter
+		// was still there, and still knows it once the SIGTERM has ended
+		// everything it knew before. The starter stays past the next listing
+		// on purpose: one that exits right after the fork escapes the
+		// Supervisor, which is best effort there (#3142).
+		unit, pid := leaveRunning(t, agent, `(sleep 1; nohup sh -c 'trap "" TERM; echo $$ > %q; while :; do sleep 1; done' </dev/null >/dev/null 2>&1 & sleep 3) </dev/null >/dev/null 2>&1 &`)
+		waitForUnitToEnd(t, agent, unit, pid)
+	})
+
 	t.Run("ConvergesAfterAgentRestart", func(t *testing.T) {
 		runtimeDir := contractRuntimeDir(t)
 		audit := newContractAudit()
@@ -402,6 +418,49 @@ func firstLine(out []byte) string {
 func sessionGone(sid int) bool {
 	members, err := sessionMembers(sid)
 	return err == nil && len(members) == 0
+}
+
+// What a command left running is listed again only while one process already
+// known to be in its session is still there: that process is what proves the
+// session id was not reused by another session, whose processes an exec must
+// never signal. Once every known process has gone, nothing is listed, however
+// much the session still holds — the shim then sends nothing.
+func TestSessionMembersAreListedOnlyWhileAKnownMemberProvesTheSession(t *testing.T) {
+	cmd := osexec.CommandContext(t.Context(), "sh", "-c", "sleep 600 & sleep 600 & wait") //nolint:gosec // a fixed command, as a session with members of its own.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	sid := cmd.Process.Pid
+	t.Cleanup(func() {
+		_ = killSession(sid)
+		_ = cmd.Wait()
+	})
+	var sleeps []member
+	waitUntil(t, "both sleeps to start", func() bool {
+		members, err := sessionMembers(sid)
+		if err != nil {
+			return false
+		}
+		sleeps = slices.DeleteFunc(members, func(m member) bool { return m.pid == sid })
+		return len(sleeps) == 2
+	})
+	known, other := sleeps[:1], sleeps[1]
+
+	if got := sessionMembersProvenBy(sid, known); len(got) != 3 {
+		t.Fatalf("listed %v while a known member is alive; want all three of the session", got)
+	}
+
+	if err := syscall.Kill(known[0].pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the known member to end", func() bool { return !anyStillInSession(sid, known) })
+	if !anyStillInSession(sid, []member{other}) {
+		t.Fatal("the session should still hold a member the caller does not know")
+	}
+	if got := sessionMembersProvenBy(sid, known); got != nil {
+		t.Fatalf("listed %v once no known member is left; want nothing", got)
+	}
 }
 
 // A shim that went without recording its command's exit has the command's

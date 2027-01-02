@@ -266,6 +266,19 @@ func anyStillInSession(sid int, members []member) bool {
 	return false
 }
 
+// sessionMembersProvenBy lists what is alive in session sid now, if the
+// session is still the one known was listed in, and nothing otherwise. The
+// proof is a member of known still alive and in sid once the listing is done:
+// it was alive throughout the listing, so the id was reserved by that session
+// all along and everything listed belongs to it.
+func sessionMembersProvenBy(sid int, known []member) []member {
+	members, err := sessionMembers(sid)
+	if err != nil || !anyStillInSession(sid, known) {
+		return nil
+	}
+	return members
+}
+
 // askSessionToStop asks everything in the session of the command with
 // identity to end, and asks nothing if that number is now someone else's:
 // SIGTERM to all of it, and for a terminal SIGHUP with it, then SIGCONT.

@@ -80,9 +80,9 @@ type shimRuntime struct {
 	// it; guarded like proc.
 	started  time.Time
 	identity string
-	// left is what was alive in the command's session when the command
-	// exited; written by wait before exited closes, and read only once it
-	// has (endWhatTheCommandLeft).
+	// left is what is known to be alive in the command's session since the
+	// command exited: listed by wait at the exit, then kept current through
+	// the linger (refreshLeft). Guarded by mu.
 	left []member
 	mu   sync.Mutex
 	// inputClosed records that stdin has been closed, so a later write reports
@@ -122,24 +122,28 @@ func RunShim(ctx context.Context, cfg ShimConfig) error {
 
 // endWhatTheCommandLeft ends what is still running in the command's session
 // when the shim finishes after its command exited on its own: a `server &`, a
-// `nohup` job. An exec owns everything it started (#1579), so nothing it
-// started outlives it. Under systemd the unit's control group does this when
-// the shim exits, and reaches a process that left the session (`setsid`) too;
-// the Supervisor has no control group, so without this a command's
-// background jobs would outlive its exec there and nowhere else. It is the
-// stop's sequence, with the grace spent waiting for the session to empty
-// rather than for a command that has already gone: SIGTERM (and, for a
-// terminal, SIGHUP) and SIGCONT, then SIGKILL to whatever is left once the
-// session is empty or the grace runs out.
+// `nohup` job. An exec owns everything it started (#1579). Under systemd the
+// unit's control group ends all of it when the shim exits, a process that
+// left the session (`setsid`) too, and this finds nothing left to do; the
+// Supervisor has no control group, and there this is best effort (the owner,
+// 2026-12-16): it reaches only what it can prove is still in the command's
+// session (below), so a `setsid` process, and one whose starter exited
+// between two listings, escape (#3142). It is the stop's sequence, with the
+// grace spent waiting for every known member to go rather than for a command
+// that has already gone: SIGTERM (and, for a terminal, SIGHUP) and SIGCONT to
+// the whole session, then, if a known member is still there when the grace
+// runs out, SIGKILL to everything in the session. The listing just before the
+// kill proves the session is still this exec's, so the kill takes what it
+// finds there, known or not.
 //
-// It acts only while one of the processes the session held when the command
-// exited (r.left, listed then, while the session was surely the command's) is
-// still alive and still in it. A session id stays reserved while any member
-// is alive, so that member proves the session is still this exec's after the
-// linger, when its leader is long gone and the number could otherwise have
-// been reused by another session — another exec's, or a service's — whose
-// processes this must never touch. A session that emptied during the linger,
-// the usual case, is sent nothing.
+// It acts only while the session is still provably this exec's: while a
+// process known to be in it (r.left, listed at the command's exit and kept
+// current since, refreshLeft) is still alive and still in it. A session id
+// stays reserved while any member is alive, so that member proves the session
+// is still this exec's after the linger, when its leader is long gone and the
+// number could otherwise have been reused by another session — another
+// exec's, or a service's — whose processes this must never touch. A session
+// that emptied during the linger, the usual case, is sent nothing.
 func (r *shimRuntime) endWhatTheCommandLeft() {
 	r.mu.Lock()
 	proc, identity := r.proc, r.identity
@@ -157,23 +161,76 @@ func (r *shimRuntime) endWhatTheCommandLeft() {
 		return
 	}
 	sid := int(proc.PID())
-	if !anyStillInSession(sid, r.left) {
+	// Listed again just before the signals, so what a known member started
+	// since is asked too, and is still known — and so killed — if it ignores
+	// the ask and outlives every process that was known before it.
+	if !r.refreshLeft() {
 		return
 	}
 	if err := askSessionToStop(sid, identity, proc.TTY() != nil); err != nil {
 		slog.Warn("ask what the exec left running to end", "execID", r.cfg.ExecID, "session", sid, "error", err)
 	}
+	// The grace watches what is known for the session to empty, a check of a
+	// few pids, and lists the whole session again only each
+	// leftoverRefreshInterval, as the linger does: so what a known member
+	// starts during the grace is known too when the SIGKILL comes.
 	deadline := time.Now().Add(shimStopGrace)
-	for anyStillInSession(sid, r.left) && time.Now().Before(deadline) {
+	relist := time.Now().Add(leftoverRefreshInterval)
+	for time.Now().Before(deadline) {
+		if !r.knownStillInSession() {
+			return
+		}
+		if time.Now().After(relist) {
+			if !r.refreshLeft() {
+				return
+			}
+			relist = time.Now().Add(leftoverRefreshInterval)
+		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if !anyStillInSession(sid, r.left) {
+	if !r.refreshLeft() {
 		return
 	}
 	if err := endSession(sid, identity); err != nil {
 		slog.Warn("end what the exec left running", "execID", r.cfg.ExecID, "session", sid, "error", err)
 	}
 }
+
+// refreshLeft lists the command's session again while it is still provably
+// this exec's, so r.left also holds what a known member started since the
+// last listing, and reports whether anything is known to be left. Once no
+// known member is alive and in the session, the session can no longer be
+// proven this exec's, and r.left is emptied for good: anything still in it
+// was started by a process that exited between two listings, and ends only
+// where a control group ends it (systemd). An exec that left nothing at its
+// exit is never listed again: nothing can join an empty session.
+func (r *shimRuntime) refreshLeft() bool {
+	r.mu.Lock()
+	proc, left := r.proc, r.left
+	r.mu.Unlock()
+	if proc == nil || len(left) == 0 {
+		return false
+	}
+	current := sessionMembersProvenBy(int(proc.PID()), left)
+	r.mu.Lock()
+	r.left = current
+	r.mu.Unlock()
+	return len(current) > 0
+}
+
+// knownStillInSession reports whether a process known to be in the command's
+// session is still alive and in it, without listing the session: the cheap
+// check between two listings.
+func (r *shimRuntime) knownStillInSession() bool {
+	r.mu.Lock()
+	proc, left := r.proc, r.left
+	r.mu.Unlock()
+	return proc != nil && anyStillInSession(int(proc.PID()), left)
+}
+
+// leftoverRefreshInterval is how often a lingering shim whose command left
+// something running lists the command's session again (refreshLeft).
+const leftoverRefreshInterval = time.Second
 
 // shimStopGrace is how long a shim asked to stop gives its command to end on
 // SIGTERM before it kills the command's session.
@@ -915,7 +972,10 @@ func (r *shimRuntime) wait() {
 	identity := r.identity
 	r.mu.Unlock()
 	if identity != "" {
-		r.left = sessionLeftovers(int(proc.PID()), identity)
+		left := sessionLeftovers(int(proc.PID()), identity)
+		r.mu.Lock()
+		r.left = left
+		r.mu.Unlock()
 	}
 	r.closeInput()
 	now := time.Now().UTC()
@@ -976,15 +1036,30 @@ const exitAttachPoll = time.Second
 // a pipe exec's viewer is never cut off for that, and finishing would detach
 // it and drop the end of the command's output and its exit status. A
 // terminal's attach ends on its own, bounded by its write timeout.
+//
+// Through the linger it keeps what the command left running known
+// (refreshLeft), so that endWhatTheCommandLeft still reaches a process one of
+// them starts later.
 func (r *shimRuntime) lingerThenFinish() {
-	select {
-	case <-time.After(exitLingerTimeout):
-	case <-r.done:
-		return
+	linger := time.NewTimer(exitLingerTimeout)
+	defer linger.Stop()
+	refresh := time.NewTicker(leftoverRefreshInterval)
+	defer refresh.Stop()
+lingering:
+	for {
+		select {
+		case <-linger.C:
+			break lingering
+		case <-refresh.C:
+			r.refreshLeft()
+		case <-r.done:
+			return
+		}
 	}
 	for r.stream.HasAttachers() {
 		select {
 		case <-time.After(exitAttachPoll):
+			r.refreshLeft()
 		case <-r.done:
 			return
 		}

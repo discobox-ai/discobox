@@ -567,11 +567,18 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   have the kernel identity the shim recorded (`Exec.ProcessIdentity`), and
   compared exactly. A wall-clock start within a tolerance is not an identity:
   a process that reused the number within it passes.
-- **A session the shim signals after its linger needs a live member it listed
-  at the command's exit** (`endWhatTheCommandLeft`, `anyStillInSession`). By
-  then the leader is long gone, so `sessionStillOurs`'s "leader gone, the rest
-  is ours" no longer holds: the number may lead another exec's or a service's
-  session, and only a member still alive keeps it reserved.
+- **A session the shim signals after its linger needs a live member it
+  already knew** (`endWhatTheCommandLeft`, `sessionMembersProvenBy`). By then
+  the leader is long gone, so `sessionStillOurs`'s "leader gone, the rest is
+  ours" no longer holds: the number may lead another exec's or a service's
+  session, and only a member still alive keeps it reserved. A listing counts
+  only if a known member is still in the session once it is done; once none
+  is, nothing is listed or signalled again, however much the session holds.
+- **A test of what a leftover starts later says which listing it relies on.**
+  One whose starter stays alive past the shim's next listing proves the
+  re-listing, not the case where the starter exits right after the fork,
+  which the Supervisor does not catch (#3142). Don't present the first as
+  covering the second.
 - **A change to what an exec's lifetime covers is a change to every recipe
   that runs a background job through exec.** Search the skills and docs
   (`.agents/skills`, `sandbox-agent/features/core/skills`, `docs`) for
