@@ -155,8 +155,8 @@ func (c SandboxReportColumns) Watermark() SandboxStateWatermark {
 // anything else of the status reads SandboxAgentReport.
 type SandboxAgentFacts struct {
 	// Title is the window title of the primary terminal, which is the name of
-	// a sandbox nobody has named. Empty while the sandbox has a name, so that
-	// a title nobody is shown does not write the row.
+	// a sandbox with no name that is shown (Sandbox.Named). Empty while it has
+	// one, so that a title nobody is shown does not write the row.
 	Title string `json:"title,omitempty"`
 	// Program is the state the primary terminal's program last posted.
 	Program *SandboxEventProgram `json:"program,omitempty"`
@@ -189,7 +189,7 @@ func (f *SandboxAgentFacts) Equal(other *SandboxAgentFacts) bool {
 }
 
 // SandboxAgentFactsOf reads the facts out of an agent status. named is whether
-// the sandbox has a name of its own.
+// the sandbox has a name of its own that is shown (Sandbox.Named).
 //
 // Each part of the status is decoded through a local struct, and apart from
 // the others. The status is whatever the sandbox's agent sent: an agent on

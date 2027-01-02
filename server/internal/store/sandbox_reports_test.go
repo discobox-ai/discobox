@@ -287,6 +287,46 @@ func TestMetaIsOrderedAcrossReportsAndEdits(t *testing.T) {
 	}
 }
 
+// A name spelled as a discobox ID, recorded before such names were refused, is
+// never shown, so it does not count as a name: the sandbox keeps its terminal's
+// title and is listed by it, whether the name came in a report or an edit, and
+// an edit to a name that is shown drops the title again.
+func TestAnIDSpelledNameLeavesTheSandboxListedByItsTitle(t *testing.T) {
+	const idName = "sbx_2fkah1mmn1wmb8pe"
+	s := newTestStore(t)
+	createReported(t, s, "sandbox-1")
+	at := time.Now().UTC().Truncate(time.Second)
+	want := func(step, name, title string) {
+		t.Helper()
+		got, err := s.GetSandbox(t.Context(), "project-1", "sandbox-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.GivenName() != name || got.ListedName() != title {
+			t.Fatalf("%s: meta name %q, listed as %q, want %q listed as %q", step, got.GivenName(), got.ListedName(), name, title)
+		}
+	}
+	edit := func(at time.Time, name string) {
+		t.Helper()
+		if err := s.UpdateSandboxMeta(t.Context(), "project-1", "sandbox-1", sandboxmeta.Meta{Name: name}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.UpdateSandboxAgentStatus(t.Context(), store.SandboxAgentStatusReport{
+		ProjectID: "project-1", SandboxID: "sandbox-1", Status: model.RawJSON(idleStatus), ObservedAt: at, Meta: &sandboxmeta.Meta{Name: idName},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want("a report of an ID-spelled name", idName, "Fix the parser")
+	edit(at.Add(time.Minute), "named")
+	want("an edit to a name that is shown", "named", "named")
+	if got, _ := s.GetSandbox(t.Context(), "project-1", "sandbox-1"); got.AgentFacts.Title != "" {
+		t.Fatalf("title %q kept while the sandbox has a name that is shown", got.AgentFacts.Title)
+	}
+	edit(at.Add(2*time.Minute), idName)
+	want("an edit back to the ID-spelled name", idName, "Fix the parser")
+}
+
 // unmovedColumns is a row as the release before the report tables left it.
 func unmovedColumns(at time.Time) map[string]any {
 	return map[string]any{
