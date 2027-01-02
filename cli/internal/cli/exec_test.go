@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/internal/hostid"
+	"github.com/discobox-ai/discobox/pkg/execstream/client"
 	"github.com/discobox-ai/discobox/pkg/sandboxshell"
 )
 
@@ -914,5 +916,127 @@ func TestExecWorkdirIsSentAndTheCommandKeepsItsOwn(t *testing.T) {
 				t.Fatalf("create body command = %v, want %v", got, tc.wantCommand)
 			}
 		})
+	}
+}
+
+// `discobox exec -d` starts the command as an exec of its own and returns
+// with its ID, attaching nothing: it is how a server is left running, since a
+// command's background processes end with its exec.
+func TestExecDetachStartsTheCommandAndPrintsItsID(t *testing.T) {
+	const sandboxID = "sbx_23x11jnw03w11nf2"
+	execsPath := "/api/projects/project-1/sandboxes/" + sandboxID + "/execs"
+	var createBody map[string]any
+	var started bool
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == execsPath:
+			if got := r.URL.Query().Get("wait"); got != "ready" {
+				t.Fatalf("create wait = %q, want ready", got)
+			}
+			if err := json.NewDecoder(r.Body).Decode(&createBody); err != nil {
+				t.Fatalf("decode create body: %v", err)
+			}
+			_, _ = w.Write([]byte(`{"exec":{"id":"ex_1","status":"created","command":["python","server.py"],"workdir":"","tty":false,"createdAt":"2026-01-01T00:00:00Z"}}`))
+		case r.Method == http.MethodPost && r.URL.Path == execsPath+"/ex_1/start":
+			started = true
+			_, _ = w.Write([]byte(`{"id":"ex_1","status":"running","pid":42,"command":["python","server.py"],"workdir":"","tty":false,"createdAt":"2026-01-01T00:00:00Z"}`))
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	var stdout, stderr strings.Builder
+	cmd := NewRootCommand()
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"--server", server.URL, "--project", "project-1", "exec", "-d", sandboxID, "--", "python", "server.py"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("execute exec -d: %v", err)
+	}
+	if !started {
+		t.Fatal("exec -d never started the exec")
+	}
+	if got := stdout.String(); got != "ex_1\n" {
+		t.Fatalf("stdout = %q, want the exec's ID alone", got)
+	}
+	if !strings.Contains(stderr.String(), "admin exec logs "+sandboxID+" ex_1") {
+		t.Fatalf("stderr = %q, want where its output is", stderr.String())
+	}
+	if command, _ := createBody["command"].([]any); !slices.Equal(command, []any{"python", "server.py"}) {
+		t.Fatalf("create body command = %v, want [python server.py]", createBody["command"])
+	}
+	if tty, _ := createBody["tty"].(bool); tty {
+		t.Fatal("a detached exec asked for a terminal")
+	}
+}
+
+// A command the box does not have never runs, and the start reports it as the
+// command's exit. exec -d must say so and exit with that code, not print an ID
+// a script would take for a server that is up.
+func TestExecDetachReportsACommandThatCouldNotRun(t *testing.T) {
+	const sandboxID = "sbx_23x11jnw03w11nf2"
+	execsPath := "/api/projects/project-1/sandboxes/" + sandboxID + "/execs"
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == execsPath:
+			_, _ = w.Write([]byte(`{"exec":{"id":"ex_1","status":"created","command":["pyhton","server.py"],"workdir":"","tty":false,"createdAt":"2026-01-01T00:00:00Z"}}`))
+		case r.Method == http.MethodPost && r.URL.Path == execsPath+"/ex_1/start":
+			_, _ = w.Write([]byte(`{"id":"ex_1","status":"failed","exitCode":127,"error":"pyhton: command not found\u001b[2J","command":["pyhton","server.py"],"workdir":"","tty":false,"createdAt":"2026-01-01T00:00:00Z"}`))
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	// The raw command prints the record it was given, as it always does, and
+	// still reports the start as the failure it was.
+	for _, tc := range []struct {
+		name       string
+		args       []string
+		wantRecord bool
+	}{
+		{name: "exec -d", args: []string{"exec", "-d"}},
+		{name: "admin exec create -d", args: []string{"admin", "exec", "create", "-d"}, wantRecord: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr strings.Builder
+			cmd := NewRootCommand()
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			args := append([]string{"--server", server.URL, "--project", "project-1"}, tc.args...)
+			cmd.SetArgs(append(args, sandboxID, "--", "pyhton", "server.py"))
+			err := cmd.Execute()
+			var exit client.ExitError
+			if !errors.As(err, &exit) || exit.Code != 127 {
+				t.Fatalf("%s of a missing command = %v, want exit 127", tc.name, err)
+			}
+			if tc.wantRecord != strings.Contains(stdout.String(), "ex_1") {
+				t.Fatalf("stdout = %q; want the record printed: %v", stdout.String(), tc.wantRecord)
+			}
+			if got := stderr.String(); !strings.Contains(got, "pyhton: command not found") || strings.Contains(got, "\x1b") {
+				t.Fatalf("stderr = %q, want the reason, escaped", got)
+			}
+		})
+	}
+}
+
+// A detached exec has nobody to type into a shell, so -d needs a command.
+func TestExecDetachRefusesAShell(t *testing.T) {
+	const sandboxID = "sbx_23x11jnw03w11nf2"
+	server := httptest.NewServer(ignoringPortProbe(func(_ http.ResponseWriter, r *http.Request) {
+		t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+	}))
+	t.Cleanup(server.Close)
+
+	cmd := NewRootCommand()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"--server", server.URL, "--project", "project-1", "exec", "-d", sandboxID})
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "--detach needs a command") {
+		t.Fatalf("exec -d with no command = %v, want it refused", err)
 	}
 }

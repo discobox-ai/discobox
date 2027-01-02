@@ -80,7 +80,15 @@ type shimRuntime struct {
 	// it; guarded like proc.
 	started  time.Time
 	identity string
-	mu       sync.Mutex
+	// left is what is known to be alive in the command's session since the
+	// command exited: listed by wait at the exit, then kept current until the
+	// shim is done (keepLeftKnown). Guarded by mu.
+	left []member
+	// listing serializes refreshLeft's read, listing and write, since both
+	// keepLeftKnown and endWhatTheCommandLeft call it: a listing never
+	// replaces one taken after it.
+	listing sync.Mutex
+	mu      sync.Mutex
 	// inputClosed records that stdin has been closed, so a later write reports
 	// it rather than failing on a closed descriptor.
 	inputClosed bool
@@ -111,9 +119,147 @@ func RunShim(ctx context.Context, cfg ShimConfig) error {
 		r.stop()
 		return ctx.Err()
 	case <-r.done:
+		r.endWhatTheCommandLeft()
 		return nil
 	}
 }
+
+// endWhatTheCommandLeft ends what is still running in the command's session
+// when the shim finishes after its command exited on its own: a `server &`, a
+// `nohup` job. An exec owns everything it started (#1579). Under systemd the
+// unit's control group ends all of it when the shim exits, a process that
+// left the session (`setsid`) too, and this finds nothing left to do; the
+// Supervisor has no control group, and there this is best effort (the owner,
+// 2026-12-16): it reaches only what it can prove is still in the command's
+// session (below), so a `setsid` process, and one whose starter exited
+// between two listings, escape (#3142). It is the stop's sequence, with the
+// grace spent waiting for every known member to go rather than for a command
+// that has already gone: SIGTERM (and, for a terminal, SIGHUP) and SIGCONT to
+// the whole session, then, if a known member is still there when the grace
+// runs out, SIGKILL to everything in the session. The listing just before the
+// kill proves the session is still this exec's, so the kill takes what it
+// finds there, known or not.
+//
+// It acts only while the session is still provably this exec's: while a
+// process known to be in it (r.left, listed at the command's exit and kept
+// current since, refreshLeft) is still alive and still in it. A session id
+// stays reserved while any member is alive, so that member proves the session
+// is still this exec's after the linger, when its leader is long gone and the
+// number could otherwise have been reused by another session — another
+// exec's, or a service's — whose processes this must never touch. A session
+// that emptied during the linger, the usual case, is sent nothing.
+func (r *shimRuntime) endWhatTheCommandLeft() {
+	r.mu.Lock()
+	proc, identity := r.proc, r.identity
+	r.mu.Unlock()
+	if proc == nil || identity == "" {
+		return
+	}
+	// Only after the command's exit: wait writes r.left before it closes
+	// exited. The shim can also finish while its command still runs — its
+	// server failed (serve) — and then nothing was left behind yet, and the
+	// command is close's to end.
+	select {
+	case <-r.exited:
+	default:
+		return
+	}
+	sid := int(proc.PID())
+	// Listed again just before the signals, so what a known member started
+	// since is asked too, and is still known — and so killed — if it ignores
+	// the ask and outlives every process that was known before it.
+	if !r.refreshLeft() {
+		return
+	}
+	if err := askSessionToStop(sid, identity, proc.TTY() != nil); err != nil {
+		slog.Warn("ask what the exec left running to end", "execID", r.cfg.ExecID, "session", sid, "error", err)
+	}
+	// The grace watches what is known for the session to empty, a check of a
+	// few pids, and lists the whole session again only each
+	// leftoverRefreshInterval, as the linger does: so what a known member
+	// starts during the grace is known too when the SIGKILL comes.
+	deadline := time.Now().Add(shimStopGrace)
+	relist := time.Now().Add(leftoverRefreshInterval)
+	for time.Now().Before(deadline) {
+		if !r.knownStillInSession() {
+			return
+		}
+		if time.Now().After(relist) {
+			if !r.refreshLeft() {
+				return
+			}
+			relist = time.Now().Add(leftoverRefreshInterval)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !r.refreshLeft() {
+		return
+	}
+	if err := endSession(sid, identity); err != nil {
+		slog.Warn("end what the exec left running", "execID", r.cfg.ExecID, "session", sid, "error", err)
+	}
+}
+
+// refreshLeft lists the command's session again while it is still provably
+// this exec's, so r.left also holds what a known member started since the
+// last listing, and reports whether anything is known to be left. Once no
+// known member is alive and in the session, the session can no longer be
+// proven this exec's, and r.left is emptied for good: anything still in it
+// was started by a process that exited between two listings, and ends only
+// where a control group ends it (systemd). An exec that left nothing at its
+// exit is never listed again: nothing can join an empty session.
+func (r *shimRuntime) refreshLeft() bool {
+	r.listing.Lock()
+	defer r.listing.Unlock()
+	r.mu.Lock()
+	proc, left := r.proc, r.left
+	r.mu.Unlock()
+	if proc == nil || len(left) == 0 {
+		return false
+	}
+	current := sessionMembersProvenBy(int(proc.PID()), left)
+	r.mu.Lock()
+	r.left = current
+	r.mu.Unlock()
+	return len(current) > 0
+}
+
+// knownStillInSession reports whether a process known to be in the command's
+// session is still alive and in it, without listing the session: the cheap
+// check between two listings.
+func (r *shimRuntime) knownStillInSession() bool {
+	r.mu.Lock()
+	proc, left := r.proc, r.left
+	r.mu.Unlock()
+	return proc != nil && anyStillInSession(int(proc.PID()), left)
+}
+
+// keepLeftKnown lists the command's session again each
+// leftoverRefreshInterval from the command's exit until the shim is done —
+// through the output drain, the linger and the attach drain — so that
+// endWhatTheCommandLeft also reaches what a known member starts later. It
+// stops once nothing is provably left (refreshLeft), since nothing can join
+// an empty session and a session that is no longer provably the exec's is
+// never listed again.
+func (r *shimRuntime) keepLeftKnown() {
+	refresh := time.NewTicker(leftoverRefreshInterval)
+	defer refresh.Stop()
+	for {
+		select {
+		case <-refresh.C:
+			if !r.refreshLeft() {
+				return
+			}
+		case <-r.done:
+			return
+		}
+	}
+}
+
+// leftoverRefreshInterval is how often a shim whose command exited and left
+// something running lists the command's session again (keepLeftKnown, and
+// the grace of endWhatTheCommandLeft).
+const leftoverRefreshInterval = time.Second
 
 // shimStopGrace is how long a shim asked to stop gives its command to end on
 // SIGTERM before it kills the command's session.
@@ -305,7 +451,13 @@ func (r *shimRuntime) startProcess(opts procio.Options) error {
 	// terminal's hangup alone does not end — and kills only the command
 	// itself, at the grace's end: said in the shim's log, since a stop that
 	// sits out its whole grace has nothing else to say why.
-	identity, err := processIdentity(int(proc.PID()))
+	//
+	// A command that has already exited counts: nothing reaps it before wait
+	// does, below, so its zombie is still it. A command that forks a job and
+	// returns at once (`sh -c 'job &'`) often has, and without its identity
+	// nothing it left is listed at the exit (wait), so none of it would be
+	// ended with the exec.
+	identity, err := childIdentity(int(proc.PID()))
 	if err != nil {
 		slog.Warn("read the exec's process identity", "execID", r.cfg.ExecID, "pid", proc.PID(), "error", err)
 	}
@@ -847,6 +999,25 @@ func (r *shimRuntime) wait() {
 		return
 	}
 	exit := proc.Wait()
+	// What the command left running in its session, listed now, while its
+	// exit is a moment old and the session is surely still its own:
+	// endWhatTheCommandLeft acts on the session only while one of these
+	// is still in it.
+	r.mu.Lock()
+	identity := r.identity
+	r.mu.Unlock()
+	if identity != "" {
+		left := sessionLeftovers(int(proc.PID()), identity)
+		r.mu.Lock()
+		r.left = left
+		r.mu.Unlock()
+		if len(left) > 0 {
+			// From the exit on, not from the linger: a job that holds the
+			// exec's output keeps the exit from being published for as long
+			// as it does, and what it starts meanwhile must be known too.
+			go r.keepLeftKnown()
+		}
+	}
 	r.closeInput()
 	now := time.Now().UTC()
 	r.mu.Lock()

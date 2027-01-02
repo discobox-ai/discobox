@@ -311,11 +311,30 @@ flowchart LR
   collection of a dead shim, which may come any time later, ends nothing
   without a live, matching leader. The shim lingers after its command exits and the agent
   may have been down when a shim went, so by the time anything signals, the
-  number may be another exec's. What escapes is a
-  process that left the session on purpose (`setsid`) — and, unlike under
-  systemd, what a command leaves running after it exits on its own: a stop
-  ends a session, but a unit whose command simply finished is never stopped,
-  and its shim's exit takes no control group with it.
+  number may be another exec's.
+- **An exec owns everything it started** (#1579, the owner's decision there):
+  under systemd nothing a command leaves running outlives its exec, and under
+  the Supervisor that is best effort (the owner, 2026-12-16). A process that
+  outlived its exec would run with no record: nothing lists it, stops it, or
+  says which exec it came from, and stopping the box's work would no longer be
+  complete. Under systemd the unit's `KillMode=control-group` ends all of it as
+  the shim exits, `setsid` processes included. The Supervisor has no control
+  group, so a shim whose command exited on its own ends what is left of the
+  command's session itself when it finishes, after its linger
+  (`endWhatTheCommandLeft`): the stop's SIGTERM to the whole session, the
+  grace spent waiting for every known member to go, then SIGKILL to
+  everything in the session if one is still there. It acts only while a
+  process known to be in the session is still alive in it, since by then the leader is long gone
+  and only a live member proves the number has not been reused. What is known
+  is listed as the command exits, then again each second while that proof
+  holds — through the output drain (a job holding the exec's output keeps it
+  open), the linger and the grace (`keepLeftKnown`, `refreshLeft`). So a
+  server a known job starts later is known too, and gets the SIGKILL if it ignores the
+  SIGTERM. Two kinds of process escape the Supervisor: one that left the
+  session (`setsid`), and one whose starter exited before the next listing,
+  since the proof goes with its last known member (#3142). The way to leave a
+  server up is an exec whose command is the server (`discobox exec -d`), never
+  a background job of another.
 - The shim's own output goes to `<unit>.log` beside its lock, never to the
   agent's stderr: a shim outlives the agent, and a Go process writing to a
   pipe whose reader is gone dies of SIGPIPE. The log is collected with the

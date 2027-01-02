@@ -43,7 +43,15 @@ func isCommand(int, string) bool { return false }
 
 func processIdentity(int) (string, error) { return "", errors.ErrUnsupported }
 
+func childIdentity(int) (string, error) { return "", errors.ErrUnsupported }
+
 func writeUnitState(int, unitState) error { return errors.ErrUnsupported }
+
+func sessionLeftovers(int, string) []member { return nil }
+
+func anyStillInSession(int, []member) bool { return false }
+
+func sessionMembersProvenBy(int, []member) []member { return nil }
 
 func askSessionToStop(int, string, bool) error { return errors.ErrUnsupported }
 

@@ -567,6 +567,37 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   have the kernel identity the shim recorded (`Exec.ProcessIdentity`), and
   compared exactly. A wall-clock start within a tolerance is not an identity:
   a process that reused the number within it passes.
+- **A session the shim signals after its linger needs a live member it
+  already knew** (`endWhatTheCommandLeft`, `sessionMembersProvenBy`). By then
+  the leader is long gone, so `sessionStillOurs`'s "leader gone, the rest is
+  ours" no longer holds: the number may lead another exec's or a service's
+  session, and only a member still alive keeps it reserved. A listing counts
+  only if a known member is still in the session once it is done; once none
+  is, nothing is listed or signalled again, however much the session holds.
+- **The command's identity is read even if it has already exited**
+  (`childIdentity`, not `processIdentity`, in `start`). A command that forks
+  a job and returns often exits before the shim reads it. It is still the
+  shim's unreaped child, so its zombie is still it. An empty identity lists
+  nothing at the exit, and everything the command left escapes the exec.
+  Under load this failed the leftover contract subtests one run in three.
+  `shim.go` builds on every platform, so a per-platform helper it calls has a
+  Windows definition beside it (`supervisor_windows.go`).
+- **What a command left is listed from its exit on, and one listing at a
+  time** (`keepLeftKnown`, `refreshLeft`). The exit is published only once
+  the output drains, and a job holding the output can start a server first,
+  so re-listing that waits for the linger misses it. The list has more than
+  one writer, so the read, the listing and the write go under one lock: a
+  slower listing stored last would drop what a newer one found.
+- **A test of what a leftover starts later says which listing it relies on.**
+  One whose starter stays alive past the shim's next listing proves the
+  re-listing, not the case where the starter exits right after the fork,
+  which the Supervisor does not catch (#3142). Don't present the first as
+  covering the second.
+- **A change to what an exec's lifetime covers is a change to every recipe
+  that runs a background job through exec.** Search the skills and docs
+  (`.agents/skills`, `sandbox-agent/features/core/skills`, `docs`) for
+  `nohup`, `setsid` and `&` run through `discobox exec`/`d exec`, and move
+  them to `exec -d` (#1579).
 - **An error reaching a run's own process is not its end.** A lock that
   cannot be waited on is not a shim that ended, and a rex run's keeper
   whose watch stream cannot be dialed or broke off has not exited: only a

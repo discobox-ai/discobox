@@ -151,6 +151,17 @@ func processIdentity(pid int) (string, error) {
 	return info.identity, nil
 }
 
+// childIdentity reads the identity of pid, a child of this process that
+// nothing has reaped yet, even if it has already exited: until it is reaped
+// its zombie is still it, and its identity the one it started with.
+func childIdentity(pid int) (string, error) {
+	info, err := inspectProcess(pid)
+	if err != nil {
+		return "", err
+	}
+	return info.identity, nil
+}
+
 // isCommand reports whether pid is still the command a shim recorded with
 // identity — alive, leading its own session, and the very process the shim
 // started rather than a later one that reused the number. An unrecorded
@@ -164,13 +175,6 @@ func isCommand(pid int, identity string) bool {
 	}
 	sid, err := unix.Getsid(pid)
 	return err == nil && sid == pid
-}
-
-// member is a live process in a session, as it was when the session was
-// listed.
-type member struct {
-	pid      int
-	identity string
 }
 
 // sessionMembers lists the live processes in session sid. Every exec command
@@ -244,6 +248,46 @@ func signalSession(sid int, identity string, sig syscall.Signal) error {
 		m.signal(sid, sig)
 	}
 	return nil
+}
+
+// sessionLeftovers lists what is alive in the session of the command with
+// identity, for a caller whose command exited a moment ago (sessionStillOurs);
+// nothing if that number is now someone else's or cannot be listed.
+func sessionLeftovers(sid int, identity string) []member {
+	if !sessionStillOurs(sid, identity) {
+		return nil
+	}
+	members, _ := sessionMembers(sid)
+	return members
+}
+
+// anyStillInSession reports whether any of members is still alive, still the
+// process that was listed, and still in session sid. One that is proves the
+// session is still the one they were listed in: a session id is not reused
+// while anything in the session is alive.
+func anyStillInSession(sid int, members []member) bool {
+	for _, m := range members {
+		if in, err := unix.Getsid(m.pid); err != nil || in != sid {
+			continue
+		}
+		if identity, err := processIdentity(m.pid); err == nil && identity == m.identity {
+			return true
+		}
+	}
+	return false
+}
+
+// sessionMembersProvenBy lists what is alive in session sid now, if the
+// session is still the one known was listed in, and nothing otherwise. The
+// proof is a member of known still alive and in sid once the listing is done:
+// it was alive throughout the listing, so the id was reserved by that session
+// all along and everything listed belongs to it.
+func sessionMembersProvenBy(sid int, known []member) []member {
+	members, err := sessionMembers(sid)
+	if err != nil || !anyStillInSession(sid, known) {
+		return nil
+	}
+	return members
 }
 
 // askSessionToStop asks everything in the session of the command with
